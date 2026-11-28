@@ -322,10 +322,28 @@ public sealed class RouteStore
                 return RouteResult.No(RouteOutcome.Invalid, fault.Code, fault.Message);
             }
 
+            var local = rows.FirstOrDefault(row => row.Criteria is [{ DefaultKey: RouteDefaults.LocalKey }]);
+            var position = local?.Position ?? await NextPositionAsync(ct).ConfigureAwait(false);
+            if (local is not null)
+            {
+                var ordered = await _db.Rules.Include(row => row.Matches).ThenInclude(match => match.Rule)
+                    .OrderBy(row => row.Position).ThenBy(row => row.Id).ToListAsync(ct).ConfigureAwait(false);
+                var index = 1;
+                foreach (var row in ordered.Where(row => !IsDefault(row)))
+                {
+                    if (row.Id == local.Id)
+                    {
+                        position = index++;
+                    }
+
+                    row.Position = index++;
+                }
+            }
+
             var entity = new RoutingEntryEntity
             {
                 Name = draft.Name,
-                Position = await NextPositionAsync(ct).ConfigureAwait(false),
+                Position = position,
                 IsEnabled = draft.IsEnabled,
                 Action = draft.Action,
                 Protocol = draft.Protocol,

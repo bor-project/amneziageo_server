@@ -211,7 +211,7 @@ public sealed partial class RoutingModelMigrationTests
 
     private static async Task<RoutePlan> RowsPlanAsync(PriorDatabase fixture, IReadOnlyList<RouteRule> rows)
     {
-        var ways = await new OutboundStore(fixture.Db).ListAsync(default).ConfigureAwait(false);
+        var ways = await fixture.ReadRoutingModelOutboundsAsync().ConfigureAwait(false);
         var balancers = await new BalanceStore(fixture.Db).ListAsync(default).ConfigureAwait(false);
         var clients = new[] { new TunnelClient { Id = 9002, ConfigId = 9001, Name = "canary", Address = ["10.7.0.2/32", "fd77::2/128"] } };
         return RoutePlan.Build(rows, ways, GeoIndex.Load([], new MemoryGeoFiles()), ["wg-canary"], balancers: balancers, clients: clients);
