@@ -24,11 +24,12 @@ export function ProxyPage() {
   const { proxyId } = useParams()
   const all = useProxies()
   const fresh = useProxyDraft(proxyId === undefined)
+  const back = useSpot("/routing/proxies")
   const held = proxyId === undefined ? fresh.data : all.data?.find((one) => one.id === Number(proxyId))
   const t = useText()
   useTail([{ label: (held?.displayName || held?.name) || t("proxies.new") }])
   if (held === undefined) {
-    return all.isPending || fresh.isPending && proxyId === undefined ? <div className="mt-4 text-sm text-muted">{t("geo.loading")}</div> : <Navigate to="/routing/proxies" replace />
+    return all.isPending || fresh.isPending && proxyId === undefined ? <div className="mt-4 text-sm text-muted">{t("geo.loading")}</div> : <Navigate to={back} replace />
   }
   return <ProxyForm key={held.id} start={held} />
 }

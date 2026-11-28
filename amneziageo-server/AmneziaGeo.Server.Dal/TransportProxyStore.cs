@@ -122,7 +122,7 @@ public sealed partial class TransportProxyStore
     /// <summary>
     /// Moves a proxy one place.
     /// </summary>
-    public Task<bool> MoveAsync(long id, bool up, CancellationToken ct) => _db.AloneAsync(async () =>
+    public Task<bool> MoveAsync(long id, bool up, CancellationToken ct, long? targetId = null) => _db.AloneAsync(async () =>
     {
         var proxies = await Ordered(_db.TransportProxies).ToListAsync(ct).ConfigureAwait(false);
         var index = proxies.FindIndex(proxy => proxy.Id == id);
@@ -131,12 +131,16 @@ public sealed partial class TransportProxyStore
             return false;
         }
 
-        var next = index + (up ? -1 : 1);
-        if (next >= 0 && next < proxies.Count)
+        var target = targetId.HasValue ? proxies.FindIndex(proxy => proxy.Id == targetId.Value) : index + (up ? -1 : 1);
+        if (targetId.HasValue && target < 0)
         {
-            var first = proxies[index];
-            var second = proxies[next];
-            (first.Position, second.Position) = (Position(second), Position(first));
+            return false;
+        }
+
+        var next = targetId.HasValue ? RowOrder.Destination(index, target, up) : target;
+        if (next >= 0 && next < proxies.Count && next != index)
+        {
+            RowOrder.Place(proxies, index, next, Position, (proxy, position) => proxy.Position = position);
             await _db.SaveChangesAsync(ct).ConfigureAwait(false);
         }
 

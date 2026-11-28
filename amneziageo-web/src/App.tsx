@@ -72,6 +72,7 @@ import { TokenRemove } from "@/pages/TokenRemove"
 import { UserPage } from "@/pages/UserPage"
 import { UserPassword } from "@/pages/UserPassword"
 import { UserRemove } from "@/pages/UserRemove"
+import { useSpot } from "@/store/spots"
 import { useAppearance } from "@/theme/theme"
 
 const moved: { from: string; to: string }[] = [
@@ -137,7 +138,7 @@ const router = createBrowserRouter(
             </Route>
             <Route path="connections/*" element={<Moved />} />
             <Route path="routing" element={<RoutingSection />}>
-              <Route index element={<Navigate to="rules" replace />} />
+              <Route index element={<RoutingIndex />} />
               <Route path="rules" element={<RoutingTable />} />
               <Route path="addresses" element={<Rules />} />
               <Route element={<RequireScope scope={scopes.manageRouting} />}>
@@ -247,6 +248,11 @@ function Root() {
         pathname === "/routing/channels" || pathname === "/routing/balancers" ? pathname + search : key} />
     </>
   )
+}
+
+function RoutingIndex() {
+  const rules = useSpot("/routing/rules")
+  return <Navigate to={rules} replace />
 }
 
 // Leads an address of the part the interfaces, the clients and the templates shared before to where they are now.

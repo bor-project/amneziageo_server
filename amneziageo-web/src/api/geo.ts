@@ -72,7 +72,7 @@ export function useRemoveGeoSource() {
 }
 
 export function useMoveGeoSource() {
-  return useRefreshing(({ id, up }: { id: number; up: boolean }) => client.post(`/geo/sources/${id}/move`, { up }))
+  return useRefreshing(({ id, up, targetId }: { id: number; up: boolean; targetId?: number }) => client.post(`/geo/sources/${id}/move`, { up, targetId }))
 }
 
 export function useUpdateGeoSource() {

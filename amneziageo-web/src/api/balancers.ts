@@ -61,7 +61,7 @@ export function useRemoveBalancer() {
 }
 
 export function useMoveBalancer() {
-  return useRefreshing(({ id, up }: { id: number; up: boolean }) => client.post(`/balancers/${id}/move`, { up }))
+  return useRefreshing(({ id, up, targetId }: { id: number; up: boolean; targetId?: number }) => client.post(`/balancers/${id}/move`, { up, targetId }))
 }
 
 export function useSwitchBalancer() {

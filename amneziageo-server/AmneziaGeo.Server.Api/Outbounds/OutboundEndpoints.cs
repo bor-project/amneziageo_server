@@ -237,7 +237,7 @@ public static class OutboundEndpoints
         OutboundHost host,
         CancellationToken ct)
     {
-        var result = await store.MoveAsync(id, request.Up, ct).ConfigureAwait(false);
+        var result = await store.MoveAsync(id, request.Up, ct, request.TargetId).ConfigureAwait(false);
 
         return result.IsOk
             ? Results.Ok(OutboundAnswers.Outbound(result.Record!, host.State(result.Record!), true))

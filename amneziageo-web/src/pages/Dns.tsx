@@ -192,15 +192,15 @@ function Editor({ settings, may }: { settings: ResolverSettings; may: boolean })
 
       {fault && <div className="text-sm text-alarm">{t(fault)}</div>}
 
-      {may && (
+      {may && kept !== null && (
         <div className={footer}>
-          <button type="button" onClick={drop} disabled={kept === null || save.isPending} className={secondary}>
+          <button type="button" onClick={drop} disabled={save.isPending} className={secondary}>
             {t("dns.cancel")}
           </button>
           <button
             type="button"
             onClick={() => void keep()}
-            disabled={kept === null || lacksServers(draft.filesMode, draft.filesDns) || save.isPending}
+            disabled={lacksServers(draft.filesMode, draft.filesDns) || save.isPending}
             className={primary}
           >
             {t("dns.save")}

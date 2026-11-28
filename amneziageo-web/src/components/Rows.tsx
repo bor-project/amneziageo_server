@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react"
-import type { MouseEvent, PointerEvent, ReactNode } from "react"
+import type { DragEvent, MouseEvent, PointerEvent, ReactNode } from "react"
 import { SortControl } from "@/components/SortControl"
 import { ariaSort, useOrder, useSorted } from "@/components/sort"
 import type { Order, SortValue } from "@/components/sort"
@@ -22,7 +22,7 @@ export interface Column<T> {
 
 export interface Drag<T> {
   title: string
-  onMove: (item: T, to: T) => void
+  onMove: (item: T, to: T, up: boolean) => void
   canMove?: (item: T) => boolean
 }
 
@@ -77,7 +77,7 @@ export function Rows<T>({
 }) {
   const t = useText()
   const wide = useAbove(wideQuery)
-  const [held, setHeld] = useState<T | null>(null)
+  const [held, setHeld] = useState<string | number | null>(null)
   const [over, setOver] = useState<T | null>(null)
   const table = name.length > 0 ? name : columns.map((column) => column.key).join(",")
   const [widths, setWidths] = useState<Record<string, number>>(() => storedWidths(table))
@@ -107,7 +107,7 @@ export function Rows<T>({
       return "bg-active"
     }
 
-    if (held === item) {
+    if (held === keyOf(item)) {
       return "opacity-60"
     }
 
@@ -118,9 +118,21 @@ export function Rows<T>({
     return choice !== undefined && choice.chosen.has(keyOf(item)) ? "bg-active/60" : ""
   }
 
+  function aim(event: DragEvent<HTMLTableRowElement>, item: T) {
+    if (moving && held !== null && drag.canMove?.(item) !== false) {
+      event.preventDefault()
+      event.dataTransfer.dropEffect = "move"
+      setOver(item)
+    }
+  }
+
   function drop(to: T) {
-    if (drag !== undefined && held !== null && held !== to && drag.canMove?.(to) !== false) {
-      drag.onMove(held, to)
+    if (moving && held !== null && drag.canMove?.(to) !== false) {
+      const from = items.findIndex((item) => keyOf(item) === held)
+      const target = items.findIndex((item) => keyOf(item) === keyOf(to))
+      if (from >= 0 && target >= 0 && from !== target) {
+        drag.onMove(items[from], to, from > target)
+      }
     }
 
     setHeld(null)
@@ -321,20 +333,18 @@ export function Rows<T>({
                 <Fragment key={keyOf(place.item)}>
                 <tr
                   key={keyOf(place.item)}
-                  draggable={moving && held === place.item}
+                  draggable={moving && held === keyOf(place.item)}
                   onDragStart={(e) => {
                     e.dataTransfer.effectAllowed = "move"
                     e.dataTransfer.setData("text/plain", String(keyOf(place.item)))
                   }}
-                  onDragOver={(e) => {
-                    if (moving && held !== null && drag.canMove?.(place.item) !== false) {
-                      e.preventDefault()
-                      setOver(place.item)
-                    }
-                  }}
+                  onDragEnter={(e) => aim(e, place.item)}
+                  onDragOver={(e) => aim(e, place.item)}
                   onDrop={(e) => {
-                    e.preventDefault()
-                    drop(place.item)
+                    if (moving && held !== null) {
+                      e.preventDefault()
+                      drop(place.item)
+                    }
                   }}
                   onDragEnd={() => {
                     setHeld(null)
@@ -349,7 +359,7 @@ export function Rows<T>({
                         type="button"
                         title={drag.title}
                         aria-label={drag.title}
-                        onPointerDown={() => setHeld(place.item)}
+                        onPointerDown={() => setHeld(keyOf(place.item))}
                         onPointerUp={() => setHeld(null)}
                         className="cursor-grab text-faint hover:text-ink active:cursor-grabbing"
                       >

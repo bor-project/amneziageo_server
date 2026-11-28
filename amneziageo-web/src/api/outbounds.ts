@@ -107,7 +107,7 @@ export function useRemoveOutbound() {
 }
 
 export function useMoveOutbound() {
-  return useRefreshing(({ id, up }: { id: number; up: boolean }) => client.post(`/outbounds/${id}/move`, { up }))
+  return useRefreshing(({ id, up, targetId }: { id: number; up: boolean; targetId?: number }) => client.post(`/outbounds/${id}/move`, { up, targetId }))
 }
 
 export function useSwitchOutbound() {

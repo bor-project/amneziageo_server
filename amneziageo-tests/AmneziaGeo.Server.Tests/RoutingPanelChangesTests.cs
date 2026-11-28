@@ -47,6 +47,32 @@ public sealed class RoutingPanelChangesTests
     }
 
     [Fact]
+    public async Task DraggingLinkedServersKeepsTheDirectSlotAndRepeatingTheMoveKeepsTheOrder()
+    {
+        using var bench = new Bench();
+        var db = bench.Db;
+        var direct = await db.Outbounds.SingleAsync().ConfigureAwait(false);
+        direct.Position = 2;
+        var first = new OutboundEntity { Name = "first", Kind = OutboundKind.Wg, Position = 1, Mark = 0xA701 };
+        var second = new OutboundEntity { Name = "second", Kind = OutboundKind.Wg, Position = 3, Mark = 0xA702 };
+        var third = new OutboundEntity { Name = "third", Kind = OutboundKind.Wg, Position = 4, Mark = 0xA703 };
+        db.Outbounds.AddRange(first, second, third);
+        await db.SaveChangesAsync().ConfigureAwait(false);
+        db.ChangeTracker.Clear();
+
+        Assert.True((await bench.Outbounds.MoveAsync(first.Id, false, default, third.Id).ConfigureAwait(false)).IsOk);
+        Assert.True((await bench.Outbounds.MoveAsync(first.Id, false, default, third.Id).ConfigureAwait(false)).IsOk);
+        Assert.Equal(OutboundOutcome.Unknown,
+            (await bench.Outbounds.MoveAsync(first.Id, false, default, direct.Id).ConfigureAwait(false)).Outcome);
+        Assert.Equal([second.Id, direct.Id, third.Id, first.Id],
+            (await bench.Outbounds.ListAsync(default).ConfigureAwait(false)).Select(one => one.Id));
+
+        Assert.True((await bench.Outbounds.MoveAsync(first.Id, true, default, second.Id).ConfigureAwait(false)).IsOk);
+        Assert.Equal([first.Id, direct.Id, second.Id, third.Id],
+            (await bench.Outbounds.ListAsync(default).ConfigureAwait(false)).Select(one => one.Id));
+    }
+
+    [Fact]
     public async Task LocalDefaultsRetainExplicitBlocksAndResetOnlyTheSelectedRule()
     {
         using var bench = new Bench();

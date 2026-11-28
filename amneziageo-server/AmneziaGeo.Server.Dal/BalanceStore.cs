@@ -173,7 +173,7 @@ public sealed class BalanceStore
     /// <summary>
     /// Moves a balancer one place.
     /// </summary>
-    public Task<BalanceResult> MoveAsync(long id, bool up, CancellationToken ct) => _db.AloneAsync(async () =>
+    public Task<BalanceResult> MoveAsync(long id, bool up, CancellationToken ct, long? targetId = null) => _db.AloneAsync(async () =>
     {
         var all = await _db.Balancers.OrderBy(one => one.Position).ThenBy(one => one.Id).ToListAsync(ct).ConfigureAwait(false);
         var index = all.FindIndex(one => one.Id == id);
@@ -183,10 +183,17 @@ public sealed class BalanceStore
         }
 
         var held = all[index];
-        var next = index + (up ? -1 : 1);
-        if (next >= 0 && next < all.Count)
+        var target = targetId.HasValue ? all.FindIndex(one => one.Id == targetId.Value) : index + (up ? -1 : 1);
+        if (targetId.HasValue && target < 0)
         {
-            (all[index], all[next]) = (all[next], all[index]);
+            return Missing(targetId.Value);
+        }
+
+        var next = targetId.HasValue ? RowOrder.Destination(index, target, up) : target;
+        if (next >= 0 && next < all.Count && next != index)
+        {
+            all.RemoveAt(index);
+            all.Insert(next, held);
             for (var at = 0; at < all.Count; at++)
             {
                 all[at].Position = at + 1;

@@ -55,7 +55,7 @@ export function useSaveProxy() {
 export function useMoveProxy() {
   const query = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, up }: { id: number; up: boolean }) => client.post(`/proxies/${id}/move`, { up }),
+    mutationFn: ({ id, up, targetId }: { id: number; up: boolean; targetId?: number }) => client.post(`/proxies/${id}/move`, { up, targetId }),
     onSuccess: () => query.invalidateQueries({ queryKey: ["proxies"] }),
   })
 }
