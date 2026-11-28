@@ -76,6 +76,12 @@ public sealed class OutboundHost : IDisposable
                 return OutboundState.Missing(outbound.Name);
             }
 
+            if (MissingProxy(outbound))
+            {
+                await TakeOffAsync(outbound, ct).ConfigureAwait(false);
+                return OutboundState.Missing(outbound.Name, "outbound-proxy-unavailable");
+            }
+
             if (OutboundKind.HasLink(outbound.Kind))
             {
                 await RaiseAsync(outbound, ct).ConfigureAwait(false);
@@ -222,6 +228,11 @@ public sealed class OutboundHost : IDisposable
     {
         ArgumentNullException.ThrowIfNull(outbound);
 
+        if (outbound.IsEnabled && MissingProxy(outbound))
+        {
+            return OutboundState.Missing(outbound.Name, "outbound-proxy-unavailable");
+        }
+
         var now = _time.GetUtcNow();
         var reading = _probes?.Find(outbound, now);
         if (!OutboundKind.HasLink(outbound.Kind))
@@ -293,6 +304,8 @@ public sealed class OutboundHost : IDisposable
         await _network.UpAsync(outbound.Name, outbound.Mtu, ct).ConfigureAwait(false);
         await _network.RouteAsync(outbound.Name, outbound.Table, ct).ConfigureAwait(false);
     }
+
+    private static bool MissingProxy(OutboundConfig outbound) => outbound.ProxyId is not null && outbound.ProxyLink is null;
 
     private bool IsDown(OutboundConfig outbound) =>
         OutboundKind.HasLink(outbound.Kind) && _network.HasLink(outbound.Name) && !_network.IsUp(outbound.Name);

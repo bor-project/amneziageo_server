@@ -143,12 +143,14 @@ public static class OutboundRules
         port is > 0 and <= 65535 ? null : Fault("bad-proxy", "the port of the websocket proxy is outside 1 to 65535");
 
     private static OutboundFault? CheckPlain(OutboundConfig outbound) =>
-        outbound.Host.Length > 0 || outbound.Port > 0 || outbound.PrivateKey.Length > 0 || outbound.Proxy.Length > 0
+        outbound.Host.Length > 0 || outbound.Port > 0 || outbound.PrivateKey.Length > 0 || outbound.Proxy.Length > 0 || outbound.ProxyId is not null
             ? Fault("bad-kind", "an outbound that leaves through the host itself carries no server")
             : CheckServers(outbound.Dns);
 
     private static OutboundFault? CheckTunnel(OutboundConfig outbound) =>
-        (OutboundKind.HasProxy(outbound.Kind) ? CheckProxy(outbound.Proxy) : CheckNoProxy(outbound.Proxy))
+        (outbound.ProxyId is null
+            ? OutboundKind.HasProxy(outbound.Kind) ? CheckProxy(outbound.Proxy) : CheckNoProxy(outbound.Proxy)
+            : CheckCatalogProxy(outbound))
         ?? CheckHost(outbound.Host)
         ?? CheckPort(outbound.Port)
         ?? CheckKey(outbound.PrivateKey, "bad-key", "the private key")
@@ -159,6 +161,17 @@ public static class OutboundRules
         ?? CheckMtu(outbound.Mtu)
         ?? CheckKeepalive(outbound.Keepalive)
         ?? CheckObfuscation(outbound.Obfuscation);
+
+    private static OutboundFault? CheckCatalogProxy(OutboundConfig outbound)
+    {
+        if (!OutboundKind.HasProxy(outbound.Kind) || outbound.ProxyLink is null)
+        {
+            return Fault("outbound-proxy-unavailable", "the selected proxy does not accept this connection");
+        }
+
+        return outbound.ProxyToken.Length == 0 || Guid.TryParseExact(outbound.ProxyToken, "D", out _)
+            ? null : Fault("bad-proxy-token", "the proxy access token is invalid");
+    }
 
     private static OutboundFault? CheckNoProxy(string? proxy) =>
         string.IsNullOrEmpty(proxy)

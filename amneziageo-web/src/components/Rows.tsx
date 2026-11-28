@@ -24,6 +24,7 @@ export interface Drag<T> {
   title: string
   onMove: (item: T, to: T, up: boolean) => void
   canMove?: (item: T) => boolean
+  disabled?: boolean
 }
 
 export interface Choice {
@@ -88,6 +89,7 @@ export function Rows<T>({
   const sortable = columns.filter((column) => column.sort && !column.tail)
   const picking = !wide && sortable.length > 0
   const moving = drag !== undefined && order === null
+  const canDrag = moving && !drag.disabled && items.filter((item) => drag.canMove?.(item) !== false).length > 1
   const able = choice === undefined ? [] : sorted.map((place) => keyOf(place.item))
   const marked = choice === undefined ? 0 : able.filter((key) => choice.chosen.has(key)).length
 
@@ -119,7 +121,7 @@ export function Rows<T>({
   }
 
   function aim(event: DragEvent<HTMLTableRowElement>, item: T) {
-    if (moving && held !== null && drag.canMove?.(item) !== false) {
+    if (canDrag && held !== null && drag.canMove?.(item) !== false) {
       event.preventDefault()
       event.dataTransfer.dropEffect = "move"
       setOver(item)
@@ -127,7 +129,7 @@ export function Rows<T>({
   }
 
   function drop(to: T) {
-    if (moving && held !== null && drag.canMove?.(to) !== false) {
+    if (canDrag && held !== null && drag.canMove?.(to) !== false) {
       const from = items.findIndex((item) => keyOf(item) === held)
       const target = items.findIndex((item) => keyOf(item) === keyOf(to))
       if (from >= 0 && target >= 0 && from !== target) {
@@ -333,7 +335,7 @@ export function Rows<T>({
                 <Fragment key={keyOf(place.item)}>
                 <tr
                   key={keyOf(place.item)}
-                  draggable={moving && held === keyOf(place.item)}
+                  draggable={canDrag && held === keyOf(place.item)}
                   onDragStart={(e) => {
                     e.dataTransfer.effectAllowed = "move"
                     e.dataTransfer.setData("text/plain", String(keyOf(place.item)))
@@ -341,7 +343,7 @@ export function Rows<T>({
                   onDragEnter={(e) => aim(e, place.item)}
                   onDragOver={(e) => aim(e, place.item)}
                   onDrop={(e) => {
-                    if (moving && held !== null) {
+                    if (canDrag && held !== null) {
                       e.preventDefault()
                       drop(place.item)
                     }
@@ -359,9 +361,10 @@ export function Rows<T>({
                         type="button"
                         title={drag.title}
                         aria-label={drag.title}
-                        onPointerDown={() => setHeld(keyOf(place.item))}
+                        disabled={!canDrag}
+                        onPointerDown={canDrag ? () => setHeld(keyOf(place.item)) : undefined}
                         onPointerUp={() => setHeld(null)}
-                        className="cursor-grab text-faint hover:text-ink active:cursor-grabbing"
+                        className="cursor-grab text-faint enabled:hover:text-ink enabled:active:cursor-grabbing disabled:cursor-default disabled:opacity-50"
                       >
                         <Grip />
                       </button>}

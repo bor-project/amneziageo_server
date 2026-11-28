@@ -217,6 +217,7 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
 
         builder.Entity<OutboundEntity>(entity =>
         {
+            entity.HasIndex(outbound => outbound.ParentId);
             entity.Property(outbound => outbound.Name).HasMaxLength(ConfigRules.MaxNameLength);
             entity.Property(outbound => outbound.Kind).HasMaxLength(16);
             entity.Property(outbound => outbound.Host).HasMaxLength(ConfigRules.MaxHostLength);

@@ -166,6 +166,7 @@ const router = createBrowserRouter(
                 <Route path="balancers/:balancerId/edit" element={<BalancerPage />} />
                 <Route path="balancers/:balancerId/delete" element={<BalancerRemove />} />
                 <Route path="channels/:outboundId/edit" element={<OutboundPage />} />
+                <Route path="channels/:outboundId/connections/new" element={<OutboundPage addingConnection />} />
                 <Route path="channels/:outboundId/delete" element={<OutboundRemove />} />
               </Route>
               <Route path="geo/*" element={<GeoAlias />} />

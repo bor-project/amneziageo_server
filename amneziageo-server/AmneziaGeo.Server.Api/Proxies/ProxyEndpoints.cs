@@ -3,6 +3,8 @@ using System.Net.Sockets;
 using Microsoft.EntityFrameworkCore;
 using AmneziaGeo.Server.Api.Firewall;
 using AmneziaGeo.Server.Routing.Firewall;
+using AmneziaGeo.Server.Routing.Host;
+using AmneziaGeo.Server.Api.Rules;
 using AmneziaGeo.Server.Api.ClientUpdates;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Subscriptions;
@@ -162,6 +164,7 @@ public static class ProxyEndpoints
         try
         {
             await SettleAsync(services, ct, previous).ConfigureAwait(false);
+            await ApplyConnectionsAsync(services, saved.Id, ct).ConfigureAwait(false);
             if (saved.IsEnabled && saved.Hosted)
             {
                 failure = services.GetRequiredService<ServiceServer>().Faults.GetValueOrDefault(-saved.Id) ?? string.Empty;
@@ -180,6 +183,7 @@ public static class ProxyEndpoints
             try
             {
                 await SettleAsync(services, CancellationToken.None).ConfigureAwait(false);
+                await ApplyConnectionsAsync(services, saved.Id, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -203,9 +207,32 @@ public static class ProxyEndpoints
             return Refuse("unknown-proxy", "the proxy does not exist", 404);
         }
 
-        await store.RemoveAsync(id, ct).ConfigureAwait(false);
+        if (!await store.RemoveUnusedAsync(id, ct).ConfigureAwait(false))
+        {
+            return Refuse("proxy-in-use-by-outbound", "a linked server connection uses the proxy", 409);
+        }
+
         await SettleAsync(context.RequestServices, ct).ConfigureAwait(false);
         return Results.NoContent();
+    }
+
+    private static async Task ApplyConnectionsAsync(IServiceProvider services, long proxyId, CancellationToken ct)
+    {
+        var db = services.GetRequiredService<AppDbContext>();
+        if (!await db.Outbounds.AnyAsync(one => one.ProxyId == proxyId, ct).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        var host = services.GetRequiredService<OutboundHost>();
+        using var hold = await host.HoldAsync(ct).ConfigureAwait(false);
+        var outbounds = await services.GetRequiredService<OutboundStore>().ListAsync(ct).ConfigureAwait(false);
+        foreach (var outbound in outbounds.Where(one => one.ProxyId == proxyId))
+        {
+            await host.ApplyAsync(outbound, ct).ConfigureAwait(false);
+        }
+
+        await services.GetRequiredService<RouteApplier>().SettleAsync(ct).ConfigureAwait(false);
     }
 
     private static async Task SettleAsync(IServiceProvider services, CancellationToken ct, FirewallPlan? previous = null)

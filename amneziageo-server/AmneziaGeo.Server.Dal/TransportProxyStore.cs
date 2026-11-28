@@ -158,6 +158,18 @@ public sealed partial class TransportProxyStore
     public Task<TransportProxyEntity?> FindAsync(long id, CancellationToken ct) =>
         _db.TransportProxies.AsNoTracking().SingleOrDefaultAsync(proxy => proxy.Id == id, ct);
 
+    public async Task<IReadOnlyList<TransportProxyEntity>> ForOutboundAsync(string host, int port, CancellationToken ct)
+    {
+        var proxies = await ListAsync(ct).ConfigureAwait(false);
+        var targets = await TargetsAsync(proxies, ct).ConfigureAwait(false);
+        return [.. proxies.Where(one => AllowsOutbound(one, targets[one.Id], host, port))];
+    }
+
+    internal static bool AllowsOutbound(TransportProxyEntity proxy, ProxyTargets? targets, string host, int port) =>
+        proxy.IsEnabled && proxy.Transport == "websocket" && proxy.UsesCertificate
+        && proxy.Port is >= 1 and <= 65535 && ProxyTargetRules.TryHost(proxy.Host, out _)
+        && ProxyTargetRules.Allows(targets, host, port);
+
     /// <summary>
     /// Resolves the destination policies of the catalog.
     /// </summary>
@@ -266,6 +278,17 @@ public sealed partial class TransportProxyStore
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
         return held;
     }
+
+    public Task<bool> RemoveUnusedAsync(long id, CancellationToken ct) => _db.AloneAsync(async () =>
+    {
+        if (await _db.Outbounds.AnyAsync(one => one.ProxyId == id, ct).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        await RemoveAsync(id, ct).ConfigureAwait(false);
+        return true;
+    }, ct);
 
     /// <summary>
     /// Removes a proxy and its template references.

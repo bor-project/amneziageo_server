@@ -12,6 +12,14 @@ public sealed record OutboundConfig
     /// </summary>
     public long Id { get; init; }
 
+    public long? ParentId { get; init; }
+
+    public long? ProxyId { get; init; }
+
+    public string ProxyToken { get; init; } = string.Empty;
+
+    public OutboundProxyLink? ProxyLink { get; init; }
+
     /// <summary>
     /// The name of the outbound, and of its interface when it carries one.
     /// </summary>
@@ -127,3 +135,5 @@ public sealed record OutboundConfig
     /// </summary>
     public DateTimeOffset UpdatedUtc { get; init; }
 }
+
+public sealed record OutboundProxyLink(string Url, string ServerName, string Pin);
