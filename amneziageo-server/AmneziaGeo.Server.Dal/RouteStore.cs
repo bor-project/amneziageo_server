@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Net;
 using AmneziaGeo.Server.Routing.Route;
 using Microsoft.EntityFrameworkCore;
 
@@ -119,6 +120,72 @@ public sealed class RouteStore
 
         return [.. found.Select(Read)];
     }
+
+    /// <summary>
+    /// Adds the bundled route for local networks.
+    /// </summary>
+    public Task SeedLocalAsync(CancellationToken ct) => _db.AloneAsync(async () =>
+    {
+        if (await _db.Seeds.AnyAsync(one => one.Name == RouteDefaults.LocalKey, ct).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        var rows = await TableAsync(ct).ConfigureAwait(false);
+        var covered = rows.Where(one => one.IsEnabled && !one.IsDefault && !Scoped(one))
+            .SelectMany(one => one.Targets)
+            .Select(raw => IPNetwork.TryParse(raw, out var range) ? (IPNetwork?)range : null)
+            .OfType<IPNetwork>().ToArray();
+        var missing = RouteDefaults.LocalNetworks.Where(text =>
+        {
+            var range = IPNetwork.Parse(text);
+            return !covered.Any(one => one.BaseAddress.AddressFamily == range.BaseAddress.AddressFamily
+                && one.PrefixLength <= range.PrefixLength && one.Contains(range.BaseAddress));
+        }).ToArray();
+        var now = _time.GetUtcNow();
+        if (missing.Length > 0 && !rows.Any(one => one.Criteria is [{ DefaultKey: RouteDefaults.LocalKey }]
+            || one.IsDefault && one.Action == RouteAction.Block))
+        {
+            var names = rows.Select(one => one.Name).ToList();
+            var name = ProfileName(RouteDefaults.LocalName, names);
+            var position = await NextPositionAsync(ct).ConfigureAwait(false);
+            var entity = new RoutingEntryEntity { CreatedUtc = now, UpdatedUtc = now };
+            var draft = RouteDefaults.Fresh(name) with { Action = RouteAction.Direct, Position = position };
+            var criterion = new TrafficRule { Name = name, Targets = missing, DnsMode = TrafficDnsMode.Default };
+            await WriteInlineAsync(entity, WithInline(draft, criterion), ct).ConfigureAwait(false);
+            entity.Matches.Single().Rule.DefaultKey = RouteDefaults.LocalKey;
+            _db.Rules.Add(entity);
+        }
+
+        _db.Seeds.Add(new SeedEntity { Name = RouteDefaults.LocalKey, Version = 1, UpdatedUtc = now });
+        await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+    }, ct);
+
+    /// <summary>
+    /// Resets a bundled routing rule.
+    /// </summary>
+    public Task<RouteResult> ResetAsync(long id, CancellationToken ct) => _db.AloneAsync(async () =>
+    {
+        var held = await FindAsync(id, ct).ConfigureAwait(false);
+        if (held is null)
+        {
+            return Missing(id);
+        }
+
+        if (!held.IsBundled)
+        {
+            return RouteResult.No(RouteOutcome.Invalid, "bad-default-route", "the route has no bundled settings");
+        }
+
+        var draft = RouteDefaults.Fresh(held.Name) with { Action = RouteAction.Direct };
+        var criterion = new TrafficRule
+        {
+            Name = held.Name,
+            Targets = held.IsDefault ? [] : RouteDefaults.LocalNetworks,
+            DnsMode = TrafficDnsMode.Default,
+        };
+        return await ChangeCoreAsync(id, draft, ct, criterion).ConfigureAwait(false);
+    }, ct);
 
     public Task<IReadOnlyList<TrafficRule>> ListCriteriaAsync(CancellationToken ct) => new TrafficRuleStore(_db, _time).ListAsync(ct);
 
@@ -409,11 +476,11 @@ public sealed class RouteStore
             return Missing(id);
         }
 
-        if (IsDefault(entity))
+        var gone = Read(entity);
+        if (gone.IsBundled)
         {
             return FixedDefault();
         }
-        var gone = Read(entity);
         _db.Rules.Remove(entity);
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
 

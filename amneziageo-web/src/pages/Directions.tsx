@@ -45,7 +45,7 @@ export function Directions() {
   return (
     <>
       <RoutingToolbar onAdd={may && outbounds.isSuccess ? () => navigate("/routing/channels/new") : undefined}>
-        <Find value={find} onChange={filter} className="w-full wide:w-72" />
+        <Find value={find} onChange={filter} className="min-w-0 flex-[1_1_12rem] sm:max-w-72" />
       </RoutingToolbar>
       <div className={card}>
         {failed !== null && <div className={alarmLine}>{t(complaint(failed))}</div>}
@@ -56,7 +56,7 @@ export function Directions() {
               key: "name", caption: t("routing.linkedServer"), width: 200, lead: true,
               cell: (one) => <div>
                 {may
-                  ? <Link to={`/routing/channels/${one.id}/edit`} className="font-semibold text-ink hover:text-brand-ink">{one.name}</Link>
+                  ? <Link to={`/routing/channels/${one.id}/edit`} className="font-semibold text-ink [overflow-wrap:anywhere] hover:text-brand-ink">{one.name}</Link>
                   : <span className="font-semibold text-ink">{one.name}</span>}
                 <div className="mt-1 text-xs"><ChannelState outbound={one} t={t} language={language} /></div>
               </div>,
@@ -64,10 +64,10 @@ export function Directions() {
             { key: "kind", caption: t("outbounds.kind"), width: 150,
               cell: (one) => t(kindKey(one.kind)) },
             {
-              key: "address", caption: t("outbounds.host"),
-              cell: (one) => <div>
+              key: "address", caption: t("outbounds.host"), wrap: true,
+              cell: (one) => <div className="[overflow-wrap:anywhere]">
                 {one.kind === "local" ? t("outbounds.kindLocal") : one.host + (one.port ? ":" + one.port : "")}
-                <div className="mt-1 text-xs text-muted">DNS: {one.dns?.join(", ") || "—"}</div>
+                <div className="mt-1 text-xs text-muted">DNS: {one.dns?.join(", ") || "-"}</div>
                 {one.state?.rxBytes != null && one.state.txBytes != null && <div className="mt-1 text-xs text-muted">
                   {bytes(t, one.state.rxBytes) + " / " + bytes(t, one.state.txBytes)}
                 </div>}

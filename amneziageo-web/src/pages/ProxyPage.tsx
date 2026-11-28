@@ -26,7 +26,7 @@ export function ProxyPage() {
   const fresh = useProxyDraft(proxyId === undefined)
   const held = proxyId === undefined ? fresh.data : all.data?.find((one) => one.id === Number(proxyId))
   const t = useText()
-  useTail([{ label: held?.name || t("proxies.new") }])
+  useTail([{ label: (held?.displayName || held?.name) || t("proxies.new") }])
   if (held === undefined) {
     return all.isPending || fresh.isPending && proxyId === undefined ? <div className="mt-4 text-sm text-muted">{t("geo.loading")}</div> : <Navigate to="/routing/proxies" replace />
   }
@@ -149,7 +149,7 @@ export function ProxyRemove() {
   useTail([{ label: held?.name ?? "", to: `/routing/proxies/${proxyId}/edit` }, { label: t("geo.remove") }])
   if (held === undefined) { return all.isPending ? null : <Navigate to={back} replace /> }
   return <div className="mt-4 flex flex-col gap-4">
-    <h2 className="text-[22px] font-semibold">{t("proxies.remove", { name: held.name })}</h2>
+    <h2 className="text-[22px] font-semibold">{t("proxies.remove", { name: held.displayName || held.name })}</h2>
     {remove.error !== null && <div className="text-sm text-alarm">{t(complaint(remove.error))}</div>}
     <div className="flex justify-end gap-2"><Link className={secondary} to={back}>{t("action.backToList")}</Link>
       <button type="button" className={danger} disabled={remove.isPending} onClick={() => void remove.mutateAsync(held.id).then(() => navigate(back))}>{t("geo.remove")}</button>

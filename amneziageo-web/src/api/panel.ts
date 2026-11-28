@@ -207,6 +207,7 @@ function useRefreshing<TArgs>(call: (args: TArgs) => Promise<unknown>) {
     mutationFn: call,
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["panel"] })
+      await queryClient.invalidateQueries({ queryKey: ["proxies"] })
       await queryClient.invalidateQueries({ queryKey: ["firewall", "port"] })
     },
   })

@@ -817,9 +817,12 @@ public static class RouteRuleset
     {
         var count = exit.Marks.Count.ToString(CultureInfo.InvariantCulture);
 
-        return exit.Strategy == BalanceStrategy.Sticky
-            ? $"jhash {(six ? "ip6" : "ip")} saddr mod {count} seed {Hex(exit.Seed)}"
-            : $"numgen inc mod {count}";
+        return exit.Strategy switch
+        {
+            BalanceStrategy.Sticky => $"jhash {(six ? "ip6" : "ip")} saddr mod {count} seed {Hex(exit.Seed)}",
+            BalanceStrategy.Random => $"numgen random mod {count}",
+            _ => $"numgen inc mod {count}",
+        };
     }
 
     private static string Map(RouteExit exit) =>

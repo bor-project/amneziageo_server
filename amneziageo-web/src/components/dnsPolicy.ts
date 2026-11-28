@@ -34,7 +34,7 @@ export interface DnsOption {
 export interface DnsPolicy {
   state: "resolved" | "blocked" | "unavailable" | "missing" | "unknown"
   choice: DnsChoice
-  variant: "single" | "round" | "sticky"
+  variant: "single" | "random"
   options: DnsOption[]
 }
 
@@ -60,9 +60,9 @@ export function dnsPolicy(rule: DnsFields, entry: Pick<EntryDraft, "action" | "o
     return member?.isEnabled && member.isAlive && outbound?.isEnabled && outbound.state?.carries !== false ? [outbound] : []
   })
   if (live.length === 0) { return result("unavailable") }
-  const selected = balancer.strategy === "priority" ? live.slice(0, 1) : live
+  const selected = balancer.strategy === "random" ? live : [live.find((one) => one.name === balancer.state.preferred) ?? live[0]]
   const options = selected.map((one) => ({ path: one.name, servers: rule.dnsMode === "default"
     ? balancer.dns?.length ? balancer.dns : one.dns?.length ? one.dns : one.kind === "local" ? hostDns : []
     : rule.dnsMembers?.[one.name] ?? rule.dns }))
-  return result(options.some((one) => one.servers.length === 0) ? "missing" : "resolved", options, balancer.strategy === "priority" ? "single" : balancer.strategy)
+  return result(options.some((one) => one.servers.length === 0) ? "missing" : "resolved", options, balancer.strategy === "random" ? "random" : "single")
 }

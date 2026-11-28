@@ -64,7 +64,7 @@ public sealed class BalanceStore
     {
         var found = await _db.Balancers
             .AsNoTracking()
-            .OrderBy(balancer => balancer.Position)
+            .OrderBy(balancer => balancer.Position).ThenBy(balancer => balancer.Id)
             .ToListAsync(ct)
             .ConfigureAwait(false);
 
@@ -96,7 +96,7 @@ public sealed class BalanceStore
             return Taken(draft.Name);
         }
 
-        var full = draft with { Position = await NextPositionAsync(ct).ConfigureAwait(false) };
+        var full = draft with { Position = await NextPositionAsync(ct).ConfigureAwait(false), Strategy = BalanceStrategy.Current(draft.Strategy) };
         if (BalanceRules.Check(full) is { } fault)
         {
             return BalanceResult.No(BalanceOutcome.Invalid, fault.Code, fault.Message);
@@ -133,7 +133,7 @@ public sealed class BalanceStore
             return Taken(draft.Name);
         }
 
-        var full = draft with { Position = entity.Position };
+        var full = draft with { Position = entity.Position, Strategy = BalanceStrategy.Current(draft.Strategy) };
         if (BalanceRules.Check(full) is { } fault)
         {
             return BalanceResult.No(BalanceOutcome.Invalid, fault.Code, fault.Message);
@@ -169,6 +169,62 @@ public sealed class BalanceStore
 
         return BalanceResult.Done(Read(entity));
     }
+
+    /// <summary>
+    /// Moves a balancer one place.
+    /// </summary>
+    public Task<BalanceResult> MoveAsync(long id, bool up, CancellationToken ct) => _db.AloneAsync(async () =>
+    {
+        var all = await _db.Balancers.OrderBy(one => one.Position).ThenBy(one => one.Id).ToListAsync(ct).ConfigureAwait(false);
+        var index = all.FindIndex(one => one.Id == id);
+        if (index < 0)
+        {
+            return Missing(id);
+        }
+
+        var held = all[index];
+        var next = index + (up ? -1 : 1);
+        if (next >= 0 && next < all.Count)
+        {
+            (all[index], all[next]) = (all[next], all[index]);
+            for (var at = 0; at < all.Count; at++)
+            {
+                all[at].Position = at + 1;
+            }
+
+            await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+        }
+
+        return BalanceResult.Done(Read(held));
+    }, ct);
+
+    /// <summary>
+    /// Orders the selected balancers.
+    /// </summary>
+    public Task OrderAsync(IReadOnlyList<long> ids, CancellationToken ct) => _db.AloneAsync(async () =>
+    {
+        if (ids.Count < 2)
+        {
+            return;
+        }
+
+        var all = await _db.Balancers.OrderBy(one => one.Position).ThenBy(one => one.Id).ToListAsync(ct).ConfigureAwait(false);
+        var selected = all.Where(one => ids.Contains(one.Id)).ToDictionary(one => one.Id);
+        using var ordered = ids.Where(selected.ContainsKey).Select(id => selected[id]).GetEnumerator();
+        for (var at = 0; at < all.Count; at++)
+        {
+            if (selected.ContainsKey(all[at].Id) && ordered.MoveNext())
+            {
+                ordered.Current.Position = at + 1;
+            }
+            else
+            {
+                all[at].Position = at + 1;
+            }
+        }
+
+        await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+    }, ct);
 
     /// <summary>
     /// Removes an unused balancer.
@@ -298,7 +354,7 @@ public sealed class BalanceStore
         Name = entity.Name,
         Position = entity.Position,
         IsEnabled = entity.IsEnabled,
-        Strategy = entity.Strategy,
+        Strategy = BalanceStrategy.Current(entity.Strategy),
         Members = Parts(entity.Members),
         Dns = Parts(entity.Dns),
         CreatedUtc = entity.CreatedUtc,

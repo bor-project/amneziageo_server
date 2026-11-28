@@ -36,7 +36,7 @@ export function ProxyTokenPage() {
   const [name, setName] = useState("")
   const [minted, setMinted] = useState<MintedProxyToken | null>(null)
   const back = `/routing/proxies/${id}/edit`
-  useTail([{ label: held?.name ?? "", to: back }, { label: t("proxies.newToken") }])
+  useTail([{ label: held?.displayName || held?.name || "", to: back }, { label: t("proxies.newToken") }])
   if (minted !== null) { return <TokenSecret name={minted.token.name} secret={minted.secret} back={back} /> }
   return <div className="mt-4 flex flex-col gap-4">
     <Part title={t("proxies.tokens")}><Line preview={t("proxies.help.tokenName")} id="proxy-token-name" caption={t("apiTokens.name")} value={name} onChange={setName} /></Part>
@@ -55,11 +55,12 @@ export function ProxyTokenRemove() {
   const t = useText()
   const navigate = useNavigate()
   const all = useProxies()
+  const held = all.data?.find((proxy) => proxy.id === id)
   const tokens = useProxyTokens(id)
   const token = tokens.data?.find((one) => one.id === tokenId)
   const revoke = useRevokeProxyToken(id)
   const back = `/routing/proxies/${id}/edit`
-  useTail([{ label: all.data?.find((proxy) => proxy.id === id)?.name ?? "", to: back }, { label: t("proxies.revokeToken") }])
+  useTail([{ label: held?.displayName || held?.name || "", to: back }, { label: t("proxies.revokeToken") }])
   return <div className="mt-4 flex flex-col gap-4">
     <h2 className="text-[22px] font-semibold">{t("proxies.revokeTokenQuestion", { name: token?.name ?? "" })}</h2>
     {revoke.error !== null && <div className="text-sm text-alarm">{t(complaint(revoke.error))}</div>}

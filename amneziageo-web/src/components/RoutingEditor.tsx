@@ -15,10 +15,8 @@ export function RoutingToolbar({ onAdd, actions, children }: { onAdd?: () => voi
   return (
     <div className="mt-4 mb-4 flex flex-wrap items-end gap-3">
       {children}
-      {(onAdd || actions) && <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
-        {onAdd && <button type="button" onClick={onAdd} className={primary}>{t("action.add")}</button>}
-        {actions}
-      </div>}
+      {actions}
+      {onAdd && <button type="button" onClick={onAdd} className={`ml-auto shrink-0 ${primary}`}>{t("action.add")}</button>}
     </div>
   )
 }

@@ -37,6 +37,7 @@ public static class RoutingExchangeEndpoints
         RouteStore rules,
         PresetStore presets,
         GeoStore sources,
+        BalanceStore balancers,
         IAuditLog audit,
         CancellationToken ct)
     {
@@ -45,7 +46,7 @@ public static class RoutingExchangeEndpoints
             return Results.Unauthorized();
         }
 
-        var doc = await RoutingExport.TakeAsync(rules, presets, sources, ct).ConfigureAwait(false);
+        var doc = await RoutingExport.TakeAsync(rules, presets, sources, ct, balancers).ConfigureAwait(false);
         await audit.WriteAsync(DateTimeOffset.UtcNow, caller.Id, caller.Scheme, "routing.export", null, null, context.Address(), ct)
             .ConfigureAwait(false);
 
@@ -105,7 +106,7 @@ public static class RoutingExchangeEndpoints
         }
 
         var plan = await RoutingImport.PlanAsync(read.Doc!, rules, presets, sources, outbounds, clients, ct, balancers).ConfigureAwait(false);
-        var answer = await RoutingImport.ApplyAsync(plan, rules, presets, sources, ct).ConfigureAwait(false);
+        var answer = await RoutingImport.ApplyAsync(plan, rules, presets, sources, ct, balancers).ConfigureAwait(false);
 
         try
         {

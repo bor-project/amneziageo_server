@@ -2,6 +2,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
 
 export interface ExchangePlan {
+  newBalancers?: string[]
+  replacedBalancers?: string[]
   newEntries: string[]
   replacedEntries: string[]
   newRules: string[]
@@ -75,6 +77,7 @@ export function useRoutingApply() {
       await keep.invalidateQueries({ queryKey: ["traffic-rules"] })
       await keep.invalidateQueries({ queryKey: ["routing-entries"] })
       await keep.invalidateQueries({ queryKey: ["presets"] })
+      await keep.invalidateQueries({ queryKey: ["balancers"] })
       await keep.invalidateQueries({ queryKey: ["geo"] })
     },
   })

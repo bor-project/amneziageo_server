@@ -52,10 +52,11 @@ public sealed class ProbeRunner
                 return false;
             }
 
+            var started = _time.GetTimestamp();
             var outcome = await _link
                 .ReachAsync(server, outbound.Mark, ProbeDefaults.Name, ProbeDefaults.Wait, ct)
                 .ConfigureAwait(false);
-            var result = _live.Complete(attempt, outcome, _time.GetUtcNow());
+            var result = _live.Complete(attempt, outcome, _time.GetUtcNow(), latencyMilliseconds: _time.GetElapsedTime(started).TotalMilliseconds);
             if (result.Warning && result.Reading is { } reading)
             {
                 _logger.LogWarning(

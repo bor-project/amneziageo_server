@@ -1,5 +1,5 @@
 import { useState } from "react"
-import type { KeyboardEvent } from "react"
+import type { ClipboardEvent, KeyboardEvent } from "react"
 import { useGeoEntries, useGeoKeys } from "@/api/geo"
 import type { GeoKeys } from "@/api/geo"
 import type { TemplatePart } from "@/api/templates"
@@ -21,14 +21,16 @@ export function EntryList({
   onChange,
   standIns = false,
   apps = false,
+  routing = false,
 }: {
   id: string
   value: string[]
-  parts: TemplatePart[] | undefined
+  parts?: TemplatePart[]
   placeholder: string
   onChange: (value: string[]) => void
   standIns?: boolean
   apps?: boolean
+  routing?: boolean
 }) {
   const t = useText()
   const keys = useGeoKeys()
@@ -37,26 +39,63 @@ export function EntryList({
   const [open, setOpen] = useState<string | null>(null)
   const [refused, setRefused] = useState<string[]>([])
   const query = text.trim().toLowerCase()
-  const typed = entry(text, apps)
+  const read = routing ? routeTarget : (one: string) => entry(one, apps)
+  const keyOf = (one: string) => routing ? one.toLowerCase() : one
+  const listed = new Set(value.map(keyOf))
+  const typed = read(text)
   const offers =
     focused && query.length > 0
       ? [
-          ...(typed !== null && !value.includes(typed) ? [typed] : []),
+          ...(typed !== null && !listed.has(keyOf(typed)) ? [typed] : []),
           ...geoKeys(keys.data)
-            .filter((one) => one.includes(query) && one !== typed && !value.includes(one))
+            .filter((one) => one.includes(query) && (typed === null || one !== keyOf(typed)) && !listed.has(one))
             .sort((a, b) => rank(a, query) - rank(b, query))
             .slice(0, offered),
         ]
       : []
 
   function add(found: string[], left: string[] = []) {
-    const fresh = found.filter((one, at) => !value.includes(one) && found.indexOf(one) === at)
+    const seen = new Set(listed)
+    const fresh = found.filter((one) => {
+      const key = keyOf(one)
+      if (seen.has(key)) {
+        return false
+      }
+
+      seen.add(key)
+      return true
+    })
     if (fresh.length > 0) {
       onChange([...value, ...fresh])
     }
 
     setText(left.join(", "))
     setRefused(left)
+  }
+
+  function addPieces(given: string[]) {
+    const fresh: string[] = []
+    const left: string[] = []
+    for (const one of given) {
+      const target = read(one)
+      if (target === null) {
+        left.push(one)
+      } else {
+        fresh.push(target)
+      }
+    }
+    add(fresh, left)
+  }
+
+  function paste(event: ClipboardEvent<HTMLInputElement>) {
+    const given = pieces(event.clipboardData.getData("text"), apps)
+    const { selectionStart, selectionEnd } = event.currentTarget
+    if (given.length < 2 || selectionStart !== 0 || selectionEnd !== text.length) {
+      return
+    }
+
+    event.preventDefault()
+    addPieces(given)
   }
 
   function press(event: KeyboardEvent<HTMLInputElement>) {
@@ -67,15 +106,11 @@ export function EntryList({
     event.preventDefault()
     const given = pieces(text, apps)
     if (given.length > 1) {
-      add(
-        given.map((one) => entry(one, apps)).filter((one): one is string => one !== null),
-        given.filter((one) => entry(one, apps) === null),
-      )
-
+      addPieces(given)
       return
     }
 
-    const first = offers[0]
+    const first = routing && typed !== null ? typed : offers[0]
     if (first !== undefined) {
       add([first])
     } else if (given.length === 1) {
@@ -95,6 +130,7 @@ export function EntryList({
             setRefused([])
           }}
           onKeyDown={press}
+          onPaste={routing ? paste : undefined}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           className={field}
@@ -135,7 +171,7 @@ export function EntryList({
                 ) : (
                   <span className="shrink-0 text-xs text-muted">{held(parts, one)?.total}</span>
                 )}
-                {!program(one) && (
+                {(routing ? geo(one) : !program(one)) && (
                   <button
                     type="button"
                     title={t("templates.showEntries")}
@@ -167,7 +203,7 @@ export function EntryList({
 
 function Inside({ token, part }: { token: string; part: TemplatePart | undefined }) {
   const t = useText()
-  const inside = useGeoEntries(geo(token) ? token : null)
+  const inside = useGeoEntries(geo(token) ? token.toLowerCase() : null)
   const data = geo(token) ? inside.data : part && { total: part.total, entries: part.allowedIps }
 
   return (
@@ -209,6 +245,7 @@ function pieces(text: string, apps: boolean): string[] {
     .split(/[\n;]+/)
     .flatMap((line) => (apps ? appPieces(line) : [line]))
     .flatMap((piece) => (apps && /^\s*app:/i.test(piece) ? [piece] : piece.split(/[\s,]+/)))
+    .filter(Boolean)
 }
 
 // The pieces of a line: a program runs from its app: to a comma another entry follows, the text around the programs
@@ -306,7 +343,22 @@ function host(text: string): string {
   return cut < 0 ? rest : rest.slice(0, cut)
 }
 
+function routeTarget(text: string): string | null {
+  const body = text.trim()
+  if (/^(geoip|geosite|domain|cidr|keyword):[^\s,;]+$/i.test(body)) {
+    return body
+  }
+
+  if (/^(?:0x[\da-f]+|[\d.]+)(?:\/\+?\d+)?$/i.test(body)
+    || (body.includes(":") && /^[\da-f:.]+(?:%[\w.-]+)?(?:\/\+?\d+)?$/i.test(body))) {
+    return body
+  }
+
+  return body.includes(".") && /^[\p{L}\p{N}_-][\p{L}\p{N}_.-]*[\p{L}\p{N}_-]$/u.test(body) ? body : null
+}
+
 function badge(one: string): TextKey {
+  one = one.toLowerCase()
   if (program(one)) {
     return "templates.kindApp"
   }
@@ -336,7 +388,7 @@ function badge(one: string): TextKey {
 }
 
 function geo(one: string): boolean {
-  return one.startsWith("geoip:") || one.startsWith("geosite:")
+  return /^(geoip|geosite):/i.test(one)
 }
 
 function program(one: string): boolean {

@@ -109,7 +109,7 @@ export function Members({ members }: { members: BalancerMember[] }) {
       {members.map((member) => (
         <span
           key={member.name}
-          className={member.isAlive ? "rounded bg-chip px-2 py-0.5 text-chip-ink" : "rounded px-2 py-0.5 text-muted"}
+          className={`max-w-full rounded px-2 py-0.5 [overflow-wrap:anywhere] ${member.isAlive ? "bg-chip text-chip-ink" : "text-muted"}`}
         >
           {outbounds.some((one) => one.name === member.name && one.kind === "local") ? `${t("rules.actionDirect")} (${member.name})` : member.name}
         </span>

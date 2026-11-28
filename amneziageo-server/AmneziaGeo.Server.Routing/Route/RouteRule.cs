@@ -16,6 +16,8 @@ public sealed record RouteRule
 
     public bool IsDefault => Criteria is [{ DefaultKey: RouteDefaults.FallbackKey }];
 
+    public bool IsBundled => IsDefault || Criteria is [{ DefaultKey: RouteDefaults.LocalKey }];
+
     /// <summary>
     /// The name the rule is shown under.
     /// </summary>

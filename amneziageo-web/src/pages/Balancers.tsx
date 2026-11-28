@@ -1,9 +1,10 @@
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { complaint } from "@/api/auth"
-import { useBalancers } from "@/api/balancers"
+import { useBalancers, useMoveBalancer } from "@/api/balancers"
 import { useFailure } from "@/api/failure"
 import { scopes } from "@/api/scopes"
 import { Find } from "@/components/fields"
+import { Move } from "@/components/Move"
 import { RoutingSettings, RoutingToolbar } from "@/components/RoutingEditor"
 import { Rows } from "@/components/Rows"
 import { alarmLine, card } from "@/components/styles"
@@ -18,6 +19,7 @@ export function Balancers() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const groups = useBalancers()
+  const move = useMoveBalancer()
   const failed = useFailure(groups)
   const may = holds(user, scopes.manageRouting)
   const find = params.get("find") ?? ""
@@ -37,7 +39,7 @@ export function Balancers() {
   return (
     <>
       <RoutingToolbar onAdd={may && groups.isSuccess ? () => navigate("/routing/balancers/new") : undefined}>
-        <Find value={find} onChange={filter} className="w-full wide:w-72" />
+        <Find value={find} onChange={filter} className="min-w-0 flex-[1_1_12rem] sm:max-w-72" />
       </RoutingToolbar>
       <div className={card}>
         {failed !== null && <div className={alarmLine}>{t(complaint(failed))}</div>}
@@ -46,17 +48,24 @@ export function Balancers() {
           columns={[
             { key: "name", caption: t("routing.balancer"), width: 220, lead: true,
               cell: (group) => <div>
-                {may ? <Link to={`/routing/balancers/${group.id}/edit`} className="font-semibold text-ink hover:text-brand-ink">{group.name}</Link> : group.name}
+                {may ? <Link to={`/routing/balancers/${group.id}/edit`} className="font-semibold text-ink [overflow-wrap:anywhere] hover:text-brand-ink">{group.name}</Link> : group.name}
                 <div className="mt-1 text-xs"><GroupState balancer={group} t={t} /></div>
               </div> },
             { key: "members", caption: t("routing.linkedServers"), cell: (group) => <Members members={group.state.members} /> },
             { key: "strategy", caption: t("balancers.strategy"), width: 160,
-              cell: (group) => t(group.strategy === "round" ? "balancers.round" : group.strategy === "sticky" ? "balancers.sticky" : "balancers.priority") },
-            { key: "actions", caption: t("balancers.actions"), width: 56, tail: true,
-              cell: (group) => may && <div className="flex justify-end"><RoutingSettings onClick={() => navigate(`/routing/balancers/${group.id}/edit`)} /></div> },
+              cell: (group) => t(group.strategy === "random" ? "balancers.random" : group.strategy === "best" ? "balancers.best" : "balancers.priority") },
+            { key: "actions", caption: t("balancers.actions"), width: 128, tail: true,
+              cell: (group) => may && <div className="flex justify-end gap-1">
+                <Move first={all[0]?.id === group.id || move.isPending}
+                  last={all.at(-1)?.id === group.id || move.isPending}
+                  upTitle={t("outbounds.up")} downTitle={t("outbounds.down")}
+                  onMove={(up) => void move.mutateAsync({ id: group.id, up }).catch(() => undefined)} />
+                <RoutingSettings onClick={() => navigate(`/routing/balancers/${group.id}/edit`)} />
+              </div> },
           ]}
         />}
       </div>
+      {move.error && <div className="mt-2 text-sm text-alarm">{t(complaint(move.error))}</div>}
     </>
   )
 }

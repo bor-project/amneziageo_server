@@ -93,7 +93,7 @@ export function Geo() {
                 cell: (one) => (
                   <>
                     {may ? (
-                      <Link to={`/routing/geo/${one.id}/edit`} className="hover:text-brand-ink">
+                      <Link to={`/settings/geo/${one.id}/edit`} className="hover:text-brand-ink">
                         {one.name}
                       </Link>
                     ) : (
@@ -168,7 +168,7 @@ export function Geo() {
                       <RowActions
                         title={t("geo.actions")}
                         actions={[
-                          { label: t("action.settings"), onPick: () => navigate(`/routing/geo/${one.id}/edit`) },
+                          { label: t("action.settings"), onPick: () => navigate(`/settings/geo/${one.id}/edit`) },
                         ]}
                       />
                     </div>

@@ -47,7 +47,7 @@ public sealed class ProbeLive
             }
 
             return now is { } at && session.Reading is { } reading && at - reading.At > session.FreshFor
-                ? reading with { Health = ProbeHealth.Unknown, Attempts = 0, Missed = 0 }
+                ? reading with { Health = ProbeHealth.Unknown, Attempts = 0, Missed = 0, LatencyMilliseconds = null }
                 : session.Reading;
         }
     }
@@ -134,12 +134,12 @@ public sealed class ProbeLive
     /// <summary>
     /// Keeps a result of the current configuration.
     /// </summary>
-    public ProbeCompletion Complete(ProbeAttempt attempt, ProbeOutcome outcome, DateTimeOffset at, int falls = ProbeDefaults.Falls)
+    public ProbeCompletion Complete(ProbeAttempt attempt, ProbeOutcome outcome, DateTimeOffset at, int falls = ProbeDefaults.Falls, double? latencyMilliseconds = null)
     {
         lock (_gate)
         {
             return _sessions.TryGetValue(attempt.Name, out var session) && session.Generation == attempt.Generation
-                ? Complete(session, outcome, at, falls)
+                ? Complete(session, outcome, at, falls, latencyMilliseconds)
                 : default;
         }
     }
@@ -202,7 +202,7 @@ public sealed class ProbeLive
         return held?.Reading is not null;
     }
 
-    private static ProbeCompletion Complete(Session session, ProbeOutcome outcome, DateTimeOffset at, int falls)
+    private static ProbeCompletion Complete(Session session, ProbeOutcome outcome, DateTimeOffset at, int falls, double? latencyMilliseconds = null)
     {
         if (outcome == ProbeOutcome.Skipped)
         {
@@ -213,6 +213,7 @@ public sealed class ProbeLive
         if (before is not null && at - before.At > session.FreshFor)
         {
             session.Window.Clear();
+            session.Latency = null;
             session.Successes = 0;
             session.Degraded = false;
         }
@@ -226,6 +227,10 @@ public sealed class ProbeLive
 
         session.Successes = reached ? session.Successes + 1 : 0;
         session.LastSuccess = reached ? at : session.LastSuccess;
+        if (reached && latencyMilliseconds is { } sample && double.IsFinite(sample) && sample >= 0)
+        {
+            session.Latency = session.Latency is { } mean ? 0.75 * mean + 0.25 * sample : sample;
+        }
         var missed = session.Window.Count(one => !one);
         var consecutive = reached ? 0 : (before?.Falls ?? 0) + 1;
         var isReached = consecutive < Math.Max(falls, 1);
@@ -250,6 +255,7 @@ public sealed class ProbeLive
             Attempts = session.Window.Count,
             Missed = missed,
             LastSuccess = session.LastSuccess,
+            LatencyMilliseconds = session.LastSuccess is { } last && at - last <= session.FreshFor ? session.Latency : null,
         };
         session.Reading = reading;
 
@@ -290,6 +296,8 @@ public sealed class ProbeLive
         public ProbeReading? Reading { get; set; }
 
         public DateTimeOffset? LastSuccess { get; set; }
+
+        public double? Latency { get; set; }
 
         public int Successes { get; set; }
 

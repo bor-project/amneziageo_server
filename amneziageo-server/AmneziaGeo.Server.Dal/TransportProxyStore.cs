@@ -117,7 +117,36 @@ public sealed partial class TransportProxyStore
     /// Returns all registered proxies.
     /// </summary>
     public async Task<IReadOnlyList<TransportProxyEntity>> ListAsync(CancellationToken ct) =>
-        await _db.TransportProxies.AsNoTracking().OrderBy(proxy => proxy.Id).ToListAsync(ct).ConfigureAwait(false);
+        await Ordered(_db.TransportProxies.AsNoTracking()).ToListAsync(ct).ConfigureAwait(false);
+
+    /// <summary>
+    /// Moves a proxy one place.
+    /// </summary>
+    public Task<bool> MoveAsync(long id, bool up, CancellationToken ct) => _db.AloneAsync(async () =>
+    {
+        var proxies = await Ordered(_db.TransportProxies).ToListAsync(ct).ConfigureAwait(false);
+        var index = proxies.FindIndex(proxy => proxy.Id == id);
+        if (index < 0)
+        {
+            return false;
+        }
+
+        var next = index + (up ? -1 : 1);
+        if (next >= 0 && next < proxies.Count)
+        {
+            var first = proxies[index];
+            var second = proxies[next];
+            (first.Position, second.Position) = (Position(second), Position(first));
+            await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+        }
+
+        return true;
+    }, ct);
+
+    private static IOrderedQueryable<TransportProxyEntity> Ordered(IQueryable<TransportProxyEntity> proxies) =>
+        proxies.OrderBy(proxy => proxy.Position == 0 ? proxy.Id : proxy.Position);
+
+    private static long Position(TransportProxyEntity proxy) => proxy.Position == 0 ? proxy.Id : proxy.Position;
 
     /// <summary>
     /// Returns a registered proxy.

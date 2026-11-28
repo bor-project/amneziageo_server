@@ -1,5 +1,5 @@
 import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom"
-import { entryDraft, freshEntry, useAddEntry, useChangeEntry, useRoutingEntries } from "@/api/routingEntries"
+import { entryDraft, freshEntry, useAddEntry, useChangeEntry, useResetEntry, useRoutingEntries } from "@/api/routingEntries"
 import type { EntryDraft } from "@/api/routingEntries"
 import { EntryForm } from "@/components/EntryForm"
 import { useTail } from "@/components/crumbs"
@@ -42,6 +42,7 @@ function HeldEntry({ entryId }: { entryId: number }) {
   const back = useSpot("/routing/rules")
   const entries = useRoutingEntries()
   const change = useChangeEntry()
+  const reset = useResetEntry()
   const openEditor = useRelatedEditor()
   const resumed = (useLocation().state as RoutingPageState | null)?.entryResume
   const held = entries.data?.find((one) => one.id === entryId)
@@ -51,7 +52,8 @@ function HeldEntry({ entryId }: { entryId: number }) {
     return entries.data === undefined ? <div className="mt-4 text-sm text-muted">{t("rules.loading")}</div> : <Navigate to={back} replace />
   }
 
-  return <EntryForm key={held.id} start={entryDraft(held)} isDefault={held.isDefault} resume={resumed} pending={change.isPending} error={change.error} onAddresses={(draft, id) => openEditor(draft, id === undefined ? "/routing/addresses/new" : `/routing/addresses/${id}/edit`)} onHandling={openEditor}
+  return <EntryForm key={held.id} start={entryDraft(held)} isDefault={held.isDefault} resume={resumed} pending={change.isPending || reset.isPending} error={change.error ?? reset.error} onAddresses={(draft, id) => openEditor(draft, id === undefined ? "/routing/addresses/new" : `/routing/addresses/${id}/edit`)} onHandling={openEditor}
     onSave={(draft) => change.mutateAsync({ id: held.id, draft })}
-    onClose={() => navigate(back)} onRemove={held.isDefault ? undefined : () => navigate(`/routing/rules/${held.id}/delete`)} />
+    onReset={held.isBundled || held.isDefault ? () => reset.mutateAsync(held.id) : undefined}
+    onClose={() => navigate(back)} onRemove={held.isBundled || held.isDefault ? undefined : () => navigate(`/routing/rules/${held.id}/delete`)} />
 }

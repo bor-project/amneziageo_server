@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
 
-export type BalanceStrategy = "priority" | "round" | "sticky"
+export type BalanceStrategy = "priority" | "random" | "best"
 
 export interface BalancerMember {
   name: string
@@ -13,6 +13,7 @@ export interface BalancerMember {
 
 export interface BalancerState {
   isLive: boolean
+  preferred?: string | null
   members: BalancerMember[]
 }
 
@@ -57,6 +58,10 @@ export function useChangeBalancer() {
 
 export function useRemoveBalancer() {
   return useRefreshing((id: number) => client.delete(`/balancers/${id}`))
+}
+
+export function useMoveBalancer() {
+  return useRefreshing(({ id, up }: { id: number; up: boolean }) => client.post(`/balancers/${id}/move`, { up }))
 }
 
 export function useSwitchBalancer() {

@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { Dialog } from "@/components/Dialog"
 import { complaint } from "@/api/auth"
 import { useBalancers } from "@/api/balancers"
 import { useClients } from "@/api/clients"
@@ -10,6 +11,7 @@ import { dnsChoice, dnsChosen, dnsPresets } from "@/components/dnsPolicy"
 import type { DnsChoice } from "@/components/dnsPolicy"
 import { useEditorExit } from "@/components/EditorExit"
 import { EffectiveDns } from "@/components/EffectiveDns"
+import { EntryList } from "@/components/EntryList"
 import { Line, Links, ListArea, ListLine, Multi, Part, Pick, Switch } from "@/components/fields"
 import { Move } from "@/components/Move"
 import { clientTo, configTo, wayTo } from "@/components/members"
@@ -19,7 +21,7 @@ import { same } from "@/store/draftSlice"
 
 type Way = "direct" | "block" | "server" | "balancer"
 
-export function EntryForm({ start, resume, isDefault = false, pending, error, onSave, onClose, onRemove, onAddresses, onHandling }: {
+export function EntryForm({ start, resume, isDefault = false, pending, error, onSave, onClose, onRemove, onReset, onAddresses, onHandling }: {
   start: EntryDraft
   resume?: EntryDraft
   isDefault?: boolean
@@ -28,6 +30,7 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
   onSave: (draft: EntryDraft) => Promise<unknown>
   onClose: () => void
   onRemove?: () => void
+  onReset?: () => Promise<unknown>
   onAddresses: (draft: EntryDraft, id?: number) => void
   onHandling: (draft: EntryDraft, path: string) => void
 }) {
@@ -38,6 +41,7 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
   const clients = useClients().data ?? []
   const configs = useConfigs().data ?? []
   const [draft, setDraft] = useState(resume ?? start)
+  const [resetOpen, setResetOpen] = useState(false)
   const [pickedWay, setPickedWay] = useState<Way>("server")
   const [any, setAny] = useState(() => (resume !== undefined || start.name.length > 0) && (resume ?? start).criterion?.targets.length === 0)
   const criterion = draft.criterion
@@ -104,8 +108,13 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
           <option value="selected">{t("routing.selectedAddresses")}</option>
           <option value="any">{t("routing.anyAddress")}</option>
         </Pick>
-        {!any && <div className="sm:col-span-2"><ListArea id="entry-targets" caption={t("rules.targets")} value={criterion.targets}
-          onChange={(targets) => put({ criterion: { ...criterion, targets } })} rows={4} /></div>}
+        {!any && <div className="min-w-0 sm:col-span-2">
+          <label className={label} htmlFor="entry-targets">{t("rules.targets")}</label>
+          <div className="mt-1">
+            <EntryList id="entry-targets" value={criterion.targets} placeholder="" routing
+              onChange={(targets) => put({ criterion: { ...criterion, targets } })} />
+          </div>
+        </div>}
       </> : <>
         <div className="sm:col-span-2">
           <div className="mb-2 flex items-center justify-between gap-3"><span className={label}>{t("routing.addresses")}</span>
@@ -176,11 +185,17 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
       skipRequired={skipRequired} onChange={(criterion) => put({ criterion })} />}
     {error != null && <div className="text-sm text-alarm">{t(complaint(error))}</div>}
     <div className={footer}>
+      {onReset && <button type="button" className={`mr-auto ${secondary}`} disabled={pending} onClick={() => setResetOpen(true)}>{t("routing.resetRule")}</button>}
       {!isDefault && onRemove && <button type="button" className={`mr-auto ${danger}`} onClick={onRemove}>{t("rules.remove")}</button>}
       <button type="button" className={secondary} onClick={onClose} disabled={pending}>{t("rules.cancel")}</button>
       <button type="button" className={primary} onClick={() => void onSave({ ...form, name }).then(() => leave(onClose)).catch(() => undefined)}
         disabled={!maySave}>{t(pending ? "rules.busy" : "rules.save")}</button>
     </div>
+    {resetOpen && onReset && <Dialog title={t("routing.resetRule")} onClose={() => setResetOpen(false)} actions={<>
+      <button type="button" className={secondary} disabled={pending} onClick={() => setResetOpen(false)}>{t("rules.cancel")}</button>
+      <button type="button" className={primary} disabled={pending}
+        onClick={() => void onReset().then(() => leave(onClose)).catch(() => setResetOpen(false))}>{t("routing.resetRule")}</button>
+    </>}>{t("routing.resetRuleQuestion")}</Dialog>}
     {prompt}
   </div>
 }

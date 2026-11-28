@@ -34,6 +34,10 @@ public sealed record RoutingPlan(
     public IReadOnlyList<string> NewEntries { get; init; } = [];
 
     public IReadOnlyList<string> ReplacedEntries { get; init; } = [];
+
+    public IReadOnlyList<string> NewBalancers { get; init; } = [];
+
+    public IReadOnlyList<string> ReplacedBalancers { get; init; } = [];
 }
 
 /// <summary>
@@ -64,7 +68,8 @@ public static class RoutingImport
         RouteStore rules,
         PresetStore presets,
         GeoStore sources,
-        CancellationToken ct)
+        CancellationToken ct,
+        BalanceStore? balancers = null)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(rules);
@@ -74,6 +79,26 @@ public static class RoutingImport
         var added = new List<string>();
         var replaced = new List<string>();
         var refused = new List<string>();
+        if (plan.Doc.Balancers is { Count: > 0 } groups && balancers is not null)
+        {
+            var existingGroups = (await balancers.ListAsync(ct).ConfigureAwait(false)).ToDictionary(one => one.Name, StringComparer.Ordinal);
+            var order = new List<long>();
+            foreach (var group in groups.OrderBy(one => one.Position))
+            {
+                var existing = existingGroups.GetValueOrDefault(group.Name);
+                var result = existing is null
+                    ? await balancers.AddAsync(group.Draft(), ct).ConfigureAwait(false)
+                    : await balancers.ChangeAsync(existing.Id, group.Draft(), ct).ConfigureAwait(false);
+                Keep(result.IsOk, existing is null ? added : replaced, refused, $"balancer '{group.Name}'", result.Message);
+                if (result.IsOk)
+                {
+                    order.Add(result.Record!.Id);
+                }
+            }
+
+            await balancers.OrderAsync(order, ct).ConfigureAwait(false);
+        }
+
         var heldCriteria = (await rules.ListCriteriaAsync(ct).ConfigureAwait(false)).ToDictionary(one => one.Name, StringComparer.Ordinal);
         var defaults = CriteriaForDefault(plan.Doc);
         var failed = new HashSet<string>(StringComparer.Ordinal);
@@ -223,16 +248,16 @@ public static class RoutingImport
         var newSources = doc.Sources.Where(one => !heldSources.Contains(one.Name)).Select(one => one.Name).ToList();
         var replacedSources = doc.Sources.Where(one => heldSources.Contains(one.Name)).Select(one => one.Name).ToList();
 
-        var ways = (await outbounds.ListAsync(ct).ConfigureAwait(false))
-            .Select(one => one.Name).ToHashSet(StringComparer.Ordinal);
-        if (balancers is not null)
-        {
-            ways.UnionWith((await balancers.ListAsync(ct).ConfigureAwait(false)).Select(one => one.Name));
-        }
+        var channels = (await outbounds.ListAsync(ct).ConfigureAwait(false)).Select(one => one.Name).ToHashSet(StringComparer.Ordinal);
+        var existingGroups = balancers is null ? new HashSet<string>(StringComparer.Ordinal)
+            : (await balancers.ListAsync(ct).ConfigureAwait(false)).Select(one => one.Name).ToHashSet(StringComparer.Ordinal);
+        var incomingGroups = doc.Balancers ?? [];
+        var ways = channels.Concat(existingGroups).Concat(incomingGroups.Select(one => one.Name)).ToHashSet(StringComparer.Ordinal);
         var known = (await clients.ListAsync(ct).ConfigureAwait(false))
             .Select(one => one.Name).ToHashSet(StringComparer.Ordinal);
 
-        var missingOutbounds = new SortedSet<string>(StringComparer.Ordinal);
+        var missingOutbounds = new SortedSet<string>(
+            incomingGroups.SelectMany(one => one.Members).Where(member => !channels.Contains(member)), StringComparer.Ordinal);
         var missingClients = new SortedSet<string>(StringComparer.Ordinal);
         var detached = new List<string>();
         foreach (var rule in doc.Entries.OrderBy(rule => rule.Position))
@@ -270,6 +295,8 @@ public static class RoutingImport
             [.. missingClients],
             detached)
         {
+            NewBalancers = [.. incomingGroups.Where(one => !existingGroups.Contains(one.Name)).Select(one => one.Name)],
+            ReplacedBalancers = [.. incomingGroups.Where(one => existingGroups.Contains(one.Name)).Select(one => one.Name)],
             NewEntries = [.. doc.Entries.Where(one => !one.IsDefault && !entryNames.Contains(one.Name)).Select(one => one.Name)],
             ReplacedEntries = [.. doc.Entries.Where(one => one.IsDefault ? fallback is not null : entryNames.Contains(one.Name))
                 .Select(one => one.IsDefault ? fallback!.Name : one.Name)],

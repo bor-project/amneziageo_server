@@ -90,7 +90,7 @@ public sealed class ProbeWatch : BackgroundService
                 moved |= await _runner.RunAsync(outbound, ct).ConfigureAwait(false);
             }
 
-            if (!moved)
+            if (!moved && !BestChanged(services, outbounds))
             {
                 return;
             }
@@ -102,6 +102,32 @@ public sealed class ProbeWatch : BackgroundService
         {
             _logger.LogWarning(ex, "the outbounds were not probed");
         }
+    }
+
+    private bool BestChanged(IServiceProvider services, IReadOnlyList<OutboundConfig> outbounds)
+    {
+        var plan = services.GetRequiredService<RoutePlans>().Held;
+        if (plan is null)
+        {
+            return false;
+        }
+
+        var best = plan.Ways.Balancers.Where(one => one.IsEnabled && one.Strategy == BalanceStrategy.Best).ToArray();
+        if (best.Length == 0)
+        {
+            return false;
+        }
+
+        var states = _host.States(outbounds);
+        var next = plan.Ways with { Latencies = RouteApplier.Latencies(states), Alive = states.Where(one => one.Carries).Select(one => one.Name).ToHashSet(StringComparer.Ordinal) };
+        return best.Any(one => Preferred(plan.Ways, one) != Preferred(next, one));
+    }
+
+    private static string? Preferred(AmneziaGeo.Server.Routing.Route.RouteWays ways, Balancer balancer)
+    {
+        var live = balancer.Members.Select(ways.Outbound).OfType<OutboundConfig>()
+            .Where(one => one.IsEnabled && ways.IsAlive(one.Name)).ToArray();
+        return live.Length == 0 ? null : ways.Preferred(balancer, live).Name;
     }
 
     // Reads the outbounds when the database changed and, when the host or the outbounds changed or something the host

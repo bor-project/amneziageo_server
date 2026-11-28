@@ -85,6 +85,23 @@ public sealed record RouteWays(
     /// </summary>
     public static readonly RouteWays None = new([], [], null);
 
+    public IReadOnlyDictionary<string, double> Latencies { get; init; } = new Dictionary<string, double>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Picks a live member by latency or priority.
+    /// </summary>
+    public OutboundConfig Preferred(Balancer balancer, IReadOnlyList<OutboundConfig> live)
+    {
+        if (balancer.Strategy != BalanceStrategy.Best || live.Count < 2 || live[0].Probe.Length == 0
+            || live.Any(one => !string.Equals(one.Probe, live[0].Probe, StringComparison.OrdinalIgnoreCase)
+                || !Latencies.ContainsKey(one.Name)))
+        {
+            return live[0];
+        }
+
+        return live.MinBy(one => Latencies[one.Name])!;
+    }
+
     /// <summary>
     /// Returns the outbound under a name, or null when the panel holds none.
     /// </summary>
@@ -166,13 +183,18 @@ public sealed record RoutePlan(IReadOnlyList<RouteLeg> Legs, IReadOnlyList<strin
         IReadOnlyList<Balancer>? balancers = null,
         IReadOnlySet<string>? alive = null,
         IReadOnlyList<TunnelClient>? clients = null,
-        RouteBasic? basic = null)
+        RouteBasic? basic = null,
+        IReadOnlyDictionary<string, double>? latencies = null)
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(outbounds);
         ArgumentNullException.ThrowIfNull(inbound);
 
         var ways = new RouteWays(outbounds, balancers ?? [], alive);
+        if (latencies is not null)
+        {
+            ways = ways with { Latencies = latencies };
+        }
         var interfaces = inbound.Where(name => name.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
         var known = new RouteKnown(clients ?? [], interfaces);
         var identities = rules.Select(rule => rule.Id).ToHashSet();
@@ -266,7 +288,7 @@ public sealed record RoutePlan(IReadOnlyList<RouteLeg> Legs, IReadOnlyList<strin
 
         var marks = BalanceStrategy.Spreads(balancer.Strategy)
             ? members.Select(member => member.Mark).ToArray()
-            : [members[0].Mark];
+            : [ways.Preferred(balancer, members).Mark];
 
         return (new RouteExit(balancer.Strategy, marks) { Seed = balancer.Seed }, null);
     }

@@ -3,21 +3,18 @@ import type { ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { Link, Outlet, useLocation } from "react-router-dom"
 import { AppMark } from "@/components/AppMark"
-import { Glyph } from "@/components/Glyph"
 import { Tabs } from "@/components/Tabs"
 import { Held, useCrumbs } from "@/components/crumbs"
 import type { Crumb } from "@/components/crumbs"
 import { here, shown } from "@/components/menu"
 import type { Item } from "@/components/menu"
-import { card, primary } from "@/components/styles"
+import { primary } from "@/components/styles"
 import { useText } from "@/i18n"
 import type { TextKey } from "@/i18n"
 import { holds } from "@/store/authSlice"
 import { useAppDispatch, useAppSelector } from "@/store/hooks"
 import { spotIn, useSpots } from "@/store/spots"
 import { spotKept } from "@/store/spotsSlice"
-
-const tile = "flex size-10 shrink-0 items-center justify-center rounded-lg bg-chip text-chip-ink group-hover:bg-picked"
 
 // Where a page puts the buttons that stand beside its title.
 const Slot = createContext<HTMLElement | null>(null)
@@ -109,34 +106,4 @@ export function HeadActions({ children }: { children: ReactNode }) {
   const slot = useContext(Slot)
 
   return slot === null ? null : createPortal(children, slot)
-}
-
-export function Cards({ items }: { items: Item[] }) {
-  const t = useText()
-  const user = useAppSelector((s) => s.auth.user)
-  const spots = useSpots()
-
-  return (
-    <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-      {shown(items)
-        .filter((one) => holds(user, one.scope))
-        .map((one) => (
-          <Link
-            key={one.to}
-            to={spotIn(spots, one.to)}
-            className={`group flex items-start gap-3.5 p-4.5 hover:border-brand hover:bg-active ${card}`}
-          >
-            <span className={tile}>
-              <Glyph name={one.icon} />
-            </span>
-            <span className="min-w-0">
-              <span className="block text-[15px] font-medium text-ink">{t(one.label)}</span>
-              {one.about !== undefined && (
-                <span className="mt-1 block text-[13px] leading-5 text-muted">{t(one.about)}</span>
-              )}
-            </span>
-          </Link>
-        ))}
-    </div>
-  )
 }

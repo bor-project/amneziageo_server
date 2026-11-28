@@ -28,6 +28,7 @@ export interface ProxyDraft {
 
 export interface TransportProxy extends ProxyDraft {
   id: number
+  displayName?: string
   legacyConfigId: number | null
   fault: string
 }
@@ -48,6 +49,14 @@ export function useSaveProxy() {
       await query.invalidateQueries({ queryKey: ["proxies"] })
       await query.invalidateQueries({ queryKey: ["panel"] })
     },
+  })
+}
+
+export function useMoveProxy() {
+  const query = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, up }: { id: number; up: boolean }) => client.post(`/proxies/${id}/move`, { up }),
+    onSuccess: () => query.invalidateQueries({ queryKey: ["proxies"] }),
   })
 }
 

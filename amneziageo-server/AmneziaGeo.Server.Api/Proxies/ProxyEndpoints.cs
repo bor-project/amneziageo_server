@@ -27,9 +27,16 @@ public static class ProxyEndpoints
     {
         var reading = routes.MapGroup("/api/proxies").RequireScope(Scopes.ReadState);
         reading.MapGet("/udp", (HttpContext context) => Results.Ok(context.RequestServices.GetService<SharedUdpHost>()?.Snapshot() ?? []));
-        reading.MapGet("/", async (TransportProxyStore store, ServiceServer runtime, CancellationToken ct) =>
-            Results.Ok((await store.ListAsync(ct).ConfigureAwait(false)).Select(proxy =>
-                ProxyResponse.Of(proxy) with { Fault = runtime.Faults.GetValueOrDefault(-proxy.Id) ?? string.Empty })));
+        reading.MapGet("/", async (TransportProxyStore store, PanelStore panels, ServiceServer runtime, HttpContext context, CancellationToken ct) =>
+        {
+            var naming = (await panels.ReadAsync(ct).ConfigureAwait(false)).ProxyNameTemplate;
+            var proxies = await store.ListAsync(ct).ConfigureAwait(false);
+            return Results.Ok(proxies.Select(proxy => ProxyResponse.Of(proxy) with
+            {
+                DisplayName = ProxyText.Title(proxy, naming, context.Request.Host.Host.Trim('[', ']')),
+                Fault = runtime.Faults.GetValueOrDefault(-proxy.Id) ?? string.Empty,
+            }));
+        });
         var writing = routes.MapGroup("/api/proxies").RequireScope(Scopes.ManageProxies);
         writing.AddEndpointFilter<UdpChangesFilter>();
         writing.MapGet("/draft", (PanelSettings panel) => Results.Ok(ProxyResponse.Of(new TransportProxyEntity
@@ -39,6 +46,8 @@ public static class ProxyEndpoints
         })));
         writing.MapPost("/", (ProxyRequest draft, HttpContext context, CancellationToken ct) => SaveAsync(0, draft, context, ct));
         writing.MapPut("/{id:long}", SaveAsync);
+        writing.MapPost("/{id:long}/move", async (long id, MoveProxyRequest request, TransportProxyStore store, CancellationToken ct) =>
+            await store.MoveAsync(id, request.Up, ct).ConfigureAwait(false) ? Results.NoContent() : Results.NotFound());
         writing.MapDelete("/{id:long}", RemoveAsync);
         writing.MapGet("/{id:long}/tokens", async (long id, TransportProxyStore store, CancellationToken ct) =>
             await store.FindAsync(id, ct).ConfigureAwait(false) is { } proxy ? Results.Ok(store.Tokens(proxy)) : Results.NotFound());
@@ -245,6 +254,8 @@ public sealed record ProxyRequest(string Name, string Transport, string Host, in
 public sealed record ProxyResponse(long Id, string Name, string Transport, string Host, int Port, string Path,
     bool IsEnabled, string Certificate, string CertificateKey, string ServerName, string Pin, long? LegacyConfigId, bool Opened, string Fault = "", int ListenPort = 0, bool OriginHttp = false, ProxyTargets? Targets = null, bool? UseCertificate = null, string? HttpMethod = null, int? ProtocolVersion = null, bool? Hosted = null, bool AllowAnonymous = false)
 {
+    public string? DisplayName { get; init; }
+
     /// <summary>
     /// Returns the public proxy settings.
     /// </summary>
@@ -254,3 +265,5 @@ public sealed record ProxyResponse(long Id, string Name, string Transport, strin
 }
 
 public sealed record ProxyTokenRequest(string Name);
+
+internal sealed record MoveProxyRequest(bool Up);

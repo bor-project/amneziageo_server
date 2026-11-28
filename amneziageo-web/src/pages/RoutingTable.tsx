@@ -15,11 +15,10 @@ import { DnsMark } from "@/components/DnsMark"
 import { Find, Knob, Pick } from "@/components/fields"
 import { clientTo, configTo, wayTo } from "@/components/members"
 import { Move } from "@/components/Move"
-import { InternetOnlyProfile } from "@/components/InternetOnlyProfile"
 import { RoutingExchange } from "@/components/RoutingExchange"
 import { RoutingSettings, RoutingToolbar } from "@/components/RoutingEditor"
 import { Rows } from "@/components/Rows"
-import { alarmLine, card, secondary } from "@/components/styles"
+import { alarmLine, card } from "@/components/styles"
 import { useText } from "@/i18n"
 import { RouteTest } from "@/pages/RouteTest"
 import { holds } from "@/store/authSlice"
@@ -63,12 +62,7 @@ export function RoutingTable() {
   }
 
   return <>
-    <RoutingToolbar onAdd={may && entries.isSuccess ? () => navigate("/routing/rules/new") : undefined}
-      actions={<>
-        <Link className={secondary} to="/routing/geo">{t("routing.geoTool")}</Link>
-        <Link className={secondary} to="/routing/dns">{t("routing.dnsTool")}</Link>
-        {may && entries.isSuccess && <InternetOnlyProfile configs={configs} />}
-      </>}>
+    <RoutingToolbar onAdd={may && entries.isSuccess ? () => navigate("/routing/rules/new") : undefined}>
       <Pick id="table-client" caption={t("routing.client")} value={client} onChange={(value) => filter("client", value)}>
         <option value="">{t("routing.all")}</option>{clients.map((one) => <option key={one.id} value={one.name}>{one.name}</option>)}
       </Pick>
@@ -78,7 +72,7 @@ export function RoutingTable() {
       <Pick id="table-rule" caption={t("routing.addresses")} value={rule} onChange={(value) => filter("rule", value)}>
         <option value="">{t("routing.all")}</option>{rules.map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
       </Pick>
-      <Find value={find} onChange={(value) => filter("find", value)} className="w-full wide:max-w-64" />
+      <Find value={find} onChange={(value) => filter("find", value)} className="min-w-0 flex-[1_1_12rem] sm:max-w-64" />
     </RoutingToolbar>
     <div className={card}>
       {failed !== null && <div className={alarmLine}>{t(complaint(failed))}</div>}
@@ -88,7 +82,7 @@ export function RoutingTable() {
           canMove: (entry) => !entry.isDefault,
           onMove: (one, to) => void place.mutateAsync({ id: one.id, to: number.get(to.id) ?? 1 }).catch(() => undefined) } : undefined}
         columns={[
-          { key: "place", caption: "№", width: 44, cell: (one) => one.isDefault ? "—" : number.get(one.id) },
+          { key: "place", caption: "№", width: 44, cell: (one) => one.isDefault ? "-" : number.get(one.id) },
           { key: "name", caption: t("routing.ruleName"), width: 144, lead: true, wrap: true, cell: (one) => {
             const name = one.isDefault ? t("routing.defaultRow") : one.name
             return <div>
@@ -108,7 +102,7 @@ export function RoutingTable() {
               {targets.length > 3 && <span className="text-muted">+{targets.length - 3}</span>}
             </div>
           } },
-          { key: "source", caption: t("routing.filters"), width: 122, cell: (one) => one.isDefault ? "—" : <div className="flex flex-col gap-1 text-xs">
+          { key: "source", caption: t("routing.filters"), width: 122, cell: (one) => one.isDefault ? "-" : <div className="flex flex-col gap-1 text-xs">
             {one.clients.length > 0 && <div><span className="text-muted">{t("routing.client")}: </span><Names values={one.clients} to={(name) => clientTo(name, clients)} /></div>}
             {one.inbounds.length > 0 && <div><span className="text-muted">{t("routing.inbound")}: </span><Names values={one.inbounds} to={(name) => configTo(name, configs)} /></div>}
             {one.protocol !== "any" && <div>{one.protocol.toUpperCase()}</div>}
@@ -128,7 +122,7 @@ export function RoutingTable() {
           { key: "dns", caption: t("tab.dns"), width: 160, wrap: true, cell: (one) => {
             const list = definitions(one)
             const inline = may && (one.isDefault || one.criteria?.length === 1)
-            return <div className="flex flex-col gap-3 text-xs">
+            return <div className="min-w-0 flex flex-col gap-3 text-xs [overflow-wrap:anywhere]">
               {list.map((definition) => {
                 const choice = one.action === "block" && definition.dnsMode !== "skip"
                   ? t("routing.dnsReject") : <DnsChoiceLabel rule={definition} />
@@ -140,7 +134,7 @@ export function RoutingTable() {
               })}
             </div>
           } },
-          { key: "actions", caption: t("rules.actions"), width: 135, tail: true, cell: (one) => may && <div className="flex items-center justify-end gap-1">
+          { key: "actions", caption: t("rules.actions"), width: 172, tail: true, cell: (one) => may && <div className="flex items-center justify-end gap-1 [&>*]:shrink-0">
             {!one.isDefault && <>
               <Knob title={t("rules.enabled")} value={one.isEnabled} disabled={toggle.isPending}
                 onChange={(on) => void toggle.mutateAsync({ id: one.id, on }).catch(() => undefined)} />

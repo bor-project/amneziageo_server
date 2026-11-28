@@ -51,17 +51,21 @@ public class BalanceStoreTests
         Assert.Equal("bad-strategy", added.Code);
     }
 
-    [Fact]
-    public async Task ABalancerIsReadBackAsItWasSaved()
+    [Theory]
+    [InlineData(BalanceStrategy.Round, BalanceStrategy.Priority)]
+    [InlineData(BalanceStrategy.Sticky, BalanceStrategy.Priority)]
+    [InlineData(BalanceStrategy.Random, BalanceStrategy.Random)]
+    [InlineData(BalanceStrategy.Best, BalanceStrategy.Best)]
+    public async Task AStrategyIsReadBackInItsCurrentForm(string strategy, string expected)
     {
         using var bench = new Bench();
         var added = await bench.Balancers.AddAsync(
-            Group("home") with { Strategy = BalanceStrategy.Sticky, Members = ["direct", "awgbor"] },
+            Group("home") with { Strategy = strategy, Members = ["direct", "awgbor"] },
             CancellationToken.None);
 
         var held = await bench.Balancers.FindAsync(added.Record!.Id, CancellationToken.None);
 
-        Assert.Equal(BalanceStrategy.Sticky, held?.Strategy);
+        Assert.Equal(expected, held?.Strategy);
         Assert.Equal(["direct", "awgbor"], held?.Members);
         Assert.True(held?.IsEnabled);
     }
