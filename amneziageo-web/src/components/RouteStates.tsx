@@ -1,5 +1,6 @@
 import type { Balancer, BalancerMember } from "@/api/balancers"
 import { useOutbounds } from "@/api/outbounds"
+import { connectionCaption, connectionRoot, connectionsOf } from "@/components/outboundConnections"
 import { useText } from "@/i18n"
 import type { Outbound } from "@/api/outbounds"
 import type { Text, TextKey } from "@/i18n"
@@ -106,14 +107,16 @@ export function Members({ members }: { members: BalancerMember[] }) {
 
   return (
     <span className="flex flex-wrap gap-2">
-      {members.map((member) => (
-        <span
-          key={member.name}
-          className={`max-w-full rounded px-2 py-0.5 [overflow-wrap:anywhere] ${member.isAlive ? "bg-chip text-chip-ink" : "text-muted"}`}
-        >
-          {outbounds.some((one) => one.name === member.name && one.kind === "local") ? `${t("rules.actionDirect")} (${member.name})` : member.name}
-        </span>
-      ))}
+      {members.map((member) => {
+        const outbound = outbounds.find((one) => one.name === member.name)
+        const root = outbound === undefined ? undefined : connectionRoot(outbound, outbounds)
+        const name = outbound?.kind === "local" ? t("rules.actionDirect") + " (" + member.name + ")"
+          : outbound !== undefined && root !== undefined && connectionsOf(root, outbounds).length > 1
+            ? root.name + " · " + connectionCaption(t, outbound)
+            : member.name
+        return <span key={member.name} className={"max-w-full rounded px-2 py-0.5 [overflow-wrap:anywhere] " +
+          (member.isAlive ? "bg-chip text-chip-ink" : "text-muted")}>{name}</span>
+      })}
     </span>
   )
 }

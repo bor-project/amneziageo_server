@@ -379,6 +379,12 @@ public sealed class OutboundEntity
 {
     public long Id { get; set; }
 
+    public long? ParentId { get; set; }
+
+    public long? ProxyId { get; set; }
+
+    public string ProxyToken { get; set; } = string.Empty;
+
     public string Dns { get; set; } = string.Empty;
 
     public string Name { get; set; } = string.Empty;

@@ -15,6 +15,7 @@ import { DnsMark } from "@/components/DnsMark"
 import { Find, Knob, Pick } from "@/components/fields"
 import { clientTo, configTo, wayTo } from "@/components/members"
 import { Move } from "@/components/Move"
+import { connectionCaption, connectionRoot } from "@/components/outboundConnections"
 import { RoutingExchange } from "@/components/RoutingExchange"
 import { RoutingSettings, RoutingToolbar } from "@/components/RoutingEditor"
 import { Rows } from "@/components/Rows"
@@ -79,7 +80,7 @@ export function RoutingTable() {
       {entries.isPending && <div className="p-4 text-sm text-muted">{t("rules.loading")}</div>}
       {entries.data !== undefined && <Rows name="routing-entry-order" items={shown} keyOf={(one) => one.id}
         drag={may && find === "" && client === "" && inbound === "" && rule === "" ? { title: t("rules.drag"),
-          canMove: (entry) => !entry.isDefault,
+          canMove: (entry) => !entry.isDefault, disabled: move.isPending || place.isPending,
           onMove: (one, to) => void place.mutateAsync({ id: one.id, to: number.get(to.id) ?? 1 }).catch(() => undefined) } : undefined}
         columns={[
           { key: "place", caption: "№", width: 44, cell: (one) => one.isDefault ? "-" : number.get(one.id) },
@@ -112,11 +113,15 @@ export function RoutingTable() {
           </div> },
           { key: "processing", caption: t("routing.route"), width: 124, wrap: true, cell: (one) => {
             const to = may && one.action === "out" ? wayTo(one.outbound, outbounds, balancers) : undefined
+            const connection = one.action === "out" ? outbounds.find((way) => way.name === one.outbound) : undefined
+            const server = connection === undefined ? undefined : connectionRoot(connection, outbounds)
             const title = one.action === "out"
-              ? outbounds.some((way) => way.name === one.outbound && way.kind === "local") ? `${t("rules.actionDirect")} (${one.outbound})` : one.outbound
+              ? connection?.kind === "local" ? `${t("rules.actionDirect")} (${one.outbound})` : server?.name ?? one.outbound
               : t(one.action === "block" ? "rules.actionBlock" : "rules.actionDirect")
             return <div className={one.action === "block" ? "text-alarm" : ""}>
               {to ? <Link to={to} className="text-brand-ink">{title}</Link> : title}
+              {connection !== undefined && connection.kind !== "local" &&
+                <div className="mt-1 text-xs text-muted">{connectionCaption(t, connection)}</div>}
             </div>
           } },
           { key: "dns", caption: t("tab.dns"), width: 160, wrap: true, cell: (one) => {

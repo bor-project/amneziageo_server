@@ -33,14 +33,16 @@ public sealed class CarrierHost : IDisposable
         ArgumentNullException.ThrowIfNull(outbound);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        var proxy = WsEndpoint.Parse(outbound.Proxy, outbound.Port, outbound.Host);
-        if (proxy.Host.Length == 0)
+        var link = outbound.ProxyLink;
+        var proxy = WsEndpoint.Parse(link?.Url ?? outbound.Proxy, outbound.Port, outbound.Host) with { ServerName = link?.ServerName };
+        if (proxy.Host.Length == 0 || outbound.ProxyId is not null && link is null)
         {
             throw new HostNetworkException($"'{outbound.Name}' names no websocket proxy");
         }
 
         var address = await HostAddress.ResolveAsync(proxy.Host, ct).ConfigureAwait(false);
-        var mark = $"{proxy.Host}|{proxy.Port}|{proxy.PathPrefix}|{proxy.Credentials}|{address}|{outbound.Port}|{outbound.PublicKey}|{outbound.PeerKey}";
+        var target = link is null ? null : outbound.Host.Trim('[', ']');
+        var mark = new Connection(proxy, address, outbound.Port, target, link?.Pin, outbound.PublicKey, outbound.PeerKey, outbound.ProxyToken);
         var stale = default(WsCarrier);
         var carrier = default(WsCarrier);
         lock (_sync)
@@ -55,7 +57,7 @@ public sealed class CarrierHost : IDisposable
                 stale = live.Carrier;
             }
 
-            carrier = WsCarrier.Start(proxy, address, outbound.Port, Token(outbound), null, _note);
+            carrier = WsCarrier.Start(proxy, address, outbound.Port, Token(outbound), null, _note, target, link?.Pin);
             _held[outbound.Name] = new Held(carrier, mark);
         }
 
@@ -113,10 +115,20 @@ public sealed class CarrierHost : IDisposable
     }
 
     // The header an outbound proves its keys with to the front of its server.
-    private static Func<string>? Token(OutboundConfig outbound) =>
-        Curve25519.IsKey(outbound.PrivateKey) && Curve25519.IsKey(outbound.PeerKey)
+    private static Func<string>? Token(OutboundConfig outbound)
+    {
+        if (outbound.ProxyId is not null)
+        {
+            return outbound.ProxyToken.Length > 0 ? () => "Bearer " + outbound.ProxyToken : null;
+        }
+
+        return Curve25519.IsKey(outbound.PrivateKey) && Curve25519.IsKey(outbound.PeerKey)
             ? () => PeerToken.Header(outbound.PrivateKey, outbound.PeerKey, DateTimeOffset.UtcNow)
             : null;
+    }
 
-    private sealed record Held(WsCarrier Carrier, string Mark);
+    private sealed record Connection(WsEndpoint Front, System.Net.IPAddress Address, int Port, string? Target,
+        string? Pin, string PublicKey, string PeerKey, string Token);
+
+    private sealed record Held(WsCarrier Carrier, Connection Mark);
 }

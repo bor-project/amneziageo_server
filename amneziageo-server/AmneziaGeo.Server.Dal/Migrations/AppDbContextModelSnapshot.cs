@@ -1007,6 +1007,18 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<DateTimeOffset>("UpdatedUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<long?>("ParentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("ProxyId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ProxyToken")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasIndex("ParentId");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Mark")

@@ -46,7 +46,8 @@ export function Balancers() {
         {groups.isPending && <div className="p-4 text-muted">{t("outbounds.loading")}</div>}
         {groups.data !== undefined && <Rows name="routing-balancers" items={shown} keyOf={(group) => group.id}
           drag={may && find === "" ? {
-            title: t("rules.drag"), canMove: () => !move.isPending && all.length > 1,
+            title: t("rules.drag"),
+            disabled: move.isPending,
             onMove: (one, to, up) => void move.mutateAsync({ id: one.id, up, targetId: to.id }).catch(() => undefined),
           } : undefined}
           columns={[

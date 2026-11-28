@@ -62,6 +62,12 @@ public sealed record OutboundResponse(
     DateTimeOffset CreatedUtc,
     DateTimeOffset UpdatedUtc)
 {
+    public long? ParentId { get; init; }
+
+    public long? ProxyId { get; init; }
+
+    public bool HasProxyToken { get; init; }
+
     public IReadOnlyList<string>? SuggestedDns { get; init; }
 
     public IReadOnlyList<string> Dns { get; init; } = [];
@@ -89,7 +95,10 @@ public sealed record OutboundRequest(
     ObfuscationBody? Obfuscation,
     IReadOnlyList<long>? Balancers = null,
     IReadOnlyList<long>? Rules = null,
-    IReadOnlyList<string>? Dns = null);
+    IReadOnlyList<string>? Dns = null,
+    long? ParentId = null,
+    long? ProxyId = null,
+    string? ProxyToken = null);
 
 /// <summary>
 /// A client configuration the interface sends to be read into an outbound.
@@ -142,7 +151,13 @@ public static class OutboundAnswers
             ConfigAnswers.Obfuscation(outbound.Obfuscation, secrets),
             state is null ? null : State(state),
             outbound.CreatedUtc,
-            outbound.UpdatedUtc) { Dns = outbound.Dns };
+            outbound.UpdatedUtc)
+        {
+            Dns = outbound.Dns,
+            ParentId = outbound.ParentId,
+            ProxyId = outbound.ProxyId,
+            HasProxyToken = secrets && outbound.ProxyToken.Length > 0,
+        };
     }
 
     /// <summary>
@@ -190,7 +205,12 @@ public static class OutboundAnswers
             IsEnabled = request.IsEnabled,
             Host = (request.Host ?? string.Empty).Trim(),
             Port = request.Port,
-            Proxy = (request.Proxy ?? string.Empty).Trim(),
+            ParentId = held?.ParentId ?? request.ParentId,
+            ProxyId = request.ProxyId,
+            ProxyToken = request.ProxyId is not null
+                ? request.ProxyToken?.Trim() ?? (request.ProxyId == held?.ProxyId ? held?.ProxyToken : null) ?? string.Empty
+                : string.Empty,
+            Proxy = request.ProxyId is null ? (request.Proxy ?? string.Empty).Trim() : string.Empty,
             PrivateKey = (request.PrivateKey ?? string.Empty).Trim(),
             PeerKey = (request.PeerKey ?? string.Empty).Trim(),
             PresharedKey = (request.PresharedKey ?? string.Empty).Trim(),

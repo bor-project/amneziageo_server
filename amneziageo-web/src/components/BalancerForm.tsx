@@ -7,11 +7,13 @@ import { useDnsDefaults } from "@/api/trafficRules"
 import { DnsPolicyView } from "@/components/EffectiveDns"
 import { dnsPolicy } from "@/components/dnsPolicy"
 import { useOutbounds } from "@/api/outbounds"
+import { ChannelState } from "@/components/RouteStates"
+import { connectionCaption, connectionRoot, connectionsOf } from "@/components/outboundConnections"
 import { Line, ListLine, Part, Switch } from "@/components/fields"
 import { WayUse } from "@/components/Holders"
 import { wayTo } from "@/components/members"
 import { danger, field, footer, label, primary, quiet, secondary } from "@/components/styles"
-import { useText } from "@/i18n"
+import { useLanguage, useText } from "@/i18n"
 import type { TextKey } from "@/i18n"
 import { same } from "@/store/draftSlice"
 
@@ -35,10 +37,13 @@ export function BalancerForm({
   onRemove?: () => void
 }) {
   const t = useText()
+  const language = useLanguage()
   const outbounds = useOutbounds()
   const defaults = useDnsDefaults()
   const [draft, setDraft] = useState(start)
-  const rest = (outbounds.data ?? []).filter((one) => !draft.members.includes(one.name))
+  const all = outbounds.data ?? []
+  const roots = all.filter((one) => one.parentId == null)
+  const free = (name: string) => !draft.members.includes(name)
   const edited = !same(draft, start)
   const { leave, prompt } = useEditorExit(edited, pending)
   const previewName = draft.name || self || "balance"
@@ -101,47 +106,35 @@ export function BalancerForm({
         <div className="sm:col-span-2">
           <span className={label}>{t("balancers.members")}</span>
           <div className="mt-1 rounded border border-line">
-            {draft.members.map((name, at) => (
-              <div
-                key={name}
-                className="flex items-center justify-between border-b border-line px-3 py-2 text-sm text-ink last:border-b-0"
-              >
-                {wayTo(name, outbounds.data ?? [], []) === undefined ? (
-                  <span>{outbounds.data?.some((one) => one.name === name && one.kind === "local") ? `${t("rules.actionDirect")} (${name})` : name}</span>
-                ) : (
-                  <Link to={wayTo(name, outbounds.data ?? [], []) ?? ""} className="text-brand-ink hover:text-brand-lit">
-                    {name}
-                  </Link>
-                )}
+            {draft.members.map((name, at) => {
+              const selected = all.find((one) => one.name === name)
+              const root = selected === undefined ? undefined : connectionRoot(selected, all)
+              const options = root === undefined ? [] : connectionsOf(root, all).filter((one) => one.name === name || free(one.name))
+              const next = options.find((one) => one.name !== name)
+              const to = wayTo(name, all, [])
+              const title = root?.kind === "local" ? t("rules.actionDirect") + " (" + name + ")" : root?.name ?? name
+              return <div key={name} className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2 text-sm text-ink last:border-b-0">
+                {to === undefined ? <span>{title}</span> : <Link to={to} className="text-brand-ink hover:text-brand-lit">{title}</Link>}
+                {root !== undefined && root.kind !== "local" &&
+                  <select aria-label={t("outbounds.connection")} value={name} className={"min-w-0 flex-1 " + field}
+                    onChange={(event) => put({ members: draft.members.map((member, index) => index === at ? event.target.value : member) })}>
+                    {options.map((one) => <option key={one.id} value={one.name}>{connectionCaption(t, one)}</option>)}
+                  </select>}
+                {selected !== undefined && <span className="text-xs"><ChannelState outbound={selected} t={t} language={language} /></span>}
                 <span className="flex gap-1">
-                  <button
-                    type="button"
-                    onClick={() => shift(at, -1)}
-                    disabled={at === 0}
-                    className={quiet}
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => shift(at, 1)}
-                    disabled={at === draft.members.length - 1}
-                    className={quiet}
-                  >
-                    ↓
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => put({ members: draft.members.filter((one) => one !== name) })}
-                    className={quiet}
-                  >
-                    ✕
-                  </button>
+                  {next !== undefined && <button type="button" className={quiet}
+                    title={t("outbounds.duplicateConnection")} aria-label={t("outbounds.duplicateConnection")}
+                    onClick={() => put({ members: [...draft.members.slice(0, at + 1), next.name, ...draft.members.slice(at + 1)] })}>
+                    ⧉
+                  </button>}
+                  <button type="button" onClick={() => shift(at, -1)} disabled={at === 0} className={quiet}>↑</button>
+                  <button type="button" onClick={() => shift(at, 1)} disabled={at === draft.members.length - 1} className={quiet}>↓</button>
+                  <button type="button" onClick={() => put({ members: draft.members.filter((one) => one !== name) })} className={quiet}>✕</button>
                 </span>
               </div>
-            ))}
+            })}
 
-            {rest.length > 0 && (
+            {all.some((one) => free(one.name)) && (
               <div className="border-t border-line p-2">
                 <select
                   id="balancer-member"
@@ -150,11 +143,16 @@ export function BalancerForm({
                   className={field}
                 >
                   <option value="">{t("balancers.pick")}</option>
-                  {rest.map((one) => (
-                    <option key={one.id} value={one.name}>
-                      {one.kind === "local" ? `${t("rules.actionDirect")} (${one.name})` : one.name}
-                    </option>
-                  ))}
+                  {roots.map((root) => {
+                    if (root.kind === "local") {
+                      return free(root.name) && <option key={root.id} value={root.name}>{t("rules.actionDirect")} ({root.name})</option>
+                    }
+
+                    const options = connectionsOf(root, all).filter((one) => free(one.name))
+                    return options.length > 0 && <optgroup key={root.id} label={root.name}>
+                      {options.map((one) => <option key={one.id} value={one.name}>{connectionCaption(t, one)}</option>)}
+                    </optgroup>
+                  })}
                 </select>
               </div>
             )}

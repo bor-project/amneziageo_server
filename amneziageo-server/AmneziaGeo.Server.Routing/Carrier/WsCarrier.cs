@@ -429,7 +429,10 @@ public sealed class WsCarrier : IDisposable
             deadline.CancelAfter(ConnectTimeoutMs);
             await socket.ConnectAsync(new IPEndPoint(address, front.Port), deadline.Token).ConfigureAwait(false);
             var tls = new SslStream(new NetworkStream(socket, ownsSocket: true));
-            var options = new SslClientAuthenticationOptions { TargetHost = front.Host };
+            var options = new SslClientAuthenticationOptions
+            {
+                TargetHost = string.IsNullOrEmpty(front.ServerName) ? front.Host : front.ServerName,
+            };
             if (!string.IsNullOrEmpty(certificatePin))
             {
                 var pin = Convert.FromHexString(certificatePin);

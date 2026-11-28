@@ -28,6 +28,9 @@ export interface OutboundState {
 
 export interface Outbound {
   id: number
+  parentId?: number | null
+  proxyId?: number | null
+  hasProxyToken?: boolean
   name: string
   kind: OutboundKind
   position: number
@@ -56,6 +59,9 @@ export interface Outbound {
 
 export interface OutboundDraft {
   name: string
+  parentId?: number | null
+  proxyId?: number | null
+  proxyToken?: string
   kind: OutboundKind
   isEnabled: boolean
   host: string
@@ -80,6 +86,22 @@ export function useOutbounds() {
     queryKey: ["outbounds"],
     queryFn: async () => (await client.get<Outbound[]>("/outbounds")).data,
     refetchInterval: 15000,
+  })
+}
+
+interface OutboundProxyChoice {
+  id: number
+  name: string
+  host: string
+  port: number
+  allowAnonymous: boolean
+}
+
+export function useOutboundProxies(host: string, port: number, enabled: boolean) {
+  return useQuery({
+    queryKey: ["proxies", "outbound", host, port],
+    queryFn: async () => (await client.get<OutboundProxyChoice[]>("/outbounds/proxies", { params: { host, port } })).data,
+    enabled: enabled && host.trim() !== "" && port >= 1 && port <= 65535,
   })
 }
 
@@ -142,6 +164,8 @@ export function draftOf(outbound: Outbound): OutboundDraft {
     isEnabled: outbound.isEnabled,
     host: outbound.host,
     port: outbound.port,
+    parentId: outbound.parentId ?? null,
+    proxyId: outbound.proxyId ?? null,
     proxy: outbound.proxy,
     privateKey: outbound.privateKey ?? "",
     peerKey: outbound.peerKey,

@@ -69,7 +69,8 @@ export function Geo() {
             sortDefault
             items={shown}
             drag={may && find === "" ? {
-              title: t("rules.drag"), canMove: () => !move.isPending && all.length > 1,
+              title: t("rules.drag"),
+              disabled: move.isPending,
               onMove: (one, to, up) => void move.mutateAsync({ id: one.id, up, targetId: to.id }).catch(() => undefined),
             } : undefined}
             keyOf={(one) => one.id}

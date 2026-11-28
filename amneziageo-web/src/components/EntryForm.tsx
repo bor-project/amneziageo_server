@@ -14,6 +14,7 @@ import { EffectiveDns } from "@/components/EffectiveDns"
 import { EntryList } from "@/components/EntryList"
 import { Line, Links, ListArea, ListLine, Multi, Part, Pick, Switch } from "@/components/fields"
 import { Move } from "@/components/Move"
+import { connectionCaption, connectionRoot, connectionsOf } from "@/components/outboundConnections"
 import { clientTo, configTo, wayTo } from "@/components/members"
 import { danger, footer, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
@@ -94,8 +95,12 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
   const hasDns = criterion?.dnsMode !== "custom" || draft.action === "block" || criterion.dns.length > 0
     || Object.values(criterion.dnsMembers).some((one) => one.length > 0)
   const maySave = edited && !pending && hasTarget && hasDns && (draft.action !== "out" || draft.outbound.length > 0)
-  const destinations = way === "balancer" ? balancers : outbounds.filter((one) => one.kind !== "local")
-  const orphan = draft.outbound !== "" && !destinations.some((one) => one.name === draft.outbound)
+  const connection = way === "server" ? outbounds.find((one) => one.name === draft.outbound && one.kind !== "local") : undefined
+  const linked = connection === undefined ? undefined : connectionRoot(connection, outbounds)
+  const connections = linked === undefined ? [] : connectionsOf(linked, outbounds)
+  const destinations = way === "balancer" ? balancers : outbounds.filter((one) => one.kind !== "local" && one.parentId == null)
+  const destination = linked?.name ?? draft.outbound
+  const orphan = destination !== "" && !destinations.some((one) => one.name === destination)
   return <div className="mt-4 flex flex-col gap-4">
     {!isDefault && <Part title={t("routing.ruleName")}>
       <Line id="entry-name" caption={t("rules.name")} value={draft.name} onChange={(name) => put({ name })} />
@@ -167,13 +172,19 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
       </Pick>
       {draft.action === "out" && <div className="flex min-w-0 flex-wrap items-end gap-2">
         <div className="min-w-32 flex-1">
-          <Pick id="entry-outbound" caption={t(way === "balancer" ? "routing.balancers" : "routing.linkedServer")} value={draft.outbound}
+          <Pick id="entry-outbound" caption={t(way === "balancer" ? "routing.balancers" : "routing.linkedServer")} value={destination}
             onChange={(outbound) => put({ outbound })}>
             <option value="">{t("rules.pick")}</option>
             {destinations.map((one) => <option key={one.id} value={one.name}>{one.name}</option>)}
-            {orphan && <option value={draft.outbound}>{draft.outbound}</option>}
+            {orphan && <option value={destination}>{destination}</option>}
           </Pick>
         </div>
+        {connections.length > 0 && <div className="min-w-32 flex-1">
+          <Pick id="entry-connection" caption={t("outbounds.connection")} value={draft.outbound}
+            onChange={(outbound) => put({ outbound })}>
+            {connections.map((one) => <option key={one.id} value={one.name}>{connectionCaption(t, one)}</option>)}
+          </Pick>
+        </div>}
         {(next !== undefined || destinations.length === 0) && <button type="button" className={secondary}
           onClick={() => leave(() => onHandling(form, next ?? (way === "balancer" ? "/routing/balancers/new" : "/routing/channels/new")))}>
           {t(next === undefined ? "action.add" : "action.goTo")}

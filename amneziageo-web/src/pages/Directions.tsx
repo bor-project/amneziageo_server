@@ -26,7 +26,8 @@ export function Directions() {
   const failed = useFailure(outbounds)
   const rules = useRoutingEntries().data ?? []
   const move = useMoveOutbound()
-  const all = (outbounds.data ?? []).filter((one) => one.kind !== "local")
+  const registered = outbounds.data ?? []
+  const all = registered.filter((one) => one.kind !== "local" && one.parentId == null)
   const may = holds(user, scopes.manageRouting)
   const find = params.get("find") ?? ""
   const shown = all.filter((one) => (one.name + " " + one.host).toLowerCase().includes(find.trim().toLowerCase()))
@@ -52,7 +53,8 @@ export function Directions() {
         {outbounds.isPending && <div className="p-4 text-muted">{t("outbounds.loading")}</div>}
         <Rows name="routing-linked-servers" items={shown} keyOf={(one) => one.id}
           drag={may && find === "" ? {
-            title: t("rules.drag"), canMove: () => !move.isPending && all.length > 1,
+            title: t("rules.drag"),
+            disabled: move.isPending,
             onMove: (one, to, up) => void move.mutateAsync({ id: one.id, up, targetId: to.id }).catch(() => undefined),
           } : undefined}
           columns={[
@@ -77,7 +79,8 @@ export function Directions() {
                 </div>}
               </div>,
             },
-            { key: "rules", width: 80, caption: t("tab.rules"), cell: (one) => rules.filter((rule) => rule.action === "out" && rule.outbound === one.name).length },
+            { key: "rules", width: 80, caption: t("tab.rules"), cell: (one) => rules.filter((rule) => rule.action === "out" && registered.some((link) => link.name === rule.outbound
+                && (link.id === one.id || link.parentId === one.id))).length },
             {
               key: "actions", width: 120, caption: t("outbounds.actions"), tail: true,
               cell: (one) => may && <div className="flex justify-end gap-1">

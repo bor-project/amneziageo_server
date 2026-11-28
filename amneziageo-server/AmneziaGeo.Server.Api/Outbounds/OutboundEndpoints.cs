@@ -30,6 +30,11 @@ public static class OutboundEndpoints
 
         var writing = routes.MapGroup("/api/outbounds").RequireScope(Scopes.ManageRouting);
         writing.MapGet("/draft", Draft);
+        writing.MapGet("/proxies", async (string host, int port, TransportProxyStore store, CancellationToken ct) =>
+        {
+            var proxies = await store.ForOutboundAsync(host, port, ct).ConfigureAwait(false);
+            return Results.Ok(proxies.Select(one => new { one.Id, one.Name, one.Host, one.Port, one.AllowAnonymous }));
+        });
         writing.MapPost("/keys", Keys);
         writing.MapPost("/import", Import);
         writing.MapPost("/", AddAsync).AddEndpointFilter<UdpChangesFilter>();
