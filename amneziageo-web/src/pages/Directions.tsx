@@ -51,6 +51,10 @@ export function Directions() {
         {failed !== null && <div className={alarmLine}>{t(complaint(failed))}</div>}
         {outbounds.isPending && <div className="p-4 text-muted">{t("outbounds.loading")}</div>}
         <Rows name="routing-linked-servers" items={shown} keyOf={(one) => one.id}
+          drag={may && find === "" ? {
+            title: t("rules.drag"), canMove: () => !move.isPending && all.length > 1,
+            onMove: (one, to, up) => void move.mutateAsync({ id: one.id, up, targetId: to.id }).catch(() => undefined),
+          } : undefined}
           columns={[
             {
               key: "name", caption: t("routing.linkedServer"), width: 200, lead: true,
@@ -80,7 +84,12 @@ export function Directions() {
                 <Move first={all[0]?.id === one.id || move.isPending}
                   last={all.at(-1)?.id === one.id || move.isPending}
                   upTitle={t("outbounds.up")} downTitle={t("outbounds.down")}
-                  onMove={(up) => void move.mutateAsync({ id: one.id, up }).catch(() => undefined)} />
+                  onMove={(up) => {
+                    const target = all[all.findIndex((server) => server.id === one.id) + (up ? -1 : 1)]
+                    if (target !== undefined) {
+                      void move.mutateAsync({ id: one.id, up, targetId: target.id }).catch(() => undefined)
+                    }
+                  }} />
                 <RoutingSettings onClick={() => navigate(`/routing/channels/${one.id}/edit`)} />
               </div>,
             },

@@ -7,6 +7,7 @@ import { scopes } from "@/api/scopes"
 import { Move } from "@/components/Move"
 import { RowActions } from "@/components/RowActions"
 import { Rows } from "@/components/Rows"
+import { useOrder } from "@/components/sort"
 import { Box, Find } from "@/components/fields"
 import { alarmBar, alarmLine, card, secondary } from "@/components/styles"
 import { bytes } from "@/format"
@@ -21,6 +22,7 @@ export function Geo() {
   const navigate = useNavigate()
   const user = useAppSelector((s) => s.auth.user)
   const [params, setParams] = useSearchParams()
+  const { order } = useOrder("geo")
   const sources = useGeoSources()
   const failed = useFailure(sources)
   const keys = useGeoKeys()
@@ -30,7 +32,6 @@ export function Geo() {
   const find = params.get("find") ?? ""
   const all = sources.data ?? []
   const shown = all.filter((one) => matches(one, find))
-  const last = all.length - 1
 
   function put(key: string, value: string) {
     const kept = new URLSearchParams(params)
@@ -65,7 +66,12 @@ export function Geo() {
         {all.length > 0 && (
           <Rows
             name="geo"
+            sortDefault
             items={shown}
+            drag={may && find === "" ? {
+              title: t("rules.drag"), canMove: () => !move.isPending && all.length > 1,
+              onMove: (one, to, up) => void move.mutateAsync({ id: one.id, up, targetId: to.id }).catch(() => undefined),
+            } : undefined}
             keyOf={(one) => one.id}
             tools={
               <div className="flex flex-wrap items-center gap-2">
@@ -155,15 +161,15 @@ export function Geo() {
                 width: 128,
                 caption: t("geo.actions"),
                 tail: true,
-                cell: (one, at) =>
+                cell: (one) =>
                   may && (
                     <div className="flex items-center justify-end gap-1">
                       <Move
-                        first={at === 0}
-                        last={at === last}
+                        first={order !== null || all[0]?.id === one.id || move.isPending}
+                        last={order !== null || all.at(-1)?.id === one.id || move.isPending}
                         upTitle={t("geo.up")}
                         downTitle={t("geo.down")}
-                        onMove={(up) => void move.mutateAsync({ id: one.id, up })}
+                        onMove={(up) => void move.mutateAsync({ id: one.id, up }).catch(() => undefined)}
                       />
                       <RowActions
                         title={t("geo.actions")}
@@ -178,6 +184,7 @@ export function Geo() {
           />
         )}
       </div>
+      {move.error && <div className="text-sm text-alarm">{t(complaint(move.error))}</div>}
     </div>
   )
 }

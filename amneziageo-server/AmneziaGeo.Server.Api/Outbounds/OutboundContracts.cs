@@ -99,7 +99,7 @@ public sealed record OutboundImportRequest(string? Name, string? Config);
 /// <summary>
 /// Where an outbound is moved to.
 /// </summary>
-public sealed record OutboundMoveRequest(bool Up);
+public sealed record OutboundMoveRequest(bool Up, long? TargetId = null);
 
 /// <summary>
 /// Whether an outbound is turned on.

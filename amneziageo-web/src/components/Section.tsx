@@ -48,7 +48,7 @@ export function Sectioned({
   const tabList = tabbed && listed && now.unlisted !== true
   const add =
     now !== undefined && listed && now.add !== undefined && holds(user, now.add.scope) ? now.add.to : null
-  const crumbs: Crumb[] = [{ label: t(title), to }]
+  const crumbs: Crumb[] = [{ label: t(title), to: spotIn(spots, to) }]
   if (now !== undefined && now.to !== to) {
     crumbs.push({ label: t(now.label), to: spotIn(spots, now.to) })
   }

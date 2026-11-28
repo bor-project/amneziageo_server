@@ -19,6 +19,7 @@ import type { Text } from "@/i18n"
 import { useAbove, wideQuery } from "@/theme/width"
 import { useAppDispatch, useAppSelector } from "@/store/hooks"
 import { holds, sessionClosed } from "@/store/authSlice"
+import { spotIn, useSpots } from "@/store/spots"
 import { languageServed, sidebarSet, sidebarToggled } from "@/store/uiSlice"
 
 const row = "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13.5px]"
@@ -37,6 +38,7 @@ export function Layout() {
   const user = useAppSelector((s) => s.auth.user)
   const dispatch = useAppDispatch()
   const { pathname } = useLocation()
+  const spots = useSpots()
   const health = useHealth()
   const served = usePanel().data?.language
   const wide = useAbove(wideQuery)
@@ -90,7 +92,7 @@ export function Layout() {
                 .map((section) => (
                   <NavLink
                     key={section.to}
-                    to={section.to}
+                    to={spotIn(spots, section.to)}
                     end={section.to === "/"}
                     onClick={shut}
                     className={({ isActive }) => `${row} ${isActive ? active : idle}`}

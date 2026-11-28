@@ -47,7 +47,7 @@ public static class ProxyEndpoints
         writing.MapPost("/", (ProxyRequest draft, HttpContext context, CancellationToken ct) => SaveAsync(0, draft, context, ct));
         writing.MapPut("/{id:long}", SaveAsync);
         writing.MapPost("/{id:long}/move", async (long id, MoveProxyRequest request, TransportProxyStore store, CancellationToken ct) =>
-            await store.MoveAsync(id, request.Up, ct).ConfigureAwait(false) ? Results.NoContent() : Results.NotFound());
+            await store.MoveAsync(id, request.Up, ct, request.TargetId).ConfigureAwait(false) ? Results.NoContent() : Results.NotFound());
         writing.MapDelete("/{id:long}", RemoveAsync);
         writing.MapGet("/{id:long}/tokens", async (long id, TransportProxyStore store, CancellationToken ct) =>
             await store.FindAsync(id, ct).ConfigureAwait(false) is { } proxy ? Results.Ok(store.Tokens(proxy)) : Results.NotFound());
@@ -266,4 +266,4 @@ public sealed record ProxyResponse(long Id, string Name, string Transport, strin
 
 public sealed record ProxyTokenRequest(string Name);
 
-internal sealed record MoveProxyRequest(bool Up);
+internal sealed record MoveProxyRequest(bool Up, long? TargetId = null);

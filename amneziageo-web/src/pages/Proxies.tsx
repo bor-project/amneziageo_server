@@ -48,6 +48,10 @@ export function Proxies() {
       {proxies.error !== null && <div className="p-4 text-sm text-alarm">{t(complaint(proxies.error))}</div>}
       {proxies.isPending && <div className="p-4 text-sm text-muted">{t("geo.loading")}</div>}
       {proxies.data !== undefined && <Rows name={table} sortDefault items={shown} keyOf={(one) => one.id}
+        drag={may && find === "" ? {
+          title: t("rules.drag"), canMove: () => !move.isPending && all.length > 1,
+          onMove: (one, to, up) => void move.mutateAsync({ id: one.id, up, targetId: to.id }).catch(() => undefined),
+        } : undefined}
         empty={all.length === 0 ? t("proxies.empty") : undefined}
         columns={[
           { key: "name", caption: t("proxies.name"), lead: true, wrap: true, sort: (one) => one.displayName || one.name,

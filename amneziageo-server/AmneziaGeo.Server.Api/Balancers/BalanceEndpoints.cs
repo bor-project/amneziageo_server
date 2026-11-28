@@ -33,7 +33,7 @@ public static class BalanceEndpoints
         writing.MapPost("/{id:long}/switch", SwitchAsync);
         writing.MapPost("/{id:long}/move", async (long id, MoveBalanceRequest request, BalanceStore store, CancellationToken ct) =>
         {
-            var result = await store.MoveAsync(id, request.Up, ct).ConfigureAwait(false);
+            var result = await store.MoveAsync(id, request.Up, ct, request.TargetId).ConfigureAwait(false);
             return result.IsOk ? Results.NoContent() : Explain(result);
         });
         writing.MapDelete("/{id:long}", RemoveAsync);
@@ -200,4 +200,4 @@ public static class BalanceEndpoints
         Results.Json(new Failure(error, message), statusCode: status);
 }
 
-internal sealed record MoveBalanceRequest(bool Up);
+internal sealed record MoveBalanceRequest(bool Up, long? TargetId = null);
