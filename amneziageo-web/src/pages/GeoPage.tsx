@@ -19,7 +19,7 @@ export function GeoPage() {
 function NewSource() {
   const t = useText()
   const navigate = useNavigate()
-  const back = useSpot("/routing/geo")
+  const back = useSpot("/settings/geo")
   const add = useAddGeoSource()
 
   useTail([{ label: t("geo.newTitle") }])
@@ -38,7 +38,7 @@ function NewSource() {
 function HeldSource({ sourceId }: { sourceId: number }) {
   const t = useText()
   const navigate = useNavigate()
-  const back = useSpot("/routing/geo")
+  const back = useSpot("/settings/geo")
   const sources = useGeoSources()
   const change = useChangeGeoSource()
   const update = useUpdateGeoSource()
@@ -74,7 +74,7 @@ function HeldSource({ sourceId }: { sourceId: number }) {
         error={change.error}
         onSave={(draft) => void change.mutateAsync({ id: held.id, draft }).then(() => navigate(back))}
         onClose={() => navigate(back)}
-        onRemove={() => navigate(`/routing/geo/${held.id}/delete`)}
+        onRemove={() => navigate(`/settings/geo/${held.id}/delete`)}
       />
     </div>
   )

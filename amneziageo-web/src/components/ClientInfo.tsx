@@ -243,7 +243,7 @@ function Statistics({ id, state }: { id: number; state: ClientInformation["stati
         <Facts>
           <Fact title={t("clientInfo.collection")}>{t(enabled === null ? "clientInfo.unavailable" : enabled ? "clientInfo.enabled" : "clientInfo.disabled")}</Fact>
           <Fact title={t("clientInfo.collector")}>{t(running === null ? "clientInfo.unavailable" : running ? "clientInfo.running" : "clientInfo.stopped")}</Fact>
-          {data && <Fact title={t("access.period")}>{new Date(data.from).toLocaleString(language)} — {new Date(data.to).toLocaleString(language)}</Fact>}
+          {data && <Fact title={t("access.period")}>{new Date(data.from).toLocaleString(language)} {t("access.periodTo")} {new Date(data.to).toLocaleString(language)}</Fact>}
           {data && Date.parse(data.bindingSince) > Date.parse(data.from) && <Fact title={t("clientInfo.dataSince")} hint={t("clientInfo.dataSinceHint")}>{new Date(data.bindingSince).toLocaleString(language)}</Fact>}
           {summary && summary.total > 0 && <Fact title={t("access.count")}>{summary.total.toLocaleString(language)}</Fact>}
         </Facts>

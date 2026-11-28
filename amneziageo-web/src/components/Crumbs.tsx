@@ -21,7 +21,8 @@ export function Crumbs() {
   const wide = useAbove(wideQuery)
   const home: Crumb[] = pathname === "/" ? [] : [{ label: t("nav.overview"), to: "/" }]
   const items = [...home, ...head, ...tail]
-  const shown = wide || items.length < 3 ? items : items.slice(-2)
+  const inSettings = head[0]?.to === "/settings"
+  const shown = wide || items.length < 3 ? items : items.slice(inSettings ? 1 : -2)
   const root = items[0]
   const last = items.at(-1)?.label
 
@@ -42,7 +43,7 @@ export function Crumbs() {
     <nav aria-label={t("nav.breadcrumbs")} className="flex min-w-0 items-center gap-1.5 text-[13px]">
       {shown.length < items.length && root?.to !== undefined && (
         <>
-          <Link to={root.to} className="rounded-md p-1 text-muted hover:bg-active hover:text-ink">
+          <Link to={root.to} aria-label={root.label} className="shrink-0 rounded-md p-1 text-muted hover:bg-active hover:text-ink">
             &hellip;
           </Link>
           <span className="text-faint" aria-hidden>
@@ -52,7 +53,7 @@ export function Crumbs() {
       )}
 
       {shown.map((one, at) => (
-        <div key={`${at}-${one.label}`} className="flex min-w-0 items-center gap-1.5">
+        <div key={`${at}-${one.label}`} className={`flex min-w-0 items-center gap-1.5 ${inSettings && one.to === "/settings" ? "shrink-0" : ""}`}>
           {at > 0 && (
             <span className="text-faint" aria-hidden>
               /

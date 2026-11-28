@@ -124,12 +124,14 @@ export function RoutingExchange({ may }: { may: boolean }) {
 
 function Plan({ plan, t }: { plan: ExchangePlan; t: Text }) {
   const added = [
+    ...(plan.newBalancers ?? []).map((name) => t("exchange.itemBalancer", { name })),
     ...plan.newEntries.map((name) => t("routing.entryItem", { name })),
     ...plan.newRules.map((name) => t("exchange.itemRule", { name })),
     ...plan.newPresets.map((name) => t("exchange.itemPreset", { name })),
     ...plan.newSources.map((name) => t("exchange.itemSource", { name })),
   ]
   const replaced = [
+    ...(plan.replacedBalancers ?? []).map((name) => t("exchange.itemBalancer", { name })),
     ...plan.replacedEntries.map((name) => t("routing.entryItem", { name })),
     ...plan.replacedRules.map((name) => t("exchange.itemRule", { name })),
     ...plan.replacedPresets.map((name) => t("exchange.itemPreset", { name })),

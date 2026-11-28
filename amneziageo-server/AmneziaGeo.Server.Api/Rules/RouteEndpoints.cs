@@ -29,6 +29,17 @@ public static class RouteEndpoints
         writing.MapGet("/ruleset", RulesetAsync);
         writing.MapPost("/", AddAsync);
         writing.MapPut("/{id:long}", ChangeAsync);
+        writing.MapPost("/{id:long}/reset", async (long id, RouteStore store, RouteApplier applier, CancellationToken ct) =>
+        {
+            var result = await store.ResetAsync(id, ct).ConfigureAwait(false);
+            if (!result.IsOk)
+            {
+                return Explain(result);
+            }
+
+            await applier.SettleAsync(ct).ConfigureAwait(false);
+            return Results.NoContent();
+        });
         writing.MapPost("/{id:long}/switch", SwitchAsync);
         writing.MapPost("/{id:long}/move", MoveAsync);
         writing.MapPost("/table/{id:long}/move", MoveTableAsync);

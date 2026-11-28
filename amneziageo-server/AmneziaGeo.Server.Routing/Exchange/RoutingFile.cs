@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AmneziaGeo.Server.Routing.Route;
+using AmneziaGeo.Server.Routing.Balance;
 
 namespace AmneziaGeo.Server.Routing.Exchange;
 
@@ -82,7 +83,15 @@ public static class RoutingFile
         && DefaultsAreValid(doc)
         && doc.Presets.All(one => one is not null && one.Name is not null && one.Proxy is not null
             && one.Direct is not null && one.Block is not null)
-        && doc.Sources.All(one => one is not null && one.Name is not null && one.Kind is not null && one.Url is not null);
+        && doc.Sources.All(one => one is not null && one.Name is not null && one.Kind is not null && one.Url is not null)
+        && (doc.Balancers is null || doc.Balancers.All(ValidBalancer)
+            && doc.Balancers.Select(one => one.Name).Distinct(StringComparer.Ordinal).Count() == doc.Balancers.Count);
+
+    private static bool ValidBalancer(BalancerBlock one) =>
+        one is { Strategy: not null, Members: not null, Dns: not null }
+        && one.Members.All(name => !string.IsNullOrWhiteSpace(name))
+        && one.Dns.All(server => !string.IsNullOrWhiteSpace(server))
+        && BalanceRules.Check(one.Draft()) is null;
 
     private static bool DefaultsAreValid(RoutingDoc doc)
     {
@@ -198,7 +207,23 @@ public sealed record RoutingRead(RoutingDoc? Doc, string Code, string Message)
 }
 
 public sealed record RoutingDoc(string Format, int Version, IReadOnlyList<TrafficRuleBlock> Rules,
-    IReadOnlyList<EntryBlock> Entries, IReadOnlyList<PresetBlock> Presets, IReadOnlyList<SourceBlock> Sources);
+    IReadOnlyList<EntryBlock> Entries, IReadOnlyList<PresetBlock> Presets, IReadOnlyList<SourceBlock> Sources)
+{
+    public IReadOnlyList<BalancerBlock>? Balancers { get; init; }
+}
+
+public sealed record BalancerBlock(string Name, int Position, bool IsEnabled, string Strategy,
+    IReadOnlyList<string> Members, IReadOnlyList<string> Dns)
+{
+    public Balancer Draft() => new()
+    {
+        Name = Name,
+        IsEnabled = IsEnabled,
+        Strategy = BalanceStrategy.Current(Strategy),
+        Members = Members,
+        Dns = Dns,
+    };
+}
 
 public sealed record TrafficRuleBlock(string Name, IReadOnlyList<string> Targets, IReadOnlyList<string> Dns,
     IReadOnlyDictionary<string, IReadOnlyList<string>>? DnsMembers = null,

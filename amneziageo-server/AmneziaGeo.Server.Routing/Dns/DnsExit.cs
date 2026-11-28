@@ -78,9 +78,12 @@ public static class DnsExit
             return new DnsWay(members[0].Mark, members[0].Name, new DnsFault("no-live-member", message));
         }
 
-        var pick = balancer.Strategy == BalanceStrategy.Round
-            ? live[(int)(unchecked((ulong)turn) % (ulong)live.Length)]
-            : live[0];
+        var pick = balancer.Strategy switch
+        {
+            BalanceStrategy.Random => live[Random.Shared.Next(live.Length)],
+            BalanceStrategy.Round => live[(int)(unchecked((ulong)turn) % (ulong)live.Length)],
+            _ => ways.Preferred(balancer, live),
+        };
 
         return new DnsWay(pick.Mark, pick.Name, null);
     }

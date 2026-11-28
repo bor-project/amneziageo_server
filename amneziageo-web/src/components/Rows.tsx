@@ -60,6 +60,7 @@ export function Rows<T>({
   pinned = [],
   expanded,
   creating,
+  sortDefault,
 }: {
   items: T[]
   columns: Column<T>[]
@@ -72,6 +73,7 @@ export function Rows<T>({
   pinned?: T[]
   expanded?: { key: string | number; body: ReactNode }
   creating?: ReactNode
+  sortDefault?: boolean
 }) {
   const t = useText()
   const wide = useAbove(wideQuery)
@@ -80,7 +82,7 @@ export function Rows<T>({
   const table = name.length > 0 ? name : columns.map((column) => column.key).join(",")
   const [widths, setWidths] = useState<Record<string, number>>(() => storedWidths(table))
   const [pulled, setPulled] = useState<string | null>(null)
-  const { order, toggle, choose, direct } = useOrder(name)
+  const { order, clear: clearOrder, toggle, choose, direct } = useOrder(name)
   const chosen = columns.find((column) => column.key === order?.key)
   const sorted = [...pinned.map((item, at) => ({ item, at })), ...useSorted(items, chosen?.sort, order)]
   const sortable = columns.filter((column) => column.sort && !column.tail)
@@ -234,7 +236,7 @@ export function Rows<T>({
   const bar = (picking || tools !== undefined) && (
     <div className={`flex gap-3 border-b border-line px-4 py-3 ${wide ? "flex-wrap items-center" : "flex-col"}`}>
       <div className={wide ? "max-w-full min-w-0 flex-1" : ""}>{tools}</div>
-      {picking && <SortControl options={sortable} order={order} choose={choose} direct={direct} fill />}
+      {picking && <SortControl options={sortable} order={order} choose={choose} direct={direct} clear={sortDefault ? clearOrder : undefined} fill />}
     </div>
   )
 

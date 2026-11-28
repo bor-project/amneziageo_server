@@ -13,9 +13,10 @@ import { scopes } from "@/api/scopes"
 import { Boot } from "@/components/Boot"
 import { Layout } from "@/components/Layout"
 import { RequireAuth, RequireScope } from "@/components/RequireAuth"
-import { Cards, Sectioned } from "@/components/Section"
+import { Sectioned } from "@/components/Section"
 import { clients, interfaces, settings } from "@/components/menu"
 import { RoutingSection } from "@/components/RoutingEditor"
+import { ServiceStatus } from "@/components/ServiceStatus"
 import { Balancers } from "@/pages/Balancers"
 import { Directions } from "@/pages/Directions"
 import { About } from "@/pages/About"
@@ -61,6 +62,7 @@ import { Proxies } from "@/pages/Proxies"
 import { ProxyPage, ProxyRemove } from "@/pages/ProxyPage"
 import { ProxyTokenPage, ProxyTokenRemove } from "@/pages/ProxyTokenPage"
 import { PanelCertificates, PanelNames, PanelServer } from "@/pages/Settings"
+import { SettingsCatalog } from "@/pages/SettingsCatalog"
 import { Subscriptions } from "@/pages/Subscriptions"
 import { TemplatePage } from "@/pages/TemplatePage"
 import { TemplateRemove } from "@/pages/TemplateRemove"
@@ -78,7 +80,7 @@ const moved: { from: string; to: string }[] = [
   { from: "rules", to: "/routing/rules" },
   { from: "outbounds", to: "/routing/channels" },
   { from: "balancers", to: "/routing/balancers" },
-  { from: "geo", to: "/routing/geo" },
+  { from: "geo", to: "/settings/geo" },
   { from: "dns", to: "/routing/dns" },
   { from: "access/*", to: "/settings/users" },
   { from: "routing/ruleset", to: "/routing" },
@@ -165,12 +167,7 @@ const router = createBrowserRouter(
                 <Route path="channels/:outboundId/edit" element={<OutboundPage />} />
                 <Route path="channels/:outboundId/delete" element={<OutboundRemove />} />
               </Route>
-              <Route path="geo" element={<Geo />} />
-              <Route element={<RequireScope scope={scopes.manageRouting} />}>
-                <Route path="geo/new" element={<GeoPage />} />
-                <Route path="geo/:sourceId/edit" element={<GeoPage />} />
-                <Route path="geo/:sourceId/delete" element={<GeoRemove />} />
-              </Route>
+              <Route path="geo/*" element={<GeoAlias />} />
               <Route path="proxies" element={<Proxies />} />
               <Route element={<RequireScope scope={scopes.manageProxies} />}>
                 <Route path="proxies/new" element={<ProxyPage />} />
@@ -185,9 +182,22 @@ const router = createBrowserRouter(
               <Route key={one.from} path={one.from} element={<Navigate to={one.to} replace />} />
             ))}
           </Route>
-          <Route element={<RequireScope scope={scopes.manageAccess} />}>
-            <Route path="settings" element={<Sectioned title="nav.settings" to="/settings" items={settings} />}>
-              <Route index element={<Cards items={settings} />} />
+          <Route path="settings" element={<Sectioned title="nav.settings" to="/settings" items={settings} />}>
+            <Route element={<RequireScope scope={scopes.manageAccess} or={scopes.readState} />}>
+              <Route index element={<SettingsCatalog />} />
+            </Route>
+            <Route element={<RequireScope scope={scopes.readState} />}>
+              <Route path="services" element={<ServiceStatus />} />
+            </Route>
+            <Route element={<RequireScope scope={scopes.readState} />}>
+              <Route path="geo" element={<Geo />} />
+              <Route element={<RequireScope scope={scopes.manageRouting} />}>
+                <Route path="geo/new" element={<GeoPage />} />
+                <Route path="geo/:sourceId/edit" element={<GeoPage />} />
+                <Route path="geo/:sourceId/delete" element={<GeoRemove />} />
+              </Route>
+            </Route>
+            <Route element={<RequireScope scope={scopes.manageAccess} />}>
               <Route path="server" element={<PanelServer />} />
               <Route path="names" element={<PanelNames />} />
               <Route path="certificates" element={<PanelCertificates />} />
@@ -262,6 +272,12 @@ function movedTo(path: string): string {
   }
 
   return rest.startsWith("/interfaces") ? rest : "/clients"
+}
+
+function GeoAlias() {
+  const { pathname, search, hash } = useLocation()
+
+  return <Navigate to={pathname.replace(/^\/routing\/geo/, "/settings/geo") + search + hash} replace />
 }
 
 function BalancerLegacy({ remove = false }: { remove?: boolean }) {

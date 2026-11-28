@@ -34,8 +34,8 @@ export function DnsPolicyView({ policy }: { policy: DnsPolicy }) {
   if (policy.state === "unavailable") { return <span className="text-alarm">{t("routing.dnsUnavailable")}</span> }
 
   return <div className="flex flex-col gap-1 text-xs">
-    {policy.variant !== "single" && <span className="text-muted">{t(policy.variant === "round" ? "routing.dnsRound" : "routing.dnsSticky")}</span>}
-    {policy.options.map((one, index) => <div key={one.path || index} className="break-words">
+    {policy.variant !== "single" && <span className="text-muted">{t("routing.dnsRandom")}</span>}
+    {policy.options.map((one, index) => <div key={one.path || index} className="min-w-0 [overflow-wrap:anywhere]">
       {policy.options.length > 1 && <span className="text-muted">{one.path}: </span>}
       {one.servers.length > 0 ? one.servers.join(", ") : <span className="text-alarm">{t("routing.dnsMissing")}</span>}
     </div>)}

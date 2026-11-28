@@ -1,70 +1,28 @@
 import { useEffect, useRef, useState } from "react"
-import { Link } from "react-router-dom"
 import axios from "axios"
 import { complaint } from "@/api/auth"
 import { useBackup, useRestore } from "@/api/backup"
-import { useConfigs } from "@/api/configs"
-import type { Config } from "@/api/configs"
 import { useFailure } from "@/api/failure"
 import { useHealth } from "@/api/health"
-import { useOverview, useServices } from "@/api/overview"
-import type { Overview, ServiceFault, ServiceHealth } from "@/api/overview"
+import { useOverview } from "@/api/overview"
+import type { Overview } from "@/api/overview"
 import { scopes } from "@/api/scopes"
 import { busy, useApplyUpdate, useCheckUpdate, useSeeUpdate, useUpdate } from "@/api/update"
 import { Sparkline } from "@/components/Chart"
-import { certificateWhy } from "@/components/certificateWords"
 import type { Trace } from "@/components/Chart"
 import { Dialog } from "@/components/Dialog"
+import { ServiceStatus } from "@/components/ServiceStatus"
 import { useCrumbs } from "@/components/crumbs"
 import { Help } from "@/components/fields"
 import { card, danger, quiet, secondary, tool } from "@/components/styles"
 import { average, bytes, peak, percent, rate, share, span } from "@/format"
-import { useLanguage, useText } from "@/i18n"
-import type { Text, TextKey } from "@/i18n"
+import { useText } from "@/i18n"
+import type { TextKey } from "@/i18n"
 import { holds } from "@/store/authSlice"
 import { useAppDispatch, useAppSelector } from "@/store/hooks"
 import { updateWatched } from "@/store/uiSlice"
 
 const small = "rounded-md bg-brand px-2.5 py-1 text-xs font-medium text-white hover:bg-brand-hover disabled:opacity-50"
-
-const serviceTitles: Record<string, TextKey> = {
-  panel: "services.panel",
-  subscription: "services.subscription",
-  endpoint: "services.endpoint",
-  dns: "services.dns",
-  certificate: "services.certificate",
-  updates: "services.updates",
-}
-
-const serviceParts: Record<string, TextKey> = {
-  hello: "services.partHello",
-  speed: "services.partSpeed",
-  websocket: "services.partWebSocket",
-  subscription: "services.partSubscription",
-}
-
-const serviceFaults: Record<string, TextKey> = {
-  "no-host": "services.noHost",
-  "interface-down": "services.interfaceDown",
-  "port-refused": "services.portRefused",
-  "port-closed": "services.portClosed",
-  "front-down": "services.frontDown",
-  "front-fell": "services.frontFell",
-  "front-deaf": "services.frontDeaf",
-  "no-endpoint": "services.noEndpoint",
-  "resolver-down": "services.resolverDown",
-  "resolver-way": "services.resolverWay",
-  "certificate-unreadable": "services.certificateUnreadable",
-  "updates-directory": "services.updatesDirectory",
-  "updates-address": "services.updatesAddress",
-}
-
-const serviceRow =
-  "grid grid-cols-[14px_240px_minmax(0,1fr)_auto] items-baseline gap-x-2.5 gap-y-1 py-2 text-sm max-sm:grid-cols-[14px_minmax(0,1fr)_auto]"
-
-const serviceLine = "col-start-3 max-sm:col-span-2 max-sm:col-start-2"
-
-const serviceLink = "col-start-4 row-start-1 text-xs text-brand-ink hover:text-brand-lit max-sm:col-start-3"
 
 export function Dashboard() {
   const t = useText()
@@ -86,6 +44,7 @@ export function Dashboard() {
         ) : (
           <div className="text-sm text-muted">{t("page.loading")}</div>
         )}
+        <ServiceStatus issuesOnly />
       </div>
     )
   }
@@ -102,7 +61,7 @@ export function Dashboard() {
 
       <Head data={data} version={health.data?.version} />
 
-      <Services />
+      <ServiceStatus issuesOnly />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Meter
@@ -388,182 +347,6 @@ function Head({ data, version }: { data: Overview; version?: string }) {
       <Failed />
     </div>
   )
-}
-
-function Services() {
-  const t = useText()
-  const language = useLanguage()
-  const user = useAppSelector((s) => s.auth.user)
-  const report = useServices(true).data
-  const configs = useConfigs().data ?? []
-
-  if (!report || (report.services.length === 0 && report.panelPort === 0)) {
-    return null
-  }
-
-  const services = report.panelPort > 0 ? [panelService(report.panelPort, report.checked), ...report.services] : report.services
-  const change = (one: ServiceHealth) => serviceTarget(one, configs, (scope) => holds(user, scope))
-
-  return (
-    <div className={`px-4 py-3 ${card}`}>
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-sm font-medium text-ink">{t("services.title")}</span>
-        {report.checked && (
-          <span className="text-xs text-faint">
-            {t("services.checked", { time: new Date(report.checked).toLocaleTimeString(language) })}
-          </span>
-        )}
-      </div>
-
-      <div className="mt-1 divide-y divide-line">
-        {services.map((one) => (
-          <Service key={`${one.kind}:${one.name}`} one={one} to={change(one)} />
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function panelService(port: number, checked: string | null): ServiceHealth {
-  return {
-    kind: "panel",
-    name: "",
-    ports: [{ protocol: "tcp", port }],
-    shared: false,
-    parts: [],
-    faults: [],
-    notes: [],
-    until: null,
-    since: checked ?? "",
-  }
-}
-
-function serviceTarget(one: ServiceHealth, configs: Config[], may: (scope: string) => boolean): string | null {
-  switch (one.kind) {
-    case "panel":
-      return may(scopes.manageAccess) ? "/settings/server" : null
-    case "subscription":
-      return may(scopes.manageAccess) ? "/settings/subscriptions" : null
-    case "certificate":
-      return may(scopes.manageAccess) ? "/settings/certificates" : null
-    case "updates":
-      return may(scopes.manageAccess) && may(scopes.manageClientUpdates) ? "/settings/client-updates" : null
-    case "dns":
-      return may(scopes.manageRouting) ? "/routing/dns" : null
-    case "endpoint": {
-      const config = configs.find((item) => item.name === one.name)
-
-      return config !== undefined && may(scopes.manageInterfaces) ? `/interfaces/${config.id}/edit` : null
-    }
-    default:
-      return null
-  }
-}
-
-function Service({ one, to }: { one: ServiceHealth; to: string | null }) {
-  const t = useText()
-  const language = useLanguage()
-  const down = one.faults.length > 0
-  const tone = down ? "bg-alarm" : one.notes.length > 0 ? "bg-warn" : "bg-good"
-  const named = serviceTitles[one.kind]
-  const title = named ? t(named, { name: one.name }) : one.kind
-  const facts = serviceFacts(one, t, language)
-
-  return (
-    <div className={serviceRow}>
-      <span className={`size-2 self-center rounded-full ${tone}`} />
-      <span className="truncate text-ink" title={title}>
-        {title}
-      </span>
-      {to !== null && (
-        <Link to={to} className={serviceLink}>
-          {t("services.change")}
-        </Link>
-      )}
-      {facts !== "" && <span className={`text-muted ${serviceLine}`}>{facts}</span>}
-      {down && <span className={`text-alarm ${serviceLine}`}>{serviceDown(one, t, language)}</span>}
-      {!down &&
-        one.notes.map((note) => (
-          <span key={note.code} className={`text-warn ${serviceLine}`}>
-            {serviceNote(note, t)}
-          </span>
-        ))}
-    </div>
-  )
-}
-
-function serviceFacts(one: ServiceHealth, t: Text, language: string): string {
-  if (one.kind === "certificate") {
-    return one.until !== null && one.faults.length === 0 ? t("services.until", { date: day(one.until, language) }) : ""
-  }
-
-  const ports = one.ports.map((port) => `${port.protocol} ${port.port}`)
-  const place = ports.length > 0 ? ports.join(", ") : one.kind === "subscription" ? t("services.onEndpoints") : ""
-  const parts = one.parts.map((part) => {
-    const word = serviceParts[part]
-
-    return word ? t(word) : part
-  })
-
-  return [place, parts.join(", ")].filter((piece) => piece !== "").join(" · ")
-}
-
-function serviceDown(one: ServiceHealth, t: Text, language: string): string {
-  if (one.kind === "certificate") {
-    return one.faults
-      .map((fault) =>
-        fault.code === "certificate-expired" && one.until !== null
-          ? t("services.certificateExpired", { date: day(one.until, language) })
-          : fault.code === "certificate-unreadable"
-            ? serviceFault(fault, t)
-            : upper(certificateWhy(fault.code, fault.detail, t, language) ?? serviceFault(fault, t)),
-      )
-      .join("; ")
-  }
-
-  return t("services.down", {
-    time: moment(one.since, language),
-    why: one.faults.map((fault) => certificateWhy(fault.code, fault.detail, t, language) ?? serviceFault(fault, t)).join("; "),
-  })
-}
-
-// Opens a reason with a capital letter, as the lines of a certificate read.
-function upper(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1)
-}
-
-function serviceFault(fault: ServiceFault, t: Text): string {
-  if (fault.code === "interface-down" && fault.detail === "no-module") {
-    return t("services.noModule")
-  }
-
-  const word = serviceFaults[fault.code]
-  if (!word) {
-    return fault.detail !== "" ? `${fault.code} (${fault.detail})` : fault.code
-  }
-
-  const text = t(word, { detail: fault.detail })
-
-  return fault.detail !== "" && !text.includes(fault.detail) ? `${text} (${fault.detail})` : text
-}
-
-function serviceNote(note: ServiceFault, t: Text): string {
-  if (note.code !== "certificate-expiring") {
-    return note.detail !== "" ? `${note.code} (${note.detail})` : note.code
-  }
-
-  return note.detail === "0" ? t("services.certificateToday") : t("services.certificateExpiring", { days: note.detail })
-}
-
-function day(value: string, language: string): string {
-  return new Date(value).toLocaleDateString(language)
-}
-
-function moment(value: string, language: string): string {
-  const at = new Date(value)
-  const clock = at.toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" })
-
-  return at.toDateString() === new Date().toDateString() ? clock : `${at.toLocaleDateString(language)} ${clock}`
 }
 
 function Update() {

@@ -7,6 +7,12 @@ public static class RouteDefaults
 {
     public const string FallbackKey = "route-fallback";
 
+    public const string LocalKey = "route-local-networks";
+
+    public const string LocalName = "Local networks";
+
+    public static IReadOnlyList<string> LocalNetworks { get; } = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"];
+
     public const string InternetOnly = "internet-only";
 
     public static IReadOnlyList<string> PrivateNetworks { get; } =

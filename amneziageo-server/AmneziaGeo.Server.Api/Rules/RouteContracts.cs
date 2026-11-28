@@ -35,6 +35,8 @@ public sealed record RouteResponse(
     DateTimeOffset UpdatedUtc)
 {
     public bool IsDefault { get; init; }
+
+    public bool IsBundled { get; init; }
     public IReadOnlyList<TrafficRule> Criteria { get; init; } = [];
 }
 
@@ -157,6 +159,7 @@ public static class RouteAnswers
             rule.UpdatedUtc)
         {
             IsDefault = rule.IsDefault,
+            IsBundled = rule.IsBundled,
             Criteria = rule.Criteria,
         };
     }

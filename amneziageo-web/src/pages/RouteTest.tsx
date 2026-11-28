@@ -185,10 +185,10 @@ function Answer({
                 <tr key={step.rule} className="border-t border-line-soft">
                   <td className="px-4 py-3 text-faint tabular-nums">{places.get(step.rule) ?? ""}</td>
                   <td className="truncate px-4 py-3 text-ink">{step.name}</td>
-                  <td className={`truncate px-4 py-3 ${step.outcome === "match" ? "text-good" : "text-muted"}`}>
+                  <td className={`px-4 py-3 ${step.outcome === "match" ? "text-good" : "text-muted"}`}>
                     {t(outcome(step))}
                   </td>
-                  <td className="px-4 py-3 break-all text-body">{why(step, t)}</td>
+                  <td className="px-4 py-3 [overflow-wrap:anywhere] text-body">{why(step, t)}</td>
                 </tr>
               ))}
             </tbody>
@@ -263,11 +263,7 @@ function verdict(answer: RouteAnswer, t: Text): string {
 }
 
 function strategy(name: string): TextKey {
-  if (name === "round") {
-    return "balancers.round"
-  }
-
-  return name === "sticky" ? "balancers.sticky" : "balancers.priority"
+  return name === "random" ? "balancers.random" : name === "best" ? "balancers.best" : "balancers.priority"
 }
 
 function standing(member: RouteMember): TextKey {

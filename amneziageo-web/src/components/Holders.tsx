@@ -28,7 +28,7 @@ export function WayUse({ name, balancers, onBalancers }: { name: string; balance
       <span className={label}>{t("routing.table")}</span>
       <div className="mt-1 flex flex-col gap-1 text-sm">
         {through.map((one) => <Link key={one.id} to={`/routing/rules/${one.id}/edit`} className="text-brand-ink">{one.name}</Link>)}
-        {through.length === 0 && <span className="text-muted">—</span>}
+        {through.length === 0 && <span className="text-muted">-</span>}
       </div>
     </div>
     {onBalancers && <div className="sm:col-span-2">

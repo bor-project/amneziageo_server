@@ -15,4 +15,6 @@ public sealed record ProbeReading(bool IsReached, int Falls, DateTimeOffset At)
     public int Missed { get; init; }
 
     public DateTimeOffset? LastSuccess { get; init; }
+
+    public double? LatencyMilliseconds { get; init; }
 }

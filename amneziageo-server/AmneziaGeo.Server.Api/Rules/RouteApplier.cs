@@ -141,7 +141,9 @@ public sealed class RouteApplier
         var clients = await _clients.ListAsync(ct).ConfigureAwait(false);
         var basic = await _rules.ReadBasicAsync(ct).ConfigureAwait(false);
         var standIns = await StandInsAsync(resolver, ct).ConfigureAwait(false);
-        _live.Keep(_host.Carrying(outbounds));
+        var states = _host.States(outbounds);
+        _live.Keep(states.Where(one => one.Carries).Select(one => one.Name));
+        var latencies = Latencies(states);
         var plan = RoutePlan.Build(
             rules,
             outbounds,
@@ -151,7 +153,8 @@ public sealed class RouteApplier
             balancers,
             _live.Alive,
             clients,
-            basic) with
+            basic,
+            latencies) with
         {
             HostDns = SystemDns.Servers(configs.SelectMany(config => config.Address).Concat(resolver.Listen), resolver.Port, _logger),
             DnsOrigins = clients.Where(client => client.IsEnabled)
@@ -168,6 +171,10 @@ public sealed class RouteApplier
 
         return plan;
     }
+
+    internal static IReadOnlyDictionary<string, double> Latencies(IReadOnlyList<AmneziaGeo.Server.Routing.Outbound.OutboundState> states) =>
+        states.Where(one => one.Probe?.LatencyMilliseconds is not null)
+            .ToDictionary(one => one.Name, one => one.Probe!.LatencyMilliseconds!.Value, StringComparer.Ordinal);
 
     private static DnsOrigin? Origin(string text, string inbound) =>
         AwgAllowedIp.TryParse(text, out var range)

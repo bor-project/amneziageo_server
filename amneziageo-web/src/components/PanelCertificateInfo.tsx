@@ -71,7 +71,7 @@ function Details({ certificate, id }: { certificate: CertificateDetails; id: str
     <>
       <Shown id={`${id}-subject`} caption={t("certificate.subject")} value={certificate.subject} wide />
       <Shown id={`${id}-issuer`} caption={t("certificate.issuer")} value={certificate.issuer} wide />
-      <Shown id={`${id}-san`} caption="SAN" value={certificate.subjectAlternativeNames.join(", ") || "—"} wide />
+      <Shown id={`${id}-san`} caption="SAN" value={certificate.subjectAlternativeNames.join(", ") || "-"} wide />
       <Shown id={`${id}-from`} caption={t("certificate.notBefore")} value={new Date(certificate.notBefore).toLocaleString(language)} />
       <Shown id={`${id}-until`} caption={t("certificate.notAfter")} value={new Date(certificate.notAfter).toLocaleString(language)} />
       <Shown id={`${id}-key`} caption={t("certificate.key")} value={key} />

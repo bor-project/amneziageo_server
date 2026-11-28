@@ -180,7 +180,9 @@ public sealed class ServiceWatch : BackgroundService
             : found;
 
     private static bool Same(ServiceHealth one, ServiceHealth other) =>
-        one.Kind == other.Kind && string.Equals(one.Name, other.Name, StringComparison.Ordinal);
+        one.Kind == other.Kind && (one.ProxyId is { } id
+            ? id == other.ProxyId
+            : string.Equals(one.Name, other.Name, StringComparison.Ordinal));
 
     // Returns the note of a certificate that runs out soon, null without one.
     private static ServiceFault? Soon(ServiceHealth service) =>
@@ -237,7 +239,43 @@ public sealed class ServiceWatch : BackgroundService
             resolver,
             Certificates(subscription),
             Updates(),
-            _certificates?.Served(configs));
+            _certificates?.Served(configs))
+        {
+            Proxies = await ProxiesAsync(scope.ServiceProvider.GetRequiredService<TransportProxyStore>(), ct).ConfigureAwait(false),
+        };
+    }
+
+    private async Task<IReadOnlyList<ProxyFacts>> ProxiesAsync(TransportProxyStore store, CancellationToken ct)
+    {
+        var proxies = await store.ListAsync(ct).ConfigureAwait(false);
+        var faults = _services.Faults;
+        var found = new List<ProxyFacts>();
+        foreach (var proxy in proxies.Where(one => one.IsEnabled))
+        {
+            var fault = default(ServiceFault);
+            if (faults.TryGetValue(-proxy.Id, out var reason) && reason.Length > 0)
+            {
+                fault = new ServiceFault(ServiceChecks.ProxyFault, reason);
+            }
+            else if (proxy.Hosted && proxy.Transport == "websocket")
+            {
+                var state = await _fronts.StateAsync($"transport-proxy-{proxy.Id}", ct).ConfigureAwait(false);
+                if (!state.IsRunning)
+                {
+                    fault = new ServiceFault(ServiceChecks.FrontDown, state.Message);
+                }
+            }
+
+            if (proxy.Hosted || fault is not null)
+            {
+                var port = proxy.Hosted
+                    ? new ServicePort(proxy.Transport == "quic" ? FirewallPlan.Udp : FirewallPlan.Tcp, proxy.ListenPort == 0 ? proxy.Port : proxy.ListenPort)
+                    : null;
+                found.Add(new ProxyFacts(proxy.Id, proxy.Name, port, fault));
+            }
+        }
+
+        return found;
     }
 
     // Reads what the releases of the client are served with.

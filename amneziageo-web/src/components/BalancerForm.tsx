@@ -93,8 +93,8 @@ export function BalancerForm({
             className={`mt-1 ${field}`}
           >
             <option value="priority">{t("balancers.priority")}</option>
-            <option value="round">{t("balancers.round")}</option>
-            <option value="sticky">{t("balancers.sticky")}</option>
+            <option value="random">{t("balancers.random")}</option>
+            <option value="best">{t("balancers.best")}</option>
           </select>
         </div>
 

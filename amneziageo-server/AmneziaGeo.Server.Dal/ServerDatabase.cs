@@ -129,6 +129,7 @@ public static class ServerDatabase
                 await geo.SeedAsync(ct).ConfigureAwait(false);
                 await outbounds.SeedAsync(ct).ConfigureAwait(false);
                 await templates.SeedAsync(ct).ConfigureAwait(false);
+                await new RouteStore(db).SeedLocalAsync(ct).ConfigureAwait(false);
 
                 return await configs.SplitPathsAsync(ct).ConfigureAwait(false);
             },

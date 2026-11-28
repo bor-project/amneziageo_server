@@ -43,6 +43,7 @@ export interface EntryDraft {
 export interface RoutingEntry extends EntryDraft {
   id: number
   isDefault?: boolean
+  isBundled?: boolean
   criteria?: RoutingCriterion[]
   position: number
   state: RuleState
@@ -94,17 +95,16 @@ export function useRoutingEntries() {
   return useQuery({ queryKey: ["routing-entries"], queryFn: async () => (await client.get<RoutingEntry[]>("/routing-entries/table")).data })
 }
 
-export function useInternetOnlyProfile() {
-  return useRefreshing((request: { interfaceIds: number[]; name: string; addressesName: string }) =>
-    client.post<{ added: boolean }>("/routing-entries/profiles/internet-only", request).then(({ data }) => data))
-}
-
 export function useAddEntry() {
   return useRefreshing((draft: EntryDraft) => client.post("/routing-entries", entryPayload(draft)))
 }
 
 export function useChangeEntry() {
   return useRefreshing(({ id, draft }: { id: number; draft: EntryDraft }) => client.put(`/routing-entries/${id}`, entryPayload(draft)))
+}
+
+export function useResetEntry() {
+  return useRefreshing((id: number) => client.post(`/routing-entries/${id}/reset`))
 }
 
 export function useRemoveEntry() {

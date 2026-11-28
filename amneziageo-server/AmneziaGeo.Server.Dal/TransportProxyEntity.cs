@@ -6,6 +6,7 @@ namespace AmneziaGeo.Server.Dal;
 public sealed class TransportProxyEntity
 {
     public long Id { get; set; }
+    public long Position { get; set; }
     public long? LegacyConfigId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string Transport { get; set; } = "websocket";
