@@ -229,16 +229,30 @@ public static class BootstrapCommand
     private static async Task DnsRoutingAsync(Context context, CancellationToken ct)
     {
         var rules = await context.Rules.TableAsync(ct).ConfigureAwait(false);
-        var entry = rules.Count == 1 ? rules[0] : null;
-        var criterion = entry is { Criteria.Count: 1 } ? entry.Criteria[0] : null;
-        if (entry is not { IsEnabled: true, Action: RouteAction.Direct, Outbound.Length: 0 }
-            || entry.Clients.Count != 0 || entry.Inbounds.Count != 0 || entry.Ports.Count != 0 || entry.SourcePorts.Count != 0
-            || entry.Protocol != RouteProtocol.Any
-            || criterion is not { DefaultKey: RouteDefaults.FallbackKey or "resolver-default", DnsMode: TrafficDnsMode.Default }
-            || criterion.Targets.Count != 0 || criterion.Dns.Count != 0 || criterion.DnsMembers.Count != 0)
+        var initial = rules switch
+        {
+            [var fallback] => IsInitialDirect(fallback, local: false),
+            [var local, var fallback] => IsInitialDirect(local, local: true) && IsInitialDirect(fallback, local: false),
+            _ => false,
+        };
+        if (!initial)
         {
             throw new BootstrapFault("dns.routing", "initial DNS requires the fresh system-default direct routing entry; restore the initial routing policy or configure DNS after installation");
         }
+    }
+
+    private static bool IsInitialDirect(RouteRule entry, bool local)
+    {
+        if (entry is not { IsEnabled: true, Action: RouteAction.Direct, Outbound.Length: 0, Protocol: RouteProtocol.Any }
+            || entry.Clients.Count != 0 || entry.Inbounds.Count != 0 || entry.Ports.Count != 0 || entry.SourcePorts.Count != 0
+            || entry.Criteria is not [{ DnsMode: TrafficDnsMode.Default, Dns.Count: 0, DnsMembers.Count: 0 } criterion])
+        {
+            return false;
+        }
+
+        return local
+            ? criterion.DefaultKey == RouteDefaults.LocalKey && criterion.Targets.SequenceEqual(RouteDefaults.LocalNetworks)
+            : (criterion.DefaultKey is RouteDefaults.FallbackKey or "resolver-default") && criterion.Targets.Count == 0;
     }
 
     private static ServerConfig Endpoint(BootstrapEndpoint endpoint, string field)
