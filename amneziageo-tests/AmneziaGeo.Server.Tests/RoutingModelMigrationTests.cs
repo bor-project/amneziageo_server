@@ -7,6 +7,7 @@ using System.Text.Json;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Geo;
 using AmneziaGeo.Server.Routing.Dns;
+using AmneziaGeo.Server.Routing.Outbound;
 using AmneziaGeo.Server.Routing.Route;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -88,7 +89,7 @@ public sealed partial class RoutingModelMigrationTests
             Assert.Equal(mode == "outbound" ? upstreams : ["8.8.4.4"], ads!.Dns);
         }
 
-        var ways = await new OutboundStore(fixture.Db).ListAsync(default).ConfigureAwait(false);
+        var ways = await fixture.ReadRoutingModelOutboundsAsync().ConfigureAwait(false);
         Assert.Equal(["9.9.9.9"], ways.Single(way => way.Name == "edge").Dns);
         Assert.Equal(emptyChannelDns ? [] : new[] { "8.8.8.8" }, ways.Single(way => way.Name == "second").Dns);
         var balancers = await new BalanceStore(fixture.Db).ListAsync(default).ConfigureAwait(false);
@@ -300,7 +301,7 @@ public sealed partial class RoutingModelMigrationTests
             Assert.Equal(shared.Targets, Assert.Single(row.Criteria).Targets);
         }
         Assert.DoesNotContain(await definitions.ListAsync(default).ConfigureAwait(false), one => one.Name is "video-route" or "second-shared");
-        var ways = await new OutboundStore(fixture.Db).ListAsync(default).ConfigureAwait(false);
+        var ways = await fixture.ReadRoutingModelOutboundsAsync().ConfigureAwait(false);
         var clients = new[] { new TunnelClient { Name = "canary", Address = ["10.7.0.2/32"] } };
         var plan = RoutePlan.Build(rows, ways, GeoIndex.Load([], new MemoryGeoFiles()), ["wg-canary"], clients: clients);
         Assert.Equal(["9.9.9.9"], DnsRouting.Select(plan, "shared.example", IPAddress.Parse("10.7.0.2")).Servers);
@@ -405,6 +406,24 @@ public sealed partial class RoutingModelMigrationTests
 
         public Task MigrateRoutingModelAsync(CancellationToken ct = default) =>
             Db.GetService<IMigrator>().MigrateAsync("20261125220000_RoutingModel", ct);
+
+        public async Task<IReadOnlyList<OutboundConfig>> ReadRoutingModelOutboundsAsync()
+        {
+            var rows = await Db.Outbounds.AsNoTracking().OrderBy(row => row.Position)
+                .Select(row => new { row.Id, row.Name, row.Position, row.Kind, row.IsEnabled, row.Mark, row.Table, row.Dns })
+                .ToListAsync().ConfigureAwait(false);
+            return [.. rows.Select(row => new OutboundConfig
+            {
+                Id = row.Id,
+                Name = row.Name,
+                Kind = row.Kind,
+                Position = row.Position,
+                IsEnabled = row.IsEnabled,
+                Mark = (uint)row.Mark,
+                Table = row.Table,
+                Dns = row.Dns.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
+            })];
+        }
 
         public async Task SeedAsync(string version, string mode)
         {

@@ -21,8 +21,10 @@ public sealed class OutboundConnections : Migration
     protected override void Down(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.DropIndex("IX_Outbounds_ParentId", "Outbounds");
-        migrationBuilder.DropColumn("ParentId", "Outbounds");
-        migrationBuilder.DropColumn("ProxyId", "Outbounds");
-        migrationBuilder.DropColumn("ProxyToken", "Outbounds");
+        migrationBuilder.Sql("""
+            ALTER TABLE "Outbounds" DROP COLUMN "ParentId";
+            ALTER TABLE "Outbounds" DROP COLUMN "ProxyId";
+            ALTER TABLE "Outbounds" DROP COLUMN "ProxyToken";
+            """);
     }
 }

@@ -36,27 +36,35 @@ test("priority uses the first live member and changes when that member becomes u
   assert.deepEqual(selected(rule, "pool", servers, [down]).options, [{ path: "second", servers: ["10.9.0.1"] }])
 })
 
-test("round and sticky retain every possible live path rather than claiming one active DNS", () => {
-  for (const strategy of ["round", "sticky"]) {
-    const answer = selected(rule, "pool", servers, [balancer(strategy)])
-    assert.equal(answer.variant, strategy)
-    assert.deepEqual(answer.options.map(one => one.path), ["first", "second"])
-    assert.deepEqual(answer.options.map(one => one.servers), [["10.8.0.1"], ["10.9.0.1"]])
-  }
+test("random shows the DNS of every live member", () => {
+  const pool = balancer("random")
+  const answer = selected(rule, "pool", servers, [pool])
+  assert.equal(answer.variant, "random")
+  assert.deepEqual(answer.options, [{ path: "first", servers: ["10.8.0.1"] }, { path: "second", servers: ["10.9.0.1"] }])
+  const down = { ...pool, state: { members: [pool.state.members[0], { ...pool.state.members[1], isAlive: false }] } }
+  assert.deepEqual(selected(rule, "pool", servers, [down]).options, [{ path: "first", servers: ["10.8.0.1"] }])
+})
+
+test("best shows the preferred live member, falling back to member order", () => {
+  const pool = balancer("best")
+  const preferred = selected(rule, "pool", servers, [{ ...pool, state: { ...pool.state, preferred: "second" } }])
+  assert.equal(preferred.variant, "single")
+  assert.deepEqual(preferred.options, [{ path: "second", servers: ["10.9.0.1"] }])
+  assert.deepEqual(selected(rule, "pool", servers, [pool]).options, [{ path: "first", servers: ["10.8.0.1"] }])
 })
 
 test("balancer DNS overrides inherited member addresses while keeping all possible paths", () => {
-  const answer = selected(rule, "pool", servers, [balancer("round", { dns: ["1.1.1.1"] })])
+  const answer = selected(rule, "pool", servers, [balancer("random", { dns: ["1.1.1.1"] })])
   assert.deepEqual(answer.options, [{ path: "first", servers: ["1.1.1.1"] }, { path: "second", servers: ["1.1.1.1"] }])
 })
 
 test("custom member overrides remain visible until a preset replaces and clears them", () => {
   const saved = { ...rule, dnsMode: "custom", dns: ["1.1.1.1", "1.0.0.1"], dnsMembers: { second: ["10.99.0.1"] } }
   assert.equal(dnsChoice(saved), "custom")
-  assert.deepEqual(selected(saved, "pool", servers, [balancer("round")]).options[1].servers, ["10.99.0.1"])
+  assert.deepEqual(selected(saved, "pool", servers, [balancer("random")]).options[1].servers, ["10.99.0.1"])
   const preset = { ...saved, ...dnsChosen(saved, "google") }
   assert.deepEqual(preset.dnsMembers, {})
-  assert.deepEqual(selected(preset, "pool", servers, [balancer("round")]).options[1].servers, ["8.8.8.8", "8.8.4.4"])
+  assert.deepEqual(selected(preset, "pool", servers, [balancer("random")]).options[1].servers, ["8.8.8.8", "8.8.4.4"])
   assert.deepEqual(saved.dnsMembers, { second: ["10.99.0.1"] })
 })
 
@@ -81,7 +89,7 @@ test("disabled and unavailable processing objects never preview DNS through a di
   const custom = { ...rule, dnsMode: "custom", dns: ["1.1.1.1"] }
   for (const current of [rule, custom]) {
     assert.equal(selected(current, "first", [server("first", ["10.8.0.1"], false)]).state, "unavailable")
-    assert.equal(selected(current, "pool", servers, [balancer("round", { isEnabled: false })]).state, "unavailable")
+    assert.equal(selected(current, "pool", servers, [balancer("random", { isEnabled: false })]).state, "unavailable")
     assert.equal(selected(current, "missing").state, "unavailable")
     assert.equal(dnsPolicy(current, { action: "block", outbound: "" }, servers, [], ["192.168.1.1"]).state, "blocked")
   }

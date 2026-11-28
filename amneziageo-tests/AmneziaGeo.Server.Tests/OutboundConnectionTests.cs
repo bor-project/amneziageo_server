@@ -134,6 +134,10 @@ public sealed class OutboundConnectionTests
         Assert.Equal(["9.9.9.9"], legacy.Dns);
         Assert.Equal("wss://relay.example.test:443/legacy", legacy.Proxy);
         Assert.Equal(["bor"], Assert.Single(await new BalanceStore(db).ListAsync(default).ConfigureAwait(false)).Members);
+
+        await migrator.MigrateAsync("20261128151000_BalanceStrategies").ConfigureAwait(false);
+        await migrator.MigrateAsync().ConfigureAwait(false);
+        Assert.Equal(legacy.Proxy, Assert.Single(await new OutboundStore(db).ListAsync(default).ConfigureAwait(false)).Proxy);
     }
 
     private static OutboundConfig Draft(string name, string address) => new()

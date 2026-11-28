@@ -76,12 +76,21 @@ public sealed class RoutingEndpointTests
             api.DefaultRequestHeaders.Remove("X-Test-Readonly");
             var original = await api.GetFromJsonAsync<TrafficRule[]>("traffic-rules").ConfigureAwait(false);
             Assert.Empty(original!);
+            bench.Db.Seeds.RemoveRange(bench.Db.Seeds.Where(seed => seed.Name == RouteDefaults.LocalKey));
+            await bench.Db.SaveChangesAsync().ConfigureAwait(false);
+            await new RouteStore(bench.Db).SeedLocalAsync(default).ConfigureAwait(false);
             using var addedProfile = await api.PostAsJsonAsync(profile, new { InterfaceIds = new[] { inbound.Id } }).ConfigureAwait(false);
             addedProfile.EnsureSuccessStatusCode();
             Assert.True((await addedProfile.Content.ReadFromJsonAsync<JsonElement>().ConfigureAwait(false)).GetProperty("added").GetBoolean());
             using var repeatedProfile = await api.PostAsJsonAsync(profile, new { InterfaceIds = new[] { inbound.Id } }).ConfigureAwait(false);
             repeatedProfile.EnsureSuccessStatusCode();
             Assert.False((await repeatedProfile.Content.ReadFromJsonAsync<JsonElement>().ConfigureAwait(false)).GetProperty("added").GetBoolean());
+            var rows = (await api.GetFromJsonAsync<RouteResponse[]>("routing-entries/table").ConfigureAwait(false))!;
+            var local = Assert.Single(rows, route => route.IsBundled && !route.IsDefault);
+            var restricted = Assert.Single(rows, route => route.Name == "Internet only");
+            Assert.Equal(RouteAction.Block, restricted.Action);
+            Assert.Equal(["awg0"], restricted.Inbounds);
+            Assert.True(restricted.Position < local.Position);
 
             var defaults = await api.GetFromJsonAsync<System.Text.Json.JsonElement>("traffic-rules/dns-defaults").ConfigureAwait(false);
             Assert.Equal(System.Text.Json.JsonValueKind.Array, defaults.GetProperty("servers").ValueKind);
