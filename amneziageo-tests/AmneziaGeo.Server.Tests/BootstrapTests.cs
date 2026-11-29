@@ -131,19 +131,44 @@ public sealed class BootstrapTests : IDisposable
         Assert.True(ConfigRules.IsPlain(Assert.Single(await context.Configs.ListAsync(CancellationToken.None).ConfigureAwait(false)).Obfuscation));
     }
 
-    [Fact]
-    public async Task InitialDnsSubscriptionsAndClientReleasesUseTheProductStores()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InitialDnsSubscriptionsAndClientReleasesUseTheProductStores(bool restoreDefaults)
     {
         var setup = Setup() with
         {
             Dns = new DnsSettings { IsEnabled = true, Port = 1053, Listen = ["127.0.0.1"] },
             Subscriptions = new SubscriptionSettings { IsEnabled = false, Title = "Compose subscriptions" },
             ClientUpdates = new ClientUpdateSettings { IsEnabled = false, Path = "updates" },
+            RoutingDefaults = restoreDefaults,
         };
         Assert.Equal(0, await Run(setup).ConfigureAwait(false));
         using var context = Context.Open(Database);
         Assert.Equal(1053, (await context.Dns.ReadAsync(CancellationToken.None).ConfigureAwait(false)).Port);
         Assert.Equal("Compose subscriptions", (await context.Subscriptions.ReadAsync(CancellationToken.None).ConfigureAwait(false)).Title);
+        var routes = await context.Rules.TableAsync(CancellationToken.None).ConfigureAwait(false);
+        Assert.Equal([RouteDefaults.LocalKey, RouteDefaults.TorrentKey, RouteDefaults.FallbackKey],
+            routes.Select(route => Assert.Single(route.Criteria).DefaultKey));
+    }
+
+    [Fact]
+    public async Task DisabledTorrentRulePreventsInitialDnsSetup()
+    {
+        using (var context = Context.Open(Database))
+        {
+            var torrent = Assert.Single(await context.Rules.TableAsync(default).ConfigureAwait(false),
+                rule => rule.Protocol == RouteProtocol.BitTorrent);
+            var disabled = await context.Rules.SwitchAsync(torrent.Id, false, default).ConfigureAwait(false);
+            Assert.True(disabled.IsOk, disabled.Message);
+        }
+
+        var setup = Setup() with { Dns = new DnsSettings { IsEnabled = true, Port = 1053, Listen = ["127.0.0.1"] }, RoutingDefaults = true };
+        Assert.Equal(78, await Run(setup).ConfigureAwait(false));
+        using var reopened = Context.Open(Database);
+        Assert.False(await reopened.Accounts.HasAdminAsync(CancellationToken.None).ConfigureAwait(false));
+        Assert.False(Assert.Single(await reopened.Rules.TableAsync(default).ConfigureAwait(false),
+            rule => rule.Protocol == RouteProtocol.BitTorrent).IsEnabled);
     }
 
     [Fact]
@@ -167,15 +192,18 @@ public sealed class BootstrapTests : IDisposable
         using (var context = Context.Open(Database))
         {
             var routes = await context.Rules.TableAsync(CancellationToken.None).ConfigureAwait(false);
-            Assert.Equal(2, routes.Count);
-            Assert.All(routes, route => Assert.True(route.IsBundled));
+            Assert.Equal(3, routes.Count);
+            Assert.True(routes[0].IsBundled);
+            Assert.Equal(RouteProtocol.BitTorrent, routes[1].Protocol);
+            Assert.Equal(RouteAction.Block, routes[1].Action);
+            Assert.True(routes[2].IsDefault);
         }
         using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, ForeignKeys = true }.ToString()))
         {
             await connection.OpenAsync().ConfigureAwait(false);
             using var command = connection.CreateCommand();
             command.CommandText = "DELETE FROM RoutingEntries";
-            Assert.Equal(2, await command.ExecuteNonQueryAsync().ConfigureAwait(false));
+            Assert.Equal(3, await command.ExecuteNonQueryAsync().ConfigureAwait(false));
         }
         Assert.Equal(78, await Run(setup).ConfigureAwait(false));
         Assert.Null(PanelStore.Held(Database));

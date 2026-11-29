@@ -127,8 +127,9 @@ The initial resolver uses the fresh direct `Default DNS` routing entry and the s
 same container environment that runs the panel. Bootstrap probes those effective servers after excluding
 the resolver's own addresses, as runtime routing does. An empty list or a failed protocol/TLS reply refuses
 installation at `dns.systemServers` or its index. The listener may be used without a VPN interface when
-`dns.listen` is explicit. A missing or changed initial DNS routing entry refuses at `dns.routing`;
-`routingDefaults` restores bundled traffic rules/presets, not a deleted DNS routing entry.
+`dns.listen` is explicit. Bootstrap accepts the standard routing table for a fresh installation, including
+its BitTorrent block, and the older initial tables. A missing or modified initial policy fails at `dns.routing`.
+`routingDefaults` adds bundled address groups and presets.
 
 DNS server selection belongs to traffic rules and directions after installation. The former `dns.upstreams`,
 `dns.selection` and `dns.outbound` keys are rejected with their exact JSON path; they are not silently mapped

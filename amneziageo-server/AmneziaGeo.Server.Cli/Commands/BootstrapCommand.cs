@@ -233,6 +233,8 @@ public static class BootstrapCommand
         {
             [var fallback] => IsInitialDirect(fallback, local: false),
             [var local, var fallback] => IsInitialDirect(local, local: true) && IsInitialDirect(fallback, local: false),
+            [var local, var torrent, var fallback] => IsInitialDirect(local, local: true)
+                && IsInitialTorrent(torrent) && IsInitialDirect(fallback, local: false),
             _ => false,
         };
         if (!initial)
@@ -240,6 +242,13 @@ public static class BootstrapCommand
             throw new BootstrapFault("dns.routing", "initial DNS requires the fresh system-default direct routing entry; restore the initial routing policy or configure DNS after installation");
         }
     }
+
+    private static bool IsInitialTorrent(RouteRule entry) => entry is
+    {
+        IsEnabled: true, Action: RouteAction.Block, Protocol: RouteProtocol.BitTorrent, Outbound.Length: 0,
+        Clients.Count: 0, Inbounds.Count: 0, Ports.Count: 0, SourcePorts.Count: 0,
+        Criteria: [{ DefaultKey: RouteDefaults.TorrentKey, Targets.Count: 0, DnsMode: TrafficDnsMode.Skip, Dns.Count: 0, DnsMembers.Count: 0 }],
+    };
 
     private static bool IsInitialDirect(RouteRule entry, bool local)
     {
