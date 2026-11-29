@@ -28,6 +28,11 @@ public static partial class ConfigRules
     public const int MinMtu = 576;
 
     /// <summary>
+    /// Minimum IPv6 link MTU.
+    /// </summary>
+    public const int Ipv6MinMtu = 1280;
+
+    /// <summary>
     /// The largest packet size an endpoint gives clients.
     /// </summary>
     public const int MaxMtu = 9000;
@@ -90,7 +95,7 @@ public static partial class ConfigRules
         ?? CheckRanges(config.AllowedIps, "bad-allowed", "the client")
         ?? CheckBlocked(config.Blocked)
         ?? CheckServers(config.Dns)
-        ?? CheckMtu(config.Mtu)
+        ?? CheckMtu(config.Mtu, config.Address)
         ?? CheckKeepalive(config.Keepalive)
         ?? CheckOfflineAfter(config.OfflineAfter, config.Keepalive)
         ?? CheckKey(config.PrivateKey)
@@ -381,10 +386,31 @@ public static partial class ConfigRules
         return null;
     }
 
-    private static ConfigFault? CheckMtu(int mtu) =>
-        mtu == 0 || mtu is >= MinMtu and <= MaxMtu
-            ? null
-            : Fault("bad-mtu", $"the packet size is outside {MinMtu} to {MaxMtu}");
+    /// <summary>
+    /// Checks the MTU of an interface.
+    /// </summary>
+    public static ConfigFault? CheckMtu(int mtu, IReadOnlyList<string> addresses)
+    {
+        if (mtu == 0)
+        {
+            return null;
+        }
+
+        if (mtu is < MinMtu or > MaxMtu)
+        {
+            return Fault("bad-mtu", $"the packet size is outside {MinMtu} to {MaxMtu}");
+        }
+
+        return mtu < Ipv6MinMtu && HasIpv6Address(addresses)
+            ? Fault("bad-ipv6-mtu", $"an interface with IPv6 requires an MTU of at least {Ipv6MinMtu}")
+            : null;
+    }
+
+    /// <summary>
+    /// Checks whether the interface has an IPv6 address.
+    /// </summary>
+    public static bool HasIpv6Address(IReadOnlyList<string> addresses) =>
+        addresses.Any(address => AwgAllowedIp.TryParse(address, out var range) && range.IsSix);
 
     private static ConfigFault? CheckKeepalive(int keepalive) =>
         keepalive is >= 0 and <= MaxKeepalive

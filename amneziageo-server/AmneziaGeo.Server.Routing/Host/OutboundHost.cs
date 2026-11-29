@@ -176,9 +176,9 @@ public sealed class OutboundHost : IDisposable
             return false;
         }
 
-        await _network.AddressAsync(outbound.Name, OutboundDevice.Hosts(outbound.Address), ct).ConfigureAwait(false);
-        await _network.UpAsync(outbound.Name, outbound.Mtu, ct).ConfigureAwait(false);
-        await _network.RouteAsync(outbound.Name, outbound.Table, ct).ConfigureAwait(false);
+        var mtu = await _network.UpAsync(outbound.Name, OutboundDevice.Hosts(outbound.Address), outbound.Mtu, ct)
+            .ConfigureAwait(false);
+        await _network.RouteAsync(outbound.Name, outbound.Table, mtu, ct).ConfigureAwait(false);
 
         return true;
     }
@@ -339,9 +339,9 @@ public sealed class OutboundHost : IDisposable
         }
 
         _devices.Apply(update with { ReplacePeers = !Holds(outbound) });
-        await _network.AddressAsync(outbound.Name, OutboundDevice.Hosts(outbound.Address), ct).ConfigureAwait(false);
-        await _network.UpAsync(outbound.Name, outbound.Mtu, ct).ConfigureAwait(false);
-        await _network.RouteAsync(outbound.Name, outbound.Table, ct).ConfigureAwait(false);
+        var mtu = await _network.UpAsync(outbound.Name, OutboundDevice.Hosts(outbound.Address), outbound.Mtu, ct)
+            .ConfigureAwait(false);
+        await _network.RouteAsync(outbound.Name, outbound.Table, mtu, ct).ConfigureAwait(false);
         _paths[outbound.Name] = PathOf(outbound);
     }
 

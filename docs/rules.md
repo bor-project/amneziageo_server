@@ -1,10 +1,10 @@
 # Routing rules
 
-**Routing** has four tabs: **Routing**, **Linked servers**, **Balancers** and **Proxies**. Use **Add** on the relevant tab or open a row by its name. The edit page returns to the originating table on save or cancel. Its breadcrumbs also return to the parent and ask before discarding unsaved changes.
+**Routing** has four tabs: **Routing**, **Linked servers**, **Balancers** and **DNS service**. Open **Proxies** in the sidebar and **Geo data** in Settings. Save applies the edit in place. Use Close or the breadcrumbs to return to the list, with a prompt for unsaved changes.
 
 A row defines its destinations, filters, processing method and DNS. Rules are evaluated in table order. The pinned **Default** row handles traffic that matches none of the entries above it. A new installation uses the host route and host DNS. The row always stays enabled and last.
 
-The rule editor accepts the [supported destination formats](#destinations) and can insert Geo categories. DNS can inherit from the selected route, use a preset or contain explicit addresses. The route tester and routing exchange are available on the first tab. The Geo sources and resolver service settings are available from the routing tools.
+The rule editor accepts the [supported destination formats](#destinations) and can insert Geo categories. DNS can inherit from the selected route, use a preset or contain explicit addresses. The route tester and routing exchange are available on the first tab. The DNS service tab configures the listener and cache. Per-domain DNS is configured in the routing row.
 
 ## Standard rules
 
@@ -33,6 +33,28 @@ On interfaces with DNS redirection disabled, an internal resolver needs an expli
 
 Applying the preset again adds only interfaces without a corresponding rule. The destinations can be edited and the rules can be moved, disabled or deleted like other routing rules. Installs and updates do not
 activate the preset automatically.
+
+## Standard rules
+
+A fresh installation starts with **Local networks** (Direct for `10.0.0.0/8`, `172.16.0.0/12`,
+`192.168.0.0/16` and `fc00::/7`), **BitTorrent** (Block for the recognized protocol, DNS set to
+**Next rule**) and the pinned **Default** (Direct with default DNS). **Add default rules** fills gaps
+in local-network coverage and adds a global BitTorrent block when absent. It appends above Default
+and respects existing unscoped entries that cover the same traffic. Existing rows retain their settings
+and relative order. **Reset to defaults** replaces the table after confirmation. Use the rule editor to
+reset an individual bundled rule.
+
+The BitTorrent rule checks traffic signatures on IPv4 and IPv6. It recognizes the plaintext peer handshake
+in a single TCP segment, the same handshake in supported uTP packets, the UDP tracker connect request,
+and DHT queries or replies starting with the standard bencoded node ID field. The matcher reads packet
+headers and payload prefixes. Encrypted handshakes, signatures split across TCP segments and DHT packets
+with other initial fields are outside those signatures. Higher-priority rules still take precedence.
+
+The default actions use these `routing:write` endpoints:
+
+- `POST /api/routing-entries/defaults/add`
+- `POST /api/routing-entries/defaults/reset`
+- `POST /api/routing-entries/{id}/reset`
 
 ## Rights and routes
 
@@ -76,9 +98,8 @@ earlier release keeps its existing meaning.
 - blocking does not forward the question.
 
 Changing a linked server or balancer updates this inherited choice without copying its addresses into every rule.
-Missing DNS or an unavailable processing object does not select a different public resolver or a direct path.
-Priority balancing shows the first available member. Round and sticky balancing can use different members, so the
-panel shows possible member DNS values rather than claiming that one server is always selected.
+An unavailable processing object holds matching traffic and DNS. For linked servers, a chosen proxy is part of the processing path. An unavailable chosen proxy does not select Direct.
+Priority uses the first available member. Best uses the preferred member from comparable probe results. Random can select different available members, so the panel can show several possible resolver addresses.
 
 Cloudflare, Google and Quad9 presets store explicit DNS addresses as `dnsMode: "custom"`; custom mode also accepts
 the supported plain DNS, DNS-over-TLS and DNS-over-HTTPS forms described in [dns.md](dns.md). The address syntax

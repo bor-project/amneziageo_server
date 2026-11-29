@@ -113,8 +113,7 @@ public sealed class EndpointHost
             }
 
             _devices.Apply(update);
-            await _network.AddressAsync(config.Name, config.Address, ct).ConfigureAwait(false);
-            await _network.UpAsync(config.Name, config.Mtu, ct).ConfigureAwait(false);
+            await _network.UpAsync(config.Name, config.Address, config.Mtu, ct).ConfigureAwait(false);
             if (!config.UdpPrivate)
             {
                 await ClearUdpAsync(config.Name, ct).ConfigureAwait(false);

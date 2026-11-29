@@ -21,7 +21,7 @@ share a namespace. The settings open on a separate page under **Routing → Bala
 | Setting | Holds |
 |---|---|
 | Name | what the rules call the balancer by, up to 32 characters |
-| Strategy | `priority`, `round` or `sticky` |
+| Strategy | `priority`, `random` or `best` |
 | Linked servers | up to 16 registered connections, in the order they are taken |
 | DNS | optional default resolvers; empty uses the DNS of the selected linked server |
 | On | whether the rules that name the balancer go on the host |
@@ -32,19 +32,15 @@ removed and reordered, and existing local paths remain available to preserve ear
 
 An address set in Default DNS mode uses this balancer's DNS when the field is populated, otherwise the DNS of its
 selected member. A custom address-set policy uses its own resolvers and any migrated member overrides instead.
-Questions travel through the selected member in either case. Priority preview can name the first available member;
-round and sticky previews show the possible live member DNS values, since selection can vary by question or client.
+Questions travel through the selected member in either case. Priority uses the first available member. Random can choose different members, so the preview can show multiple DNS values.
 Missing member DNS or an unavailable balancer does not switch to an unrelated resolver or direct access.
 
 ## The strategies
 
-`priority` gives the traffic to the first outbound of the list that carries traffic, and moves to the
-next one when it stops answering. `round` hands the connections to the live outbounds one after another,
-through `numgen inc`. `sticky` picks by the address of the client, through `jhash ip saddr` under a seed the
-balancer keeps, so one client stays on one outbound while the set of live members does not change. The seed
-comes from the number of the balancer, which means it survives every write of the ruleset and every restart
-of the panel; without it nftables takes a fresh random seed each time the ruleset is loaded and the clients
-change places.
+`priority` picks the first available member in configured order. `random` picks an available member
+for each new connection. `best` chooses the lowest measured latency when all available members share
+the same probe destination and have samples, otherwise it follows priority order. Existing Round and
+By client values are presented as Priority in the current editor.
 
 ## What carries traffic
 
@@ -61,17 +57,10 @@ takes a handshake or a probe.
 
 ## What the host takes
 
-A rule that leaves through a balancer with one live member sets its mark, exactly as a rule that names
-an outbound. With more than one member the mark comes out of a map:
-
-```
-ip daddr @r1v4 meta mark set numgen inc mod 2 map { 0 : 0xa602, 1 : 0xa601 } return
-ip daddr @r1v4 meta mark set jhash ip saddr mod 2 map { 0 : 0xa602, 1 : 0xa601 } return
-```
-
-`sticky` needs the family of the address, so a rule that matches every address takes two lines, one
-under `meta nfproto ipv4` and one under `meta nfproto ipv6`. The mark is kept on the connection the same
-way, so a connection stays on the outbound it was given even when the next packet would fall elsewhere.
+A rule with a single selected member sets the member's mark. Random selects a live member with
+an nftables random map. Connection tracking retains the chosen mark for subsequent packets.
+A linked server can be listed with distinct connection choices. Each peer runs one path at a time.
+Independent concurrent paths require different client configurations.
 
 ## When a rule stays off the host
 
@@ -87,8 +76,7 @@ carries again; see the reasons in `rules.md`.
 ## What the panel shows
 
 Members, strategy and DNS are edited on a separate page. The DNS preview follows the current draft and available
-member metadata. Save and Cancel return to the originating list with its filter; a balancer opened from an
-unfinished rule returns to that retained rule.
+member metadata. Save retains the editor. Close or follow the breadcrumbs to return to the originating list and its filter. A balancer opened from an unfinished rule returns to that retained draft.
 
 The section names the balancer, its strategy, the outbounds it picks from with the live ones marked, and
-whether it is on the host. A balancer a rule leaves through is not removed until the rule is changed.
+whether it is available. A balancer a rule leaves through is not removed until the rule is changed.

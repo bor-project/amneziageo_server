@@ -100,25 +100,20 @@ public sealed class Ledger : IHostNetwork
     }
 
     /// <summary>
-    /// Replaces the address ranges of an interface.
+    /// Sets the MTU and addresses and brings the interface up.
     /// </summary>
-    public Task AddressAsync(string name, IReadOnlyList<string> addresses, CancellationToken ct) =>
-        Step($"address {name} {string.Join(" ", addresses)}");
-
-    /// <summary>
-    /// Sets the packet size of an interface and brings it up.
-    /// </summary>
-    public Task UpAsync(string name, int mtu, CancellationToken ct)
+    public async Task<int> UpAsync(string name, IReadOnlyList<string> addresses, int mtu, CancellationToken ct)
     {
+        await Step($"address {name} {string.Join(" ", addresses)}").ConfigureAwait(false);
         Down.Remove(name);
-
-        return Step($"up {name} {mtu}");
+        await Step($"up {name} {mtu}").ConfigureAwait(false);
+        return mtu;
     }
 
     /// <summary>
     /// Puts the way out through an interface into a routing table.
     /// </summary>
-    public Task RouteAsync(string name, int table, CancellationToken ct) => Step($"route {name} {table}");
+    public Task RouteAsync(string name, int table, int mtu, CancellationToken ct) => Step($"route {name} {table}");
 
     /// <summary>
     /// Lets the host pass packets between interfaces, in both families.

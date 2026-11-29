@@ -26,19 +26,14 @@ public interface IHostNetwork
     Task RemoveLinkAsync(string name, CancellationToken ct);
 
     /// <summary>
-    /// Replaces the address ranges of an interface.
+    /// Sets the MTU and addresses and brings the interface up.
     /// </summary>
-    Task AddressAsync(string name, IReadOnlyList<string> addresses, CancellationToken ct);
-
-    /// <summary>
-    /// Sets the packet size of an interface and brings it up.
-    /// </summary>
-    Task UpAsync(string name, int mtu, CancellationToken ct);
+    Task<int> UpAsync(string name, IReadOnlyList<string> addresses, int mtu, CancellationToken ct);
 
     /// <summary>
     /// Puts the way out through an interface into a routing table.
     /// </summary>
-    Task RouteAsync(string name, int table, CancellationToken ct);
+    Task RouteAsync(string name, int table, int mtu, CancellationToken ct);
 
     /// <summary>
     /// Clears a routing table.

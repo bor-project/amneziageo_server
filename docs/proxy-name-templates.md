@@ -1,6 +1,6 @@
 # Name templates
 
-The panel's **Settings → Name templates** page contains the existing client
+The panel's **Settings → Data and templates → Name templates** page contains the existing client
 configuration name template and a separate proxy name template. Both use
 case-insensitive substitutions in braces and provide a preview from an existing
 record. Unknown substitutions and control characters are rejected; a template
@@ -24,11 +24,11 @@ client configuration names. An empty result uses the original proxy name.
 Published names are limited to 64 UTF-16 code units for compatibility with
 existing clients; truncation preserves surrogate pairs.
 
-The default `{PROXY}` preserves existing labels. The mask changes the `name`
-sent in both `proxies` and `proxiesV2` hello catalogs. It does not rename stored
-proxy records, alter source/ID, credentials, destination restrictions, listener
-configuration, or client template selections. The new label is sent on the next
-hello without a server restart. Existing clients consume the same catalog shape.
+The default is `{PROXY}-{HOST}-{TRANSPORT}`. A new record starts with the name
+`proxy`. A stored name is required and must be unique within its transport.
+The mask supplies the display name in the panel list and the `name` in both
+hello catalogs. The saved name is still the value of `{PROXY}`. Credentials,
+listener settings and catalog IDs remain associated with the same record.
 
 `GET /api/panel` includes `proxyNameTemplate`.
 `PUT /api/panel` accepts the field; omission preserves the saved value for older

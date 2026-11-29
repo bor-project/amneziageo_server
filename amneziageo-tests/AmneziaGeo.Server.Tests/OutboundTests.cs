@@ -133,6 +133,22 @@ public class OutboundTests
         Assert.Equal(code, OutboundRules.Check(outbound)!.Code);
     }
 
+    [Theory]
+    [InlineData(false, 1200, null)]
+    [InlineData(true, 0, null)]
+    [InlineData(true, 1200, "bad-ipv6-mtu")]
+    [InlineData(true, 1280, null)]
+    public void ALinkedTunnelMtuRespectsItsAddressFamily(bool ipv6, int mtu, string? fault)
+    {
+        var outbound = Tunnel() with
+        {
+            Address = ipv6 ? ["10.8.1.5/32", "fd00:891::5/128"] : ["10.8.1.5/32"],
+            Mtu = mtu,
+        };
+
+        Assert.Equal(fault, OutboundRules.Check(outbound)?.Code);
+    }
+
     [Fact]
     public void AnOutboundWithAHeaderKeyTheKernelWouldRefuseIsNotTaken()
     {

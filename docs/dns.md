@@ -114,8 +114,7 @@ item 29 and the installation offer the same once the resolver answers. A host wi
 ufw whose rules nftables shows only as matches of iptables names nothing.
 
 The processing rule determines the socket mark used for the query. A linked server uses its own mark, and a
-balancer selects an available member using its strategy. Priority uses the first available member; round can
-select different members for successive queries; sticky uses the client context when it is available. Custom
+balancer selects an available member using its strategy. Priority uses the first available member. Best uses comparable DNS probe results with priority as the fallback. Random can select different members for successive queries. Custom
 member overrides are selected only for the member carrying the question. With Default mode, a balancer's own DNS
 takes precedence over its member's source DNS.
 

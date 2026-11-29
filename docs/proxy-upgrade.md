@@ -18,7 +18,7 @@ The retained installer also handles returning from the legacy release to the new
 
 Snapshots created by older installers remain readable, but they contain no proxy file copies. They cannot recover legacy files already deleted by the newer panel. If a required legacy environment file is missing from such a snapshot and the host, rollback refuses before stopping the running panel; restore a pre-upgrade configuration backup first.
 
-Rollback keeps the database, following the existing package rollback behavior. Failed installation restores the database backup taken before switching releases. Do not manually enable a legacy instance while the new daemon owns its listener.
+Panel rollback restores the database snapshot bound to the target release. Failed installation restores the database backup taken before switching releases. See [updates.md](updates.md#rollback). Do not manually enable a legacy instance while the new daemon owns its listener.
 
 ## Process failures
 
