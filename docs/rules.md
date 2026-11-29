@@ -6,6 +6,19 @@ A row defines its destinations, filters, processing method and DNS. Rules are ev
 
 The rule editor accepts the [supported destination formats](#destinations) and can insert Geo categories. DNS can inherit from the selected route, use a preset or contain explicit addresses. The route tester and routing exchange are available on the first tab. The Geo sources and resolver service settings are available from the routing tools.
 
+## Standard rules
+
+A fresh installation starts with Direct for local networks, Block for BitTorrent, and a final Direct rule with
+default DNS. **Add default rules** fills gaps in the local-network coverage and adds a global BitTorrent block
+when one is absent. Existing rows retain their settings and relative order. **Reset to defaults** replaces
+the table with the initial three rules after confirmation.
+
+The BitTorrent rule checks traffic signatures on IPv4 and IPv6. It recognizes the plaintext peer handshake
+in a single TCP segment, the same handshake in supported uTP packets, the UDP tracker connect request,
+and DHT queries or replies starting with the standard bencoded node ID field. The matcher reads packet
+headers and payload prefixes. Encrypted handshakes, signatures split across TCP segments and DHT packets
+with other initial fields are outside those signatures. Higher-priority rules still take precedence.
+
 ## Internet only
 
 In the **Routing** tab, open **Presets**, choose **Internet only**, select the VPN interfaces, and apply.
