@@ -14,7 +14,7 @@ import { Boot } from "@/components/Boot"
 import { Layout } from "@/components/Layout"
 import { RequireAuth, RequireScope } from "@/components/RequireAuth"
 import { Sectioned } from "@/components/Section"
-import { clients, interfaces, settings } from "@/components/menu"
+import { clients, interfaces, proxies, settings } from "@/components/menu"
 import { RoutingSection } from "@/components/RoutingEditor"
 import { ServiceStatus } from "@/components/ServiceStatus"
 import { Balancers } from "@/pages/Balancers"
@@ -77,7 +77,6 @@ import { useAppearance } from "@/theme/theme"
 
 const moved: { from: string; to: string }[] = [
   { from: "configs", to: "/interfaces" },
-  { from: "proxies", to: "/routing/proxies" },
   { from: "rules", to: "/routing/rules" },
   { from: "outbounds", to: "/routing/channels" },
   { from: "balancers", to: "/routing/balancers" },
@@ -137,6 +136,16 @@ const router = createBrowserRouter(
               </Route>
             </Route>
             <Route path="connections/*" element={<Moved />} />
+            <Route path="proxies" element={<Sectioned title="proxies.title" to="/proxies" items={proxies} />}>
+              <Route index element={<Proxies />} />
+              <Route element={<RequireScope scope={scopes.manageProxies} />}>
+                <Route path="new" element={<ProxyPage />} />
+                <Route path=":proxyId/edit" element={<ProxyPage />} />
+                <Route path=":proxyId/delete" element={<ProxyRemove />} />
+                <Route path=":proxyId/tokens/new" element={<ProxyTokenPage />} />
+                <Route path=":proxyId/tokens/:tokenId/delete" element={<ProxyTokenRemove />} />
+              </Route>
+            </Route>
             <Route path="routing" element={<RoutingSection />}>
               <Route index element={<RoutingIndex />} />
               <Route path="rules" element={<RoutingTable />} />
@@ -170,14 +179,7 @@ const router = createBrowserRouter(
                 <Route path="channels/:outboundId/delete" element={<OutboundRemove />} />
               </Route>
               <Route path="geo/*" element={<GeoAlias />} />
-              <Route path="proxies" element={<Proxies />} />
-              <Route element={<RequireScope scope={scopes.manageProxies} />}>
-                <Route path="proxies/new" element={<ProxyPage />} />
-                <Route path="proxies/:proxyId/edit" element={<ProxyPage />} />
-                <Route path="proxies/:proxyId/delete" element={<ProxyRemove />} />
-                <Route path="proxies/:proxyId/tokens/new" element={<ProxyTokenPage />} />
-                <Route path="proxies/:proxyId/tokens/:tokenId/delete" element={<ProxyTokenRemove />} />
-              </Route>
+              <Route path="proxies/*" element={<ProxyAlias />} />
               <Route path="dns" element={<Dns />} />
             </Route>
             {moved.map((one) => (
@@ -279,6 +281,12 @@ function movedTo(path: string): string {
   }
 
   return rest.startsWith("/interfaces") ? rest : "/clients"
+}
+
+function ProxyAlias() {
+  const { pathname, search, hash } = useLocation()
+
+  return <Navigate to={pathname.replace(/^\/routing\/proxies/, "/proxies") + search + hash} replace />
 }
 
 function GeoAlias() {

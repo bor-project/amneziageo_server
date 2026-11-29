@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Json;
 using AmneziaGeo.Server.Api.Auth;
+using AmneziaGeo.Server.Api.Balancers;
 using AmneziaGeo.Server.Api.Diagnostics;
 using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Api.Dns;
@@ -13,7 +14,9 @@ using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Awg.Device;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Host;
+using AmneziaGeo.Server.Routing.Outbound;
 using AmneziaGeo.Server.Routing.Route;
+using AmneziaGeo.Server.Routing.Udp;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -42,6 +45,7 @@ public sealed class RoutingEndpointTests
         builder.Configuration["Database:Path"] = bench.DatabasePath;
         builder.Services.AddServerDatabase(bench.DatabasePath, new AuthOptions());
         builder.Services.AddOutbounds(builder.Configuration);
+        builder.Services.AddSingleton<UdpPorts>();
         builder.Services.AddResolver();
         builder.Services.AddNames(builder.Configuration);
         builder.Services.AddAccessLog(builder.Configuration);
@@ -63,6 +67,8 @@ public sealed class RoutingEndpointTests
             await next(context).ConfigureAwait(false);
         });
         app.MapRules();
+        app.MapBalancers();
+        app.MapOutbounds();
         try
         {
             await app.StartAsync().ConfigureAwait(false);
@@ -137,6 +143,8 @@ public sealed class RoutingEndpointTests
                 Assert.Equal(HttpStatusCode.NotFound, obsolete.StatusCode);
             }
 
+            await MoveRuleAsync(api, row).ConfigureAwait(false);
+
             using var deleted = await api.DeleteAsync($"routing-entries/{row.Id}").ConfigureAwait(false);
             Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
             using var removedRule = await api.DeleteAsync($"traffic-rules/{rule.Id}").ConfigureAwait(false);
@@ -146,5 +154,51 @@ public sealed class RoutingEndpointTests
         {
             await app.StopAsync().ConfigureAwait(false);
         }
+    }
+
+    private static async Task MoveRuleAsync(HttpClient api, RouteResponse row)
+    {
+        var way = new OutboundRequest("spare", OutboundKind.Local, true, null, 0, null, null, null, null, null,
+            0, 0, null, 0, null, null);
+        using var createdWay = await api.PostAsJsonAsync("outbounds", way).ConfigureAwait(false);
+        Assert.True(createdWay.IsSuccessStatusCode, await createdWay.Content.ReadAsStringAsync().ConfigureAwait(false));
+        var outbound = (await createdWay.Content.ReadFromJsonAsync<OutboundResponse>().ConfigureAwait(false))!;
+
+        var request = new BalanceRequest("pool", true, "priority", ["spare"]);
+        using var createdPool = await api.PostAsJsonAsync("balancers", request).ConfigureAwait(false);
+        createdPool.EnsureSuccessStatusCode();
+        var pool = (await createdPool.Content.ReadFromJsonAsync<BalanceResponse>().ConfigureAwait(false))!;
+        var path = $"balancers/{pool.Id}";
+
+        using var attached = await api.PutAsJsonAsync(path, request with
+        {
+            Name = "pool-new",
+            RuleLinks = [new(row.Id, RouteAction.Block, "", RouteAction.Out, "pool")],
+        }).ConfigureAwait(false);
+        Assert.True(attached.IsSuccessStatusCode, await attached.Content.ReadAsStringAsync().ConfigureAwait(false));
+        var selected = (await api.GetFromJsonAsync<RouteResponse>($"routing-entries/{row.Id}").ConfigureAwait(false))!;
+        Assert.Equal("pool-new", selected.Outbound);
+
+        using var refused = await api.PutAsJsonAsync(path, request with
+        {
+            Name = "unsaved",
+            RuleLinks = [new(row.Id, RouteAction.Out, "pool-new", RouteAction.Out, "missing")],
+        }).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal("pool-new", (await api.GetFromJsonAsync<BalanceResponse>(path).ConfigureAwait(false))!.Name);
+
+        using var moved = await api.PutAsJsonAsync($"outbounds/{outbound.Id}", way with
+        {
+            RuleLinks = [new(row.Id, RouteAction.Out, "pool-new", RouteAction.Out, "spare")],
+        }).ConfigureAwait(false);
+        Assert.True(moved.IsSuccessStatusCode, await moved.Content.ReadAsStringAsync().ConfigureAwait(false));
+        var saved = (await api.GetFromJsonAsync<RouteResponse>($"routing-entries/{row.Id}").ConfigureAwait(false))!;
+        Assert.Equal("spare", saved.Outbound);
+        Assert.Equal(row.Position, saved.Position);
+        Assert.Equal(row.RuleIds, saved.RuleIds);
+        Assert.Equal(row.Clients, saved.Clients);
+        Assert.Equal(row.Inbounds, saved.Inbounds);
+        Assert.Equal(row.Ports, saved.Ports);
+        Assert.Equal(["1.1.1.1"], Assert.Single(saved.Criteria).Dns);
     }
 }

@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Balance;
 using AmneziaGeo.Server.Routing.Outbound;
 using AmneziaGeo.Server.Routing.Route;
@@ -44,7 +45,8 @@ public sealed record BalanceRequest(
     string? Strategy,
     IReadOnlyList<string>? Members,
     IReadOnlyList<long>? Rules = null,
-    IReadOnlyList<string>? Dns = null);
+    IReadOnlyList<string>? Dns = null,
+    IReadOnlyList<RouteLink>? RuleLinks = null);
 
 /// <summary>
 /// Whether a balancer is on.

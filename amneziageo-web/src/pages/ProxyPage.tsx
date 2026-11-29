@@ -24,7 +24,7 @@ export function ProxyPage() {
   const { proxyId } = useParams()
   const all = useProxies()
   const fresh = useProxyDraft(proxyId === undefined)
-  const back = useSpot("/routing/proxies")
+  const back = useSpot("/proxies")
   const held = proxyId === undefined ? fresh.data : all.data?.find((one) => one.id === Number(proxyId))
   const t = useText()
   useTail([{ label: (held?.displayName || held?.name) || t("proxies.new") }])
@@ -38,7 +38,7 @@ function ProxyForm({ start }: { start: TransportProxy }) {
   const t = useText()
   const hint = (key: TextKey) => <div className={note}>{t(key)}</div>
   const navigate = useNavigate()
-  const back = useSpot("/routing/proxies")
+  const back = useSpot("/proxies")
   const save = useSaveProxy()
   const settings = usePanel().data
   const registered = useProxies().data ?? []
@@ -130,7 +130,7 @@ function ProxyForm({ start }: { start: TransportProxy }) {
     </Part>
     {save.error !== null && !server?.field && <div className="text-sm text-alarm">{t(complaint(save.error))}</div>}
     <div className={footer}>
-      {start.id > 0 && <Link to={`/routing/proxies/${start.id}/delete`} className={`mr-auto ${danger}`}>{t("geo.remove")}</Link>}
+      {start.id > 0 && <Link to={`/proxies/${start.id}/delete`} className={`mr-auto ${danger}`}>{t("geo.remove")}</Link>}
       <button type="button" className={secondary} disabled={save.isPending} onClick={() => navigate(back)}>{t("geo.cancel")}</button>
       <button type="button" className={primary} disabled={!edited || !valid || save.isPending} onClick={() => start.opened && (start.listenPort || start.port) !== listenPort ? setAsking(true) : send()}>{t("geo.save")}</button>
     </div>
@@ -146,8 +146,8 @@ export function ProxyRemove() {
   const held = all.data?.find((one) => one.id === Number(proxyId))
   const remove = useRemoveProxy()
   const navigate = useNavigate()
-  const back = useSpot("/routing/proxies")
-  useTail([{ label: held?.name ?? "", to: `/routing/proxies/${proxyId}/edit` }, { label: t("geo.remove") }])
+  const back = useSpot("/proxies")
+  useTail([{ label: held?.name ?? "", to: `/proxies/${proxyId}/edit` }, { label: t("geo.remove") }])
   if (held === undefined) { return all.isPending ? null : <Navigate to={back} replace /> }
   return <div className="mt-4 flex flex-col gap-4">
     <h2 className="text-[22px] font-semibold">{t("proxies.remove", { name: held.displayName || held.name })}</h2>
