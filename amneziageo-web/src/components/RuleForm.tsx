@@ -1,4 +1,6 @@
 import { useState } from "react"
+import { EditorClose, useEditorExit } from "@/components/EditorExit"
+import type { EditorNavigation } from "@/components/EditorExit"
 import { Link } from "react-router-dom"
 import { complaint } from "@/api/auth"
 import { useRoutingEntries } from "@/api/routingEntries"
@@ -12,13 +14,14 @@ import { danger, footer, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { same } from "@/store/draftSlice"
 
-export function RuleForm({ start, self, returning, pending, error, onSave, onClose, onRemove }: {
+export function RuleForm({ start, self, returning, pending, error, onSave, onCancel, onClose, onRemove }: {
   start: TrafficRuleDraft
   self?: number
   returning?: EntryReturn
   pending: boolean
   error: unknown
-  onSave: (draft: TrafficRuleDraft) => void
+  onSave: (draft: TrafficRuleDraft, leave: EditorNavigation) => void
+  onCancel: () => void
   onClose: () => void
   onRemove?: () => void
 }) {
@@ -28,6 +31,7 @@ export function RuleForm({ start, self, returning, pending, error, onSave, onClo
   const returnedId = returning?.to.match(/\/rules\/(\d+)\/edit/)?.[1]
   const uses = (entries.data ?? []).filter((one) => one.ruleIds.includes(self ?? 0) && String(one.id) !== returnedId)
   const edited = !same(draft, start)
+  const { leave, prompt } = useEditorExit(edited, pending)
   const [choice, setChoice] = useState<DnsChoice>(dnsChoice(start))
   const hasDns = draft.dnsMode === "default" || draft.dns.length > 0 || Object.values(draft.dnsMembers).some((values) => values.length > 0)
   const hasTargets = draft.targets.length > 0 || self !== undefined && start.targets.length === 0
@@ -37,6 +41,8 @@ export function RuleForm({ start, self, returning, pending, error, onSave, onClo
   }
 
   return <div className="mt-4 flex flex-col gap-4">
+    <EditorClose onClose={onClose} pending={pending} />
+    {prompt}
     <Part title={t("routing.addressSet")}>
       <Line id="rule-name" caption={t("rules.name")} value={draft.name} onChange={(name) => put({ name })} wide />
       <div className="sm:col-span-2"><ListArea id="rule-targets" caption={t("rules.targets")} value={draft.targets} onChange={(targets) => put({ targets })} /></div>
@@ -68,8 +74,8 @@ export function RuleForm({ start, self, returning, pending, error, onSave, onClo
     {error != null && <div className="text-sm text-alarm">{t(complaint(error))}</div>}
     <div className={footer}>
       {onRemove && <button type="button" className={`mr-auto ${danger}`} onClick={onRemove}>{t("rules.remove")}</button>}
-      <button type="button" className={secondary} onClick={onClose} disabled={pending}>{t("rules.cancel")}</button>
-      <button type="button" className={primary} onClick={() => onSave(draft)} disabled={!edited || pending || draft.name.trim() === "" || !hasTargets || !hasDns}>
+      <button type="button" className={secondary} onClick={onCancel} disabled={!edited || pending}>{t("rules.cancel")}</button>
+      <button type="button" className={primary} onClick={() => onSave(draft, leave)} disabled={!edited || pending || draft.name.trim() === "" || !hasTargets || !hasDns}>
         {t(pending ? "rules.busy" : "rules.save")}
       </button>
     </div>

@@ -86,9 +86,18 @@ public static class RoutingImport
             foreach (var group in groups.OrderBy(one => one.Position))
             {
                 var existing = existingGroups.GetValueOrDefault(group.Name);
+                var draft = group.Draft();
+                if (existing is not null && group.ProxyChoices is null)
+                {
+                    draft = draft with
+                    {
+                        ProxyChoices = existing.ProxyChoices.Where(one => draft.Members.Contains(one.Key, StringComparer.Ordinal))
+                            .ToDictionary(one => one.Key, one => one.Value, StringComparer.Ordinal),
+                    };
+                }
                 var result = existing is null
-                    ? await balancers.AddAsync(group.Draft(), ct).ConfigureAwait(false)
-                    : await balancers.ChangeAsync(existing.Id, group.Draft(), ct).ConfigureAwait(false);
+                    ? await balancers.AddAsync(draft, ct).ConfigureAwait(false)
+                    : await balancers.ChangeAsync(existing.Id, draft, ct).ConfigureAwait(false);
                 Keep(result.IsOk, existing is null ? added : replaced, refused, $"balancer '{group.Name}'", result.Message);
                 if (result.IsOk)
                 {
@@ -129,7 +138,8 @@ public static class RoutingImport
                 }
 
                 var change = await rules.ChangeAsync(fallback.Id,
-                    fallback with { Action = one.Action, Outbound = one.Outbound }, ct, ToCriterion(imported)).ConfigureAwait(false);
+                    fallback with { Action = one.Action, Outbound = one.Outbound,
+                        ProxyChoice = one.ProxyChoice ?? (one.Outbound == fallback.Outbound ? fallback.ProxyChoice : null) }, ct, ToCriterion(imported)).ConfigureAwait(false);
                 Keep(change.IsOk, replaced, refused, $"routing entry '{fallback.Name}'", change.Message);
                 continue;
             }
@@ -140,12 +150,14 @@ public static class RoutingImport
                 continue;
             }
 
+            var existing = byName.GetValueOrDefault(one.Name);
             var draft = new RouteRule
             {
                 Name = one.Name,
                 IsEnabled = one.IsEnabled,
                 Action = one.Action,
                 Outbound = one.Outbound,
+                ProxyChoice = one.ProxyChoice ?? (existing is not null && existing.Outbound == one.Outbound ? existing.ProxyChoice : null),
                 RuleIds = [.. one.Rules.Select(name => known[name])],
                 Clients = one.Clients ?? [],
                 Inbounds = one.Inbounds ?? [],
@@ -153,7 +165,6 @@ public static class RoutingImport
                 SourcePorts = one.SourcePorts ?? [],
                 Protocol = one.Protocol,
             };
-            var existing = byName.GetValueOrDefault(one.Name);
             var result = one.LegacyId is { } legacy && RouteBasic.Holds(legacy)
                 ? await rules.ImportExceptionAsync(draft with { Id = legacy }, ct).ConfigureAwait(false)
                 : existing is not null ? await rules.ChangeAsync(existing.Id, draft, ct).ConfigureAwait(false)

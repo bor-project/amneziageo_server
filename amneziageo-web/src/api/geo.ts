@@ -58,7 +58,7 @@ export function useGeoEntries(key: string | null) {
 }
 
 export function useAddGeoSource() {
-  return useRefreshing((draft: GeoSourceDraft) => client.post("/geo/sources", draft))
+  return useRefreshing((draft: GeoSourceDraft) => client.post<GeoSource>("/geo/sources", draft))
 }
 
 export function useChangeGeoSource() {
@@ -92,7 +92,7 @@ export function draftOf(source: GeoSource): GeoSourceDraft {
   }
 }
 
-function useRefreshing<TArgs>(call: (args: TArgs) => Promise<unknown>) {
+function useRefreshing<TArgs, TResult>(call: (args: TArgs) => Promise<TResult>) {
   const queryClient = useQueryClient()
 
   return useMutation({

@@ -6,6 +6,7 @@ import { complaint } from "@/api/auth"
 import { useRoles } from "@/api/roles"
 import { TokenSecret } from "@/components/TokenSecret"
 import { useTail } from "@/components/crumbs"
+import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import { Line, Part, Pick } from "@/components/fields"
 import { narrowest, titleOf } from "@/components/roles"
 import { footer, primary, secondary } from "@/components/styles"
@@ -26,6 +27,7 @@ export function TokenPage() {
   const role = picked ?? narrowest(roles)
   const lifetime = daysOf(days)
   const edited = name.length > 0 || picked !== null || days.length > 0
+  const { prompt } = useEditorExit(minted === null && edited, mint.isPending)
   const ready = !mint.isPending && name.trim().length > 0 && role.length > 0 && lifetime !== undefined
 
   useTail([{ label: t("apiTokens.newTitle") }])
@@ -40,6 +42,8 @@ export function TokenPage() {
 
   return (
     <div className="mt-4 flex flex-col gap-4">
+      <EditorClose onClose={() => navigate(back)} pending={mint.isPending} />
+      {prompt}
       <Part title={t("apiTokens.title")}>
         <Line id="token-name" caption={t("apiTokens.name")} value={name} onChange={setName} />
 
@@ -64,10 +68,10 @@ export function TokenPage() {
       {mint.error !== null && <div className="text-sm text-alarm">{t(complaint(mint.error))}</div>}
 
       <div className={footer}>
-        <button type="button" onClick={() => navigate(back)} disabled={!edited || mint.isPending} className={secondary}>
+        <button type="button" onClick={() => { mint.reset(); setName(""); setPicked(null); setDays("") }} disabled={!edited || mint.isPending} className={secondary}>
           {t("apiTokens.cancel")}
         </button>
-        <button type="button" onClick={() => void save()} disabled={!ready} className={primary}>
+        <button type="button" onClick={() => void save().catch(() => undefined)} disabled={!ready} className={primary}>
           {mint.isPending ? t("apiTokens.busy") : t("apiTokens.save")}
         </button>
       </div>

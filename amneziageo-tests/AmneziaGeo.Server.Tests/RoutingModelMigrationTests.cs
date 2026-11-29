@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Geo;
+using AmneziaGeo.Server.Routing.Balance;
 using AmneziaGeo.Server.Routing.Dns;
 using AmneziaGeo.Server.Routing.Outbound;
 using AmneziaGeo.Server.Routing.Route;
@@ -53,8 +54,7 @@ public sealed partial class RoutingModelMigrationTests
         Assert.False(fixture.Db.Database.HasPendingModelChanges());
         await fixture.IntegrityAsync().ConfigureAwait(false);
         await fixture.ObsoleteAsync().ConfigureAwait(false);
-        var store = new RouteStore(fixture.Db);
-        var rows = await store.TableAsync(default).ConfigureAwait(false);
+        var rows = await fixture.ReadHistoricalRoutesAsync().ConfigureAwait(false);
         var row = Assert.Single(rows, one => one.Id == 41);
         Assert.Equal("video-route", row.Name);
         Assert.Equal(100, row.Position);
@@ -92,7 +92,7 @@ public sealed partial class RoutingModelMigrationTests
         var ways = await fixture.ReadRoutingModelOutboundsAsync().ConfigureAwait(false);
         Assert.Equal(["9.9.9.9"], ways.Single(way => way.Name == "edge").Dns);
         Assert.Equal(emptyChannelDns ? [] : new[] { "8.8.8.8" }, ways.Single(way => way.Name == "second").Dns);
-        var balancers = await new BalanceStore(fixture.Db).ListAsync(default).ConfigureAwait(false);
+        var balancers = await fixture.ReadHistoricalBalancersAsync().ConfigureAwait(false);
         var clients = new[] { new TunnelClient { Id = 9002, ConfigId = 9001, Name = "canary", Address = ["10.7.0.2/32", "fd77::2/128"] } };
         var fallback = Assert.Single(rows, one => one.Criteria.Any(criterion => criterion.DefaultKey == "resolver-default"));
         var defaultRule = Assert.Single(fallback.Criteria);
@@ -166,7 +166,7 @@ public sealed partial class RoutingModelMigrationTests
 
         await fixture.MigrateRoutingModelAsync().ConfigureAwait(false);
 
-        var rows = await new RouteStore(fixture.Db).TableAsync(default).ConfigureAwait(false);
+        var rows = await fixture.ReadHistoricalRoutesAsync().ConfigureAwait(false);
         var fallback = rows.Single(row => row.Position == int.MaxValue);
         var criterion = Assert.Single(fallback.Criteria);
         Assert.Equal(TrafficDnsMode.Custom, criterion.DnsMode);
@@ -217,7 +217,7 @@ public sealed partial class RoutingModelMigrationTests
         await fixture.SqlAsync("UPDATE Rules SET Name = 'default dns' WHERE Id = 41").ConfigureAwait(false);
         await fixture.SqlAsync("UPDATE AddressGroups SET Name = 'DEFAULT DNS' WHERE Id = 12").ConfigureAwait(false);
         await fixture.MigrateRoutingModelAsync().ConfigureAwait(false);
-        var rows = await new RouteStore(fixture.Db).TableAsync(default).ConfigureAwait(false);
+        var rows = await fixture.ReadHistoricalRoutesAsync().ConfigureAwait(false);
         Assert.Equal("default dns", rows.Single(row => row.Id == 41).Name);
         Assert.Equal(rows.Count, rows.Select(row => row.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count());
         var criteria = await new TrafficRuleStore(fixture.Db).ListAsync(default).ConfigureAwait(false);
@@ -232,7 +232,7 @@ public sealed partial class RoutingModelMigrationTests
         await fixture.SeedAsync(Beta, "routing").ConfigureAwait(false);
         await fixture.SqlAsync("UPDATE Rules SET Name = 'BASIC-BLOCK' WHERE Id = 41").ConfigureAwait(false);
         await fixture.MigrateRoutingModelAsync().ConfigureAwait(false);
-        var rows = await new RouteStore(fixture.Db).TableAsync(default).ConfigureAwait(false);
+        var rows = await fixture.ReadHistoricalRoutesAsync().ConfigureAwait(false);
         Assert.Equal("BASIC-BLOCK", rows.Single(row => row.Id == 41).Name);
         Assert.NotEqual("basic-block", rows.Single(row => row.Id == -1).Name);
         Assert.Equal(rows.Count, rows.Select(row => row.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count());
@@ -260,7 +260,7 @@ public sealed partial class RoutingModelMigrationTests
 
         await fixture.MigrateRoutingModelAsync().ConfigureAwait(false);
 
-        var rows = await new RouteStore(fixture.Db).TableAsync(default).ConfigureAwait(false);
+        var rows = await fixture.ReadHistoricalRoutesAsync().ConfigureAwait(false);
         var legacy = Assert.Single(rows, row => row.Id == -1);
         Assert.False(legacy.IsEnabled);
         Assert.Equal(100, legacy.Targets.Count);
@@ -287,13 +287,12 @@ public sealed partial class RoutingModelMigrationTests
 
         await fixture.MigrateRoutingModelAsync().ConfigureAwait(false);
 
-        var store = new RouteStore(fixture.Db);
         var definitions = new TrafficRuleStore(fixture.Db);
         var shared = (await definitions.FindAsync(11, default).ConfigureAwait(false))!;
         Assert.Equal(sameDns ? TrafficDnsMode.Custom : TrafficDnsMode.Default, shared.DnsMode);
         Assert.Equal(sameDns ? new[] { "9.9.9.9" } : [], shared.Dns);
         Assert.Empty(shared.DnsMembers);
-        var rows = await store.TableAsync(default).ConfigureAwait(false);
+        var rows = await fixture.ReadHistoricalRoutesAsync().ConfigureAwait(false);
         foreach (var id in new long[] { 41, 44 })
         {
             var row = Assert.Single(rows, one => one.Id == id);
@@ -309,7 +308,7 @@ public sealed partial class RoutingModelMigrationTests
 
         var changed = await definitions.ChangeAsync(shared.Id, shared with { Targets = ["domain:changed.example"] }, default).ConfigureAwait(false);
         Assert.True(changed.IsOk, changed.Message);
-        rows = await store.TableAsync(default).ConfigureAwait(false);
+        rows = await fixture.ReadHistoricalRoutesAsync().ConfigureAwait(false);
         foreach (var id in new long[] { 41, 44 })
         {
             var row = Assert.Single(rows, one => one.Id == id);
@@ -344,7 +343,7 @@ public sealed partial class RoutingModelMigrationTests
 
         await fixture.MigrateRoutingModelAsync().ConfigureAwait(false);
 
-        var row = (await new RouteStore(fixture.Db).TableAsync(default).ConfigureAwait(false)).Single(one => one.Id == 41);
+        var row = (await fixture.ReadHistoricalRoutesAsync().ConfigureAwait(false)).Single(one => one.Id == 41);
         Assert.Equal([11L], row.RuleIds);
         Assert.Equal(["domain:video.example", "domain:shared.example"], row.Targets);
         Assert.All(row.Criteria, criterion => Assert.NotEmpty(criterion.Targets));
@@ -360,7 +359,7 @@ public sealed partial class RoutingModelMigrationTests
 
         await fixture.MigrateRoutingModelAsync().ConfigureAwait(false);
 
-        var row = Assert.Single(await new RouteStore(fixture.Db).TableAsync(default).ConfigureAwait(false), one => one.Id == 41);
+        var row = Assert.Single(await fixture.ReadHistoricalRoutesAsync().ConfigureAwait(false), one => one.Id == 41);
         Assert.False(row.IsEnabled);
         Assert.Equal(11L, row.RuleIds[0]);
         Assert.Equal(2, row.RuleIds.Count);
@@ -406,6 +405,61 @@ public sealed partial class RoutingModelMigrationTests
 
         public Task MigrateRoutingModelAsync(CancellationToken ct = default) =>
             Db.GetService<IMigrator>().MigrateAsync("20261125220000_RoutingModel", ct);
+
+        public async Task<IReadOnlyList<RouteRule>> ReadHistoricalRoutesAsync()
+        {
+            var rows = await Db.Rules.AsNoTracking().OrderBy(row => row.Position).ThenBy(row => row.Id)
+                .Select(row => new
+                {
+                    row.Id, row.Name, row.Position, row.IsEnabled, row.Action, row.Outbound, row.Clients,
+                    row.Inbounds, row.Ports, row.SourcePorts, row.Protocol, row.CreatedUtc, row.UpdatedUtc,
+                    Criteria = row.Matches.OrderBy(match => match.Position).Select(match => match.Rule).ToList(),
+                })
+                .ToListAsync().ConfigureAwait(false);
+            return [.. rows.Select(row =>
+            {
+                var criteria = row.Criteria.Select(TrafficRuleStore.Read).ToArray();
+                return new RouteRule
+                {
+                    Id = row.Id,
+                    Name = row.Name,
+                    Position = row.Position,
+                    IsEnabled = row.IsEnabled,
+                    Action = row.Action,
+                    Outbound = row.Outbound,
+                    Clients = Split(row.Clients),
+                    Inbounds = Split(row.Inbounds),
+                    Ports = Split(row.Ports),
+                    SourcePorts = Split(row.SourcePorts),
+                    Protocol = row.Protocol,
+                    RuleIds = [.. criteria.Select(rule => rule.Id)],
+                    Criteria = criteria,
+                    Targets = [.. criteria.SelectMany(rule => rule.Targets).Distinct(StringComparer.Ordinal)],
+                    CreatedUtc = row.CreatedUtc,
+                    UpdatedUtc = row.UpdatedUtc,
+                };
+            })];
+        }
+
+        public async Task<IReadOnlyList<Balancer>> ReadHistoricalBalancersAsync()
+        {
+            var rows = await Db.Balancers.AsNoTracking().OrderBy(row => row.Position).ThenBy(row => row.Id)
+                .Select(row => new { row.Id, row.Name, row.Position, row.IsEnabled, row.Strategy, row.Members, row.Dns })
+                .ToListAsync().ConfigureAwait(false);
+            return [.. rows.Select(row => new Balancer
+            {
+                Id = row.Id,
+                Name = row.Name,
+                Position = row.Position,
+                IsEnabled = row.IsEnabled,
+                Strategy = BalanceStrategy.Current(row.Strategy),
+                Members = Split(row.Members),
+                Dns = Split(row.Dns),
+            })];
+        }
+
+        private static string[] Split(string values) =>
+            values.Split([',', ' ', '\t', '\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
         public async Task<IReadOnlyList<OutboundConfig>> ReadRoutingModelOutboundsAsync()
         {

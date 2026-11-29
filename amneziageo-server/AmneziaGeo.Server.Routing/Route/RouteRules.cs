@@ -40,6 +40,7 @@ public static class RouteRules
         return CheckName(rule.Name)
             ?? CheckAction(rule)
             ?? CheckProtocol(rule.Protocol)
+            ?? CheckTorrent(rule)
             ?? CheckCriteria(rule)
             ?? CheckDns(rule.Dns, rule.DnsMembers)
             ?? CheckClients(rule.Clients)
@@ -47,6 +48,12 @@ public static class RouteRules
             ?? CheckPorts(rule.Ports, "bad-port", "ports")
             ?? CheckPorts(rule.SourcePorts, "bad-source-port", "source ports");
     }
+
+    private static RouteFault? CheckTorrent(RouteRule rule) =>
+        rule.Protocol == RouteProtocol.BitTorrent
+            && (rule.Action != RouteAction.Block || rule.Criteria.Any(one => one.DnsMode != TrafficDnsMode.Skip))
+            ? new RouteFault("bad-bittorrent-route", "BitTorrent rules require Block and no DNS changes")
+            : null;
 
     /// <summary>
     /// Validates a traffic rule.

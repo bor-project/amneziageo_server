@@ -110,7 +110,7 @@ public static class RoutingExchangeEndpoints
 
         try
         {
-            await applier.SettleAsync(ct).ConfigureAwait(false);
+            await applier.SettlePathsAsync(ct).ConfigureAwait(false);
         }
         catch (HostNetworkException ex)
         {

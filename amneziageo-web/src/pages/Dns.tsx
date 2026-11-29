@@ -1,4 +1,6 @@
 import { useState } from "react"
+import { useNavigate } from "react-router-dom"
+import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import { complaint } from "@/api/auth"
 import { draftOf, findingsOf, useDnsCheck, useDnsConflicts, useResolver, useSaveResolver } from "@/api/dns"
 import type { DnsDraft, DnsFinding, DnsReport, DnsState, DnsSubject, Resolver as ResolverSettings } from "@/api/dns"
@@ -88,6 +90,7 @@ function Watch({ state }: { state: DnsState }) {
 function Editor({ settings, may }: { settings: ResolverSettings; may: boolean }) {
   const t = useText()
   const dispatch = useAppDispatch()
+  const navigate = useNavigate()
   const kept = useAppSelector((s) => s.drafts.dns)
   const [fault, setFault] = useState<TextKey | null>(null)
   const save = useSaveResolver()
@@ -118,6 +121,8 @@ function Editor({ settings, may }: { settings: ResolverSettings; may: boolean })
     }
   }
 
+  const { prompt } = useEditorExit(may && (kept !== null), save.isPending, drop)
+
   function drop() {
     setFault(null)
     dispatch(dnsDrafted(null))
@@ -125,6 +130,8 @@ function Editor({ settings, may }: { settings: ResolverSettings; may: boolean })
 
   return (
     <>
+      <EditorClose onClose={() => navigate("/routing/rules")} pending={save.isPending} />
+      {prompt}
       <Part title={<AppCaption caption={t("dns.serving")} what="resolver" />}>
         <div className="text-sm text-muted sm:col-span-2">{t("dns.about")}</div>
         <Pick

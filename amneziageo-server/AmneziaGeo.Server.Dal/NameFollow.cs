@@ -37,6 +37,12 @@ internal static class NameFollow
         foreach (var balancer in balancers.Where(balancer => Names(balancer.Members, old, StringComparer.Ordinal)))
         {
             balancer.Members = Swap(balancer.Members, old, anew, StringComparer.Ordinal);
+            var choices = LinkedPaths.ReadChoices(balancer.ProxyChoices);
+            if (choices.Remove(old, out var proxy))
+            {
+                choices[anew] = proxy;
+                balancer.ProxyChoices = LinkedPaths.WriteChoices(choices);
+            }
             balancer.UpdatedUtc = now;
         }
 

@@ -17,7 +17,9 @@ export function useRelatedReturn(back: string) {
   const returning = (useLocation().state as RoutingPageState | null)?.entryReturn
   return (change: Partial<EntryDraft> = {}) => {
     if (returning) {
-      navigate(returning.to, { state: { entryResume: { ...returning.draft, ...change } } satisfies RoutingPageState })
+      const entryResume = { ...returning.draft, ...change }
+      if (entryResume.outbound !== returning.draft.outbound) { entryResume.proxyChoice = undefined }
+      navigate(returning.to, { state: { entryResume } satisfies RoutingPageState })
     } else {
       navigate(back)
     }

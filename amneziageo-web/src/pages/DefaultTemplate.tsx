@@ -7,6 +7,7 @@ import { Dialog } from "@/components/Dialog"
 import { HeadActions } from "@/components/Section"
 import { TemplateForm } from "@/components/TemplateForm"
 import { useTail } from "@/components/crumbs"
+import { useEditorRevision } from "@/components/EditorExit"
 import { primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
@@ -23,7 +24,7 @@ export function DefaultTemplate() {
   const back = useSpot("/clients/templates")
   const may = holds(useAppSelector((s) => s.auth.user), scopes.manageClients)
   const [confirmReset, setConfirmReset] = useState(false)
-  const [revision, setRevision] = useState(0)
+  const [revision, restart] = useEditorRevision()
   const held = defaults.data
   const busy = change.isPending || reset.isPending || refresh.isPending
 
@@ -43,14 +44,15 @@ export function DefaultTemplate() {
         </HeadActions>
       )}
       <TemplateForm
-        key={`${held.updatedUtc}:${revision}`}
+        key={revision}
         start={draftOf(held)}
         held={held}
         fixedName
         readOnly={!may}
         pending={busy}
         error={change.error ?? reset.error ?? refresh.error}
-        onSave={(draft) => void change.mutateAsync(draft).then(() => navigate(back)).catch(() => undefined)}
+        onSave={(draft) => void change.mutateAsync(draft).then(restart).catch(() => undefined)}
+        onCancel={() => { change.reset(); reset.reset(); restart() }}
         onClose={() => navigate(back)}
         onReset={() => setConfirmReset(true)}
       />
@@ -60,7 +62,7 @@ export function DefaultTemplate() {
           onClose={() => { if (!reset.isPending) { setConfirmReset(false) } }}
           actions={<>
             <button type="button" onClick={() => setConfirmReset(false)} disabled={reset.isPending} className={secondary}>{t("templates.cancel")}</button>
-            <button type="button" onClick={() => void reset.mutateAsync().then(() => { setConfirmReset(false); setRevision((value) => value + 1) }).catch(() => undefined)} disabled={reset.isPending} className={primary}>{t("templates.reset")}</button>
+            <button type="button" onClick={() => void reset.mutateAsync().then(() => { setConfirmReset(false); restart() }).catch(() => undefined)} disabled={reset.isPending} className={primary}>{t("templates.reset")}</button>
           </>}
         >
           {reset.error !== null && <div className="text-alarm">{t(complaint(reset.error))}</div>}

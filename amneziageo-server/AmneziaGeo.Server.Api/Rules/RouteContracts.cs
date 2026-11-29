@@ -38,6 +38,7 @@ public sealed record RouteResponse(
 
     public bool IsBundled { get; init; }
     public IReadOnlyList<TrafficRule> Criteria { get; init; } = [];
+    public string? ProxyChoice { get; init; }
 }
 
 /// <summary>
@@ -55,7 +56,8 @@ public sealed record RouteRequest(
     IReadOnlyList<string>? Inbounds = null,
     IReadOnlyList<string>? SourcePorts = null,
     IReadOnlyList<string>? Sources = null,
-    RouteCriterionRequest? Criterion = null);
+    RouteCriterionRequest? Criterion = null,
+    string? ProxyChoice = null);
 
 public sealed record RouteCriterionRequest(
     IReadOnlyList<string>? Targets,
@@ -161,6 +163,7 @@ public static class RouteAnswers
             IsDefault = rule.IsDefault,
             IsBundled = rule.IsBundled,
             Criteria = rule.Criteria,
+            ProxyChoice = rule.ProxyChoice,
         };
     }
 
@@ -172,12 +175,14 @@ public static class RouteAnswers
         ArgumentNullException.ThrowIfNull(request);
 
         var patch = request.Criterion is null ? null : held;
+        var outbound = (request.Outbound ?? patch?.Outbound ?? string.Empty).Trim();
         return new RouteRule
         {
             Name = (request.Name ?? patch?.Name ?? string.Empty).Trim(),
             IsEnabled = request.IsEnabled ?? held?.IsEnabled ?? false,
             Action = (request.Action ?? patch?.Action ?? RouteAction.Out).Trim(),
-            Outbound = (request.Outbound ?? patch?.Outbound ?? string.Empty).Trim(),
+            Outbound = outbound,
+            ProxyChoice = request.ProxyChoice ?? (held is not null && held.Outbound == outbound ? held.ProxyChoice : null),
             RuleIds = request.RuleIds ?? held?.RuleIds ?? [],
             Clients = request.Clients is null ? held?.Clients ?? [] : Clean(request.Clients),
             Inbounds = request.Inbounds is null ? held?.Inbounds ?? [] : Clean(request.Inbounds),
@@ -195,6 +200,16 @@ public static class RouteAnswers
         }
 
         var previous = held is { Criteria: [var one] } ? one : null;
+        if (draft.Protocol == RouteProtocol.BitTorrent)
+        {
+            return new TrafficRule
+            {
+                Name = draft.Name,
+                Targets = row.Targets is null ? previous?.Targets ?? [] : Clean(row.Targets),
+                DnsMode = TrafficDnsMode.Skip,
+            };
+        }
+
         var defaultMode = held is null && draft.Action == RouteAction.Block
             && (draft.Protocol != RouteProtocol.Any || draft.Ports.Count > 0 || draft.SourcePorts.Count > 0)
                 ? TrafficDnsMode.Skip

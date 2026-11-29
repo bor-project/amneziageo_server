@@ -10,7 +10,7 @@ export interface RouteLink {
   outbound: string
 }
 
-export type RuleProtocol = "any" | "tcp" | "udp"
+export type RuleProtocol = "any" | "tcp" | "udp" | "bittorrent"
 
 export interface RuleState {
   isLive: boolean
@@ -40,6 +40,7 @@ export interface EntryDraft {
   action: RuleAction
   outbound: string
   ruleIds: number[]
+  proxyChoice?: string | null
   clients: string[]
   inbounds: string[]
   ports: string[]
@@ -104,7 +105,7 @@ export function useRoutingEntries() {
 }
 
 export function useAddEntry() {
-  return useRefreshing((draft: EntryDraft) => client.post("/routing-entries", entryPayload(draft)))
+  return useRefreshing((draft: EntryDraft) => client.post<RoutingEntry>("/routing-entries", entryPayload(draft)))
 }
 
 export function useChangeEntry() {
@@ -113,6 +114,10 @@ export function useChangeEntry() {
 
 export function useResetEntry() {
   return useRefreshing((id: number) => client.post(`/routing-entries/${id}/reset`))
+}
+
+export function useEntryDefaults() {
+  return useRefreshing((operation: "add" | "reset") => client.post(`/routing-entries/defaults/${operation}`))
 }
 
 export function useRemoveEntry() {
@@ -141,6 +146,7 @@ export function entryDraft(entry: RoutingEntry): EntryDraft {
     : entry.isDefault ? freshCriterion : undefined
 
   return { name: entry.name, isEnabled: entry.isEnabled, action: entry.action, outbound: entry.outbound,
+    proxyChoice: entry.proxyChoice,
     ruleIds: entry.ruleIds, clients: entry.clients, inbounds: entry.inbounds, ports: entry.ports,
     sourcePorts: entry.sourcePorts, protocol: entry.protocol, criterion }
 }
@@ -166,6 +172,7 @@ function useRefreshing<T, TResult>(call: (args: T) => Promise<TResult>) {
 
   return useMutation({ mutationFn: call, onSuccess: async () => {
     await queries.invalidateQueries({ queryKey: ["routing-entries"] })
+    await queries.invalidateQueries({ queryKey: ["outbounds"] })
     await queries.invalidateQueries({ queryKey: ["traffic-rules"] })
     await queries.invalidateQueries({ queryKey: ["dns-conflicts"] })
   } })

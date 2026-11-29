@@ -39,11 +39,18 @@ public sealed class DnsCommandTests : IDisposable
         using var context = Context.Open(Database);
         var rules = await context.Rules.TableAsync(CancellationToken.None).ConfigureAwait(false);
 
-        var fallback = Assert.Single(rules, rule => rule.IsDefault);
-        var local = Assert.Single(rules, rule => rule.IsBundled && !rule.IsDefault);
+        Assert.Equal(3, rules.Count);
+        var local = rules[0];
+        var torrent = rules[1];
+        var fallback = rules[2];
+        Assert.True(local.IsBundled);
+        Assert.True(fallback.IsDefault);
         Assert.Equal(RouteDefaults.LocalNetworks, local.Targets);
         Assert.Equal(RouteAction.Direct, local.Action);
-        Assert.True(local.Position < fallback.Position);
+        Assert.Equal(RouteAction.Block, torrent.Action);
+        Assert.Equal(RouteProtocol.BitTorrent, torrent.Protocol);
+        Assert.Equal(TrafficDnsMode.Skip, Assert.Single(torrent.Criteria).DnsMode);
+        Assert.True(local.Position < torrent.Position && torrent.Position < fallback.Position);
         Assert.Equal(RouteAction.Direct, fallback.Action);
         var addresses = Assert.Single(fallback.Criteria);
         Assert.Equal(TrafficDnsMode.Default, addresses.DnsMode);

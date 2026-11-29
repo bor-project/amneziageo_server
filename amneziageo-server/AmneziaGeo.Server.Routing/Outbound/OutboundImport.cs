@@ -68,8 +68,27 @@ public static class OutboundImport
                 Mtu = Number(self, "MTU", OutboundDefaults.Mtu),
                 Keepalive = Number(peer, "PersistentKeepalive", OutboundDefaults.Keepalive),
                 Obfuscation = Obfuscation(self),
+                Discovery = new OutboundDiscovery { Service = Service(text) },
             },
             null);
+    }
+
+    private static OutboundService Service(string text)
+    {
+        var comments = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.Trim();
+            var mark = line.IndexOf('=');
+            if (mark > 0 && line.StartsWith('#'))
+            {
+                comments.TryAdd(line[1..mark].Trim(), line[(mark + 1)..].Trim());
+            }
+        }
+
+        var configured = Number(comments, "AmneziaGeo Services", 0);
+        return new OutboundService(configured is > 0 and <= 65535 ? configured : 0,
+            Value(comments, "AmneziaGeo Services TLS Name"), Value(comments, "AmneziaGeo Services TLS Pin"));
     }
 
     private static ObfuscationSettings Obfuscation(Dictionary<string, string> self) => new()

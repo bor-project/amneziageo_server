@@ -215,12 +215,16 @@ public sealed record RoutingDoc(string Format, int Version, IReadOnlyList<Traffi
 public sealed record BalancerBlock(string Name, int Position, bool IsEnabled, string Strategy,
     IReadOnlyList<string> Members, IReadOnlyList<string> Dns)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? ProxyChoices { get; init; }
+
     public Balancer Draft() => new()
     {
         Name = Name,
         IsEnabled = IsEnabled,
         Strategy = BalanceStrategy.Current(Strategy),
         Members = Members,
+        ProxyChoices = ProxyChoices ?? new Dictionary<string, string>(),
         Dns = Dns,
     };
 }
@@ -232,7 +236,11 @@ public sealed record TrafficRuleBlock(string Name, IReadOnlyList<string> Targets
 public sealed record EntryBlock(string Name, int Position, bool IsEnabled, string Action, string Outbound,
     IReadOnlyList<string> Rules, IReadOnlyList<string> Clients, IReadOnlyList<string> Inbounds,
     IReadOnlyList<string> Ports, IReadOnlyList<string> SourcePorts, string Protocol, long? LegacyId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsDefault = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsDefault = false)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProxyChoice { get; init; }
+}
 
 public sealed record PresetBlock(string Name, IReadOnlyList<string> Proxy, IReadOnlyList<string> Direct,
     IReadOnlyList<string> Block, bool AllUdp, bool Full, bool IsDefault, bool ReadOnly);

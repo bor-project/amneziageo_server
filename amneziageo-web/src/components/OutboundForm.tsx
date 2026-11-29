@@ -1,13 +1,14 @@
 import { useRef, useState } from "react"
 import type { ReactNode } from "react"
-import { useEditorExit } from "@/components/EditorExit"
+import { EditorClose, useEditorExit } from "@/components/EditorExit"
+import type { EditorNavigation } from "@/components/EditorExit"
 import { complaint } from "@/api/auth"
 import type { Obfuscation } from "@/api/configs"
-import { useImportOutbound, useOutboundKeys, useOutboundProxies, useOutbounds } from "@/api/outbounds"
+import { draftOf, useImportOutbound, useOutboundKeys, useOutboundProxies, useOutbounds } from "@/api/outbounds"
 import { useConfigs } from "@/api/configs"
 import { useBalancers } from "@/api/balancers"
 import { interfaceNameFault, interfaceNameValue } from "@/components/interfaceNames"
-import type { OutboundDraft, OutboundKind } from "@/api/outbounds"
+import type { Outbound, OutboundDraft } from "@/api/outbounds"
 import { WayUse } from "@/components/Holders"
 import { ObfuscationFields } from "@/components/Obfuscation"
 import { headerProtectionMtu } from "@/components/headerProtection"
@@ -24,7 +25,8 @@ export function OutboundForm({
   pending,
   error,
   onSave,
-  onSaved,
+  onApply,
+  onCancel,
   onClose,
   onRemove,
   connections,
@@ -35,8 +37,9 @@ export function OutboundForm({
   self?: string
   pending: boolean
   error: unknown
-  onSave: (draft: OutboundDraft) => Promise<unknown>
-  onSaved: (draft: OutboundDraft) => void
+  onSave: (draft: OutboundDraft, leave: EditorNavigation) => void
+  onApply: (draft: OutboundDraft, leave: EditorNavigation) => Promise<Outbound>
+  onCancel: () => void
   onClose: () => void
   onRemove?: () => void
   connections?: ReactNode
@@ -85,18 +88,19 @@ export function OutboundForm({
     setShown(made.publicKey)
   }
 
-  async function take(config: string) {
+  async function take(config: string, apply = false) {
     const revision = nameChanges.current
     const found = await read.mutateAsync({ name: nameCustomized.current ? draft.name : "", config }).catch(() => null)
     if (found === null) {
       return
     }
-    setDraft((current) => ({
-      ...current,
-      name: nameChanges.current === revision ? found.name : current.name,
-      kind: current.kind === "ws" ? current.kind : found.kind,
+    const imported = {
+      ...draft,
+      name: nameChanges.current === revision ? found.name : draft.name,
+      kind: draft.kind === "ws" ? draft.kind : found.kind,
       host: found.host,
       port: found.port,
+      service: found.service,
       privateKey: found.privateKey ?? "",
       peerKey: found.peerKey,
       presharedKey: found.presharedKey ?? "",
@@ -105,8 +109,16 @@ export function OutboundForm({
       mtu: found.mtu,
       keepalive: found.keepalive,
       obfuscation: found.obfuscation,
-    }))
-    setShown(found.publicKey)
+    }
+    if (apply) {
+      const saved = await onApply(imported, leave).catch(() => null)
+      if (saved === null) { return }
+      setDraft(draftOf(saved))
+      setShown(saved.publicKey)
+    } else {
+      setDraft(imported)
+      setShown(found.publicKey)
+    }
     setText("")
   }
 
@@ -133,6 +145,7 @@ export function OutboundForm({
 
   return (
     <div className="mt-4 flex flex-col gap-4">
+      <EditorClose onClose={onClose} pending={pending || reading} />
       {tunnel && (
         <Part title={t("outbounds.import")}>
           <div className="sm:col-span-2">
@@ -170,6 +183,9 @@ export function OutboundForm({
             <button type="button" onClick={() => void take(text)} disabled={pending || reading || text.trim().length === 0} className={secondary}>
               {t("outbounds.read")}
             </button>
+            <button type="button" onClick={() => void take(text, true)} disabled={pending || reading || text.trim().length === 0} className={primary}>
+              {t("outbounds.apply")}
+            </button>
           </div>
           {fileFailed && <div className="text-sm text-alarm sm:col-span-2" role="alert">{t("outbounds.configFileError")}</div>}
           {read.error != null && <div className="text-sm text-alarm sm:col-span-2" role="alert">{t(complaint(read.error) as TextKey)}</div>}
@@ -188,6 +204,7 @@ export function OutboundForm({
           id="outbound-name"
           caption={t("outbounds.name")}
           value={draft.name}
+          wide
           onChange={(value) => {
             nameCustomized.current = true
             nameChanges.current++
@@ -195,24 +212,6 @@ export function OutboundForm({
           }}
           fault={name}
         />
-        <div>
-          <label className={label} htmlFor="outbound-kind">
-            {t("outbounds.kind")}
-          </label>
-          <select
-            id="outbound-kind"
-            value={draft.kind}
-            onChange={(e) => {
-              const kind = e.target.value as OutboundKind
-              put(kind === "ws" ? { kind } : { kind, proxyId: null, proxy: "", proxyToken: undefined })
-            }}
-            className={`mt-1 ${field}`}
-          >
-            {draft.kind === "local" && <option value="local">{t("rules.actionDirect")}</option>}
-            <option value="wg">{t("outbounds.kindWg")}</option>
-            <option value="ws">{t("outbounds.kindWs")}</option>
-          </select>
-        </div>
       </Part>
 
       {connections}
@@ -365,12 +364,12 @@ export function OutboundForm({
             {t("outbounds.remove")}
           </button>
         )}
-        <button type="button" onClick={onClose} disabled={pending} className={secondary}>
+        <button type="button" onClick={onCancel} disabled={(!edited && text.length === 0) || pending || reading} className={secondary}>
           {t("outbounds.cancel")}
         </button>
         <button
           type="button"
-          onClick={() => void onSave(draft).then(() => leave(() => onSaved(draft))).catch(() => undefined)}
+          onClick={() => onSave(draft, leave)}
           disabled={draft.ruleLinks?.some((one) => !one.action) || !edited || pending || reading || name.length > 0 || proxyMissing}
           className={primary}
         >

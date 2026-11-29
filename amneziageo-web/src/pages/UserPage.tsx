@@ -4,6 +4,7 @@ import { complaint } from "@/api/auth"
 import { useRoles } from "@/api/roles"
 import { fresh, useAddUser, useChangeUser, useUsers } from "@/api/users"
 import { useTail } from "@/components/crumbs"
+import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import { Flag, Line, Part, Pick, Regenerate, Switch } from "@/components/fields"
 import { danger, field, footer, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
@@ -20,6 +21,7 @@ function NewUser() {
   const navigate = useNavigate()
   const back = useSpot("/settings/users")
   const add = useAddUser()
+  useUsers(true)
   const catalog = useRoles()
   const [name, setName] = useState("")
   const [displayName, setDisplayName] = useState("")
@@ -37,10 +39,11 @@ function NewUser() {
     host ||
     publicKey.length > 0
 
+  const { leave, prompt } = useEditorExit(edited, add.isPending)
   useTail([{ label: t("users.newTitle") }])
 
   async function save() {
-    await add.mutateAsync({
+    const { data: made } = await add.mutateAsync({
       name: name.trim(),
       displayName: displayName.trim(),
       role,
@@ -49,11 +52,24 @@ function NewUser() {
       host,
       publicKey: publicKey.trim(),
     })
-    navigate(back)
+    leave(() => navigate(`/settings/users/${encodeURIComponent(made.name)}/edit`, { replace: true }))
+  }
+
+  function cancel() {
+    add.reset()
+    setName("")
+    setDisplayName("")
+    setRole("")
+    setPassword("")
+    setMustChange(true)
+    setHost(false)
+    setPublicKey("")
   }
 
   return (
     <div className="mt-4 flex flex-col gap-4">
+      <EditorClose onClose={() => navigate(back)} pending={add.isPending} />
+      {prompt}
       <Part title={t("users.partMain")}>
         <Line id="new-name" caption={t("users.name")} value={name} onChange={setName} />
 
@@ -104,12 +120,12 @@ function NewUser() {
       {add.error !== null && <div className="text-sm text-alarm">{t(complaint(add.error))}</div>}
 
       <div className={footer}>
-        <button type="button" onClick={() => navigate(back)} disabled={!edited || add.isPending} className={secondary}>
+        <button type="button" onClick={cancel} disabled={!edited || add.isPending} className={secondary}>
           {t("users.cancel")}
         </button>
         <button
           type="button"
-          onClick={() => void save()}
+          onClick={() => void save().catch(() => undefined)}
           disabled={add.isPending || name.trim().length === 0 || password.length === 0}
           className={primary}
         >
@@ -132,6 +148,11 @@ function HeldUser({ name }: { name: string }) {
   const [enabled, setEnabled] = useState<boolean | null>(null)
   const [publicKey, setPublicKey] = useState("")
 
+  const picked = role ?? held?.role ?? ""
+  const on = enabled ?? held?.enabled ?? false
+  const edited = held !== undefined && ( picked !== held.role || on !== held.enabled || publicKey.trim().length > 0)
+
+  const { prompt } = useEditorExit(edited, change.isPending)
   useTail([{ label: name }])
 
   if (held === undefined) {
@@ -142,21 +163,30 @@ function HeldUser({ name }: { name: string }) {
     )
   }
 
-  const picked = role ?? held.role
-  const on = enabled ?? held.enabled
-  const edited = picked !== held.role || on !== held.enabled || publicKey.trim().length > 0
-
   async function save() {
     const key = publicKey.trim()
     await change.mutateAsync({
       name,
       change: key.length > 0 ? { role: picked, enabled: on, publicKey: key } : { role: picked, enabled: on },
     })
-    navigate(back)
+    clear()
+  }
+
+  function clear() {
+    setRole(null)
+    setEnabled(null)
+    setPublicKey("")
+  }
+
+  function cancel() {
+    change.reset()
+    clear()
   }
 
   return (
     <div className="mt-4 flex flex-col gap-4">
+      <EditorClose onClose={() => navigate(back)} pending={change.isPending} />
+      {prompt}
       <Part title={t("users.partMain")}>
         <div className="sm:col-span-2">
           <Switch id="edit-enabled" caption={t("users.on")} value={on} onChange={setEnabled} />
@@ -220,7 +250,7 @@ function HeldUser({ name }: { name: string }) {
         </button>
         <button
           type="button"
-          onClick={() => navigate(back)}
+          onClick={cancel}
           disabled={!edited || change.isPending}
           className={secondary}
         >
@@ -228,7 +258,7 @@ function HeldUser({ name }: { name: string }) {
         </button>
         <button
           type="button"
-          onClick={() => void save()}
+          onClick={() => void save().catch(() => undefined)}
           disabled={!edited || change.isPending}
           className={primary}
         >

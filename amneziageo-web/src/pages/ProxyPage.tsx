@@ -12,7 +12,7 @@ import { proxyFaults } from "@/components/proxyValidation"
 import type { ProxyField } from "@/components/proxyValidation"
 import { KeepQuestion } from "@/components/PortNote"
 import { useTail } from "@/components/crumbs"
-import { useEditorExit } from "@/components/EditorExit"
+import { EditorClose, useEditorExit, useEditorRevision } from "@/components/EditorExit"
 import { danger, footer, note, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import type { TextKey } from "@/i18n"
@@ -24,6 +24,7 @@ export function ProxyPage() {
   const { proxyId } = useParams()
   const all = useProxies()
   const fresh = useProxyDraft(proxyId === undefined)
+  const [revision, restart] = useEditorRevision()
   const back = useSpot("/proxies")
   const held = proxyId === undefined ? fresh.data : all.data?.find((one) => one.id === Number(proxyId))
   const t = useText()
@@ -31,10 +32,10 @@ export function ProxyPage() {
   if (held === undefined) {
     return all.isPending || fresh.isPending && proxyId === undefined ? <div className="mt-4 text-sm text-muted">{t("geo.loading")}</div> : <Navigate to={back} replace />
   }
-  return <ProxyForm key={held.id} start={held} />
+  return <ProxyForm key={`${held.id}:${revision}`} start={held} restart={restart} />
 }
 
-function ProxyForm({ start }: { start: TransportProxy }) {
+function ProxyForm({ start, restart }: { start: TransportProxy; restart: () => void }) {
   const t = useText()
   const hint = (key: TextKey) => <div className={note}>{t(key)}</div>
   const navigate = useNavigate()
@@ -65,7 +66,13 @@ function ProxyForm({ start }: { start: TransportProxy }) {
   }
   function send(keep?: boolean) {
     setAsking(false)
-    void save.mutateAsync({ id: start.id, draft: { ...draft, keep } }).then(() => leave(() => navigate(back))).catch(() => {})
+    void save.mutateAsync({ id: start.id, draft: { ...draft, keep } }).then(({ data }) => {
+      if (start.id === 0) {
+        leave(() => navigate(`/proxies/${data.id}/edit`, { replace: true }))
+      } else {
+        restart()
+      }
+    }).catch(() => undefined)
   }
   function certificate(domain: string) {
     if (domain === "__own") { return }
@@ -76,6 +83,7 @@ function ProxyForm({ start }: { start: TransportProxy }) {
   }
   const domain = draft.certificate.length === 0 ? "" : (settings?.certificates ?? []).find((name) => draft.certificate === `${settings?.certificateRoot}/${name}/fullchain.pem`) ?? "__own"
   return <div className="mt-4 flex flex-col gap-4">
+    <EditorClose onClose={() => navigate(back)} pending={save.isPending} />
     <Part title={t("proxies.main")}>
       <div className="sm:col-span-2"><Switch id="proxy-enabled" caption={t("geo.enabled")} value={draft.isEnabled} onChange={(isEnabled) => put({ isEnabled })} />{hint("proxies.help.enabled")}</div>
       <Line id="proxy-name" preview={t("proxies.help.name")} caption={t("proxies.name")} value={draft.name} fault={fault("name")} onChange={(name) => put({ name })} />
@@ -131,7 +139,7 @@ function ProxyForm({ start }: { start: TransportProxy }) {
     {save.error !== null && !server?.field && <div className="text-sm text-alarm">{t(complaint(save.error))}</div>}
     <div className={footer}>
       {start.id > 0 && <Link to={`/proxies/${start.id}/delete`} className={`mr-auto ${danger}`}>{t("geo.remove")}</Link>}
-      <button type="button" className={secondary} disabled={save.isPending} onClick={() => navigate(back)}>{t("geo.cancel")}</button>
+      <button type="button" className={secondary} disabled={!edited || save.isPending} onClick={() => { save.reset(); restart() }}>{t("geo.cancel")}</button>
       <button type="button" className={primary} disabled={!edited || !valid || save.isPending} onClick={() => start.opened && (start.listenPort || start.port) !== listenPort ? setAsking(true) : send()}>{t("geo.save")}</button>
     </div>
     {prompt}

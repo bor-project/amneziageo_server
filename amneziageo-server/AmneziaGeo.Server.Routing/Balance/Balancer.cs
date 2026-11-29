@@ -5,6 +5,8 @@ namespace AmneziaGeo.Server.Routing.Balance;
 /// </summary>
 public sealed record Balancer
 {
+    public IReadOnlyDictionary<string, string> ProxyChoices { get; init; } = new Dictionary<string, string>();
+
     /// <summary>
     /// The number the panel keeps the balancer under.
     /// </summary>

@@ -25,6 +25,7 @@ export interface Balancer {
   isEnabled: boolean
   strategy: BalanceStrategy
   members: string[]
+  proxyChoices?: Record<string, string>
   dns: string[]
   state: BalancerState
   createdUtc: string
@@ -36,6 +37,7 @@ export interface BalancerDraft {
   isEnabled: boolean
   strategy: BalanceStrategy
   members: string[]
+  proxyChoices?: Record<string, string>
   dns: string[]
   ruleLinks?: RouteLink[]
 }
@@ -49,7 +51,7 @@ export function useBalancers() {
 }
 
 export function useAddBalancer() {
-  return useRefreshing((draft: BalancerDraft) => client.post("/balancers", draft))
+  return useRefreshing((draft: BalancerDraft) => client.post<Balancer>("/balancers", draft))
 }
 
 export function useChangeBalancer() {
@@ -78,6 +80,7 @@ export function draftOf(balancer: Balancer): BalancerDraft {
     isEnabled: balancer.isEnabled,
     strategy: balancer.strategy,
     members: balancer.members,
+    proxyChoices: balancer.proxyChoices ?? {},
     dns: balancer.dns ?? [],
   }
 }
@@ -87,16 +90,18 @@ export const freshBalancer: BalancerDraft = {
   isEnabled: true,
   strategy: "priority",
   members: [],
+  proxyChoices: {},
   dns: [],
 }
 
-function useRefreshing<TArgs>(call: (args: TArgs) => Promise<unknown>) {
+function useRefreshing<TArgs, TResult>(call: (args: TArgs) => Promise<TResult>) {
   const queryClient = useQueryClient()
 
   return useMutation({
     mutationFn: call,
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["balancers"] })
+      await queryClient.invalidateQueries({ queryKey: ["outbounds"] })
       await queryClient.invalidateQueries({ queryKey: ["routing-entries"] })
       await queryClient.invalidateQueries({ queryKey: ["dns-conflicts"] })
     },

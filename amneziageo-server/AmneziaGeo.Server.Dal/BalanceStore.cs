@@ -87,7 +87,7 @@ public sealed class BalanceStore
     /// <summary>
     /// Adds a balancer, giving it the place at the end.
     /// </summary>
-    public async Task<BalanceResult> AddAsync(Balancer draft, CancellationToken ct)
+    public Task<BalanceResult> AddAsync(Balancer draft, CancellationToken ct) => _db.AloneAsync(async () =>
     {
         ArgumentNullException.ThrowIfNull(draft);
 
@@ -103,6 +103,11 @@ public sealed class BalanceStore
         }
 
         var now = _time.GetUtcNow();
+        if (await new LinkedPaths(_db).CheckAsync(full, null, ct).ConfigureAwait(false) is { } path)
+        {
+            return BalanceResult.No(BalanceOutcome.Invalid, path.Code, path.Message);
+        }
+
         var entity = new BalancerEntity { CreatedUtc = now, UpdatedUtc = now };
         Write(entity, full);
 
@@ -110,12 +115,12 @@ public sealed class BalanceStore
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
 
         return BalanceResult.Done(Read(entity));
-    }
+    }, ct);
 
     /// <summary>
     /// Replaces the settings of a balancer, keeping its place and carrying a new name into what names it.
     /// </summary>
-    public async Task<BalanceResult> ChangeAsync(long id, Balancer draft, CancellationToken ct)
+    public Task<BalanceResult> ChangeAsync(long id, Balancer draft, CancellationToken ct) => _db.AloneAsync(async () =>
     {
         ArgumentNullException.ThrowIfNull(draft);
 
@@ -139,6 +144,11 @@ public sealed class BalanceStore
             return BalanceResult.No(BalanceOutcome.Invalid, fault.Code, fault.Message);
         }
 
+        if (await new LinkedPaths(_db).CheckAsync(full, Read(entity), ct).ConfigureAwait(false) is { } path)
+        {
+            return BalanceResult.No(BalanceOutcome.Invalid, path.Code, path.Message);
+        }
+
         var old = entity.Name;
         var now = _time.GetUtcNow();
         Write(entity, full);
@@ -147,12 +157,12 @@ public sealed class BalanceStore
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
 
         return BalanceResult.Done(Read(entity));
-    }
+    }, ct);
 
     /// <summary>
     /// Turns a balancer on or off.
     /// </summary>
-    public async Task<BalanceResult> SwitchAsync(long id, bool on, CancellationToken ct)
+    public Task<BalanceResult> SwitchAsync(long id, bool on, CancellationToken ct) => _db.AloneAsync(async () =>
     {
         var entity = await _db.Balancers
             .FirstOrDefaultAsync(balancer => balancer.Id == id, ct)
@@ -163,12 +173,18 @@ public sealed class BalanceStore
             return Missing(id);
         }
 
+        var held = Read(entity);
+        if (on && await new LinkedPaths(_db).CheckAsync(held with { IsEnabled = true }, held, ct).ConfigureAwait(false) is { } path)
+        {
+            return BalanceResult.No(BalanceOutcome.Invalid, path.Code, path.Message);
+        }
+
         entity.IsEnabled = on;
         entity.UpdatedUtc = _time.GetUtcNow();
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
 
         return BalanceResult.Done(Read(entity));
-    }
+    }, ct);
 
     /// <summary>
     /// Moves a balancer one place.
@@ -298,6 +314,15 @@ public sealed class BalanceStore
                     "too-many-members",
                     $"the balancer '{entity.Name}' picks from at most {BalanceRules.MaxMembers} outbounds");
             }
+
+            if (!holds && takes)
+            {
+                var current = Read(entity);
+                if (await new LinkedPaths(_db).CheckAsync(current with { Members = [.. members, outbound] }, current, ct).ConfigureAwait(false) is { } path)
+                {
+                    return BalanceResult.No(BalanceOutcome.Invalid, path.Code, path.Message);
+                }
+            }
         }
 
         return null;
@@ -323,6 +348,12 @@ public sealed class BalanceStore
 
             var next = takes ? members.Append(outbound) : members.Where(member => member != outbound);
             entity.Members = string.Join(", ", next);
+            if (!takes)
+            {
+                var choices = LinkedPaths.ReadChoices(entity.ProxyChoices);
+                choices.Remove(outbound);
+                entity.ProxyChoices = LinkedPaths.WriteChoices(choices);
+            }
             entity.UpdatedUtc = now;
         }
 
@@ -363,6 +394,7 @@ public sealed class BalanceStore
         IsEnabled = entity.IsEnabled,
         Strategy = BalanceStrategy.Current(entity.Strategy),
         Members = Parts(entity.Members),
+        ProxyChoices = LinkedPaths.ReadChoices(entity.ProxyChoices),
         Dns = Parts(entity.Dns),
         CreatedUtc = entity.CreatedUtc,
         UpdatedUtc = entity.UpdatedUtc,
@@ -376,6 +408,7 @@ public sealed class BalanceStore
         entity.IsEnabled = balancer.IsEnabled;
         entity.Strategy = balancer.Strategy;
         entity.Members = string.Join(", ", balancer.Members);
+        entity.ProxyChoices = LinkedPaths.WriteChoices(balancer.ProxyChoices);
     }
 
     private static IReadOnlyList<string> Parts(string text) =>

@@ -1,10 +1,24 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useReducer, useRef } from "react"
 import { useBlocker } from "react-router-dom"
 import { Dialog } from "@/components/Dialog"
+import { HeadActions } from "@/components/Section"
 import { danger, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 
-export function useEditorExit(dirty: boolean, pending: boolean) {
+export type EditorNavigation = (action: () => void) => void
+
+export function useEditorRevision() {
+  return useReducer((revision: number) => revision + 1, 0)
+}
+
+export function EditorClose({ onClose, pending }: { onClose: () => void; pending: boolean }) {
+  const t = useText()
+  return <HeadActions>
+    <button type="button" className={`h-10 ${secondary}`} onClick={onClose} disabled={pending}>{t("action.close")}</button>
+  </HeadActions>
+}
+
+export function useEditorExit(dirty: boolean, pending: boolean, onDiscard?: () => void) {
   const t = useText()
   const committed = useRef(false)
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
@@ -31,7 +45,11 @@ export function useEditorExit(dirty: boolean, pending: boolean) {
     if (blocker.state === "blocked") {
       blocker.reset()
     }
-    action()
+    try {
+      action()
+    } finally {
+      committed.current = false
+    }
   }
 
   const prompt = blocker.state === "blocked" && (
@@ -40,7 +58,10 @@ export function useEditorExit(dirty: boolean, pending: boolean) {
       onClose={() => blocker.reset()}
       actions={<>
         <button type="button" className={secondary} onClick={() => blocker.reset()}>{t("editor.stay")}</button>
-        <button type="button" className={danger} disabled={pending} onClick={() => blocker.proceed()}>{t("editor.discard")}</button>
+        <button type="button" className={danger} disabled={pending} onClick={() => {
+          onDiscard?.()
+          blocker.proceed()
+        }}>{t("editor.discard")}</button>
       </>}
     />
   )

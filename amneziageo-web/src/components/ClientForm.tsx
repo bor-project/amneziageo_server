@@ -1,4 +1,6 @@
 import { useState } from "react"
+import { EditorClose, useEditorExit } from "@/components/EditorExit"
+import type { EditorNavigation } from "@/components/EditorExit"
 import { Link } from "react-router-dom"
 import { nth, numberOf, parse, reserved, span, write } from "@/address"
 import type { Span } from "@/address"
@@ -33,6 +35,7 @@ export function ClientForm({
   pending,
   error,
   onSave,
+  onCancel,
   onClose,
   onRemove,
 }: {
@@ -40,7 +43,8 @@ export function ClientForm({
   self?: number
   pending: boolean
   error: unknown
-  onSave: (draft: ClientDraft) => void
+  onSave: (draft: ClientDraft, leave: EditorNavigation) => void
+  onCancel: () => void
   onClose: () => void
   onRemove?: () => void
 }) {
@@ -107,6 +111,7 @@ export function ClientForm({
     shown !== base ||
     listed !== start.address.join(", ") ||
     limit !== gigabytes(start.dailyLimit)
+  const { leave, prompt } = useEditorExit(edited, pending)
   const ready =
     edited &&
     !pending &&
@@ -145,6 +150,8 @@ export function ClientForm({
 
   return (
     <div className="mt-4 flex flex-col gap-4">
+      <EditorClose onClose={onClose} pending={pending} />
+      {prompt}
       <Part title={t("clients.partMain")}>
         <div className="sm:col-span-2">
           <Switch
@@ -360,7 +367,7 @@ export function ClientForm({
             {t("clients.remove")}
           </button>
         )}
-        <button type="button" onClick={onClose} disabled={!edited || pending} className={secondary}>
+        <button type="button" onClick={onCancel} disabled={!edited || pending} className={secondary}>
           {t("clients.cancel")}
         </button>
         <button
@@ -372,7 +379,7 @@ export function ClientForm({
             dailyLimit: limitsOn ? start.dailyLimit : (allowed ?? start.dailyLimit),
             limits: overrideLimits ? limits.value : start.limits,
             overrideLimits,
-          })}
+          }, leave)}
           disabled={!ready}
           className={primary}
         >

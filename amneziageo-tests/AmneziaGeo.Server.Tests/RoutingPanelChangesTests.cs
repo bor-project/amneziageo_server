@@ -110,6 +110,43 @@ public sealed class RoutingPanelChangesTests
     }
 
     [Fact]
+    public async Task AddingAndResettingDefaultsPreservesExistingPolicyUntilReset()
+    {
+        using var bench = new Bench();
+        var routes = bench.Rules;
+        var ct = CancellationToken.None;
+        await routes.ResetDefaultsAsync(ct).ConfigureAwait(false);
+        var original = await routes.TableAsync(ct).ConfigureAwait(false);
+        Assert.Equal(3, original.Count);
+        Assert.True((await routes.RemoveAsync(original[1].Id, ct).ConfigureAwait(false)).IsOk);
+        var kept = await routes.AddAsync(RouteDefaults.Fresh("custom") with { Action = RouteAction.Direct }, ct,
+            new TrafficRule { Name = "custom", Targets = ["10.1.0.0/16"], Dns = ["9.9.9.9"] }).ConfigureAwait(false);
+        Assert.True(kept.IsOk, kept.Message);
+        Assert.True((await routes.SwitchAsync(original[0].Id, false, ct).ConfigureAwait(false)).IsOk);
+        await routes.AddDefaultsAsync(ct).ConfigureAwait(false);
+        await routes.AddDefaultsAsync(ct).ConfigureAwait(false);
+        var added = await routes.TableAsync(ct).ConfigureAwait(false);
+        Assert.Equal(4, added.Count);
+        Assert.Equal(original[0].Id, added[0].Id);
+        Assert.False(added[0].IsEnabled);
+        Assert.Equal(kept.Record!.Id, added[1].Id);
+        Assert.Equal(kept.Record.Position, added[1].Position);
+        Assert.Equal(["9.9.9.9"], Assert.Single(added[1].Criteria).Dns);
+        Assert.Equal(RouteProtocol.BitTorrent, added[2].Protocol);
+        Assert.Equal(original[2].Id, added[3].Id);
+
+        await routes.ResetDefaultsAsync(ct).ConfigureAwait(false);
+        var reset = await routes.TableAsync(ct).ConfigureAwait(false);
+        Assert.Equal([RouteDefaults.LocalName, RouteDefaults.TorrentName, RouteDefaults.FallbackName], reset.Select(one => one.Name));
+        Assert.All(reset, one => Assert.True(one.IsEnabled));
+        Assert.Equal(RouteDefaults.LocalNetworks, reset[0].Targets);
+        Assert.Equal(RouteProtocol.BitTorrent, reset[1].Protocol);
+        Assert.Equal(TrafficDnsMode.Skip, Assert.Single(reset[1].Criteria).DnsMode);
+        Assert.True(reset[2].IsDefault);
+        Assert.Equal(RouteAction.Direct, reset[2].Action);
+    }
+
+    [Fact]
     public async Task RoutingFilesKeepTheNewBalancerStrategiesAndAcceptTheOldOnes()
     {
         using var source = new Bench();

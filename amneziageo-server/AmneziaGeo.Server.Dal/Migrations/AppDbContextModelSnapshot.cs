@@ -265,6 +265,10 @@ namespace AmneziaGeo.Server.Dal.Migrations
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.BalancerEntity", b =>
                 {
+                    b.Property<string>("ProxyChoices")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.Property<long>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
@@ -857,6 +861,10 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<bool>("DisableCookies")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("DiscoveryJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Dns")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -1159,6 +1167,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.RoutingEntryEntity", b =>
                 {
+                    b.Property<string>("ProxyChoice")
+                        .HasColumnType("TEXT");
+
                     b.Property<long>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
@@ -1417,6 +1428,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("IsEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("LinkedRefreshMinutes")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Listen")

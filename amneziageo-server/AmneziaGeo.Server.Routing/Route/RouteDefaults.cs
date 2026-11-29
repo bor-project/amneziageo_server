@@ -10,6 +10,9 @@ public static class RouteDefaults
     public const string LocalKey = "route-local-networks";
 
     public const string LocalName = "Local networks";
+    public const string TorrentName = "BitTorrent";
+    public const string TorrentKey = "route-bittorrent";
+    public const string FallbackName = "Default DNS";
 
     public static IReadOnlyList<string> LocalNetworks { get; } = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"];
 

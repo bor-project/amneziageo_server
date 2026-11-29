@@ -24,13 +24,12 @@ public sealed partial class RoutingModelMigrationTests
         await fixture.SeedAsync(version, "routing").ConfigureAwait(false);
         var protectedBefore = await fixture.ProtectedAsync().ConfigureAwait(false);
         await fixture.MigrateRoutingModelAsync().ConfigureAwait(false);
-        var store = new RouteStore(fixture.Db);
-        var before = await store.TableAsync(default).ConfigureAwait(false);
+        var before = await fixture.ReadHistoricalRoutesAsync().ConfigureAwait(false);
         var oldPlan = await RowsPlanAsync(fixture, before).ConfigureAwait(false);
 
         await fixture.Db.GetService<IMigrator>().MigrateAsync(RoutingRowsVersion).ConfigureAwait(false);
         fixture.Db.ChangeTracker.Clear();
-        var after = await store.TableAsync(default).ConfigureAwait(false);
+        var after = await fixture.ReadHistoricalRoutesAsync().ConfigureAwait(false);
         var newPlan = await RowsPlanAsync(fixture, after).ConfigureAwait(false);
         AssertRows(before, after);
         Assert.Equal(protectedBefore.Digest, (await fixture.ProtectedAsync(protectedBefore.Columns).ConfigureAwait(false)).Digest);
@@ -65,13 +64,12 @@ public sealed partial class RoutingModelMigrationTests
             SELECT 9301, Id, 0 FROM TrafficRules WHERE DefaultKey = 'resolver-default';
             UPDATE sqlite_sequence SET seq = 9500 WHERE name = 'RoutingEntries';
             """).ConfigureAwait(false);
-        var store = new RouteStore(fixture.Db);
-        var before = await store.TableAsync(default).ConfigureAwait(false);
+        var before = await fixture.ReadHistoricalRoutesAsync().ConfigureAwait(false);
         var oldPlan = await RowsPlanAsync(fixture, before).ConfigureAwait(false);
 
         await fixture.Db.GetService<IMigrator>().MigrateAsync(RoutingRowsVersion).ConfigureAwait(false);
         fixture.Db.ChangeTracker.Clear();
-        var after = await store.TableAsync(default).ConfigureAwait(false);
+        var after = await fixture.ReadHistoricalRoutesAsync().ConfigureAwait(false);
         var newPlan = await RowsPlanAsync(fixture, after).ConfigureAwait(false);
         Assert.Equal(before[^1].Id, after[^1].Id);
         Assert.Equal(int.MaxValue, after[^1].Position);
@@ -103,13 +101,12 @@ public sealed partial class RoutingModelMigrationTests
         await fixture.MigrateRoutingModelAsync().ConfigureAwait(false);
         await fixture.SqlAsync("UPDATE RoutingEntries SET " + change +
             " WHERE Id = (SELECT EntryId FROM RoutingEntryRules WHERE RuleId = (SELECT Id FROM TrafficRules WHERE DefaultKey = 'resolver-default'))").ConfigureAwait(false);
-        var store = new RouteStore(fixture.Db);
-        var before = await store.TableAsync(default).ConfigureAwait(false);
+        var before = await fixture.ReadHistoricalRoutesAsync().ConfigureAwait(false);
         var old = Assert.Single(before, row => row.Criteria.Any(criterion => criterion.DefaultKey == "resolver-default"));
 
         await fixture.Db.GetService<IMigrator>().MigrateAsync(RoutingRowsVersion).ConfigureAwait(false);
         fixture.Db.ChangeTracker.Clear();
-        var after = await store.TableAsync(default).ConfigureAwait(false);
+        var after = await fixture.ReadHistoricalRoutesAsync().ConfigureAwait(false);
         var kept = Assert.Single(after, row => row.Id == old.Id);
         Assert.Equal(old.IsEnabled, kept.IsEnabled);
         Assert.Equal(old.Clients, kept.Clients);
@@ -137,9 +134,8 @@ public sealed partial class RoutingModelMigrationTests
                    (41, '2001:db8:1::81', '2026-11-26 22:01:00+00:00'),
                    (42, '203.0.113.82', '2026-11-26 22:02:00+00:00');
             """).ConfigureAwait(false);
-        var routes = new RouteStore(fixture.Db);
         var standing = new DnsStandingStore(fixture.Db);
-        var oldRows = await routes.TableAsync(default).ConfigureAwait(false);
+        var oldRows = await fixture.ReadHistoricalRoutesAsync().ConfigureAwait(false);
         var oldPlan = await RowsPlanAsync(fixture, oldRows).ConfigureAwait(false);
         var oldAddresses = await standing.ListAsync(default).ConfigureAwait(false);
         var oldSets = new DnsSets(new Ledger());
@@ -147,7 +143,7 @@ public sealed partial class RoutingModelMigrationTests
 
         await fixture.Db.GetService<IMigrator>().MigrateAsync(RoutingRowsVersion).ConfigureAwait(false);
         fixture.Db.ChangeTracker.Clear();
-        var rows = await routes.TableAsync(default).ConfigureAwait(false);
+        var rows = await fixture.ReadHistoricalRoutesAsync().ConfigureAwait(false);
         var plan = await RowsPlanAsync(fixture, rows).ConfigureAwait(false);
         var addresses = await standing.ListAsync(default).ConfigureAwait(false);
         var sets = new DnsSets(new Ledger());
@@ -212,7 +208,7 @@ public sealed partial class RoutingModelMigrationTests
     private static async Task<RoutePlan> RowsPlanAsync(PriorDatabase fixture, IReadOnlyList<RouteRule> rows)
     {
         var ways = await fixture.ReadRoutingModelOutboundsAsync().ConfigureAwait(false);
-        var balancers = await new BalanceStore(fixture.Db).ListAsync(default).ConfigureAwait(false);
+        var balancers = await fixture.ReadHistoricalBalancersAsync().ConfigureAwait(false);
         var clients = new[] { new TunnelClient { Id = 9002, ConfigId = 9001, Name = "canary", Address = ["10.7.0.2/32", "fd77::2/128"] } };
         return RoutePlan.Build(rows, ways, GeoIndex.Load([], new MemoryGeoFiles()), ["wg-canary"], balancers: balancers, clients: clients);
     }
