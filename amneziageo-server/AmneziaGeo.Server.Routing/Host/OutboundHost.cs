@@ -25,6 +25,7 @@ public sealed class OutboundHost : IDisposable
     private readonly ProbeLive? _probes;
 
     private readonly ConcurrentDictionary<uint, bool> _ruled = new();
+    private readonly ConcurrentDictionary<string, CarrierPath> _paths = new(StringComparer.Ordinal);
 
     private readonly HostTurn _turn = new();
 
@@ -79,6 +80,7 @@ public sealed class OutboundHost : IDisposable
             if (MissingProxy(outbound))
             {
                 await TakeOffAsync(outbound, ct).ConfigureAwait(false);
+                _paths[outbound.Name] = PathOf(outbound);
                 return OutboundState.Missing(outbound.Name, "outbound-proxy-unavailable");
             }
 
@@ -87,10 +89,7 @@ public sealed class OutboundHost : IDisposable
                 await RaiseAsync(outbound, ct).ConfigureAwait(false);
             }
 
-            await _network
-                .RuleAsync(outbound.Mark, outbound.Table, OutboundRules.PriorityOf(outbound.Mark), true, ct)
-                .ConfigureAwait(false);
-            _ruled[outbound.Mark] = true;
+            await LayRuleAsync(outbound, ct).ConfigureAwait(false);
 
             return State(outbound);
         }
@@ -150,10 +149,24 @@ public sealed class OutboundHost : IDisposable
             return false;
         }
 
+        if (await FollowPathAsync(outbound, ct).ConfigureAwait(false))
+        {
+            return true;
+        }
+
+        if (MissingProxy(outbound))
+        {
+            return false;
+        }
+
         // Lays a gone interface again with its keys and its carrier.
-        if (!_network.HasLink(outbound.Name))
+        if (!_network.HasLink(outbound.Name) || (outbound.UsageProxy is not null && !_ruled.ContainsKey(outbound.Mark)))
         {
             await RaiseAsync(outbound, ct).ConfigureAwait(false);
+            if (outbound.UsageProxy is not null && !_ruled.ContainsKey(outbound.Mark))
+            {
+                await LayRuleAsync(outbound, ct).ConfigureAwait(false);
+            }
 
             return true;
         }
@@ -168,6 +181,25 @@ public sealed class OutboundHost : IDisposable
         await _network.RouteAsync(outbound.Name, outbound.Table, ct).ConfigureAwait(false);
 
         return true;
+    }
+
+    public async Task<bool> FollowPathAsync(OutboundConfig outbound, CancellationToken ct)
+    {
+        if (!outbound.IsEnabled || !PathChanged(outbound))
+        {
+            return false;
+        }
+
+        await WithdrawAsync(outbound, ct).ConfigureAwait(false);
+        await ApplyAsync(outbound, ct).ConfigureAwait(false);
+        return true;
+    }
+
+    private async Task LayRuleAsync(OutboundConfig outbound, CancellationToken ct)
+    {
+        await _network.RuleAsync(outbound.Mark, outbound.Table, OutboundRules.PriorityOf(outbound.Mark), true, ct)
+            .ConfigureAwait(false);
+        _ruled[outbound.Mark] = true;
     }
 
     private async Task TakeOffAsync(OutboundConfig outbound, CancellationToken ct)
@@ -188,6 +220,8 @@ public sealed class OutboundHost : IDisposable
         {
             await _network.RemoveLinkAsync(outbound.Name, ct).ConfigureAwait(false);
         }
+
+        _paths.TryRemove(outbound.Name, out _);
     }
 
     /// <summary>
@@ -231,6 +265,11 @@ public sealed class OutboundHost : IDisposable
         if (outbound.IsEnabled && MissingProxy(outbound))
         {
             return OutboundState.Missing(outbound.Name, "outbound-proxy-unavailable");
+        }
+
+        if (outbound.IsEnabled && PathChanged(outbound))
+        {
+            return OutboundState.Missing(outbound.Name, "outbound-path-pending");
         }
 
         var now = _time.GetUtcNow();
@@ -303,9 +342,20 @@ public sealed class OutboundHost : IDisposable
         await _network.AddressAsync(outbound.Name, OutboundDevice.Hosts(outbound.Address), ct).ConfigureAwait(false);
         await _network.UpAsync(outbound.Name, outbound.Mtu, ct).ConfigureAwait(false);
         await _network.RouteAsync(outbound.Name, outbound.Table, ct).ConfigureAwait(false);
+        _paths[outbound.Name] = PathOf(outbound);
     }
 
-    private static bool MissingProxy(OutboundConfig outbound) => outbound.ProxyId is not null && outbound.ProxyLink is null;
+    private static bool MissingProxy(OutboundConfig outbound) =>
+        outbound.UsesProxy && (outbound.ActiveProxy is not null || outbound.ProxyId is not null) && outbound.CarrierLink is null;
+
+    private bool PathChanged(OutboundConfig outbound) =>
+        _paths.TryGetValue(outbound.Name, out var path) && path != PathOf(outbound);
+
+    private static CarrierPath PathOf(OutboundConfig outbound) => outbound.UsesProxy
+        ? new CarrierPath(true, outbound.ActiveProxy, outbound.CarrierLink, outbound.CarrierToken, outbound.Proxy)
+        : new CarrierPath(false, null, null, string.Empty, string.Empty);
+
+    private sealed record CarrierPath(bool UsesProxy, string? Choice, OutboundProxyLink? Link, string Token, string Legacy);
 
     private bool IsDown(OutboundConfig outbound) =>
         OutboundKind.HasLink(outbound.Kind) && _network.HasLink(outbound.Name) && !_network.IsUp(outbound.Name);
@@ -319,8 +369,9 @@ public sealed class OutboundHost : IDisposable
 
     private async Task<IPEndPoint> ServerAsync(OutboundConfig outbound, CancellationToken ct)
     {
-        if (!OutboundKind.HasProxy(outbound.Kind))
+        if (!outbound.UsesProxy)
         {
+            _carriers?.Withdraw(outbound.Name);
             var address = await HostAddress.ResolveAsync(outbound.Host, ct).ConfigureAwait(false);
 
             return new IPEndPoint(address, outbound.Port);

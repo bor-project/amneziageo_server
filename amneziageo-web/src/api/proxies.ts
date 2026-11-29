@@ -44,7 +44,7 @@ export function useProxyDraft(enabled: boolean) {
 export function useSaveProxy() {
   const query = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, draft }: { id: number; draft: ProxyDraft & { keep?: boolean } }) => id === 0 ? client.post("/proxies", draft) : client.put(`/proxies/${id}`, draft),
+    mutationFn: ({ id, draft }: { id: number; draft: ProxyDraft & { keep?: boolean } }) => id === 0 ? client.post<TransportProxy>("/proxies", draft) : client.put<TransportProxy>(`/proxies/${id}`, draft),
     onSuccess: async () => {
       await query.invalidateQueries({ queryKey: ["proxies"] })
       await query.invalidateQueries({ queryKey: ["panel"] })

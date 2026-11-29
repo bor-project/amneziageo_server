@@ -1,4 +1,6 @@
 import { useState } from "react"
+import { useNavigate } from "react-router-dom"
+import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import { complaint } from "@/api/auth"
 import { useConfigs } from "@/api/configs"
 import { useFailure } from "@/api/failure"
@@ -57,6 +59,7 @@ function Settings({ part }: { part: Side }) {
 function Editor({ settings, may, part }: { settings: Panel; may: boolean; part: Side }) {
   const t = useText()
   const dispatch = useAppDispatch()
+  const navigate = useNavigate()
   const kept = useAppSelector((s) => s.drafts.panel)
   const [fault, setFault] = useState<TextKey | null>(null)
   const save = useSavePanel()
@@ -133,6 +136,8 @@ function Editor({ settings, may, part }: { settings: Panel; may: boolean; part: 
     void keep(opening ? { opened: true } : {})
   }
 
+  const { prompt } = useEditorExit(may && (kept !== null || opening), save.isPending, drop)
+
   function drop() {
     setFault(null)
     setOpening(false)
@@ -141,6 +146,8 @@ function Editor({ settings, may, part }: { settings: Panel; may: boolean; part: 
 
   return (
     <div className="mt-4 flex flex-col gap-4">
+      <EditorClose onClose={() => navigate("/settings")} pending={save.isPending} />
+      {prompt}
       {part === "server" ? (
         <Part title={t("settings.partServer")}>
           <div className="sm:col-span-2">

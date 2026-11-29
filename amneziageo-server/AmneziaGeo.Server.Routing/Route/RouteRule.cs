@@ -5,6 +5,8 @@ namespace AmneziaGeo.Server.Routing.Route;
 /// </summary>
 public sealed record RouteRule
 {
+    public string? ProxyChoice { get; init; }
+
     /// <summary>
     /// The number the panel keeps the rule under.
     /// </summary>

@@ -138,6 +138,23 @@ public sealed class OutboundConnectionTests
         await migrator.MigrateAsync("20261128151000_BalanceStrategies").ConfigureAwait(false);
         await migrator.MigrateAsync().ConfigureAwait(false);
         Assert.Equal(legacy.Proxy, Assert.Single(await new OutboundStore(db).ListAsync(default).ConfigureAwait(false)).Proxy);
+
+        await migrator.MigrateAsync("20261129193000_OutboundDiscovery").ConfigureAwait(false);
+        await db.Database.ExecuteSqlRawAsync("""
+            UPDATE Outbounds SET DiscoveryJson = {0} WHERE Name = 'bor';
+            INSERT INTO RoutingEntries
+                (Name, Position, IsEnabled, Action, Outbound, Clients, Inbounds, Ports, SourcePorts, Protocol, CreatedUtc, UpdatedUtc)
+            VALUES ('through-bor', 1, 1, 'out', 'bor', '', '', '', '', 'any', '2026-11-28', '2026-11-28');
+            """, """{"active":"advertised"}""").ConfigureAwait(false);
+        await migrator.MigrateAsync().ConfigureAwait(false);
+
+        var rule = await db.Rules.AsNoTracking().SingleAsync(one => one.Name == "through-bor").ConfigureAwait(false);
+        Assert.Equal("advertised", rule.ProxyChoice);
+        var pool = Assert.Single(await new BalanceStore(db).ListAsync(default).ConfigureAwait(false));
+        Assert.Equal("advertised", pool.ProxyChoices["bor"]);
+        var outbound = Assert.Single(await new OutboundStore(db).ListAsync(default).ConfigureAwait(false));
+        Assert.Null(outbound.Discovery.Active);
+        Assert.Equal("advertised", outbound.ActiveProxy);
     }
 
     private static OutboundConfig Draft(string name, string address) => new()

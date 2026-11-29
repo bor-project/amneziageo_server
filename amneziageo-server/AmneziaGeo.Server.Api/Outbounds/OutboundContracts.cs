@@ -72,7 +72,19 @@ public sealed record OutboundResponse(
     public IReadOnlyList<string>? SuggestedDns { get; init; }
 
     public IReadOnlyList<string> Dns { get; init; } = [];
+
+    public OutboundService? Service { get; init; }
+
+    public OutboundDiscoveryBody? Discovery { get; init; }
 }
+
+public sealed record OutboundDiscoveryBody(string? Active, DateTimeOffset? CheckedUtc, string Fault, IReadOnlyList<OutboundOfferBody> Offers)
+{
+    public string? LegacyActive { get; init; }
+}
+
+public sealed record OutboundOfferBody(string Id, string Name, string Transport, string Host, int Port, string Path,
+    bool Compatible, bool? Reached);
 
 /// <summary>
 /// An outbound as the interface sends it.
@@ -100,7 +112,8 @@ public sealed record OutboundRequest(
     long? ParentId = null,
     long? ProxyId = null,
     string? ProxyToken = null,
-    IReadOnlyList<RouteLink>? RuleLinks = null);
+    IReadOnlyList<RouteLink>? RuleLinks = null,
+    OutboundService? Service = null);
 
 /// <summary>
 /// A client configuration the interface sends to be read into an outbound.
@@ -159,8 +172,18 @@ public static class OutboundAnswers
             ParentId = outbound.ParentId,
             ProxyId = outbound.ProxyId,
             HasProxyToken = secrets && outbound.ProxyToken.Length > 0,
+            Service = secrets ? outbound.Discovery.Service : null,
+            Discovery = OutboundKind.HasLink(outbound.Kind) ? Discovery(outbound) : null,
         };
     }
+
+    private static OutboundDiscoveryBody Discovery(OutboundConfig found) =>
+        new(found.ActiveProxy, found.Discovery.CheckedUtc, found.Discovery.Fault,
+            [.. found.Discovery.Offers.Select(one => new OutboundOfferBody(one.Id, one.Name, one.Transport, one.Host, one.Port,
+                one.Path, one.Compatible, one.Reached))])
+        {
+            LegacyActive = found.Discovery.Active,
+        };
 
     /// <summary>
     /// Describes what the host holds for an outbound.
@@ -200,7 +223,7 @@ public static class OutboundAnswers
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        return new OutboundConfig
+        var draft = new OutboundConfig
         {
             Name = (request.Name ?? string.Empty).Trim(),
             Kind = (request.Kind ?? OutboundKind.Local).Trim(),
@@ -225,5 +248,13 @@ public static class OutboundAnswers
             ClosePrivate = request.ClosePrivate ?? true,
             Obfuscation = ConfigAnswers.Settings(request.Obfuscation),
         };
+        var service = request.Service is { } wanted
+            ? new OutboundService(wanted.Port, Trim(wanted.ServerName), Trim(wanted.Pin))
+            : held?.Discovery.Service ?? OutboundService.Default;
+        var existing = held is not null && draft.Host == held.Host && draft.Port == held.Port
+            && draft.PrivateKey == held.PrivateKey && draft.PeerKey == held.PeerKey && service == held.Discovery.Service;
+        return draft with { Discovery = existing ? held!.Discovery : new OutboundDiscovery { Service = service } };
     }
+
+    private static string Trim(string? value) => value?.Trim() ?? string.Empty;
 }

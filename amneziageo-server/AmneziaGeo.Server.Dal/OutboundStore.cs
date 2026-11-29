@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Proxy;
 using AmneziaGeo.Server.Core.Crypto;
@@ -48,6 +49,7 @@ public sealed record OutboundResult(OutboundOutcome Outcome, string Code, string
 public sealed class OutboundStore
 {
     private static readonly char[] Breaks = [',', ' ', '\t', '\n', '\r'];
+    private static readonly JsonSerializerOptions DiscoveryJson = new(JsonSerializerDefaults.Web);
 
     private readonly AppDbContext _db;
 
@@ -73,7 +75,7 @@ public sealed class OutboundStore
             .ToListAsync(ct)
             .ConfigureAwait(false);
 
-        var outbounds = found.Select(Read).ToArray();
+        var outbounds = await new LinkedPaths(_db).ResolveAsync([.. found.Select(Read)], ct).ConfigureAwait(false);
         if (outbounds.All(one => one.ProxyId is null))
         {
             return outbounds;
@@ -101,6 +103,22 @@ public sealed class OutboundStore
 
         return found is null ? null : await ResolveAsync(Read(found), ct).ConfigureAwait(false);
     }
+
+    public async Task<bool> DiscoverAsync(OutboundConfig held, OutboundDiscovery observed, CancellationToken ct)
+    {
+        var before = DiscoveryText(held.Discovery);
+        var after = DiscoveryText(observed);
+        var changed = await _db.Outbounds.Where(one => one.Id == held.Id && one.UpdatedUtc == held.UpdatedUtc
+            && one.DiscoveryJson == before).ExecuteUpdateAsync(set => set.SetProperty(one => one.DiscoveryJson, after), ct).ConfigureAwait(false);
+        return changed == 1;
+    }
+
+    private static string DiscoveryText(OutboundDiscovery discovery) => discovery is
+        { Service: { Port: 0, ServerName.Length: 0, Pin.Length: 0 }, Active: null, CheckedUtc: null, Fault.Length: 0, Offers.Count: 0 }
+        ? string.Empty : JsonSerializer.Serialize(discovery, DiscoveryJson);
+
+    internal static OutboundDiscovery ReadDiscovery(string text) =>
+        text.Length == 0 ? new() : JsonSerializer.Deserialize<OutboundDiscovery>(text, DiscoveryJson) ?? new();
 
     /// <summary>
     /// Adds the outbound that leaves through the uplink of the host, once, to a fresh database.
@@ -281,6 +299,7 @@ public sealed class OutboundStore
 
     private async Task<OutboundConfig> ResolveAsync(OutboundConfig outbound, CancellationToken ct)
     {
+        outbound = (await new LinkedPaths(_db).ResolveAsync([outbound], ct).ConfigureAwait(false))[0];
         if (outbound.ProxyId is not { } id)
         {
             return outbound;
@@ -417,6 +436,7 @@ public sealed class OutboundStore
         ParentId = entity.ParentId,
         ProxyId = entity.ProxyId,
         ProxyToken = entity.ProxyToken,
+        Discovery = ReadDiscovery(entity.DiscoveryJson),
         Name = entity.Name,
         Kind = entity.Kind,
         Position = entity.Position,
@@ -481,6 +501,7 @@ public sealed class OutboundStore
         entity.ParentId = outbound.ParentId;
         entity.ProxyId = outbound.ProxyId;
         entity.ProxyToken = outbound.ProxyToken;
+        entity.DiscoveryJson = DiscoveryText(outbound.Discovery);
         entity.Proxy = outbound.Proxy.Trim();
         entity.PrivateKey = outbound.PrivateKey;
         entity.PublicKey = outbound.PrivateKey.Length > 0 ? Curve25519.PublicOf(outbound.PrivateKey) : string.Empty;

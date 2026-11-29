@@ -1,4 +1,6 @@
 import { useState } from "react"
+import { EditorClose, useEditorExit } from "@/components/EditorExit"
+import type { EditorNavigation } from "@/components/EditorExit"
 import { complaint } from "@/api/auth"
 import { useClients } from "@/api/clients"
 import { useDnsCheck, useResolver } from "@/api/dns"
@@ -30,6 +32,7 @@ export function TemplateForm({
   pending,
   error,
   onSave,
+  onCancel,
   onClose,
   onRemove,
   onReset,
@@ -40,7 +43,8 @@ export function TemplateForm({
   held?: Template
   pending: boolean
   error: unknown
-  onSave: (draft: TemplateDraft) => void
+  onSave: (draft: TemplateDraft, leave: EditorNavigation) => void
+  onCancel: () => void
   onClose: () => void
   onRemove?: () => void
   onReset?: () => void
@@ -65,6 +69,7 @@ export function TemplateForm({
   const total = found === undefined || preview.isFetching ? null : found.total
   const heavy = total !== null && total > stopAt
   const edited = !same(draft, start) || limits.changed
+  const { leave, prompt } = useEditorExit(edited, pending)
   const check = useDnsCheck({ id: held?.id, template: draft })
   const lacking = lacksServers(draft.dnsMode, draft.dns, draft.standIns)
 
@@ -84,6 +89,8 @@ export function TemplateForm({
 
   return (
     <div className="mt-4 flex flex-col gap-4">
+      <EditorClose onClose={onClose} pending={pending} />
+      {prompt}
       <fieldset disabled={readOnly || pending} className="contents">
       <Part title={t("templates.partMain")}>
         {fixedName ? (
@@ -263,12 +270,12 @@ export function TemplateForm({
             {t("templates.remove")}
           </button>
         )}
-        <button type="button" onClick={onClose} disabled={!edited || pending} className={secondary}>
+        <button type="button" onClick={onCancel} disabled={!edited || pending} className={secondary}>
           {t("templates.cancel")}
         </button>
         <button
           type="button"
-          onClick={() => onSave({ ...draft, limits: limits.value })}
+          onClick={() => onSave({ ...draft, limits: limits.value }, leave)}
           disabled={!edited || pending || preview.isFetching || heavy || lacking || !limits.valid || draft.name.trim().length === 0}
           className={primary}
         >

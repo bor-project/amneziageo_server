@@ -9,6 +9,7 @@ import { ClientForm } from "@/components/ClientForm"
 import { PendingConfigChange } from "@/components/PendingConfigChange"
 import { Tabs } from "@/components/Tabs"
 import { useTail } from "@/components/crumbs"
+import { useEditorRevision } from "@/components/EditorExit"
 import { useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
 import { useAppSelector } from "@/store/hooks"
@@ -20,6 +21,7 @@ export function NewClient() {
   const [params] = useSearchParams()
   const draft = useClientDraft()
   const add = useAddClient()
+  const [revision, restart] = useEditorRevision()
   const asked = Number(params.get("config") ?? 0)
   const back = useSpot("/clients")
 
@@ -36,7 +38,9 @@ export function NewClient() {
       start={{ ...start, name: "", configId: asked > 0 ? asked : start.configId, address: [] }}
       pending={add.isPending}
       error={add.error}
-      onSave={(body) => void add.mutateAsync(body).then((made) => navigate(`/clients/${made.id}/export`))}
+      key={revision}
+      onSave={(draft, leave) => void add.mutateAsync(draft).then((made) => leave(() => navigate(`/clients/${made.id}/settings`, { replace: true }))).catch(() => undefined)}
+      onCancel={() => { add.reset(); restart() }}
       onClose={() => navigate(back)}
     />
   )
@@ -104,16 +108,18 @@ export function ClientSettings() {
   const navigate = useNavigate()
   const held = useOutletContext<Client>()
   const change = useChangeClient()
+  const [revision, restart] = useEditorRevision()
   const back = useSpot("/clients")
 
   return (
     <ClientForm
-      key={held.id}
+      key={`${held.id}:${revision}`}
       start={draftOf(held)}
       self={held.id}
       pending={change.isPending}
       error={change.error}
-      onSave={(draft) => void change.mutateAsync({ id: held.id, draft }).then(() => navigate(back)).catch(() => undefined)}
+      onSave={(draft) => void change.mutateAsync({ id: held.id, draft }).then(restart).catch(() => undefined)}
+      onCancel={() => { change.reset(); restart() }}
       onClose={() => navigate(back)}
       onRemove={() => navigate(`/clients/${held.id}/delete`)}
     />

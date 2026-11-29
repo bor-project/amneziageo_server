@@ -11,6 +11,7 @@ import type { Config } from "@/api/configs"
 import { scopes } from "@/api/scopes"
 import { ConfigForm } from "@/components/ConfigForm"
 import { useTail } from "@/components/crumbs"
+import { useEditorRevision } from "@/components/EditorExit"
 import { useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
 import { useAppSelector } from "@/store/hooks"
@@ -28,6 +29,7 @@ function NewConfig() {
   const configs = useConfigs()
   const fresh = useFreshConfig(configs.data !== undefined, nextName(configs.data))
   const add = useAddConfig()
+  const [revision, restart] = useEditorRevision()
   const back = useSpot("/interfaces")
 
   useTail([{ label: t("configs.newTitle") }])
@@ -42,19 +44,21 @@ function NewConfig() {
       publicKey={fresh.data.publicKey}
       pending={add.isPending}
       error={add.error}
-      onSave={(draft, holding) =>
+      key={revision}
+      onSave={(draft, holding, leave) =>
         void add.mutateAsync({ ...draft, ...holding }).then(
-          () => navigate(back),
+          (made) => leave(() => navigate(`/interfaces/${made.id}/edit`, { replace: true })),
           (error: unknown) => {
             const downed = downedOf(error)
             if (downed !== null) {
-              navigate(`/interfaces/${downed.id}/edit`, {
-                state: { fault: failure(t, error), of: downed.error },
-              })
+              leave(() => navigate(`/interfaces/${downed.id}/edit`, {
+                replace: true, state: { fault: failure(t, error), of: downed.error },
+              }))
             }
           },
         )
       }
+      onCancel={() => { add.reset(); restart() }}
       onClose={() => navigate(back)}
       importable
     />
@@ -72,7 +76,7 @@ function HeldConfig({ configId }: { configId: number }) {
   const may = holds(user, scopes.manageInterfaces)
   const pending = usePendingConfig(configId, may)
   const [proposed, setProposed] = useState<{ draft: ConfigDraft & Holding; preview: ConfigChangePreview; draftRevision?: string } | null>(null)
-  const [round, setRound] = useState(0)
+  const [revision, restart] = useEditorRevision()
   const arrived = (state as { fault?: string } | null)?.fault ?? ""
   const arrivedOf = (state as { of?: string } | null)?.of ?? ""
   const all = configs.data ?? []
@@ -91,8 +95,8 @@ function HeldConfig({ configId }: { configId: number }) {
 
   function save(draft: ConfigDraft & Holding, impact?: ConfigChangePreview, defer = false, draftRevision?: string) {
     void change.mutateAsync({ id: configId, draft: { ...draft, defer, expectedRevision: impact?.baseRevision, expectedClientsRevision: impact?.clientsRevision, expectedDraftRevision: draftRevision } }).then(
-      () => navigate(back),
-      (error: unknown) => { setProposed(null); if (downedOf(error) !== null) setRound(one => one + 1) },
+      () => { setProposed(null); restart() },
+      () => setProposed(null),
     )
   }
 
@@ -100,14 +104,14 @@ function HeldConfig({ configId }: { configId: number }) {
     {may && <PendingConfigChange id={configId} />}
     {preview.error && <div role="alert" className="mt-3 text-alarm">{failure(t, preview.error)}</div>}
     <ConfigForm
-      key={round}
+      key={`${held.id}:${revision}`}
       start={draftOf(held)}
       publicKey={held.publicKey}
       self={held.id}
       pending={change.isPending || preview.isPending}
       error={change.error}
-      fault={change.error === null ? arrived : ""}
-      faultOf={change.error === null ? arrivedOf : ""}
+      fault={revision === 0 && change.error === null ? arrived : ""}
+      faultOf={revision === 0 && change.error === null ? arrivedOf : ""}
       onSave={(draft, holding) => {
         const submitted = { ...draft, ...holding }
         void preview.mutateAsync({ id: held.id, draft: submitted }).then(impact => {
@@ -115,6 +119,7 @@ function HeldConfig({ configId }: { configId: number }) {
           else save(submitted, impact)
         }, () => {})
       }}
+      onCancel={() => { change.reset(); preview.reset(); restart() }}
       onClose={() => navigate(back)}
       onRemove={may ? () => navigate(`/interfaces/${held.id}/delete`) : undefined}
     />

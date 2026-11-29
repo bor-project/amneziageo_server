@@ -5,6 +5,27 @@ import type { KeyPair, Obfuscation } from "./configs"
 
 export type OutboundKind = "local" | "wg" | "ws"
 
+export interface OutboundService { port: number; serverName: string; pin: string }
+
+export interface DiscoveredProxy {
+  id: string
+  name: string
+  transport: string
+  host: string
+  port: number
+  path: string
+  compatible: boolean
+  reached: boolean | null
+}
+
+export interface OutboundDiscovery {
+  active: string | null
+  legacyActive?: string | null
+  checkedUtc: string | null
+  fault: string
+  offers: DiscoveredProxy[]
+}
+
 export interface OutboundProbe {
   isReached: boolean
   falls: number
@@ -32,6 +53,8 @@ export interface Outbound {
   parentId?: number | null
   proxyId?: number | null
   hasProxyToken?: boolean
+  service?: OutboundService
+  discovery?: OutboundDiscovery
   name: string
   kind: OutboundKind
   position: number
@@ -63,6 +86,7 @@ export interface OutboundDraft {
   parentId?: number | null
   proxyId?: number | null
   proxyToken?: string
+  service?: OutboundService
   kind: OutboundKind
   isEnabled: boolean
   host: string
@@ -119,11 +143,11 @@ export function useFreshOutbound(enabled: boolean, name: string, kind: OutboundK
 }
 
 export function useAddOutbound() {
-  return useRefreshing((draft: OutboundDraft) => client.post("/outbounds", draft))
+  return useRefreshing((draft: OutboundDraft) => client.post<Outbound>("/outbounds", draft))
 }
 
 export function useChangeOutbound() {
-  return useRefreshing(({ id, draft }: { id: number; draft: OutboundDraft }) => client.put(`/outbounds/${id}`, draft))
+  return useRefreshing(({ id, draft }: { id: number; draft: OutboundDraft }) => client.put<Outbound>(`/outbounds/${id}`, draft))
 }
 
 export function useRemoveOutbound() {
@@ -169,6 +193,7 @@ export function draftOf(outbound: Outbound): OutboundDraft {
     parentId: outbound.parentId ?? null,
     proxyId: outbound.proxyId ?? null,
     proxy: outbound.proxy,
+    service: outbound.service,
     privateKey: outbound.privateKey ?? "",
     peerKey: outbound.peerKey,
     presharedKey: outbound.presharedKey ?? "",
@@ -183,7 +208,7 @@ export function draftOf(outbound: Outbound): OutboundDraft {
   }
 }
 
-function useRefreshing<TArgs>(call: (args: TArgs) => Promise<unknown>) {
+function useRefreshing<TArgs, TResult>(call: (args: TArgs) => Promise<TResult>) {
   const queryClient = useQueryClient()
 
   return useMutation({

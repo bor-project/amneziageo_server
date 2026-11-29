@@ -195,7 +195,7 @@ public static class BalanceEndpoints
             return Explain(result);
         }
 
-        await applier.SettleAsync(ct).ConfigureAwait(false);
+        await applier.SettlePathsAsync(ct).ConfigureAwait(false);
 
         return Results.NoContent();
     }
@@ -207,7 +207,7 @@ public static class BalanceEndpoints
         RouteApplier applier,
         CancellationToken ct)
     {
-        await applier.SettleAsync(ct).ConfigureAwait(false);
+        await applier.SettlePathsAsync(ct).ConfigureAwait(false);
         var ways = await outbounds.ListAsync(ct).ConfigureAwait(false);
 
         return BalanceAnswers.Balancer(balancer, ways, host.States(ways));

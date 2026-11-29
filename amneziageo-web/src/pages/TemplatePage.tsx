@@ -11,6 +11,7 @@ import {
 import { HeadActions } from "@/components/Section"
 import { TemplateForm } from "@/components/TemplateForm"
 import { useTail } from "@/components/crumbs"
+import { useEditorRevision } from "@/components/EditorExit"
 import { secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { useSpot } from "@/store/spots"
@@ -21,6 +22,7 @@ export function TemplatePage() {
   const { templateId } = useParams()
   const templates = useTemplates()
   const add = useAddTemplate()
+  const [revision, restart] = useEditorRevision()
   const change = useChangeTemplate()
   const refresh = useRefreshTemplate()
   const held = templateId === undefined ? undefined : templates.data?.find((one) => one.id === Number(templateId))
@@ -34,7 +36,9 @@ export function TemplatePage() {
         start={freshTemplate}
         pending={add.isPending}
         error={add.error}
-        onSave={(draft) => void add.mutateAsync(draft).then(() => navigate(back))}
+        key={`new:${revision}`}
+        onSave={(draft, leave) => void add.mutateAsync(draft).then((made) => leave(() => navigate(`/clients/templates/${made.id}/edit`, { replace: true }))).catch(() => undefined)}
+        onCancel={() => { add.reset(); restart() }}
         onClose={() => navigate(back)}
       />
     )
@@ -79,12 +83,13 @@ export function TemplatePage() {
       {add.error !== null && <div className="mt-2 text-sm text-alarm">{t(complaint(add.error))}</div>}
 
       <TemplateForm
-        key={held.id}
+        key={`${held.id}:${revision}`}
         start={draftOf(held)}
         held={held}
         pending={change.isPending}
         error={change.error}
-        onSave={(draft) => void change.mutateAsync({ id: held.id, draft }).then(() => navigate(back))}
+        onSave={(draft) => void change.mutateAsync({ id: held.id, draft }).then(restart).catch(() => undefined)}
+        onCancel={() => { change.reset(); restart() }}
         onClose={() => navigate(back)}
         onRemove={() => navigate(`/clients/templates/${held.id}/delete`)}
       />

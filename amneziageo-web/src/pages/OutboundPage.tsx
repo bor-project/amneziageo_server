@@ -1,4 +1,4 @@
-import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
+import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom"
 import {
   draftOf,
   useAddOutbound,
@@ -10,12 +10,15 @@ import {
 } from "@/api/outbounds"
 import type { Outbound } from "@/api/outbounds"
 import { OutboundForm } from "@/components/OutboundForm"
+import { proxyLabel } from "@/components/LinkedProxy"
 import { ChannelState } from "@/components/RouteStates"
 import { connectionCaption, connectionsOf, connectionEdit } from "@/components/outboundConnections"
 import { Part } from "@/components/fields"
+import { Glyph } from "@/components/Glyph"
 import { HeadActions } from "@/components/Section"
-import { secondary } from "@/components/styles"
+import { secondary, tool } from "@/components/styles"
 import { useTail } from "@/components/crumbs"
+import { useEditorRevision } from "@/components/EditorExit"
 import { useLanguage, useText } from "@/i18n"
 import { useRelatedReturn } from "@/components/routingReturn"
 import { useSpot } from "@/store/spots"
@@ -34,11 +37,14 @@ function NewOutbound({ parentId }: { parentId?: number }) {
   const back = useSpot("/routing/channels")
   const navigate = useNavigate()
   const close = useRelatedReturn(back)
+  const { state } = useLocation()
+  const [revision, restart] = useEditorRevision()
   const outbounds = useOutbounds()
   const parent = outbounds.data?.find((one) => one.id === parentId && one.parentId == null && one.kind !== "local")
   const fresh = useFreshOutbound(outbounds.data !== undefined && (parentId === undefined || parent !== undefined), nextName(outbounds.data), "wg")
   const parentLink = parent === undefined ? undefined : connectionEdit(parent.id)
   const add = useAddOutbound()
+  const probe = useProbeOutbound()
 
   useTail(parent === undefined ? [{ label: t("outbounds.newTitle") }]
     : [{ label: parent.name, to: parentLink }, { label: t("outbounds.newConnection") }])
@@ -51,8 +57,15 @@ function NewOutbound({ parentId }: { parentId?: number }) {
     return <div className="mt-4 text-sm text-muted">{t("outbounds.loading")}</div>
   }
 
+  async function save(draft: Parameters<typeof add.mutateAsync>[0]) {
+    const saved = (await add.mutateAsync(draft)).data
+    void probe.mutateAsync(saved.id).catch(() => undefined)
+    return saved
+  }
+
   return (
     <OutboundForm
+      key={revision}
       start={{
         ...draftOf(fresh.data),
         parentId: parent?.id ?? null,
@@ -62,8 +75,13 @@ function NewOutbound({ parentId }: { parentId?: number }) {
       publicKey={fresh.data.publicKey}
       pending={add.isPending}
       error={add.error}
-      onSave={(draft) => add.mutateAsync(draft)}
-      onSaved={(draft) => parentLink === undefined ? close({ outbound: draft.name.trim() }) : navigate(parentLink)}
+      onSave={(draft, leave) => void save(draft).then((saved) => leave(() => navigate(connectionEdit(saved.id), { replace: true, state }))).catch(() => undefined)}
+      onApply={async (draft, leave) => {
+        const saved = await save(draft)
+        leave(() => navigate(connectionEdit(saved.id), { replace: true, state }))
+        return saved
+      }}
+      onCancel={() => { add.reset(); restart() }}
       onClose={() => parentLink === undefined ? close() : navigate(parentLink)}
     />
   )
@@ -75,6 +93,7 @@ function HeldOutbound({ outboundId }: { outboundId: number }) {
   const list = useSpot("/routing/channels")
   const outbounds = useOutbounds()
   const change = useChangeOutbound()
+  const [revision, restart] = useEditorRevision()
   const apply = useApplyOutbound()
   const probe = useProbeOutbound()
   const all = outbounds.data ?? []
@@ -96,7 +115,7 @@ function HeldOutbound({ outboundId }: { outboundId: number }) {
 
   return (
     <div>
-      <HeadActions>
+      {held.kind === "local" && <HeadActions>
         <button
           type="button"
           onClick={() => void probe.mutateAsync(held.id).catch(() => undefined)}
@@ -113,40 +132,61 @@ function HeldOutbound({ outboundId }: { outboundId: number }) {
         >
           {t("outbounds.apply")}
         </button>
-      </HeadActions>
+      </HeadActions>}
 
       <OutboundForm
-        key={held.id}
+        key={`${held.id}:${revision}`}
         start={draftOf(held)}
         publicKey={held.publicKey}
         self={held.name}
         hasProxyToken={held.hasProxyToken}
-        connections={held.parentId == null && held.kind !== "local"
-          ? <Connections root={held} all={all} /> : undefined}
+        connections={held.kind !== "local"
+          ? <Connections root={held} all={all} checking={probe.isPending} onCheck={() => void probe.mutateAsync(held.id).catch(() => undefined)} />
+          : undefined}
         pending={change.isPending}
         error={change.error}
-        onSave={(draft) => change.mutateAsync({ id: held.id, draft })}
-        onSaved={(draft) => close({ outbound: draft.name.trim() })}
-        onClose={() => close()}
+        onSave={(draft) => void change.mutateAsync({ id: held.id, draft }).then(restart).catch(() => undefined)}
+        onApply={async (draft) => {
+          const saved = (await change.mutateAsync({ id: held.id, draft })).data
+          void probe.mutateAsync(saved.id).catch(() => undefined)
+          restart()
+          return saved
+        }}
+        onCancel={() => { change.reset(); restart() }}
+        onClose={() => close({ outbound: held.name })}
         onRemove={() => navigate(`/routing/channels/${held.id}/delete`)}
       />
     </div>
   )
 }
 
-function Connections({ root, all }: { root: Outbound; all: Outbound[] }) {
+function Connections({ root, all, checking, onCheck }: { root: Outbound; all: Outbound[]; checking: boolean; onCheck: () => void }) {
   const t = useText()
   const language = useLanguage()
-  return <Part title={t("outbounds.connections")}>
+  return <Part title={
+    <div className="flex items-center justify-between gap-2">
+      <span>{t("outbounds.connections")}</span>
+      <button type="button" className={`shrink-0 font-normal ${tool}`} disabled={checking} onClick={onCheck}>
+        <Glyph name="refresh" className={`size-4 ${checking ? "motion-safe:animate-spin" : ""}`} />
+        {t("outbounds.probeNow")}
+      </button>
+    </div>
+  }>
     <div className="flex flex-col gap-2 sm:col-span-2">
       {connectionsOf(root, all).map((one) => <div key={one.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-        {one.id === root.id ? <span>{connectionCaption(t, one)}</span>
+        {one.id === root.id ? <span>{t("outbounds.mainConnection")} · {root.kind === "ws" && root.discovery?.active == null ? "WebSocket" : "AmneziaWG"}</span>
           : <Link className="text-brand-ink" to={connectionEdit(one.id)}>{connectionCaption(t, one)}</Link>}
-        <ChannelState outbound={one} t={t} language={language} />
+        {one.id === root.id && one.discovery?.active ? <span className="text-muted">{t("outbounds.inactiveConnection")}</span>
+          : <ChannelState outbound={one} t={t} language={language} />}
       </div>)}
-      <Link className={"self-end " + secondary} to={"/routing/channels/" + root.id + "/connections/new"}>
-        {t("outbounds.newConnection")}
-      </Link>
+      {root.discovery?.offers.map((one) => <div key={one.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <span className="min-w-0 [overflow-wrap:anywhere]">{proxyLabel(one)}</span>
+        {root.discovery?.active === one.id ? <ChannelState outbound={root} t={t} language={language} />
+          : <span className={one.reached ? "text-good" : "text-muted"}>
+            {t(!one.compatible ? "outbounds.unsupportedProxy" : one.reached === null ? "outbounds.notChecked" : one.reached ? "outbounds.reached" : "outbounds.unreachable")}
+          </span>}
+      </div>)}
+      {root.discovery?.fault && <p className="text-sm text-muted">{t("outbounds.helloUnavailable")}</p>}
     </div>
   </Part>
 }

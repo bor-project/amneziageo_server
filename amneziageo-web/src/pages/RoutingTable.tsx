@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { complaint, reason } from "@/api/auth"
 import { useBalancers } from "@/api/balancers"
@@ -6,10 +7,11 @@ import { useConfigs } from "@/api/configs"
 import { findingsOf, useDnsConflicts } from "@/api/dns"
 import { useFailure } from "@/api/failure"
 import { useOutbounds } from "@/api/outbounds"
-import { useMoveEntry, usePlaceEntry, useRoutingEntries, useSwitchEntry } from "@/api/routingEntries"
+import { useEntryDefaults, useMoveEntry, usePlaceEntry, useRoutingEntries, useSwitchEntry } from "@/api/routingEntries"
 import type { RoutingEntry } from "@/api/routingEntries"
 import { scopes } from "@/api/scopes"
 import { useTrafficRules } from "@/api/trafficRules"
+import { Dialog } from "@/components/Dialog"
 import { DnsChoiceLabel, EffectiveDns } from "@/components/EffectiveDns"
 import { DnsMark } from "@/components/DnsMark"
 import { Find, Knob, Pick } from "@/components/fields"
@@ -18,8 +20,9 @@ import { Move } from "@/components/Move"
 import { connectionCaption, connectionRoot } from "@/components/outboundConnections"
 import { RoutingExchange } from "@/components/RoutingExchange"
 import { RoutingSettings, RoutingToolbar } from "@/components/RoutingEditor"
+import { RowActions } from "@/components/RowActions"
 import { Rows } from "@/components/Rows"
-import { alarmLine, card } from "@/components/styles"
+import { alarmLine, card, danger, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { RouteTest } from "@/pages/RouteTest"
 import { holds } from "@/store/authSlice"
@@ -40,6 +43,8 @@ export function RoutingTable() {
   const move = useMoveEntry()
   const place = usePlaceEntry()
   const toggle = useSwitchEntry()
+  const defaults = useEntryDefaults()
+  const [resetOpen, setResetOpen] = useState(false)
   const may = holds(useAppSelector((state) => state.auth.user), scopes.manageRouting)
   const find = params.get("find") ?? ""
   const client = params.get("client") ?? ""
@@ -63,7 +68,19 @@ export function RoutingTable() {
   }
 
   return <>
-    <RoutingToolbar onAdd={may && entries.isSuccess ? () => navigate("/routing/rules/new") : undefined}>
+    <RoutingToolbar actions={may && entries.isSuccess && <div className="ml-auto shrink-0">
+      <RowActions title={t("action.add")} disabled={defaults.isPending}
+        trigger={<span className="inline-flex items-center gap-2">{t("action.add")}
+          <svg viewBox="0 0 16 16" aria-hidden="true" className="size-3" fill="none" stroke="currentColor">
+            <path d="m4 6 4 4 4-4" />
+          </svg>
+        </span>}
+        actions={[
+          { label: t("action.add"), onPick: () => navigate("/routing/rules/new") },
+          { label: t("routing.addDefaults"), onPick: () => void defaults.mutateAsync("add").catch(() => undefined) },
+          { label: t("routing.resetDefaults"), alarming: true, onPick: () => setResetOpen(true) },
+        ]} />
+    </div>}>
       <Pick id="table-client" caption={t("routing.client")} value={client} onChange={(value) => filter("client", value)}>
         <option value="">{t("routing.all")}</option>{clients.map((one) => <option key={one.id} value={one.name}>{one.name}</option>)}
       </Pick>
@@ -106,7 +123,7 @@ export function RoutingTable() {
           { key: "source", caption: t("routing.filters"), width: 122, cell: (one) => one.isDefault ? "-" : <div className="flex flex-col gap-1 text-xs">
             {one.clients.length > 0 && <div><span className="text-muted">{t("routing.client")}: </span><Names values={one.clients} to={(name) => clientTo(name, clients)} /></div>}
             {one.inbounds.length > 0 && <div><span className="text-muted">{t("routing.inbound")}: </span><Names values={one.inbounds} to={(name) => configTo(name, configs)} /></div>}
-            {one.protocol !== "any" && <div>{one.protocol.toUpperCase()}</div>}
+            {one.protocol !== "any" && <div>{one.protocol === "bittorrent" ? "BitTorrent" : one.protocol.toUpperCase()}</div>}
             {one.ports.length > 0 && <div><span className="text-muted">{t("rules.ports")}: </span>{one.ports.join(", ")}</div>}
             {one.sourcePorts.length > 0 && <div><span className="text-muted">{t("rules.sourcePorts")}: </span>{one.sourcePorts.join(", ")}</div>}
             {one.clients.length === 0 && one.inbounds.length === 0 && one.protocol === "any" && one.ports.length === 0 && one.sourcePorts.length === 0 && <span className="text-muted">{t("routing.all")}</span>}
@@ -121,7 +138,7 @@ export function RoutingTable() {
             return <div className={one.action === "block" ? "text-alarm" : ""}>
               {to ? <Link to={to} className="text-brand-ink">{title}</Link> : title}
               {connection !== undefined && connection.kind !== "local" &&
-                <div className="mt-1 text-xs text-muted">{connectionCaption(t, connection)}</div>}
+                <div className="mt-1 text-xs text-muted">{connectionCaption(t, connection, one.proxyChoice)}</div>}
             </div>
           } },
           { key: "dns", caption: t("tab.dns"), width: 160, wrap: true, cell: (one) => {
@@ -152,6 +169,15 @@ export function RoutingTable() {
         ]} />}
     </div>
     {(move.error ?? place.error ?? toggle.error) != null && <div className="mt-2 text-sm text-alarm">{t(complaint(move.error ?? place.error ?? toggle.error))}</div>}
+    {!resetOpen && defaults.error !== null && <div className="mt-2 text-sm text-alarm">{t(complaint(defaults.error))}</div>}
+    {resetOpen && <Dialog title={t("routing.resetDefaults")} onClose={() => { if (!defaults.isPending) setResetOpen(false) }} actions={<>
+      <button type="button" className={secondary} disabled={defaults.isPending} onClick={() => setResetOpen(false)}>{t("rules.cancel")}</button>
+      <button type="button" className={danger} disabled={defaults.isPending}
+        onClick={() => void defaults.mutateAsync("reset").then(() => setResetOpen(false)).catch(() => undefined)}>{t("routing.resetDefaults")}</button>
+    </>}>
+      {t("routing.resetDefaultsQuestion")}
+      {defaults.error !== null && <div className="mt-2 text-alarm">{t(complaint(defaults.error))}</div>}
+    </Dialog>}
     <details className="mt-5 border-t border-line pt-3"><summary className="w-fit cursor-pointer text-sm text-brand-ink">{t("tab.test")}</summary><RouteTest /></details>
     <RoutingExchange may={may} />
   </>

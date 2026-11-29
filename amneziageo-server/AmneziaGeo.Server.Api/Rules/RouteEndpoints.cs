@@ -37,13 +37,25 @@ public static class RouteEndpoints
                 return Explain(result);
             }
 
-            await applier.SettleAsync(ct).ConfigureAwait(false);
+            await applier.SettlePathsAsync(ct).ConfigureAwait(false);
             return Results.NoContent();
         });
         writing.MapPost("/{id:long}/switch", SwitchAsync);
         writing.MapPost("/{id:long}/move", MoveAsync);
         writing.MapPost("/table/{id:long}/move", MoveTableAsync);
         writing.MapPost("/apply", ApplyAsync);
+        writing.MapPost("/defaults/add", async (RouteStore store, RouteApplier applier, CancellationToken ct) =>
+        {
+            await store.AddDefaultsAsync(ct).ConfigureAwait(false);
+            await applier.SettlePathsAsync(ct).ConfigureAwait(false);
+            return Results.NoContent();
+        });
+        writing.MapPost("/defaults/reset", async (RouteStore store, RouteApplier applier, CancellationToken ct) =>
+        {
+            await store.ResetDefaultsAsync(ct).ConfigureAwait(false);
+            await applier.SettlePathsAsync(ct).ConfigureAwait(false);
+            return Results.NoContent();
+        });
         writing.MapPost("/profiles/internet-only", AddInternetOnlyAsync);
         writing.MapDelete("/{id:long}", RemoveAsync);
 
@@ -109,7 +121,7 @@ public static class RouteEndpoints
             return Refuse(StatusCodes.Status400BadRequest, fault.Code, fault.Message);
         }
 
-        var plan = await applier.SettleAsync(ct).ConfigureAwait(false);
+        var plan = await applier.SettlePathsAsync(ct).ConfigureAwait(false);
         var saved = await store.ReadBasicAsync(ct).ConfigureAwait(false);
 
         return Results.Ok(RouteAnswers.Basic(saved, plan));
@@ -160,7 +172,7 @@ public static class RouteEndpoints
             return Explain(result);
         }
 
-        await applier.SettleAsync(ct).ConfigureAwait(false);
+        await applier.SettlePathsAsync(ct).ConfigureAwait(false);
         return Results.Ok(new { Added = true });
     }
 
@@ -189,7 +201,7 @@ public static class RouteEndpoints
             return Explain(result);
         }
 
-        var plan = await applier.SettleAsync(ct).ConfigureAwait(false);
+        var plan = await applier.SettlePathsAsync(ct).ConfigureAwait(false);
 
         return Results.Created(
             $"/api/routing-entries/{result.Record!.Id}",
@@ -268,7 +280,7 @@ public static class RouteEndpoints
             return Explain(result);
         }
 
-        await applier.SettleAsync(ct).ConfigureAwait(false);
+        await applier.SettlePathsAsync(ct).ConfigureAwait(false);
 
         return Results.NoContent();
     }
@@ -295,7 +307,7 @@ public static class RouteEndpoints
             return Explain(result);
         }
 
-        var plan = await applier.SettleAsync(ct).ConfigureAwait(false);
+        var plan = await applier.SettlePathsAsync(ct).ConfigureAwait(false);
 
         return Results.Ok(RouteAnswers.Rule(result.Record!, Leg(plan, result.Record!.Id)));
     }

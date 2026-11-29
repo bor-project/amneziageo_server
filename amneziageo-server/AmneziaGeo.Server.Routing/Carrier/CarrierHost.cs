@@ -33,16 +33,16 @@ public sealed class CarrierHost : IDisposable
         ArgumentNullException.ThrowIfNull(outbound);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        var link = outbound.ProxyLink;
+        var link = outbound.CarrierLink;
         var proxy = WsEndpoint.Parse(link?.Url ?? outbound.Proxy, outbound.Port, outbound.Host) with { ServerName = link?.ServerName };
-        if (proxy.Host.Length == 0 || outbound.ProxyId is not null && link is null)
+        if (proxy.Host.Length == 0 || (outbound.ProxyId is not null || outbound.ActiveProxy is not null) && link is null)
         {
             throw new HostNetworkException($"'{outbound.Name}' names no websocket proxy");
         }
 
         var address = await HostAddress.ResolveAsync(proxy.Host, ct).ConfigureAwait(false);
         var target = link is null ? null : outbound.Host.Trim('[', ']');
-        var mark = new Connection(proxy, address, outbound.Port, target, link?.Pin, outbound.PublicKey, outbound.PeerKey, outbound.ProxyToken);
+        var mark = new Connection(proxy, address, outbound.Port, target, link?.Pin, outbound.PublicKey, outbound.PeerKey, outbound.CarrierToken);
         var stale = default(WsCarrier);
         var carrier = default(WsCarrier);
         lock (_sync)
@@ -117,9 +117,9 @@ public sealed class CarrierHost : IDisposable
     // The header an outbound proves its keys with to the front of its server.
     private static Func<string>? Token(OutboundConfig outbound)
     {
-        if (outbound.ProxyId is not null)
+        if (outbound.ProxyId is not null || outbound.ActiveProxy is not null)
         {
-            return outbound.ProxyToken.Length > 0 ? () => "Bearer " + outbound.ProxyToken : null;
+            return outbound.CarrierToken.Length > 0 ? () => "Bearer " + outbound.CarrierToken : null;
         }
 
         return Curve25519.IsKey(outbound.PrivateKey) && Curve25519.IsKey(outbound.PeerKey)

@@ -383,6 +383,8 @@ public sealed class OutboundEntity
 
     public string ProxyToken { get; set; } = string.Empty;
 
+    public string DiscoveryJson { get; set; } = string.Empty;
+
     public string Dns { get; set; } = string.Empty;
 
     public string Name { get; set; } = string.Empty;
@@ -483,6 +485,8 @@ public sealed class OutboundEntity
 /// </summary>
 public sealed class RoutingEntryEntity
 {
+    public string? ProxyChoice { get; set; }
+
     public long Id { get; set; }
     public string Name { get; set; } = string.Empty;
     public int Position { get; set; }
@@ -639,6 +643,8 @@ public sealed class TermsEntity
 /// </summary>
 public sealed class BalancerEntity
 {
+    public string ProxyChoices { get; set; } = "{}";
+
     public long Id { get; set; }
 
     public string Dns { get; set; } = string.Empty;
@@ -786,6 +792,8 @@ public sealed class SubscriptionEntity
     public string CertificateKey { get; set; } = string.Empty;
 
     public int UpdateHours { get; set; }
+
+    public int LinkedRefreshMinutes { get; set; } = 15;
 
     public string Title { get; set; } = string.Empty;
 

@@ -137,34 +137,96 @@ public sealed class RouteStore
         }
 
         var rows = await TableAsync(ct).ConfigureAwait(false);
-        var covered = rows.Where(one => one.IsEnabled && !one.IsDefault && !Scoped(one))
-            .SelectMany(one => one.Targets)
-            .Select(raw => IPNetwork.TryParse(raw, out var range) ? (IPNetwork?)range : null)
-            .OfType<IPNetwork>().ToArray();
-        var missing = RouteDefaults.LocalNetworks.Where(text =>
-        {
-            var range = IPNetwork.Parse(text);
-            return !covered.Any(one => one.BaseAddress.AddressFamily == range.BaseAddress.AddressFamily
-                && one.PrefixLength <= range.PrefixLength && one.Contains(range.BaseAddress));
-        }).ToArray();
+        var missing = MissingLocalNetworks(rows.Where(one => one.IsEnabled));
         var now = _time.GetUtcNow();
         if (missing.Length > 0 && !rows.Any(one => one.Criteria is [{ DefaultKey: RouteDefaults.LocalKey }]
             || one.IsDefault && one.Action == RouteAction.Block))
         {
-            var names = rows.Select(one => one.Name).ToList();
-            var name = ProfileName(RouteDefaults.LocalName, names);
-            var position = await NextPositionAsync(ct).ConfigureAwait(false);
-            var entity = new RoutingEntryEntity { CreatedUtc = now, UpdatedUtc = now };
-            var draft = RouteDefaults.Fresh(name) with { Action = RouteAction.Direct, Position = position };
-            var criterion = new TrafficRule { Name = name, Targets = missing, DnsMode = TrafficDnsMode.Default };
-            await WriteInlineAsync(entity, WithInline(draft, criterion), ct).ConfigureAwait(false);
-            entity.Matches.Single().Rule.DefaultKey = RouteDefaults.LocalKey;
-            _db.Rules.Add(entity);
+            await AddDefaultRowAsync(LocalDefault(rows), missing, RouteDefaults.LocalKey, ct).ConfigureAwait(false);
         }
 
         _db.Seeds.Add(new SeedEntity { Name = RouteDefaults.LocalKey, Version = 1, UpdatedUtc = now });
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
     }, ct);
+
+    public Task AddDefaultsAsync(CancellationToken ct) => _db.AloneAsync(async () =>
+    {
+        var rows = await TableAsync(ct).ConfigureAwait(false);
+        var missing = MissingLocalNetworks(rows.Where(one => one.IsEnabled || one.Action == RouteAction.Direct));
+        if (missing.Length > 0)
+        {
+            var hasLocal = await _db.TrafficRules.AnyAsync(one => one.DefaultKey == RouteDefaults.LocalKey, ct).ConfigureAwait(false);
+            await AddDefaultRowAsync(LocalDefault(rows), missing, hasLocal ? null : RouteDefaults.LocalKey, ct).ConfigureAwait(false);
+        }
+
+        if (!rows.Any(IsGlobalTorrentBlock))
+        {
+            await AddTorrentDefaultAsync(rows, ct).ConfigureAwait(false);
+        }
+    }, ct);
+
+    public Task ResetDefaultsAsync(CancellationToken ct) => _db.AloneAsync(async () =>
+    {
+        await _db.Rules.ExecuteDeleteAsync(ct).ConfigureAwait(false);
+        await _db.TrafficRules.Where(one => one.DefaultKey == RouteDefaults.FallbackKey
+                || one.DefaultKey == RouteDefaults.LocalKey || one.DefaultKey == RouteDefaults.TorrentKey)
+            .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+        await AddDefaultRowAsync(LocalDefault([]), RouteDefaults.LocalNetworks, RouteDefaults.LocalKey, ct).ConfigureAwait(false);
+        await AddTorrentDefaultAsync([], ct).ConfigureAwait(false);
+        var fallback = RouteDefaults.Fresh(RouteDefaults.FallbackName) with { Action = RouteAction.Direct, Position = int.MaxValue };
+        await AddDefaultRowAsync(fallback, [], RouteDefaults.FallbackKey, ct).ConfigureAwait(false);
+    }, ct);
+
+    private static bool IsGlobalTorrentBlock(RouteRule rule) =>
+        rule.Action == RouteAction.Block && rule.Protocol == RouteProtocol.BitTorrent && !rule.HasTargets
+        && rule.Clients.Count == 0 && rule.Inbounds.Count == 0 && rule.Ports.Count == 0 && rule.SourcePorts.Count == 0;
+
+    private static RouteRule LocalDefault(IReadOnlyList<RouteRule> rows) =>
+        RouteDefaults.Fresh(ProfileName(RouteDefaults.LocalName, rows.Select(one => one.Name))) with { Action = RouteAction.Direct };
+
+    private async Task AddTorrentDefaultAsync(IReadOnlyList<RouteRule> rows, CancellationToken ct)
+    {
+        var name = ProfileName(RouteDefaults.TorrentName, rows.Select(one => one.Name));
+        var draft = RouteDefaults.Fresh(name) with
+        {
+            Action = RouteAction.Block,
+            Protocol = RouteProtocol.BitTorrent,
+        };
+        await _db.TrafficRules.Where(one => one.DefaultKey == RouteDefaults.TorrentKey
+                && !_db.RoutingEntryRules.Any(link => link.RuleId == one.Id))
+            .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+        var named = await _db.TrafficRules.AnyAsync(one => one.DefaultKey == RouteDefaults.TorrentKey, ct).ConfigureAwait(false);
+        await AddDefaultRowAsync(draft, [], named ? null : RouteDefaults.TorrentKey, ct).ConfigureAwait(false);
+    }
+
+    private static string[] MissingLocalNetworks(IEnumerable<RouteRule> rows)
+    {
+        var covered = rows.Where(one => !one.IsDefault && !Scoped(one))
+            .SelectMany(one => one.Targets)
+            .Select(raw => RouteRules.Target(raw))
+            .Where(target => target?.Kind == AmneziaGeo.Server.Geo.GeoRuleKind.Cidr)
+            .Select(target => IPNetwork.TryParse(target!.Value, out var range) ? (IPNetwork?)range : null)
+            .OfType<IPNetwork>().ToArray();
+        return [.. RouteDefaults.LocalNetworks.Where(text =>
+        {
+            var range = IPNetwork.Parse(text);
+            return !covered.Any(one => one.BaseAddress.AddressFamily == range.BaseAddress.AddressFamily
+                && one.PrefixLength <= range.PrefixLength && one.Contains(range.BaseAddress));
+        })];
+    }
+
+    private async Task AddDefaultRowAsync(RouteRule draft, IReadOnlyList<string> targets, string? key, CancellationToken ct)
+    {
+        var position = draft.Position == int.MaxValue ? draft.Position : await NextPositionAsync(ct).ConfigureAwait(false);
+        var now = _time.GetUtcNow();
+        var entity = new RoutingEntryEntity { CreatedUtc = now, UpdatedUtc = now };
+        var dns = draft.Protocol == RouteProtocol.BitTorrent ? TrafficDnsMode.Skip : TrafficDnsMode.Default;
+        var criterion = new TrafficRule { Name = draft.Name, Targets = targets, DnsMode = dns };
+        await WriteInlineAsync(entity, WithInline(draft with { Position = position }, criterion), ct).ConfigureAwait(false);
+        entity.Matches.Single().Rule.DefaultKey = key;
+        _db.Rules.Add(entity);
+        await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// Resets a bundled routing rule.
@@ -398,6 +460,11 @@ public sealed class RouteStore
             return missing;
         }
 
+        if (await new LinkedPaths(_db).CheckAsync(full, null, ct).ConfigureAwait(false) is { } path)
+        {
+            return RouteResult.No(RouteOutcome.Invalid, path.Code, path.Message);
+        }
+
         var now = _time.GetUtcNow();
         var entity = new RoutingEntryEntity { CreatedUtc = now, UpdatedUtc = now };
         if (criterion is null)
@@ -452,6 +519,11 @@ public sealed class RouteStore
             return missing;
         }
 
+        if (await new LinkedPaths(_db).CheckAsync(full, old, ct).ConfigureAwait(false) is { } path)
+        {
+            return RouteResult.No(RouteOutcome.Invalid, path.Code, path.Message);
+        }
+
         if (criterion is null)
         {
             await WriteAsync(entity, full, ct).ConfigureAwait(false);
@@ -469,7 +541,7 @@ public sealed class RouteStore
     /// <summary>
     /// Turns a rule on or off.
     /// </summary>
-    public async Task<RouteResult> SwitchAsync(long id, bool on, CancellationToken ct)
+    public Task<RouteResult> SwitchAsync(long id, bool on, CancellationToken ct) => _db.AloneAsync(async () =>
     {
         var entity = await _db.Rules.Include(rule => rule.Matches).ThenInclude(match => match.Rule).FirstOrDefaultAsync(rule => rule.Id == id, ct).ConfigureAwait(false);
         if (entity is null)
@@ -481,12 +553,18 @@ public sealed class RouteStore
         {
             return FixedDefault();
         }
+        var held = Read(entity);
+        if (on && await new LinkedPaths(_db).CheckAsync(held with { IsEnabled = true }, held, ct).ConfigureAwait(false) is { } path)
+        {
+            return RouteResult.No(RouteOutcome.Invalid, path.Code, path.Message);
+        }
+
         entity.IsEnabled = on;
         entity.UpdatedUtc = _time.GetUtcNow();
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
 
         return RouteResult.Done(Read(entity));
-    }
+    }, ct);
 
     /// <summary>
     /// Removes a rule.
@@ -784,6 +862,12 @@ public sealed class RouteStore
                     "rule-not-out",
                     $"the rule '{rule.Name}' sends its traffic through no outbound");
             }
+
+            if (takes && outward && rule.Outbound != way
+                && await new LinkedPaths(_db).CheckAsync(rule with { Outbound = way, ProxyChoice = null }, rule, ct).ConfigureAwait(false) is { } path)
+            {
+                return RouteResult.No(RouteOutcome.Invalid, path.Code, path.Message);
+            }
         }
 
         return null;
@@ -802,6 +886,7 @@ public sealed class RouteStore
         foreach (var entity in found.Where(entity => !string.Equals(entity.Outbound, way, StringComparison.Ordinal)))
         {
             entity.Outbound = way;
+            entity.ProxyChoice = null;
             entity.UpdatedUtc = now;
         }
 
@@ -838,7 +923,7 @@ public sealed class RouteStore
                 return RouteResult.No(RouteOutcome.Invalid, "bad-action", "the change must link or unlink the rule");
             }
 
-            var next = old with { Action = link.Action, Outbound = link.Outbound };
+            var next = old with { Action = link.Action, Outbound = link.Outbound, ProxyChoice = null };
             if (Policy(next, old.IsDefault, false) is { } fault)
             {
                 return RouteResult.No(RouteOutcome.Invalid, fault.Code, fault.Message);
@@ -849,6 +934,11 @@ public sealed class RouteStore
                 && !await _db.Balancers.AnyAsync(one => one.Name == next.Outbound, ct).ConfigureAwait(false))
             {
                 return RouteResult.No(RouteOutcome.Invalid, "unknown-outbound", $"there is no outbound named '{next.Outbound}'");
+            }
+
+            if (await new LinkedPaths(_db).CheckAsync(next, old, ct).ConfigureAwait(false) is { } path)
+            {
+                return RouteResult.No(RouteOutcome.Invalid, path.Code, path.Message);
             }
         }
 
@@ -866,6 +956,7 @@ public sealed class RouteStore
             var link = byId[entity.Id];
             entity.Action = link.Action;
             entity.Outbound = link.Action != RouteAction.Out ? string.Empty : link.Outbound == way ? savedName : link.Outbound;
+            entity.ProxyChoice = null;
             entity.UpdatedUtc = now;
         }
 
@@ -925,6 +1016,7 @@ public sealed class RouteStore
             IsEnabled = entity.IsEnabled,
             Action = entity.Action,
             Outbound = entity.Outbound,
+            ProxyChoice = entity.ProxyChoice,
             RuleIds = [.. criteria.Select(rule => rule.Id)],
             Criteria = criteria,
             Targets = [.. criteria.SelectMany(rule => rule.Targets).Distinct(StringComparer.Ordinal)],
@@ -1006,6 +1098,7 @@ public sealed class RouteStore
         entity.IsEnabled = rule.IsEnabled;
         entity.Action = rule.Action;
         entity.Outbound = rule.Outbound.Trim();
+        entity.ProxyChoice = rule.Action == RouteAction.Out ? rule.ProxyChoice : null;
         entity.Clients = string.Join(", ", rule.Clients);
         entity.Inbounds = string.Join(", ", rule.Inbounds);
         entity.Ports = string.Join(", ", rule.Ports);

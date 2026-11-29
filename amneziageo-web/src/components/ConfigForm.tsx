@@ -1,4 +1,6 @@
 import { useRef, useState } from "react"
+import { EditorClose, useEditorExit } from "@/components/EditorExit"
+import type { EditorNavigation } from "@/components/EditorExit"
 import { Link } from "react-router-dom"
 import { span } from "@/address"
 import { complaint } from "@/api/auth"
@@ -39,6 +41,7 @@ export function ConfigForm({
   fault = "",
   faultOf = "",
   onSave,
+  onCancel,
   onClose,
   onRemove,
   importable = false,
@@ -50,7 +53,8 @@ export function ConfigForm({
   error: unknown
   fault?: string
   faultOf?: string
-  onSave: (draft: ConfigDraft, holding: Holding) => void
+  onSave: (draft: ConfigDraft, holding: Holding, leave: EditorNavigation) => void
+  onCancel: () => void
   onClose: () => void
   onRemove?: () => void
   importable?: boolean
@@ -118,6 +122,7 @@ export function ConfigForm({
   const address = addressFault(t, draft.address)
   const host = hostFault(t, draft)
   const edited = !same(applied, start) || opening
+  const { leave, prompt } = useEditorExit(edited || text.length > 0, pending || read.isPending)
   const check = useDnsCheck({ id: self, config: applied })
   const files = useResolver(false).data?.filesMode
   const ready =
@@ -140,7 +145,7 @@ export function ConfigForm({
     }
 
     setSubmitted(applied)
-    onSave(applied, opening ? { opened: true } : {})
+    onSave(applied, opening ? { opened: true } : {}, leave)
   }
 
   function protocol(enabled: boolean) {
@@ -203,6 +208,8 @@ export function ConfigForm({
 
   return (
     <div className="mt-4 flex flex-col gap-4">
+      <EditorClose onClose={onClose} pending={pending || read.isPending} />
+      {prompt}
       <Part title={t("configs.network")}>
         <div className="flex flex-wrap gap-x-8 gap-y-3 sm:col-span-2">
           <Switch
@@ -486,7 +493,7 @@ export function ConfigForm({
             {t("configs.remove")}
           </button>
         )}
-        <button type="button" onClick={onClose} disabled={!edited || pending} className={secondary}>
+        <button type="button" onClick={onCancel} disabled={(!edited && text.length === 0) || pending || read.isPending} className={secondary}>
           {t("configs.cancel")}
         </button>
         <button type="button" onClick={save} disabled={!ready} className={primary}>
@@ -501,7 +508,7 @@ export function ConfigForm({
           onAnswer={(keep) => {
             setAsking(false)
             setSubmitted(applied)
-            onSave(applied, { keep })
+            onSave(applied, { keep }, leave)
           }}
         />
       )}

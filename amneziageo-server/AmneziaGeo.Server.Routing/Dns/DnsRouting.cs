@@ -37,7 +37,7 @@ public static class DnsRouting
         long? rule = null)
     {
         var forced = rule is { } id
-            ? plan?.Legs.FirstOrDefault(one => one.Rule.Id == id && one.IsOnHost)
+            ? plan?.Legs.FirstOrDefault(one => one.Rule.Id == id && one.IsOnHost && one.Rule.Protocol != RouteProtocol.BitTorrent)
             : null;
         var leg = rule.HasValue && (forced is null || Criterion(forced, name)?.DnsMode != TrafficDnsMode.Skip)
             ? forced
@@ -105,7 +105,7 @@ public static class DnsRouting
     private static bool Matches(RouteLeg leg, string name, IPAddress? client, string? inbound)
     {
         var rule = leg.Rule;
-        if (!leg.IsOnHost)
+        if (!leg.IsOnHost || rule.Protocol == RouteProtocol.BitTorrent)
         {
             return false;
         }

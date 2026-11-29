@@ -5,6 +5,7 @@ using AmneziaGeo.Server.Routing.Balance;
 using AmneziaGeo.Server.Routing.Carrier;
 using AmneziaGeo.Server.Routing.Host;
 using AmneziaGeo.Server.Routing.Probe;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace AmneziaGeo.Server.Api.Outbounds;
 
@@ -58,6 +59,10 @@ public static class OutboundServices
         services.AddSingleton<HostChanges>();
         services.AddHostedService<HostNews>();
         services.AddHostedService<ProbeWatch>();
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<LinkedHello>();
+        services.AddScoped<LinkedDiscovery>();
+        services.AddHostedService<LinkedDiscoveryWatch>();
 
         return services;
     }

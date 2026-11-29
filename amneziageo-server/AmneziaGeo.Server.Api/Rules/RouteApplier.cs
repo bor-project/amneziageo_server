@@ -241,6 +241,18 @@ public sealed class RouteApplier
         return plan;
     }
 
+    public async Task<RoutePlan> SettlePathsAsync(CancellationToken ct)
+    {
+        using var hold = await _host.HoldAsync(ct).ConfigureAwait(false);
+        var outbounds = await _outbounds.ListAsync(ct).ConfigureAwait(false);
+        foreach (var outbound in outbounds)
+        {
+            await _host.FollowPathAsync(outbound, ct).ConfigureAwait(false);
+        }
+
+        return await SettleAsync(ct).ConfigureAwait(false);
+    }
+
     // Tells whether the resolver answers some clients with stand-in addresses.
     private async Task<bool> StandInsAsync(DnsSettings resolver, CancellationToken ct) =>
         resolver.IsEnabled

@@ -137,6 +137,7 @@ public static class OutboundEndpoints
         OutboundStore store,
         OutboundHost host,
         ProbeRunner runner,
+        LinkedDiscovery discovery,
         RouteApplier routes,
         CancellationToken ct)
     {
@@ -149,6 +150,7 @@ public static class OutboundEndpoints
                 $"there is no outbound under the number {id}");
         }
 
+        found = await discovery.RefreshAsync(found, ct).ConfigureAwait(false);
         if (await runner.RunAsync(found, ct).ConfigureAwait(false))
         {
             await routes.SettleAsync(ct).ConfigureAwait(false);

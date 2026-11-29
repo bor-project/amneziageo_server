@@ -34,6 +34,7 @@ public sealed record BalanceResponse(
     DateTimeOffset UpdatedUtc)
 {
     public IReadOnlyList<string> Dns { get; init; } = [];
+    public IReadOnlyDictionary<string, string> ProxyChoices { get; init; } = new Dictionary<string, string>();
 }
 
 /// <summary>
@@ -46,7 +47,8 @@ public sealed record BalanceRequest(
     IReadOnlyList<string>? Members,
     IReadOnlyList<long>? Rules = null,
     IReadOnlyList<string>? Dns = null,
-    IReadOnlyList<RouteLink>? RuleLinks = null);
+    IReadOnlyList<RouteLink>? RuleLinks = null,
+    IReadOnlyDictionary<string, string>? ProxyChoices = null);
 
 /// <summary>
 /// Whether a balancer is on.
@@ -88,7 +90,7 @@ public static class BalanceAnswers
             balancer.Members,
             new BalanceStateBody(balancer.IsEnabled && live.Length > 0, members) { Preferred = preferred },
             balancer.CreatedUtc,
-            balancer.UpdatedUtc) { Dns = balancer.Dns };
+            balancer.UpdatedUtc) { Dns = balancer.Dns, ProxyChoices = balancer.ProxyChoices };
     }
 
     /// <summary>
@@ -98,12 +100,17 @@ public static class BalanceAnswers
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        var members = Clean(request.Members);
+        var choices = request.ProxyChoices ?? held?.ProxyChoices;
         return new Balancer
         {
             Name = (request.Name ?? string.Empty).Trim(),
             IsEnabled = request.IsEnabled,
             Strategy = (request.Strategy ?? BalanceStrategy.Priority).Trim(),
-            Members = Clean(request.Members),
+            Members = members,
+            ProxyChoices = choices is null ? new Dictionary<string, string>() : choices
+                .Where(one => members.Contains(one.Key, StringComparer.Ordinal))
+                .ToDictionary(one => one.Key, one => one.Value, StringComparer.Ordinal),
             Dns = request.Dns is null ? held?.Dns ?? [] : Clean(request.Dns),
         };
     }

@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Link } from "react-router-dom"
-import { useEditorExit } from "@/components/EditorExit"
+import { EditorClose, useEditorExit } from "@/components/EditorExit"
+import type { EditorNavigation } from "@/components/EditorExit"
 import { complaint } from "@/api/auth"
 import type { BalanceStrategy, BalancerDraft } from "@/api/balancers"
 import { useDnsDefaults } from "@/api/trafficRules"
@@ -8,6 +9,7 @@ import { DnsPolicyView } from "@/components/EffectiveDns"
 import { dnsPolicy } from "@/components/dnsPolicy"
 import { useOutbounds } from "@/api/outbounds"
 import { ChannelState } from "@/components/RouteStates"
+import { LinkedProxy } from "@/components/LinkedProxy"
 import { connectionCaption, connectionRoot, connectionsOf } from "@/components/outboundConnections"
 import { Line, ListLine, Part, Switch } from "@/components/fields"
 import { WayUse } from "@/components/Holders"
@@ -23,7 +25,7 @@ export function BalancerForm({
   pending,
   error,
   onSave,
-  onSaved,
+  onCancel,
   onClose,
   onRemove,
 }: {
@@ -31,8 +33,8 @@ export function BalancerForm({
   self?: string
   pending: boolean
   error: unknown
-  onSave: (draft: BalancerDraft) => Promise<unknown>
-  onSaved: (draft: BalancerDraft) => void
+  onSave: (draft: BalancerDraft, leave: EditorNavigation) => void
+  onCancel: () => void
   onClose: () => void
   onRemove?: () => void
 }) {
@@ -58,7 +60,11 @@ export function BalancerForm({
     { action: "out", outbound: previewName }, outbounds.data ?? [], [preview], defaults.data?.servers ?? [])
 
   function put(change: Partial<BalancerDraft>) {
-    setDraft({ ...draft, ...change })
+    const next = { ...draft, ...change }
+    if (change.members !== undefined) {
+      next.proxyChoices = Object.fromEntries(Object.entries(next.proxyChoices ?? {}).filter(([name]) => next.members.includes(name)))
+    }
+    setDraft(next)
   }
 
   function shift(at: number, step: number) {
@@ -70,6 +76,7 @@ export function BalancerForm({
 
   return (
     <div className="mt-4 flex flex-col gap-4">
+      <EditorClose onClose={onClose} pending={pending} />
       <Part title={t("balancers.partMain")}>
         <div className="sm:col-span-2">
           <Switch
@@ -131,6 +138,8 @@ export function BalancerForm({
                   <button type="button" onClick={() => shift(at, 1)} disabled={at === draft.members.length - 1} className={quiet}>↓</button>
                   <button type="button" onClick={() => put({ members: draft.members.filter((one) => one !== name) })} className={quiet}>✕</button>
                 </span>
+                {selected && <div className="basis-full"><LinkedProxy outbound={selected} value={draft.proxyChoices?.[name]}
+                  onChange={(value) => put({ proxyChoices: { ...draft.proxyChoices, [name]: value } })} /></div>}
               </div>
             })}
 
@@ -178,12 +187,12 @@ export function BalancerForm({
             {t("balancers.remove")}
           </button>
         )}
-        <button type="button" onClick={onClose} disabled={pending} className={secondary}>
+        <button type="button" onClick={onCancel} disabled={!edited || pending} className={secondary}>
           {t("balancers.cancel")}
         </button>
         <button
           type="button"
-          onClick={() => void onSave(draft).then(() => leave(() => onSaved(draft))).catch(() => undefined)}
+          onClick={() => onSave(draft, leave)}
           disabled={!edited || pending || draft.name.length === 0 || draft.members.length === 0 || draft.ruleLinks?.some((one) => !one.action)}
           className={primary}
         >
