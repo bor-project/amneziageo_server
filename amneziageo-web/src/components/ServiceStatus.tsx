@@ -150,7 +150,7 @@ function serviceTarget(one: ServiceHealth, configs: Config[], may: (scope: strin
     case "dns":
       return may(scopes.manageRouting) ? "/routing/dns" : null
     case "proxy":
-      return typeof one.proxyId === "number" && may(scopes.manageProxies) ? `/routing/proxies/${one.proxyId}/edit` : null
+      return typeof one.proxyId === "number" && may(scopes.manageProxies) ? `/proxies/${one.proxyId}/edit` : null
     case "endpoint": {
       const config = configs.find((item) => item.name === one.name)
 

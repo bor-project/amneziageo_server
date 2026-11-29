@@ -161,6 +161,7 @@ public static class OutboundEndpoints
         long id,
         OutboundRequest request,
         OutboundStore store,
+        AppDbContext db,
         BalanceStore balancers,
         RouteStore rules,
         OutboundHost host,
@@ -168,45 +169,74 @@ public static class OutboundEndpoints
         CancellationToken ct)
     {
         using var hold = await host.HoldAsync(ct).ConfigureAwait(false);
-        var held = await store.FindAsync(id, ct).ConfigureAwait(false);
-        if (held is not null
-            && request.Balancers is { } holders
-            && await balancers.RefuseHoldersAsync(held.Name, holders, ct).ConfigureAwait(false) is { } refusal)
+        var (held, saved, failure) = await db.AloneAsync(SaveAsync, ct).ConfigureAwait(false);
+        if (failure is not null)
         {
-            return Refuse(StatusCodes.Status400BadRequest, refusal.Code, refusal.Message);
+            return failure;
         }
 
-        if (held is not null
-            && request.Rules is { } leaving
-            && await rules.RefuseLeavingAsync(held.Name, leaving, ct).ConfigureAwait(false) is { } refused)
-        {
-            return Refuse(StatusCodes.Status400BadRequest, refused.Code, refused.Message);
-        }
-
-        var result = await store.ChangeAsync(id, OutboundAnswers.Draft(request, held), ct).ConfigureAwait(false);
-        if (!result.IsOk)
-        {
-            return Explain(result);
-        }
-
-        if (request.Balancers is not null)
-        {
-            await balancers.HoldAsync(result.Record!.Name, request.Balancers, ct).ConfigureAwait(false);
-        }
-
-        if (request.Rules is not null)
-        {
-            await rules.LeaveThroughAsync(result.Record!.Name, request.Rules, ct).ConfigureAwait(false);
-        }
-
-        if (held is not null && held.Name != result.Record!.Name)
+        if (held is not null && held.Name != saved!.Name)
         {
             await host.WithdrawAsync(held, ct).ConfigureAwait(false);
         }
 
-        var state = await host.ApplyAsync(result.Record!, ct).ConfigureAwait(false);
+        var state = await host.ApplyAsync(saved!, ct).ConfigureAwait(false);
         await FirewallAsync(store, host, routes, ct).ConfigureAwait(false);
-        return Results.Ok(OutboundAnswers.Outbound(result.Record!, state, true));
+        return Results.Ok(OutboundAnswers.Outbound(saved!, state, true));
+
+        async Task<(OutboundConfig? Held, OutboundConfig? Saved, IResult? Failure)> SaveAsync()
+        {
+            var held = await store.FindAsync(id, ct).ConfigureAwait(false);
+            if (held is not null
+                && request.Balancers is { } holders
+                && await balancers.RefuseHoldersAsync(held.Name, holders, ct).ConfigureAwait(false) is { } refusal)
+            {
+                return (null, null, Refuse(StatusCodes.Status400BadRequest, refusal.Code, refusal.Message));
+            }
+
+            if (held is not null
+                && request.Rules is { } leaving
+                && await rules.RefuseLeavingAsync(held.Name, leaving, ct).ConfigureAwait(false) is { } refused)
+            {
+                return (null, null, Refuse(StatusCodes.Status400BadRequest, refused.Code, refused.Message));
+            }
+
+            if (held is not null && request.RuleLinks is { Count: > 0 } links)
+            {
+                if (request.Rules is not null)
+                {
+                    return (null, null, Refuse(StatusCodes.Status400BadRequest, "incomplete", "send one set of rule changes"));
+                }
+
+                if (await rules.CheckLinksAsync(held.Name, links, ct).ConfigureAwait(false) is { } invalid)
+                {
+                    return (null, null, Refuse(StatusCodes.Status400BadRequest, invalid.Code, invalid.Message));
+                }
+            }
+
+            var result = await store.ChangeAsync(id, OutboundAnswers.Draft(request, held), ct).ConfigureAwait(false);
+            if (!result.IsOk)
+            {
+                return (null, null, Explain(result));
+            }
+
+            if (request.Balancers is not null)
+            {
+                await balancers.HoldAsync(result.Record!.Name, request.Balancers, ct).ConfigureAwait(false);
+            }
+
+            if (request.Rules is not null)
+            {
+                await rules.LeaveThroughAsync(result.Record!.Name, request.Rules, ct).ConfigureAwait(false);
+            }
+
+            if (held is not null && request.RuleLinks is { Count: > 0 } changes)
+            {
+                await rules.ChangeLinksAsync(held.Name, result.Record!.Name, changes, ct).ConfigureAwait(false);
+            }
+
+            return (held, result.Record, null);
+        }
     }
 
     private static async Task<IResult> SwitchAsync(

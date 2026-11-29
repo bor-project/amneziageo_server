@@ -46,7 +46,7 @@ export function proxyItems(proxies: TransportProxy[]): LinkItem[] {
     .map((one) => {
       const transport = one.transport === "quic" ? "QUIC" : one.transport === "http" || one.transport === "xhttp" && one.protocolVersion === 2
         ? `HTTP ${one.httpMethod}` : one.transport === "xhttp" ? "XHTTP" : "WebSocket"
-      return { key: String(one.id), name: one.name, to: `/routing/proxies/${one.id}/edit`, mark: transport,
+      return { key: String(one.id), name: one.name, to: `/proxies/${one.id}/edit`, mark: transport,
         disabled: !one.isEnabled || one.useCertificate === false || one.originHttp || Boolean(one.fault),
         note: `${transport} · ${one.host}:${one.port}/${one.path}` }
     })

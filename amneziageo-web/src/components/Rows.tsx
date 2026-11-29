@@ -83,8 +83,9 @@ export function Rows<T>({
   const table = name.length > 0 ? name : columns.map((column) => column.key).join(",")
   const [widths, setWidths] = useState<Record<string, number>>(() => storedWidths(table))
   const [pulled, setPulled] = useState<string | null>(null)
-  const { order, clear: clearOrder, toggle, choose, direct } = useOrder(name)
-  const chosen = columns.find((column) => column.key === order?.key)
+  const { order: requestedOrder, clear: clearOrder, toggle, choose, direct } = useOrder(name)
+  const chosen = columns.find((column) => column.sort && column.key === requestedOrder?.key)
+  const order = chosen === undefined ? null : requestedOrder
   const sorted = [...pinned.map((item, at) => ({ item, at })), ...useSorted(items, chosen?.sort, order)]
   const sortable = columns.filter((column) => column.sort && !column.tail)
   const picking = !wide && sortable.length > 0

@@ -200,6 +200,7 @@ const complaints: Record<string, TextKey> = {
   "rule-for-everyone": "error.ruleForEveryone",
   "rule-keeps-last": "error.ruleKeepsLast",
   "way-keeps-rules": "error.wayKeepsRules",
+  "rule-route-changed": "error.ruleRouteChanged",
   "rule-not-out": "error.ruleNotOut",
   "role-keeps-users": "error.roleKeepsUsers",
   "same-member": "error.sameMember",

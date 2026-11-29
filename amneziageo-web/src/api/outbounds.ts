@@ -1,3 +1,4 @@
+import type { RouteLink } from "./routingEntries"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
 import type { KeyPair, Obfuscation } from "./configs"
@@ -79,6 +80,7 @@ export interface OutboundDraft {
   closePrivate: boolean
   obfuscation: Obfuscation
   balancers?: number[]
+  ruleLinks?: RouteLink[]
 }
 
 export function useOutbounds() {
@@ -190,6 +192,7 @@ function useRefreshing<TArgs>(call: (args: TArgs) => Promise<unknown>) {
       await queryClient.invalidateQueries({ queryKey: ["outbounds"] })
       await queryClient.invalidateQueries({ queryKey: ["balancers"] })
       await queryClient.invalidateQueries({ queryKey: ["routing-entries"] })
+      await queryClient.invalidateQueries({ queryKey: ["dns-conflicts"] })
     },
   })
 }

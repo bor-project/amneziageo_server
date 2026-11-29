@@ -62,7 +62,6 @@ export const routingMain: Item[] = [
   { to: "/routing/rules", label: "routing.table", tabLabel: "routing.tab", icon: "fork", scope: scopes.readState },
   { to: "/routing/channels", label: "routing.linkedServers", icon: "route", scope: scopes.readState },
   { to: "/routing/balancers", label: "routing.balancers", icon: "fork", scope: scopes.readState },
-  { to: "/routing/proxies", label: "proxies.title", icon: "route", scope: scopes.readState },
   { to: "/routing/dns", label: "routing.dnsTool", icon: "globe", scope: scopes.readState },
 ]
 
@@ -71,6 +70,10 @@ export const routing: Item[] = [
   { to: "/routing/addresses", label: "routing.addresses", icon: "fork", scope: scopes.readState, unlisted: true },
   { to: "/routing/basic", label: "tab.basic", icon: "list", scope: scopes.readState, unlisted: true },
   { to: "/routing/test", label: "tab.test", icon: "flask", scope: scopes.readState, unlisted: true },
+]
+
+export const proxies: Item[] = [
+  { to: "/proxies", label: "proxies.title", icon: "route", scope: scopes.readState },
 ]
 
 export const settingsBlocks: { label: TextKey; items: Item[] }[][] = [
@@ -121,6 +124,7 @@ export const sections: Section[] = [
   { to: "/interfaces", label: "nav.interfaces", icon: "shield", scopes: [scopes.readState] },
   { to: "/clients", label: "nav.clients", icon: "devices", scopes: [scopes.readState] },
   { to: "/routing", label: "nav.routing", icon: "fork", scopes: [scopes.readState] },
+  { to: "/proxies", label: "proxies.title", icon: "route", scopes: [scopes.readState] },
   { to: "/settings", label: "nav.settings", icon: "gear", scopes: [scopes.manageAccess, scopes.readState] },
 ]
 

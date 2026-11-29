@@ -2,6 +2,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
 
 export type RuleAction = "out" | "direct" | "block"
+export interface RouteLink {
+  id: number
+  fromAction: RuleAction
+  fromOutbound: string
+  action: RuleAction | ""
+  outbound: string
+}
+
 export type RuleProtocol = "any" | "tcp" | "udp"
 
 export interface RuleState {

@@ -39,6 +39,11 @@ public sealed record RouteResult(RouteOutcome Outcome, string Code, string Messa
 }
 
 /// <summary>
+/// Changes the handler of a routing rule.
+/// </summary>
+public sealed record RouteLink(long Id, string FromAction, string FromOutbound, string Action, string Outbound);
+
+/// <summary>
 /// The list of a rule a client or an endpoint is named in.
 /// </summary>
 public enum RuleSide
@@ -797,6 +802,70 @@ public sealed class RouteStore
         foreach (var entity in found.Where(entity => !string.Equals(entity.Outbound, way, StringComparison.Ordinal)))
         {
             entity.Outbound = way;
+            entity.UpdatedUtc = now;
+        }
+
+        await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<RouteResult?> CheckLinksAsync(string way, IReadOnlyList<RouteLink> links, CancellationToken ct)
+    {
+        if (links.Any(one => one is null) || links.Select(one => one.Id).Distinct().Count() != links.Count)
+        {
+            return RouteResult.No(RouteOutcome.Invalid, "incomplete", "each rule needs one route change");
+        }
+
+        var ids = links.Select(one => one.Id).ToArray();
+        var rows = await _db.Rules.Include(one => one.Matches).ThenInclude(one => one.Rule)
+            .AsNoTracking().Where(one => ids.Contains(one.Id)).ToDictionaryAsync(one => one.Id, ct).ConfigureAwait(false);
+        foreach (var link in links)
+        {
+            if (!rows.TryGetValue(link.Id, out var entity))
+            {
+                return Missing(link.Id);
+            }
+
+            var old = Read(entity);
+            if (old.Action != link.FromAction || old.Outbound != link.FromOutbound)
+            {
+                return RouteResult.No(RouteOutcome.Invalid, "rule-route-changed", $"the route of '{old.Name}' has changed");
+            }
+
+            var wasLinked = old.Action == RouteAction.Out && old.Outbound == way;
+            var isLinked = link.Action == RouteAction.Out && link.Outbound == way;
+            if (wasLinked == isLinked || link.Outbound is null || link.Action is null)
+            {
+                return RouteResult.No(RouteOutcome.Invalid, "bad-action", "the change must link or unlink the rule");
+            }
+
+            var next = old with { Action = link.Action, Outbound = link.Outbound };
+            if (Policy(next, old.IsDefault, false) is { } fault)
+            {
+                return RouteResult.No(RouteOutcome.Invalid, fault.Code, fault.Message);
+            }
+
+            if (next.Action == RouteAction.Out && !isLinked
+                && !await _db.Outbounds.AnyAsync(one => one.Name == next.Outbound, ct).ConfigureAwait(false)
+                && !await _db.Balancers.AnyAsync(one => one.Name == next.Outbound, ct).ConfigureAwait(false))
+            {
+                return RouteResult.No(RouteOutcome.Invalid, "unknown-outbound", $"there is no outbound named '{next.Outbound}'");
+            }
+        }
+
+        return null;
+    }
+
+    public async Task ChangeLinksAsync(string way, string savedName, IReadOnlyList<RouteLink> links, CancellationToken ct)
+    {
+        var byId = links.ToDictionary(one => one.Id);
+        var ids = byId.Keys.ToArray();
+        var found = await _db.Rules.Where(one => ids.Contains(one.Id)).ToListAsync(ct).ConfigureAwait(false);
+        var now = _time.GetUtcNow();
+        foreach (var entity in found)
+        {
+            var link = byId[entity.Id];
+            entity.Action = link.Action;
+            entity.Outbound = link.Action != RouteAction.Out ? string.Empty : link.Outbound == way ? savedName : link.Outbound;
             entity.UpdatedUtc = now;
         }
 

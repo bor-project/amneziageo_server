@@ -1,3 +1,4 @@
+import type { RouteLink } from "./routingEntries"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
 
@@ -36,6 +37,7 @@ export interface BalancerDraft {
   strategy: BalanceStrategy
   members: string[]
   dns: string[]
+  ruleLinks?: RouteLink[]
 }
 
 export function useBalancers() {

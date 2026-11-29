@@ -220,6 +220,8 @@ export function OutboundForm({
       {self !== undefined && (
         <WayUse
           name={self}
+          ruleLinks={draft.ruleLinks}
+          onRuleLinks={(ruleLinks) => put({ ruleLinks })}
           balancers={draft.balancers}
           onBalancers={(balancers) => put({ balancers })}
         />
@@ -369,7 +371,7 @@ export function OutboundForm({
         <button
           type="button"
           onClick={() => void onSave(draft).then(() => leave(() => onSaved(draft))).catch(() => undefined)}
-          disabled={!edited || pending || reading || name.length > 0 || proxyMissing}
+          disabled={draft.ruleLinks?.some((one) => !one.action) || !edited || pending || reading || name.length > 0 || proxyMissing}
           className={primary}
         >
           {pending ? t("outbounds.busy") : t("outbounds.save")}

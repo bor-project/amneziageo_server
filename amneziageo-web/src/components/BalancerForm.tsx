@@ -136,11 +136,12 @@ export function BalancerForm({
 
             {all.some((one) => free(one.name)) && (
               <div className="border-t border-line p-2">
+                <label className={label} htmlFor="balancer-member">{t("balancers.addMember")}</label>
                 <select
                   id="balancer-member"
                   value=""
                   onChange={(e) => put({ members: [...draft.members, e.target.value] })}
-                  className={field}
+                  className={`mt-1 ${field}`}
                 >
                   <option value="">{t("balancers.pick")}</option>
                   {roots.map((root) => {
@@ -161,11 +162,11 @@ export function BalancerForm({
       </Part>
 
       <Part title={t("tab.dns")}>
-        <div className="sm:col-span-2"><ListLine id="balancer-dns" caption={t("routing.balancerDns")} value={draft.dns} onChange={(dns) => put({ dns })} /></div>
+        <div className="sm:col-span-2"><ListLine id="balancer-dns" caption={<>{t("routing.balancerDns")}<span className="mt-1 block font-normal">{t("balancers.dnsHint")}</span></>} value={draft.dns} onChange={(dns) => put({ dns })} /></div>
         <div className="sm:col-span-2"><DnsPolicyView policy={policy} /></div>
       </Part>
 
-      {self !== undefined && <WayUse name={self} />}
+      {self !== undefined && <WayUse name={self} ruleLinks={draft.ruleLinks} onRuleLinks={(ruleLinks) => put({ ruleLinks })} />}
 
       {error !== null && error !== undefined && (
         <div className="text-sm text-alarm">{t(complaint(error) as TextKey)}</div>
@@ -183,7 +184,7 @@ export function BalancerForm({
         <button
           type="button"
           onClick={() => void onSave(draft).then(() => leave(() => onSaved(draft))).catch(() => undefined)}
-          disabled={!edited || pending || draft.name.length === 0 || draft.members.length === 0}
+          disabled={!edited || pending || draft.name.length === 0 || draft.members.length === 0 || draft.ruleLinks?.some((one) => !one.action)}
           className={primary}
         >
           {pending ? t("balancers.busy") : t("balancers.save")}

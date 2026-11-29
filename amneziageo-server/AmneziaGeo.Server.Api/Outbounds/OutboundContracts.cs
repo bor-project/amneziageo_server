@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Api.Configs;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Routing.Outbound;
@@ -98,7 +99,8 @@ public sealed record OutboundRequest(
     IReadOnlyList<string>? Dns = null,
     long? ParentId = null,
     long? ProxyId = null,
-    string? ProxyToken = null);
+    string? ProxyToken = null,
+    IReadOnlyList<RouteLink>? RuleLinks = null);
 
 /// <summary>
 /// A client configuration the interface sends to be read into an outbound.

@@ -7,7 +7,6 @@ import { Find } from "@/components/fields"
 import { Move } from "@/components/Move"
 import { RoutingSettings, RoutingToolbar } from "@/components/RoutingEditor"
 import { Rows } from "@/components/Rows"
-import { useOrder } from "@/components/sort"
 import { card } from "@/components/styles"
 import { useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
@@ -23,12 +22,10 @@ export function Proxies() {
   const may = holds(user, scopes.manageProxies)
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
-  const { order } = useOrder(table)
   const find = params.get("find") ?? ""
   const all = proxies.data ?? []
   const shown = all.filter((one) => [one.displayName ?? one.name, one.name, one.host]
     .some((value) => value.toLowerCase().includes(find.trim().toLowerCase())))
-  const ordered = order?.key !== "name"
 
   function filter(value: string) {
     const next = new URLSearchParams(params)
@@ -41,13 +38,13 @@ export function Proxies() {
   }
 
   return <>
-    <RoutingToolbar onAdd={may && proxies.isSuccess ? () => navigate("/routing/proxies/new") : undefined}>
+    <RoutingToolbar onAdd={may && proxies.isSuccess ? () => navigate("/proxies/new") : undefined}>
       <Find value={find} onChange={filter} className="min-w-0 flex-[1_1_12rem] sm:max-w-72" />
     </RoutingToolbar>
     <div className={card}>
       {proxies.error !== null && <div className="p-4 text-sm text-alarm">{t(complaint(proxies.error))}</div>}
       {proxies.isPending && <div className="p-4 text-sm text-muted">{t("geo.loading")}</div>}
-      {proxies.data !== undefined && <Rows name={table} sortDefault items={shown} keyOf={(one) => one.id}
+      {proxies.data !== undefined && <Rows name={table} items={shown} keyOf={(one) => one.id}
         drag={may && find === "" ? {
           title: t("rules.drag"),
           disabled: move.isPending,
@@ -55,8 +52,8 @@ export function Proxies() {
         } : undefined}
         empty={all.length === 0 ? t("proxies.empty") : undefined}
         columns={[
-          { key: "name", caption: t("proxies.name"), lead: true, wrap: true, sort: (one) => one.displayName || one.name,
-            cell: (one) => may ? <Link className="font-semibold [overflow-wrap:anywhere] hover:text-brand-ink" to={`/routing/proxies/${one.id}/edit`}>{one.displayName || one.name}</Link>
+          { key: "name", caption: t("proxies.name"), lead: true, wrap: true,
+            cell: (one) => may ? <Link className="font-semibold [overflow-wrap:anywhere] hover:text-brand-ink" to={`/proxies/${one.id}/edit`}>{one.displayName || one.name}</Link>
               : <span className="[overflow-wrap:anywhere]">{one.displayName || one.name}</span> },
           { key: "transport", caption: t("proxies.transport"), cell: (one) => <span className="inline-flex items-center gap-1">{one.transport === "quic" ? "QUIC" : one.transport === "http" || one.transport === "xhttp" && one.protocolVersion === 2 ? `HTTP ${one.httpMethod}` : one.transport === "xhttp" ? "XHTTP" : "WebSocket"}{(one.transport === "http" || one.transport === "xhttp" && one.protocolVersion === 2) && one.httpMethod === "GET" && <AppSign className="size-3.5" />}</span> },
           { key: "address", caption: t("proxies.host"), wrap: true, cell: (one) => <span className="[overflow-wrap:anywhere]">
@@ -64,11 +61,11 @@ export function Proxies() {
           </span> },
           { key: "enabled", caption: t("geo.enabled"), cell: (one) => one.fault ? <span className="text-alarm" title={one.fault}>{one.fault.startsWith("proxy-certificate-") || one.fault === "proxy-tls-required" ? t(reason(one.fault)) : one.fault}</span> : t(one.isEnabled ? "proxies.on" : "proxies.off") },
           { key: "actions", caption: t("action.settings"), width: 128, tail: true, cell: (one) => may && <div className="flex justify-end gap-1">
-            <Move first={!ordered || all[0]?.id === one.id || move.isPending}
-              last={!ordered || all.at(-1)?.id === one.id || move.isPending}
+            <Move first={all[0]?.id === one.id || move.isPending}
+              last={all.at(-1)?.id === one.id || move.isPending}
               upTitle={t("outbounds.up")} downTitle={t("outbounds.down")}
               onMove={(up) => void move.mutateAsync({ id: one.id, up }).catch(() => undefined)} />
-            <RoutingSettings onClick={() => navigate(`/routing/proxies/${one.id}/edit`)} />
+            <RoutingSettings onClick={() => navigate(`/proxies/${one.id}/edit`)} />
           </div> },
         ]} />}
     </div>
