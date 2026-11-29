@@ -191,16 +191,26 @@ runs without it answers with the outbound and the reason on it instead of failin
 
 ## What the panel shows
 
-The linked-server list links to separate editors and shows its saved DNS with its address and state. The settings
-page retains configuration import, keys, obfuscation, probes and availability controls. Save and Cancel return to
-the originating list; opening this page from an unfinished rule retains that rule for the return.
+Open **Routing → Linked servers**. Import a client configuration with **Read** to fill the
+editor, or **Apply** to save the pasted configuration immediately. The editor includes the
+address, port, keys, DNS, obfuscation and reachability check. Save keeps the editor open.
+Use Close or the breadcrumbs to return.
 
-The table names the kind, the server, the mark and the table, the last handshake and the traffic each way.
-A `ws` outbound names the server behind the proxy, and the proxy itself stands in the form.
-A tunnel counts as alive while its handshake is under three minutes old and its interface is up; while the
-interface is down or gone the state says which of the two it is in `fault`, and the panel shows the outbound
-as refused with that text behind it. `isAlive` is that handshake alone, and `carries` is what the
-rules go by: alive and with a probe that gets through. A rule straight into an outbound that carries nothing
-stays off the host with `outbound-down`, exactly as a rule into a balancer none of whose members carries.
-An outbound through the host has no interface of its own, so there is nothing to count the bytes on: `rxBytes` and `txBytes` come back empty rather
-than as zeros, and the panel leaves the traffic of such an outbound blank.
+### Connection discovery
+
+**Check now** in Connections probes the active link and refreshes the authenticated
+hello catalogue. An enabled linked server refreshes automatically at the interval configured
+under **Settings → Subscriptions**, 15 minutes by default (0 disables periodic updates).
+Successful refreshes replace the advertised list, including removals. Failed refreshes
+retain the preceding list. The UI shows each advertised transport, public host, port, path
+and reachability when known.
+
+Select the primary connection or an offered proxy in a routing rule or at the balancer
+member. WebSocket is supported for the advertised proxy path in this version. A removed
+or incompatible offer cannot carry traffic. The server holds the rule rather than falling
+back directly. A WireGuard/AmneziaWG peer has one active connection path. Use different
+client profiles when independent paths must run at the same time.
+
+The Connections section requires a saved linked server. The endpoint
+`POST /api/outbounds/{id}/probe` requires `routing:write`. The read response returns
+`discovery` with availability metadata, without proxy credentials.

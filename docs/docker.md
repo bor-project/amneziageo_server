@@ -188,17 +188,14 @@ docker compose start panel
 
 ### Going back
 
-The images of earlier versions stay on the host:
+Use `amneziageo-server rollback` on the host. It verifies the database snapshot bound to the target
+image ID, saves the current database and restores the matching snapshot before starting the previous image.
+It refuses before stopping if the snapshot binding is missing. If the older image fails to start, it restores
+both the current image and its database.
 
-```
-AMNEZIAGEO_TAG=<earlier version> docker compose up -d
-```
-
-The database stays as the newer panel left it. The copy from before the update goes back into the volume with
-`docker compose cp`, while the container is stopped. This manual compose procedure does not select a matching
-database automatically. `amneziageo-server rollback` instead requires the snapshot bound to the target immutable
-image ID, saves the current database, and restores the matching database before starting the older image. It
-refuses before stopping if that binding is missing, and restores the current image and database if startup fails.
+For manual Compose recovery, stop the panel, back up the current database, restore the database matching
+the target image, then start Compose with the previous tag. The database volume must be restored before
+the older panel starts.
 See [updates.md](updates.md#rollback).
 
 ## How it differs from the package
