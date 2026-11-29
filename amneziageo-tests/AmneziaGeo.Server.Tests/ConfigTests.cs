@@ -132,6 +132,23 @@ public class ConfigTests
         Assert.Null(Check(config => config with { Mtu = 0 }));
     }
 
+    [Theory]
+    [InlineData(false, 576, null)]
+    [InlineData(false, 1200, null)]
+    [InlineData(true, 0, null)]
+    [InlineData(true, 1279, "bad-ipv6-mtu")]
+    [InlineData(true, 1280, null)]
+    public void AnInterfaceMtuRespectsItsAddressFamily(bool ipv6, int mtu, string? fault)
+    {
+        var config = ConfigDefaults.Fresh("awg891") with
+        {
+            Address = ipv6 ? ["10.89.1.1/24", "fd00:891::1/64"] : ["10.89.1.1/24"],
+            Mtu = mtu,
+        };
+
+        Assert.Equal(fault, ConfigRules.Check(config)?.Code);
+    }
+
     [Fact]
     public void AKeyThatIsNotThirtyTwoBytesIsRefused()
     {

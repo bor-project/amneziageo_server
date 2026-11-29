@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
+using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Awg.Netlink;
 using AmneziaGeo.Server.Routing.Outbound;
 
@@ -131,27 +132,61 @@ public sealed class IpHostNetwork : IHostNetwork
     }
 
     /// <summary>
-    /// Sets the packet size of an interface and brings it up.
+    /// Sets the MTU and addresses and brings the interface up.
     /// </summary>
-    public async Task UpAsync(string name, int mtu, CancellationToken ct)
+    public async Task<int> UpAsync(string name, IReadOnlyList<string> addresses, int mtu, CancellationToken ct)
     {
-        if (mtu > 0)
+        var current = mtu == 0 ? await ReadMtuAsync(name, ct).ConfigureAwait(false) : 0;
+        var effective = mtu == 0 ? current : mtu;
+        if (ConfigRules.HasIpv6Address(addresses))
         {
-            await RunAsync([Ip, "link", "set", "dev", name, "mtu", mtu.ToString()], ct).ConfigureAwait(false);
+            effective = Math.Max(effective, ConfigRules.Ipv6MinMtu);
         }
 
+        if (effective > 0 && effective != current)
+        {
+            await RunAsync([Ip, "link", "set", "dev", name, "mtu", effective.ToString(CultureInfo.InvariantCulture)], ct)
+                .ConfigureAwait(false);
+        }
+
+        await AddressAsync(name, addresses, ct).ConfigureAwait(false);
         await RunAsync([Ip, "link", "set", "dev", name, "up"], ct).ConfigureAwait(false);
+        return effective;
+    }
+
+    private async Task<int> ReadMtuAsync(string name, CancellationToken ct)
+    {
+        var result = await _commands.RunAsync(Ip, ["-j", "link", "show", "dev", name], null, ct).ConfigureAwait(false);
+        if (!result.IsOk)
+        {
+            return 0;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(result.Output);
+            var links = document.RootElement;
+            return links.ValueKind == JsonValueKind.Array && links.GetArrayLength() == 1
+                && links[0].ValueKind == JsonValueKind.Object && links[0].TryGetProperty("mtu", out var mtu)
+                && mtu.ValueKind == JsonValueKind.Number && mtu.TryGetInt32(out var size) ? size : 0;
+        }
+        catch (JsonException ex)
+        {
+            Trace.TraceWarning("{0}", ex);
+            return 0;
+        }
     }
 
     /// <summary>
     /// Puts the way out through an interface into a routing table.
     /// </summary>
-    public async Task RouteAsync(string name, int table, CancellationToken ct)
+    public async Task RouteAsync(string name, int table, int mtu, CancellationToken ct)
     {
         var number = table.ToString();
         await RunAsync([Ip, "route", "replace", "default", "dev", name, "table", number], ct).ConfigureAwait(false);
-        await RunAsync([Ip, "-6", "route", "replace", "default", "dev", name, "table", number], ct)
-            .ConfigureAwait(false);
+        await RunAsync(mtu is > 0 and < ConfigRules.Ipv6MinMtu
+            ? [Ip, "-6", "route", "replace", "unreachable", "default", "table", number]
+            : [Ip, "-6", "route", "replace", "default", "dev", name, "table", number], ct).ConfigureAwait(false);
         await DnsPolicyAsync(name, ct).ConfigureAwait(false);
     }
 

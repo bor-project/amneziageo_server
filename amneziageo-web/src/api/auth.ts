@@ -171,6 +171,7 @@ const complaints: Record<string, TextKey> = {
   "no-dns-outbound": "rules.pick",
   "no-outbound-dns": "dns.noDirectionServers",
   "bad-mtu": "error.badMtu",
+  "bad-ipv6-mtu": "error.badIpv6Mtu",
   "bad-keepalive": "error.badKeepalive",
   "bad-offline-after": "error.badOfflineAfter",
   "bad-key": "error.badKey",

@@ -1382,6 +1382,7 @@ export const ru: Dictionary = {
   "error.badClientDns": "Укажите адреса серверов имён: список пуст или в нём не адрес",
   "error.badDnsMode": "Неизвестный выбор DNS",
   "error.badMtu": "MTU вне диапазона 576-9000",
+  "error.badIpv6Mtu": "Для интерфейса с IPv6 укажите MTU не ниже 1280",
   "error.badKeepalive": "Keepalive вне диапазона 0-65535",
   "error.badKey": "Приватный ключ не 32 байта в base64",
   "error.badPreshared": "Общий ключ не 32 байта в base64",

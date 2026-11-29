@@ -1383,6 +1383,7 @@ export const en = {
   "error.badClientDns": "Name the addresses of the name servers: the list is empty or holds something else",
   "error.badDnsMode": "Unknown DNS choice",
   "error.badMtu": "MTU is outside 576 to 9000",
+  "error.badIpv6Mtu": "Enter an MTU of at least 1280 for an interface with IPv6",
   "error.badKeepalive": "Keepalive is outside 0 to 65535",
   "error.badKey": "The private key is not 32 bytes in base64",
   "error.badPreshared": "The preshared key is not 32 bytes in base64",

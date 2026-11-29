@@ -158,7 +158,7 @@ public static class OutboundRules
         ?? CheckPreshared(outbound.PresharedKey)
         ?? CheckRanges(outbound.Address)
         ?? CheckServers(outbound.Dns)
-        ?? CheckMtu(outbound.Mtu)
+        ?? CheckMtu(outbound.Mtu, outbound.Address)
         ?? CheckKeepalive(outbound.Keepalive)
         ?? CheckObfuscation(outbound.Obfuscation);
 
@@ -222,10 +222,8 @@ public static class OutboundRules
             ? Fault("bad-dns", $"'{wrong}' is not a name server")
             : null;
 
-    private static OutboundFault? CheckMtu(int mtu) =>
-        mtu == 0 || mtu is >= ConfigRules.MinMtu and <= ConfigRules.MaxMtu
-            ? null
-            : Fault("bad-mtu", $"the packet size is outside {ConfigRules.MinMtu} to {ConfigRules.MaxMtu}");
+    private static OutboundFault? CheckMtu(int mtu, IReadOnlyList<string> addresses) =>
+        ConfigRules.CheckMtu(mtu, addresses) is { } fault ? Fault(fault.Code, fault.Message) : null;
 
     private static OutboundFault? CheckKeepalive(int keepalive) =>
         keepalive is >= 0 and <= ConfigRules.MaxKeepalive

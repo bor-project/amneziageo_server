@@ -206,6 +206,51 @@ public class IpHostNetworkTests
             tools.Calls);
     }
 
+    [Theory]
+    [InlineData(false, 1200, 1420, 1200, true)]
+    [InlineData(false, 0, 1200, 1200, false)]
+    [InlineData(true, 1280, 1200, 1280, true)]
+    [InlineData(true, 1200, 1200, 1280, true)]
+    [InlineData(true, 0, 1200, 1280, true)]
+    [InlineData(true, 0, 1420, 1420, false)]
+    public async Task MtuIsAppliedBeforeAddressesAreAdded(bool ipv6, int mtu, int current, int effective, bool set)
+    {
+        var tools = new Tools();
+        tools.Answers["ip -j link show"] = new CommandResult(0, $"[{{\"mtu\":{current}}}]", string.Empty);
+        tools.Answers["ip -j address show"] = new CommandResult(0, "[]", string.Empty);
+        var network = new IpHostNetwork(tools);
+        var address = ipv6 ? "fd00::2/128" : "10.9.0.2/32";
+        var expected = new List<string>();
+        if (mtu == 0)
+        {
+            expected.Add("ip -j link show dev awgbor");
+        }
+
+        if (set)
+        {
+            expected.Add($"ip link set dev awgbor mtu {effective}");
+        }
+
+        expected.AddRange(["ip -j address show dev awgbor", $"ip address add {address} dev awgbor", "ip link set dev awgbor up"]);
+
+        Assert.Equal(effective, await network.UpAsync("awgbor", [address], mtu, CancellationToken.None).ConfigureAwait(false));
+        Assert.Equal(expected, tools.Calls);
+    }
+
+    [Theory]
+    [InlineData(1200, "ip -6 route replace unreachable default table 42601")]
+    [InlineData(1280, "ip -6 route replace default dev awgbor table 42601")]
+    public async Task LinkedRouteUsesIpv6OnlyAtSupportedMtu(int mtu, string ipv6Route)
+    {
+        var tools = new Tools();
+        var network = new IpHostNetwork(tools);
+
+        await network.RouteAsync("awgbor", 42601, mtu, CancellationToken.None).ConfigureAwait(false);
+
+        Assert.Equal("ip route replace default dev awgbor table 42601", tools.Calls[0]);
+        Assert.Equal(ipv6Route, tools.Calls[1]);
+    }
+
     [Fact]
     public async Task ATableOfTheFirewallIsReadAsTheHostGivesIt()
     {
