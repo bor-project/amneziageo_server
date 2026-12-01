@@ -35,6 +35,43 @@ public sealed class ProxyThroughputTests
     }
 
     [Theory]
+    [InlineData("GET")]
+    [InlineData("POST")]
+#pragma warning disable xUnit1030
+    public async Task HttpRelayForwardsSignedHeadersWithoutBearer(string method)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var context = new DefaultHttpContext();
+        context.RequestAborted = deadline.Token;
+        context.Request.Method = method;
+        context.Request.Path = "/relay/";
+        context.Request.Headers.Authorization = "Bearer fixture-token";
+        context.Request.Headers["X-WG-Key"] = "identity";
+        context.Request.Headers["X-WG-Auth"] = "signature";
+        var relay = XHttpRelay.PassAsync(context, ((IPEndPoint)listener.LocalEndpoint).Port,
+            NullLogger.Instance, method: method);
+
+        using var backend = await listener.AcceptTcpClientAsync(deadline.Token).ConfigureAwait(false);
+        using var stream = backend.GetStream();
+        using var reader = new StreamReader(stream);
+        var headers = new List<string>();
+        while (await reader.ReadLineAsync(deadline.Token).ConfigureAwait(false) is { Length: > 0 } line)
+        {
+            headers.Add(line);
+        }
+
+        await stream.WriteAsync("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"u8.ToArray(), deadline.Token).ConfigureAwait(false);
+        await relay.ConfigureAwait(false);
+        Assert.Equal(204, context.Response.StatusCode);
+        Assert.Contains("X-WG-Key: identity", headers, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("X-WG-Auth: signature", headers, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain(headers, header => header.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase));
+    }
+#pragma warning restore xUnit1030
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task QuicFlowKeepsItsDestinationAfterReturnedEndpointsChange(bool ipv6)

@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Net;
+using Microsoft.Net.Http.Headers;
 
 namespace AmneziaGeo.Server.Api.Services;
 
@@ -44,7 +45,7 @@ public static class XHttpRelay
     }
 
     /// <summary>
-    /// Streams a GET response through the front.
+    /// Relays a request without its verified bearer token.
     /// </summary>
     public static async Task PassAsync(HttpContext context, int port, ILogger? logger = null, CancellationToken runtimeStopping = default, string method = "GET")
     {
@@ -105,6 +106,7 @@ public static class XHttpRelay
         }
 
         foreach (var header in context.Request.Headers.Where(header => !excluded.Contains(header.Key)
+            && !header.Key.Equals(HeaderNames.Authorization, StringComparison.OrdinalIgnoreCase)
             && !header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase)
             && !header.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)))
         {
