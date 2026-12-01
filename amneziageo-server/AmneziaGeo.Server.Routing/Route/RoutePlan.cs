@@ -105,7 +105,7 @@ public sealed record RouteWays(
             return (enabled, live);
         }
 
-        var ready = enabled.Where(member => OutboundKind.HasLink(member.Kind) && Paths.ContainsKey(member.Name)).ToArray();
+        var ready = enabled.Where(HasInstalledTunnel).ToArray();
         return (enabled, ready.Length < 2 ? ready : [LeastLoss(ready)]);
     }
 
@@ -164,6 +164,12 @@ public sealed record RouteWays(
     /// Tells whether an outbound carries traffic.
     /// </summary>
     public bool IsAlive(string name) => Alive is null || Alive.Contains(name);
+
+    public bool CanUse(OutboundConfig outbound) =>
+        outbound.IsEnabled && (IsAlive(outbound.Name) || HasInstalledTunnel(outbound));
+
+    private bool HasInstalledTunnel(OutboundConfig outbound) =>
+        OutboundKind.HasLink(outbound.Kind) && Paths.ContainsKey(outbound.Name);
 }
 
 /// <summary>
@@ -307,7 +313,7 @@ public sealed record RoutePlan(IReadOnlyList<RouteLeg> Legs, IReadOnlyList<strin
                 return (RouteExit.None, new RouteFault("outbound-off", $"the outbound '{name}' is turned off"));
             }
 
-            return ways.IsAlive(name)
+            return ways.CanUse(outbound)
                 ? (RouteExit.One(outbound.Mark), null)
                 : (RouteExit.None, new RouteFault("outbound-down", $"the outbound '{name}' carries nothing"));
         }

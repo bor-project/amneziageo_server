@@ -117,7 +117,13 @@ public sealed class ProbeWatch : BackgroundService
         var watched = plan.Ways.Balancers.Where(one => one.IsEnabled &&
             (one.Strategy == BalanceStrategy.Best
                 || rechecked && !one.Members.Any(name => plan.Ways.IsAlive(name) && plan.Ways.Outbound(name) is { IsEnabled: true }))).ToArray();
-        if (watched.Length == 0)
+        var linked = rechecked
+            ? plan.Legs.Where(leg => leg.IsOnHost && leg.Rule.Action == RouteAction.Out)
+                .Select(leg => leg.Rule.Outbound.Trim()).Distinct(StringComparer.Ordinal)
+                .Select(plan.Ways.Outbound).OfType<OutboundConfig>()
+                .Where(one => one.IsEnabled && OutboundKind.HasLink(one.Kind)).ToArray()
+            : [];
+        if (watched.Length == 0 && linked.Length == 0)
         {
             return false;
         }
@@ -129,7 +135,8 @@ public sealed class ProbeWatch : BackgroundService
             Alive = states.Where(one => one.Carries).Select(one => one.Name).ToHashSet(StringComparer.Ordinal),
             Paths = RouteApplier.Paths(_host, outbounds, states),
         };
-        return watched.Any(one => !Selected(plan.Ways, one).SequenceEqual(Selected(next, one), StringComparer.Ordinal));
+        return linked.Any(one => plan.Ways.CanUse(one) != next.CanUse(one))
+            || watched.Any(one => !Selected(plan.Ways, one).SequenceEqual(Selected(next, one), StringComparer.Ordinal));
     }
 
     private static IEnumerable<string> Selected(RouteWays ways, Balancer balancer)

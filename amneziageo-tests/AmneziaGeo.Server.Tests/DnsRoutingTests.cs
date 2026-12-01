@@ -468,6 +468,57 @@ public sealed class DnsRoutingTests
         Assert.Empty(chosen.Servers);
     }
 
+    [Theory]
+    [InlineData(OutboundKind.Wg)]
+    [InlineData(OutboundKind.Ws)]
+    public void ALinkedServerKeepsItsRouteAndDnsWhileItsInstalledPathMissesProbes(string kind)
+    {
+        var tunnel = First with
+        {
+            Kind = kind,
+            Address = ["10.44.0.1/32", "fd00::44/128"],
+            Dns = ["10.44.0.2", "fd00::45"],
+        };
+        var criterion = Criterion(1, "") with { DnsMode = TrafficDnsMode.Default, Dns = [] };
+        var rule = WithRules(Rule(), criterion);
+        var direct = Rule("second", 2) with { Action = RouteAction.Direct };
+        var paths = new Dictionary<string, OutboundState> { [tunnel.Name] = Path(tunnel.Name, 2, 2) };
+        var closed = new HashSet<string>();
+
+        var degraded = Plan([rule, direct], [tunnel], alive: closed, paths: paths);
+        var missing = Plan([rule, direct], [tunnel], alive: closed);
+        var restored = Plan([rule, direct], [tunnel], alive: closed, paths: paths);
+        var disabled = Plan([rule, direct], [tunnel with { IsEnabled = false }], alive: closed, paths: paths);
+
+        foreach (var plan in new[] { degraded, restored })
+        {
+            var leg = plan.Legs[0];
+            var selected = DnsRouting.Select(plan, "example.test");
+
+            Assert.True(leg.IsLive);
+            Assert.Equal([tunnel.Mark], leg.Exit.Marks);
+            Assert.All(RouteRuleset.Lines(leg), line =>
+                Assert.EndsWith("meta mark set 0xa601 return", line, StringComparison.Ordinal));
+            Assert.Null(selected.Way.Fault);
+            Assert.Equal(tunnel.Mark, selected.Way.Mark);
+            Assert.Equal(tunnel.Name, selected.Device);
+            Assert.Equal(tunnel.Address, selected.SourceAddresses);
+            Assert.Equal(tunnel.Dns, selected.Servers);
+        }
+
+        foreach (var (plan, fault) in new[] { (missing, "outbound-down"), (disabled, "outbound-off") })
+        {
+            var leg = plan.Legs[0];
+            var selected = DnsRouting.Select(plan, "example.test");
+
+            Assert.True(leg.IsHeld);
+            Assert.Equal(fault, leg.Fault?.Code);
+            Assert.All(RouteRuleset.Lines(leg), line => Assert.EndsWith("drop", line, StringComparison.Ordinal));
+            Assert.Equal(fault, selected.Way.Fault?.Code);
+            Assert.Empty(selected.Servers);
+        }
+    }
+
     [Fact]
     public void ABalancerFailoverChangesTheRuleMemberServersAndTheCacheScope()
     {
