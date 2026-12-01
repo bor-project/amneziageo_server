@@ -63,6 +63,35 @@ public sealed class ProxyOfferTests
         Assert.Equal(first.Source, second.Source);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PublishedFingerprintFollowsTheHostedCertificate(bool modern)
+    {
+        using var bench = new Bench();
+        using var first = new ProxyTlsFixture();
+        using var replacement = new ProxyTlsFixture();
+        var proxy = first.Proxy();
+        proxy.Pin = "";
+        bench.Db.TransportProxies.Add(proxy);
+        await bench.Db.SaveChangesAsync().ConfigureAwait(false);
+        var peer = Peer(new ClientTemplate { Name = "selected", ProxyIds = [proxy.Id] });
+        var offer = new ProxyOffer(bench.Scopes, modern);
+
+        Assert.Equal(first.Pin, await OfferedPinAsync().ConfigureAwait(false));
+        proxy.Certificate = replacement.Chain;
+        proxy.CertificateKey = replacement.Key;
+        await bench.Db.SaveChangesAsync().ConfigureAwait(false);
+        Assert.Equal(replacement.Pin, await OfferedPinAsync().ConfigureAwait(false));
+        Assert.Empty(proxy.Pin);
+
+        async Task<string?> OfferedPinAsync()
+        {
+            var feature = await offer.OfferAsync(peer, default).ConfigureAwait(false);
+            return JsonSerializer.SerializeToElement(feature, Web).GetProperty("items")[0].GetProperty("tls").GetProperty("pin").GetString();
+        }
+    }
+
     [Fact]
     public async Task TheCatalogIdentityPersistsAcrossScopesAndDiffersBetweenServers()
     {

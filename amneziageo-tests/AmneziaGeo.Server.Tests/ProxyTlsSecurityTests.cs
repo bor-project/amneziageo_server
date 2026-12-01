@@ -8,13 +8,15 @@ namespace AmneziaGeo.Server.Tests;
 public sealed class ProxyTlsSecurityTests
 {
     [Fact]
-    public void HostedProxyRequiresTrustedCertificateOrExplicitPin()
+    public void HostedProxyPinsItsSelfSignedCertificate()
     {
         using var fixture = new ProxyTlsFixture();
         var proxy = fixture.Proxy();
         Assert.Null(ProxySecurity.Check(proxy));
         proxy.Pin = "";
-        Assert.Equal("proxy-certificate-untrusted", ProxySecurity.Check(proxy)!.Code);
+        Assert.Null(ProxySecurity.Check(proxy, out var pin));
+        Assert.Equal(fixture.Pin, pin);
+        Assert.Empty(proxy.Pin);
         proxy.Pin = new string('0', 64);
         Assert.Equal("proxy-certificate-pin", ProxySecurity.Check(proxy)!.Code);
     }
