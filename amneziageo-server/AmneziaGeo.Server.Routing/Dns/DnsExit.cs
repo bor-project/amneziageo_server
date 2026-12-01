@@ -59,18 +59,13 @@ public static class DnsExit
             return DnsWay.Closed("balancer-off", $"the balancer '{balancer.Name}' is turned off");
         }
 
-        var members = balancer.Members
-            .Select(ways.Outbound)
-            .OfType<OutboundConfig>()
-            .Where(member => member.IsEnabled)
-            .ToArray();
+        var (members, live) = ways.Members(balancer);
 
         if (members.Length == 0)
         {
             return DnsWay.Closed("no-member", $"the balancer '{balancer.Name}' holds no outbound that is turned on");
         }
 
-        var live = members.Where(member => ways.IsAlive(member.Name)).ToArray();
         if (live.Length == 0)
         {
             var message = $"nothing the balancer '{balancer.Name}' picks from carries traffic";

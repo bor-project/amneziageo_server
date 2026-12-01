@@ -5,6 +5,7 @@ using AmneziaGeo.Server.Routing.Balance;
 using AmneziaGeo.Server.Routing.Dns;
 using AmneziaGeo.Server.Geo;
 using AmneziaGeo.Server.Routing.Outbound;
+using AmneziaGeo.Server.Routing.Probe;
 
 namespace AmneziaGeo.Server.Routing.Route;
 
@@ -80,12 +81,57 @@ public sealed record RouteWays(
     IReadOnlyList<Balancer> Balancers,
     IReadOnlySet<string>? Alive)
 {
+    private const int MinimumLossDifferencePercent = 10;
+
     /// <summary>
     /// The ways out of a panel that holds no outbound.
     /// </summary>
     public static readonly RouteWays None = new([], [], null);
 
     public IReadOnlyDictionary<string, double> Latencies { get; init; } = new Dictionary<string, double>(StringComparer.Ordinal);
+
+    public IReadOnlyDictionary<string, OutboundState> Paths { get; init; } = new Dictionary<string, OutboundState>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Selects the enabled paths a balancer can use.
+    /// </summary>
+    public (OutboundConfig[] Enabled, OutboundConfig[] Available) Members(Balancer balancer)
+    {
+        var enabled = balancer.Members.Select(Outbound).OfType<OutboundConfig>()
+            .Where(member => member.IsEnabled).ToArray();
+        var live = enabled.Where(member => IsAlive(member.Name)).ToArray();
+        if (live.Length > 0)
+        {
+            return (enabled, live);
+        }
+
+        var ready = enabled.Where(member => OutboundKind.HasLink(member.Kind) && Paths.ContainsKey(member.Name)).ToArray();
+        return (enabled, ready.Length < 2 ? ready : [LeastLoss(ready)]);
+    }
+
+    private OutboundConfig LeastLoss(OutboundConfig[] ready)
+    {
+        var answering = ready.Where(member => Paths[member.Name].IsAlive).ToArray();
+        var choices = answering.Length > 0 ? answering : ready;
+        var first = choices[0];
+        if (choices.Any(member => !string.Equals(member.Probe, first.Probe, StringComparison.OrdinalIgnoreCase)
+            || Paths[member.Name].Probe is not { Attempts: >= ProbeDefaults.MinAttempts }))
+        {
+            return first;
+        }
+
+        var best = choices.MinBy(Loss)!;
+        var usual = Paths[first.Name].Probe!;
+        var lower = Paths[best.Name].Probe!;
+        var difference = usual.Missed * lower.Attempts - lower.Missed * usual.Attempts;
+        return difference * 100 >= MinimumLossDifferencePercent * usual.Attempts * lower.Attempts ? best : first;
+    }
+
+    private double Loss(OutboundConfig member)
+    {
+        var reading = Paths[member.Name].Probe!;
+        return (double)reading.Missed / reading.Attempts;
+    }
 
     /// <summary>
     /// Picks a live member by latency or priority.
@@ -184,7 +230,8 @@ public sealed record RoutePlan(IReadOnlyList<RouteLeg> Legs, IReadOnlyList<strin
         IReadOnlySet<string>? alive = null,
         IReadOnlyList<TunnelClient>? clients = null,
         RouteBasic? basic = null,
-        IReadOnlyDictionary<string, double>? latencies = null)
+        IReadOnlyDictionary<string, double>? latencies = null,
+        IReadOnlyDictionary<string, OutboundState>? paths = null)
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(outbounds);
@@ -194,6 +241,10 @@ public sealed record RoutePlan(IReadOnlyList<RouteLeg> Legs, IReadOnlyList<strin
         if (latencies is not null)
         {
             ways = ways with { Latencies = latencies };
+        }
+        if (paths is not null)
+        {
+            ways = ways with { Paths = paths };
         }
         var interfaces = inbound.Where(name => name.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
         var known = new RouteKnown(clients ?? [], interfaces);
@@ -273,11 +324,7 @@ public sealed record RoutePlan(IReadOnlyList<RouteLeg> Legs, IReadOnlyList<strin
             return (RouteExit.None, new RouteFault("balancer-off", $"the balancer '{balancer.Name}' is turned off"));
         }
 
-        var members = balancer.Members
-            .Select(ways.Outbound)
-            .OfType<OutboundConfig>()
-            .Where(member => member.IsEnabled && ways.IsAlive(member.Name))
-            .ToArray();
+        var (_, members) = ways.Members(balancer);
 
         if (members.Length == 0)
         {

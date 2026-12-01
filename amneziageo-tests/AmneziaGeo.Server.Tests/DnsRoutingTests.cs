@@ -4,6 +4,7 @@ using AmneziaGeo.Server.Geo;
 using AmneziaGeo.Server.Routing.Balance;
 using AmneziaGeo.Server.Routing.Dns;
 using AmneziaGeo.Server.Routing.Outbound;
+using AmneziaGeo.Server.Routing.Probe;
 using AmneziaGeo.Server.Routing.Route;
 
 namespace AmneziaGeo.Server.Tests;
@@ -484,6 +485,94 @@ public sealed class DnsRoutingTests
         Assert.NotEqual(before.Key, after.Key);
     }
 
+    [Theory]
+    [InlineData(BalanceStrategy.Priority)]
+    [InlineData(BalanceStrategy.Best)]
+    [InlineData(BalanceStrategy.Round)]
+    [InlineData(BalanceStrategy.Random)]
+    [InlineData(BalanceStrategy.Sticky)]
+    public void TheOnlyInstalledMemberKeepsTrafficAndDnsWhenItsProbeIsDown(string strategy)
+    {
+        var tunnel = First with { Kind = OutboundKind.Wg, Address = ["10.44.0.1/32"] };
+        var balancer = new Balancer { Name = "mix", Members = [tunnel.Name, Second.Name], Strategy = strategy };
+        var rule = Rule(balancer.Name);
+        var direct = Rule("second", 2) with { Action = RouteAction.Direct };
+        var paths = new Dictionary<string, OutboundState> { [tunnel.Name] = Path(tunnel.Name, 12) };
+        var plan = Plan([rule, direct], [tunnel, Second with { IsEnabled = false }], [balancer],
+            alive: new HashSet<string>(), paths: paths);
+        var leg = plan.Legs[0];
+        var selected = DnsRouting.Select(plan, "example.test", IPAddress.Parse("10.8.0.2"));
+
+        Assert.True(leg.IsLive);
+        Assert.Equal([tunnel.Mark], leg.Exit.Marks);
+        Assert.All(RouteRuleset.Lines(leg), line => Assert.EndsWith("meta mark set 0xa601 return", line, StringComparison.Ordinal));
+        Assert.Null(selected.Way.Fault);
+        Assert.Equal(tunnel.Mark, selected.Way.Mark);
+        Assert.Equal(tunnel.Name, selected.Device);
+        Assert.Equal(tunnel.Address, selected.SourceAddresses);
+
+        var closed = Plan([rule, direct], [tunnel, Second with { IsEnabled = false }], [balancer],
+            alive: new HashSet<string>());
+        Assert.False(closed.Legs[0].IsLive);
+        var failed = DnsRouting.Select(closed, "example.test", IPAddress.Parse("10.8.0.2"));
+        Assert.Equal("no-live-member", failed.Way.Fault?.Code);
+        Assert.Empty(failed.Servers);
+    }
+
+    [Theory]
+    [InlineData(9, 5, 12, "second")]
+    [InlineData(9, 8, 12, "first")]
+    [InlineData(3, 2, 10, "second")]
+    public void DegradedPathsStillOfferOneMemberAndPreferClearlyLowerLoss(int firstMissed, int secondMissed, int attempts, string chosen)
+    {
+        var first = First with { Kind = OutboundKind.Wg, Probe = ProbeDefaults.Address };
+        var second = Second with { Kind = OutboundKind.Wg, Probe = ProbeDefaults.Address };
+        var balancer = new Balancer { Name = "mix", Members = [first.Name, second.Name] };
+        var paths = new Dictionary<string, OutboundState>
+        {
+            [first.Name] = Path(first.Name, firstMissed, attempts),
+            [second.Name] = Path(second.Name, secondMissed, attempts),
+        };
+        foreach (var (alive, expected) in new (string[], OutboundConfig)[]
+        {
+            ([], chosen == first.Name ? first : second),
+            ([second.Name], second),
+            ([first.Name, second.Name], first),
+        })
+        {
+            var plan = Plan([Rule(balancer.Name)], [first, second], [balancer],
+                alive: alive.ToHashSet(), paths: paths);
+            Assert.Equal([expected.Mark], Assert.Single(plan.Legs).Exit.Marks);
+            Assert.Equal(expected.Name, DnsRouting.Select(plan, "example.test").Way.Outbound);
+        }
+    }
+
+    [Fact]
+    public void TheDegradedFallbackDoesNotSendThroughAnUnreachableLocalMember()
+    {
+        var tunnel = First with { Kind = OutboundKind.Wg };
+        var balancer = new Balancer { Name = "mix", Members = [Second.Name, tunnel.Name] };
+        var paths = new Dictionary<string, OutboundState>
+        {
+            [tunnel.Name] = Path(tunnel.Name, 12) with { IsAlive = false },
+            [Second.Name] = Path(Second.Name, 3),
+        };
+        var plan = Plan([Rule(balancer.Name)], [tunnel, Second], [balancer],
+            alive: new HashSet<string>(), paths: paths);
+
+        Assert.Equal(tunnel.Mark, Assert.Single(plan.Legs).Mark);
+        Assert.Equal(tunnel.Mark, DnsRouting.Select(plan, "example.test").Way.Mark);
+
+        var local = Plan([Rule(balancer.Name)], [tunnel, Second], [balancer],
+            alive: new HashSet<string> { Second.Name }, paths: paths);
+        Assert.Equal(Second.Mark, Assert.Single(local.Legs).Mark);
+        Assert.Equal(Second.Mark, DnsRouting.Select(local, "example.test").Way.Mark);
+    }
+
+    private static OutboundState Path(string name, int missed, int attempts = 12) =>
+        new(name, true, "", DateTimeOffset.UnixEpoch, 0, 0, true, "",
+            new ProbeReading(false, 2, DateTimeOffset.UnixEpoch) { Attempts = attempts, Missed = missed });
+
     [Fact]
     public async Task TheResolverSeparatesCachedAnswersWhenTheRouteOrRuleServersChange()
     {
@@ -598,9 +687,10 @@ public sealed class DnsRoutingTests
     };
 
     private static RoutePlan Plan(IReadOnlyList<RouteRule> rules, IReadOnlyList<OutboundConfig>? outbounds = null,
-        IReadOnlyList<Balancer>? balancers = null, IReadOnlyList<TunnelClient>? clients = null, IReadOnlySet<string>? alive = null) =>
+        IReadOnlyList<Balancer>? balancers = null, IReadOnlyList<TunnelClient>? clients = null, IReadOnlySet<string>? alive = null,
+        IReadOnlyDictionary<string, OutboundState>? paths = null) =>
         RoutePlan.Build(rules, outbounds ?? [First, Second], GeoIndex.Load([], new MemoryGeoFiles()), ["awg1", "awg2"],
-            Settings, balancers, alive, clients);
+            Settings, balancers, alive, clients, paths: paths);
 
     private sealed class Book(string address, Action? called = null) : IDnsUpstream
     {
