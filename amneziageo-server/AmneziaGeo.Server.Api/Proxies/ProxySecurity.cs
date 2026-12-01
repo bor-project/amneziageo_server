@@ -14,8 +14,16 @@ public static class ProxySecurity
     /// <summary>
     /// Validates proxy settings and certificate files.
     /// </summary>
-    public static PanelFault? Check(TransportProxyEntity proxy, string chain = "", string key = "", ILogger? logger = null, string publicName = "")
+    public static PanelFault? Check(TransportProxyEntity proxy, string chain = "", string key = "", ILogger? logger = null, string publicName = "") =>
+        Check(proxy, out _, chain, key, logger, publicName);
+
+    /// <summary>
+    /// Validates the proxy and selects its advertised certificate pin.
+    /// </summary>
+    public static PanelFault? Check(TransportProxyEntity proxy, out string pin, string chain = "", string key = "",
+        ILogger? logger = null, string publicName = "")
     {
+        pin = proxy.UsesCertificate ? proxy.Pin : string.Empty;
         var unnamed = proxy.LegacyConfigId is not null && proxy.Host.Length == 0;
         if (ProxyRules.Check(unnamed ? Named(proxy, publicName.Length > 0 ? publicName : "localhost") : proxy) is { } rules)
         {
@@ -44,7 +52,16 @@ public static class ProxySecurity
                 certificates.ImportFromPem(chainText);
                 var name = proxy.ServerName.Length > 0 ? proxy.ServerName
                     : unnamed ? publicName.Length > 0 ? publicName : Name(leaf) : proxy.Host;
-                return Check(leaf, certificates, name, proxy.Pin, DateTimeOffset.UtcNow);
+                var expected = pin.Length == 0 && leaf.SubjectName.RawData.AsSpan().SequenceEqual(leaf.IssuerName.RawData)
+                    ? leaf.GetCertHashString(HashAlgorithmName.SHA256)
+                    : pin;
+                var fault = Check(leaf, certificates, name, expected, DateTimeOffset.UtcNow);
+                if (fault is null)
+                {
+                    pin = expected;
+                }
+
+                return fault;
             }
             finally
             {

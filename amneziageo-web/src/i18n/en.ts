@@ -17,7 +17,7 @@ export const en = {
   "proxies.help.certificate": "Certificate file path on the proxy server.",
   "proxies.help.certificateKey": "Private key file for the selected certificate.",
   "proxies.help.serverName": "Name used for TLS verification and SNI. Blank uses the public host.",
-  "proxies.help.pin": "Certificate SHA-256 fingerprint. Blank uses normal certificate trust checks.",
+  "proxies.help.pin": "Enter a fingerprint to pin a certificate. If empty, the panel supplies the fingerprint of its self-signed proxy certificate.",
   "proxies.help.tokens": "Tokens authorize access when anonymous access is off. Each secret is shown only once.",
   "proxies.help.tokenName": "Name identifying who received this token.",
   "configs.interfaceChange": "Interface: {name}",

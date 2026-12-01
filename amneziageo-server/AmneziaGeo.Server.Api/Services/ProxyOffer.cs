@@ -42,11 +42,23 @@ public sealed class ProxyOffer : IHelloFeature
         var panel = scope.ServiceProvider.GetService<PanelSettings>() ?? new PanelSettings();
         var naming = (await scope.ServiceProvider.GetRequiredService<PanelStore>().ReadAsync(ct).ConfigureAwait(false)).ProxyNameTemplate;
         var options = scope.ServiceProvider.GetService<WebOptions>() ?? new WebOptions();
-        selected = selected.Where(proxy => ProxySecurity.Check(proxy, Listening.Chain(options, panel), Listening.Key(options, panel),
-            publicName: peer.Context.Request.Host.Host.Trim('[', ']')) is null).ToArray();
-        var policies = await store.TargetsAsync(selected, ct).ConfigureAwait(false);
-        var named = selected.Select(proxy => (Proxy: proxy, Host: proxy.Host.Length > 0 ? proxy.Host : peer.Context.Request.Host.Host.Trim('[', ']')))
-            .Where(item => Uri.CheckHostName(item.Host) != UriHostNameType.Unknown);
+        var chain = Listening.Chain(options, panel);
+        var key = Listening.Key(options, panel);
+        var publicName = peer.Context.Request.Host.Host.Trim('[', ']');
+        var named = new List<(TransportProxyEntity Proxy, string Host, string Pin)>();
+        foreach (var proxy in selected)
+        {
+            var host = proxy.Host.Length > 0 ? proxy.Host : publicName;
+            if (Uri.CheckHostName(host) == UriHostNameType.Unknown
+                || ProxySecurity.Check(proxy, out var pin, chain, key, publicName: publicName) is not null)
+            {
+                continue;
+            }
+
+            named.Add((proxy, host, pin));
+        }
+
+        var policies = await store.TargetsAsync(named.Select(item => item.Proxy).ToArray(), ct).ConfigureAwait(false);
         if (_modern)
         {
             var modern = named.Where(item => item.Proxy.Transport is "websocket" or "quic" || item.Proxy.IsHttpV2).Select(item =>
@@ -54,7 +66,7 @@ public sealed class ProxyOffer : IHelloFeature
                 var proxy = item.Proxy;
                 return new ProxyItemV2(proxy.Id.ToString(CultureInfo.InvariantCulture), ProxyText.Title(proxy, naming, item.Host),
                     proxy.IsHttp ? "http" : proxy.Transport, item.Host, proxy.Port, proxy.Path,
-                    new ProxyTlsV2(proxy.UsesCertificate, proxy.ServerName.Length > 0 ? proxy.ServerName : item.Host, proxy.UsesCertificate ? proxy.Pin : string.Empty),
+                    new ProxyTlsV2(proxy.UsesCertificate, proxy.ServerName.Length > 0 ? proxy.ServerName : item.Host, item.Pin),
                     new ProxyAuth(proxy.IsHttp ? "hmac-sha256-v2" : "bearer", proxy.AllowAnonymous ? ProxyAccess.AnonymousCredential : TransportProxyStore.Credential(proxy, peer.Client.Id)),
                     proxy.UpdatedUtc, proxy.IsHttp ? new ProxyHttp(2, proxy.HttpMethod, proxy.HttpMethod == "GET" ? "header" : "body") : null,
                     proxy.Transport == "quic" ? new ProxyQuic(1, "webtransport", "framed-stream") : null,
@@ -72,7 +84,7 @@ public sealed class ProxyOffer : IHelloFeature
             new ProxyItem(
                 proxy.Id.ToString(CultureInfo.InvariantCulture), ProxyText.Title(proxy, naming, item.Host), proxy.IsHttp ? "xhttp" : proxy.Transport,
                 item.Host, proxy.Port, proxy.Path,
-                new ProxyTls(proxy.ServerName.Length > 0 ? proxy.ServerName : item.Host, proxy.UsesCertificate ? proxy.Pin : string.Empty),
+                new ProxyTls(proxy.ServerName.Length > 0 ? proxy.ServerName : item.Host, item.Pin),
                 new ProxyAuth(proxy.IsHttp ? "vless" : "bearer", proxy.AllowAnonymous ? ProxyAccess.AnonymousCredential : TransportProxyStore.Credential(proxy, peer.Client.Id)),
                 proxy.UpdatedUtc,
                 proxy.IsHttp ? new ProxyXHttp("packet-up", "GET", "header", proxy.UsesCertificate ? "https" : "http") : null,
