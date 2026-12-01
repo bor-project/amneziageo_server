@@ -6,6 +6,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using AmneziaGeo.Server.Routing.Host;
 
 namespace AmneziaGeo.Server.Routing.Carrier;
 
@@ -68,6 +69,7 @@ public sealed class WsCarrier : IDisposable
     private const int MaxHeaderBytes = 8192;
     private const int ConnectTimeoutMs = 8000;
     private const int RetryGapMs = 1000;
+    private const int DnsRefreshMs = 15000;
     private const int LoopbackProbeMs = 300;
 
     // How long the front may say nothing at all before the websocket counts as gone: it pings on its own every
@@ -86,7 +88,8 @@ public sealed class WsCarrier : IDisposable
     private static readonly byte[] Secret = RandomNumberGenerator.GetBytes(32);
 
     private readonly WsEndpoint _front;
-    private readonly IPAddress _address;
+    private IPAddress[] _addresses;
+    private readonly Func<string, CancellationToken, Task<IPAddress[]>> _resolve;
     private readonly int _targetPort;
     private readonly string? _targetHost;
     private readonly string? _certificatePin;
@@ -100,6 +103,9 @@ public sealed class WsCarrier : IDisposable
     private readonly SemaphoreSlim _sending = new(1, 1);
     private Stream? _stream;
     private SocketAddress? _engine;
+    private int _preferred;
+    private int _switchAddress;
+    private long _lastResolve = Environment.TickCount64;
     private long _attempted;
     private long _heard;
     private bool _disposed;
@@ -108,10 +114,12 @@ public sealed class WsCarrier : IDisposable
     /// ctor
     /// </summary>
     private WsCarrier(
-        WsEndpoint front, IPAddress address, int targetPort, Func<string>? token, Func<Socket, bool>? bypass, Action<string, Exception?>? note, string? targetHost = null, string? certificatePin = null)
+        WsEndpoint front, IPAddress[] addresses, int targetPort, Func<string>? token, Func<Socket, bool>? bypass, Action<string, Exception?>? note,
+        string? targetHost = null, string? certificatePin = null, Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null)
     {
         _front = front;
-        _address = address;
+        _addresses = addresses;
+        _resolve = resolve ?? HostAddress.ResolveAsync;
         _targetPort = targetPort;
         _targetHost = targetHost;
         _certificatePin = certificatePin;
@@ -133,9 +141,10 @@ public sealed class WsCarrier : IDisposable
     /// caller, because a lookup made after the tunnel is built would travel inside it and answer nothing.
     /// </summary>
     public static WsCarrier Start(
-        WsEndpoint front, IPAddress address, int targetPort, Func<string>? token, Func<Socket, bool>? bypass, Action<string, Exception?>? note, string? targetHost = null, string? certificatePin = null)
+        WsEndpoint front, IPAddress[] addresses, int targetPort, Func<string>? token, Func<Socket, bool>? bypass, Action<string, Exception?>? note,
+        string? targetHost = null, string? certificatePin = null, Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null)
     {
-        var carrier = new WsCarrier(front, address, targetPort, token, bypass, note, targetHost, certificatePin);
+        var carrier = new WsCarrier(front, addresses, targetPort, token, bypass, note, targetHost, certificatePin, resolve);
         _ = Task.Run(() => carrier.PumpAsync(carrier._cts.Token));
         return carrier;
     }
@@ -168,7 +177,8 @@ public sealed class WsCarrier : IDisposable
         var prefix = front.PathPrefix.Length > 0 ? front.PathPrefix : DefaultPrefix;
         var request = new StringBuilder();
         request.Append($"GET /{prefix}/{UpgradePath} HTTP/1.1\r\n");
-        request.Append($"Host: {front.Host}:{front.Port}\r\n");
+        var authority = front.Host.Contains(':', StringComparison.Ordinal) ? "[" + front.Host.Trim('[', ']') + "]" : front.Host;
+        request.Append($"Host: {authority}:{front.Port}\r\n");
         request.Append("Upgrade: websocket\r\n");
         request.Append("Connection: Upgrade\r\n");
         request.Append($"Sec-WebSocket-Key: {key}\r\n");
@@ -373,9 +383,32 @@ public sealed class WsCarrier : IDisposable
         }
     }
 
-    // The live websocket, opened on demand and no more often than the retry gap.
+    internal bool TryAlternateAddress()
+    {
+        if (!HostAddress.IsName(_front.Host) || Volatile.Read(ref _stream) is null)
+        {
+            return false;
+        }
+
+        return Interlocked.Exchange(ref _switchAddress, 1) == 0;
+    }
+
+    // Opens a live websocket.
     private async Task<Stream?> ReadyAsync(CancellationToken ct)
     {
+        if (Interlocked.Exchange(ref _switchAddress, 0) != 0)
+        {
+            var current = _addresses[_preferred];
+            await RefreshAddressesAsync(ct).ConfigureAwait(false);
+            var active = Array.IndexOf(_addresses, current);
+            if (active < 0 || _addresses.Length > 1)
+            {
+                _preferred = (active + 1) % _addresses.Length;
+                Drop(Volatile.Read(ref _stream), null);
+                _attempted = 0;
+            }
+        }
+
         if (_stream is { } live)
         {
             return live;
@@ -388,6 +421,11 @@ public sealed class WsCarrier : IDisposable
         }
 
         _attempted = now;
+        if (now - _lastResolve >= DnsRefreshMs)
+        {
+            await RefreshAddressesAsync(ct).ConfigureAwait(false);
+        }
+
         var opened = await OpenAsync(ct).ConfigureAwait(false);
         if (opened is null)
         {
@@ -400,25 +438,44 @@ public sealed class WsCarrier : IDisposable
         return opened;
     }
 
+    private async Task RefreshAddressesAsync(CancellationToken ct)
+    {
+        var current = _addresses[_preferred];
+        _addresses = await HostAddress.RefreshAsync(_front.Host, _addresses, _resolve, ct).ConfigureAwait(false);
+        _preferred = Math.Max(0, Array.IndexOf(_addresses, current));
+        _lastResolve = Environment.TickCount64;
+    }
+
     /// <summary>
     /// Asks a front the same question the carrier asks on its first datagram and drops the answer. Nothing is
     /// carried, so an address can be checked before a tunnel is built on it.
     /// </summary>
     public static async Task<(WsFrontOutcome Outcome, string Detail)> ProbeAsync(
-        WsEndpoint front, IPAddress address, int targetPort, Func<string>? token, Func<Socket, bool>? bypass, CancellationToken ct, string? targetHost = null, string? certificatePin = null)
+        WsEndpoint front, IReadOnlyList<IPAddress> addresses, int targetPort, Func<string>? token, Func<Socket, bool>? bypass,
+        CancellationToken ct, string? targetHost = null, string? certificatePin = null, TimeSpan? attemptTimeout = null)
     {
-        var dial = await DialAsync(front, address, targetPort, token, bypass, ct, targetHost, certificatePin).ConfigureAwait(false);
-        if (dial.Stream is { } stream)
+        var outcome = WsFrontOutcome.NoAddress;
+        var detail = string.Empty;
+        foreach (var address in addresses)
         {
-            await stream.DisposeAsync().ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            var dial = await DialAsync(front, address, targetPort, token, bypass, ct, targetHost, certificatePin, attemptTimeout)
+                .ConfigureAwait(false);
+            if (dial.Stream is { } stream)
+            {
+                await stream.DisposeAsync().ConfigureAwait(false);
+                return (dial.Outcome, dial.Detail);
+            }
+
+            (outcome, detail) = (dial.Outcome, dial.Detail);
         }
 
-        return (dial.Outcome, dial.Detail);
+        return (outcome, detail);
     }
 
     // One websocket to the front: a connect to the resolved address, TLS, the upgrade.
     private static async Task<(Stream? Stream, WsFrontOutcome Outcome, string Detail, Exception? Error)> DialAsync(
-        WsEndpoint front, IPAddress address, int targetPort, Func<string>? token, Func<Socket, bool>? bypass, CancellationToken ct, string? targetHost = null, string? certificatePin = null)
+        WsEndpoint front, IPAddress address, int targetPort, Func<string>? token, Func<Socket, bool>? bypass, CancellationToken ct, string? targetHost, string? certificatePin, TimeSpan? attemptTimeout = null)
     {
         var authorization = front.Credentials.Length > 0 ? null : token?.Invoke();
         var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
@@ -426,12 +483,12 @@ public sealed class WsCarrier : IDisposable
         {
             bypass?.Invoke(socket);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(ConnectTimeoutMs);
+            deadline.CancelAfter(attemptTimeout ?? TimeSpan.FromMilliseconds(ConnectTimeoutMs));
             await socket.ConnectAsync(new IPEndPoint(address, front.Port), deadline.Token).ConfigureAwait(false);
             var tls = new SslStream(new NetworkStream(socket, ownsSocket: true));
             var options = new SslClientAuthenticationOptions
             {
-                TargetHost = string.IsNullOrEmpty(front.ServerName) ? front.Host : front.ServerName,
+                TargetHost = string.IsNullOrEmpty(front.ServerName) ? front.Host.Trim('[', ']') : front.ServerName,
             };
             if (!string.IsNullOrEmpty(certificatePin))
             {
@@ -480,11 +537,21 @@ public sealed class WsCarrier : IDisposable
     // The carrier's own dial, with the outcome written to the log the way the tunnel reads it.
     private async Task<Stream?> OpenAsync(CancellationToken ct)
     {
-        var dial = await DialAsync(_front, _address, _targetPort, _token, _bypass, ct, _targetHost, _certificatePin).ConfigureAwait(false);
+        var candidate = _preferred;
+        var dial = await DialAsync(_front, _addresses[candidate], _targetPort, _token, _bypass, ct, _targetHost, _certificatePin)
+            .ConfigureAwait(false);
+        for (var attempt = 1; dial.Stream is null && attempt < _addresses.Length; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            candidate = (candidate + 1) % _addresses.Length;
+            dial = await DialAsync(_front, _addresses[candidate], _targetPort, _token, _bypass, ct, _targetHost, _certificatePin)
+                .ConfigureAwait(false);
+        }
         var front = $"{_front.Host}:{_front.Port}";
         switch (dial.Outcome)
         {
             case WsFrontOutcome.Ok:
+                _preferred = candidate;
                 _note?.Invoke($"the tunnel is carried inside a websocket to {front} and handed to port {_targetPort} on the server", null);
                 return dial.Stream;
             case WsFrontOutcome.Refused:
