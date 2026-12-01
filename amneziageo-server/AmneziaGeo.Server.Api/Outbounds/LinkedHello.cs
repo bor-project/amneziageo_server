@@ -9,6 +9,7 @@ using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Core.Crypto;
 using AmneziaGeo.Server.Core.Proxy;
 using AmneziaGeo.Server.Routing.Carrier;
+using AmneziaGeo.Server.Routing.Host;
 using AmneziaGeo.Server.Routing.Outbound;
 
 namespace AmneziaGeo.Server.Api.Outbounds;
@@ -225,14 +226,15 @@ public sealed class LinkedHello(ILogger<LinkedHello> logger, TimeProvider time)
                     }
                     try
                     {
-                        var address = (await System.Net.Dns.GetHostAddressesAsync(offer.Host, token).ConfigureAwait(false)).FirstOrDefault();
+                        var addresses = await HostAddress.ResolveAsync(offer.Host, token).ConfigureAwait(false);
                         var front = new WsEndpoint(offer.Host, offer.Port, offer.Path, string.Empty) { ServerName = offer.ServerName };
-                        var reached = address is not null && (await WsCarrier.ProbeAsync(front, address, outbound.Port,
-                            () => "Bearer " + offer.Credential, null, token, outbound.Host.Trim('[', ']'), offer.Pin).ConfigureAwait(false))
+                        var reached = (await WsCarrier.ProbeAsync(front, addresses, outbound.Port,
+                            () => "Bearer " + offer.Credential, null, token, outbound.Host.Trim('[', ']'), offer.Pin,
+                            Timeout / addresses.Length).ConfigureAwait(false))
                             .Outcome == WsFrontOutcome.Ok;
                         checkedOffers[index] = offer with { Reached = reached };
                     }
-                    catch (Exception ex) when (ex is SocketException or ArgumentException)
+                    catch (Exception ex) when (ex is SocketException or ArgumentException or HostNetworkException)
                     {
                         logger.LogDebug(ex, "Linked proxy check failed for {OutboundId}", outbound.Id);
                         checkedOffers[index] = offer with { Reached = false };

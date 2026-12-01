@@ -14,6 +14,8 @@ namespace AmneziaGeo.Server.Routing.Host;
 /// </summary>
 public sealed class OutboundHost : IDisposable
 {
+    private static readonly TimeSpan AddressWait = TimeSpan.FromSeconds(15);
+
     private readonly IHostNetwork _network;
 
     private readonly IAwgDevices _devices;
@@ -24,6 +26,9 @@ public sealed class OutboundHost : IDisposable
 
     private readonly ProbeLive? _probes;
 
+    private readonly Func<string, CancellationToken, Task<IPAddress[]>> _resolve;
+    private readonly Func<IPEndPoint, bool> _hasRoute;
+    private readonly ConcurrentDictionary<string, EndpointAttempt> _attempts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<uint, bool> _ruled = new();
     private readonly ConcurrentDictionary<string, CarrierPath> _paths = new(StringComparer.Ordinal);
 
@@ -39,13 +44,17 @@ public sealed class OutboundHost : IDisposable
         IAwgDevices devices,
         TimeProvider? time = null,
         CarrierHost? carriers = null,
-        ProbeLive? probes = null)
+        ProbeLive? probes = null,
+        Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null,
+        Func<IPEndPoint, bool>? hasRoute = null)
     {
         _network = network;
         _devices = devices;
         _time = time ?? TimeProvider.System;
         _carriers = carriers;
         _probes = probes;
+        _resolve = resolve ?? HostAddress.ResolveAsync;
+        _hasRoute = hasRoute ?? HostAddress.HasRoute;
     }
 
     /// <summary>
@@ -227,6 +236,7 @@ public sealed class OutboundHost : IDisposable
         }
 
         _paths.TryRemove(outbound.Name, out _);
+        _attempts.TryRemove(outbound.Name, out _);
     }
 
     /// <summary>
@@ -331,9 +341,13 @@ public sealed class OutboundHost : IDisposable
 
     private async Task RaiseAsync(OutboundConfig outbound, CancellationToken ct)
     {
-        var server = await ServerAsync(outbound, ct).ConfigureAwait(false);
+        var previous = _network.HasLink(outbound.Name)
+            ? _devices.Find(outbound.Name)?.Peers.FirstOrDefault(one => one.PublicKey == outbound.PeerKey)
+            : null;
+        var (server, addresses) = await ServerAsync(outbound, previous, ct).ConfigureAwait(false);
         var update = OutboundDevice.Update(outbound, server);
-        if (Differs(outbound.Name, update.Obfuscation))
+        var replace = Differs(outbound.Name, update.Obfuscation);
+        if (replace)
         {
             await _network.RemoveLinkAsync(outbound.Name, ct).ConfigureAwait(false);
         }
@@ -348,6 +362,104 @@ public sealed class OutboundHost : IDisposable
             .ConfigureAwait(false);
         await _network.RouteAsync(outbound.Name, outbound.Table, mtu, ct).ConfigureAwait(false);
         _paths[outbound.Name] = PathOf(outbound);
+        if (outbound.UsesProxy
+            ? _carriers?.CanChangeAddress(outbound.Name) == true
+            : addresses.Length > 1 || HostAddress.IsName(outbound.Host))
+        {
+            var held = _attempts.GetValueOrDefault(outbound.Name);
+            _attempts[outbound.Name] = !replace && held is not null && held.Matches(outbound) && held.Server.Equals(server)
+                ? held with { Addresses = addresses }
+                : new EndpointAttempt(outbound.Host, outbound.Port, outbound.PeerKey, server, addresses, null,
+                    previous?.Endpoint?.Equals(server) == true ? null : previous?.LastHandshake,
+                    previous?.RxBytes ?? 0, previous?.TxBytes ?? 0);
+        }
+        else
+        {
+            _attempts.TryRemove(outbound.Name, out _);
+        }
+    }
+
+    /// <summary>
+    /// Tries the next address after a tunnel stops answering.
+    /// </summary>
+    public async Task<bool> TryAlternateAddressAsync(OutboundConfig outbound, CancellationToken ct)
+    {
+        if (!outbound.IsEnabled || PathChanged(outbound)
+            || !_attempts.TryGetValue(outbound.Name, out var attempt) || !attempt.Matches(outbound)
+            || !_network.HasLink(outbound.Name) || !_network.IsUp(outbound.Name)
+            || _devices.Find(outbound.Name)?.Peers.FirstOrDefault(one => one.PublicKey == outbound.PeerKey) is not { } peer)
+        {
+            return false;
+        }
+
+        var now = _time.GetUtcNow();
+        if (peer.RxBytes != attempt.RxBytes
+            || peer.LastHandshake != attempt.PreviousHandshake && OutboundDevice.Alive(peer.LastHandshake, now))
+        {
+            _attempts[outbound.Name] = attempt with { Since = null, RxBytes = peer.RxBytes, TxBytes = peer.TxBytes };
+            return false;
+        }
+
+        if (attempt.Since is not { } since)
+        {
+            if (outbound.Keepalive > 0 || outbound.Probe.Length > 0 || peer.TxBytes != attempt.TxBytes)
+            {
+                _attempts[outbound.Name] = attempt with { Since = now };
+            }
+
+            return false;
+        }
+
+        if (now - since < AddressWait)
+        {
+            return false;
+        }
+
+        var server = attempt.Server;
+        if (outbound.UsesProxy)
+        {
+            if (_carriers?.TryAlternateAddress(outbound.Name) != true)
+            {
+                return false;
+            }
+        }
+        else
+        {
+            var addresses = await HostAddress.RefreshAsync(outbound.Host, attempt.Addresses, _resolve, ct).ConfigureAwait(false);
+            attempt = attempt with { Addresses = addresses, Since = now };
+            _attempts[outbound.Name] = attempt;
+
+            var latest = _devices.Find(outbound.Name)?.Peers.FirstOrDefault(one => one.PublicKey == outbound.PeerKey);
+            if (latest is null || latest.LastHandshake != peer.LastHandshake || latest.RxBytes != peer.RxBytes
+                || !Equals(latest.Endpoint, peer.Endpoint))
+            {
+                return false;
+            }
+
+            var current = Array.IndexOf(addresses, peer.Endpoint?.Address ?? server.Address);
+            var next = addresses.Skip(current + 1).Concat(addresses.Take(Math.Max(0, current)))
+                .Select(address => new IPEndPoint(address, outbound.Port)).FirstOrDefault(_hasRoute);
+            if (next is null)
+            {
+                return false;
+            }
+
+            server = next;
+            _devices.Apply(new AwgUpdate
+            {
+                Name = outbound.Name,
+                Peers = [new AwgPeerUpdate { PublicKey = outbound.PeerKey, Endpoint = server, UpdateOnly = true }],
+            });
+        }
+
+        _attempts[outbound.Name] = attempt with { Server = server, Since = now, PreviousHandshake = peer.LastHandshake };
+        return true;
+    }
+
+    private sealed record EndpointAttempt(string Host, int Port, string PeerKey, IPEndPoint Server, IPAddress[] Addresses,
+        DateTimeOffset? Since, DateTimeOffset? PreviousHandshake, ulong RxBytes, ulong TxBytes)
+    {
+        public bool Matches(OutboundConfig outbound) => Host == outbound.Host && Port == outbound.Port && PeerKey == outbound.PeerKey;
     }
 
     private static bool MissingProxy(OutboundConfig outbound) =>
@@ -372,20 +484,34 @@ public sealed class OutboundHost : IDisposable
     private bool Differs(string name, AwgObfuscation? wanted) =>
         _network.HasLink(name) && _devices.Find(name) is { } device && !device.Obfuscation.SameAs(wanted);
 
-    private async Task<IPEndPoint> ServerAsync(OutboundConfig outbound, CancellationToken ct)
+    private async Task<(IPEndPoint Endpoint, IPAddress[] Addresses)> ServerAsync(
+        OutboundConfig outbound, AwgPeer? previous, CancellationToken ct)
     {
         if (!outbound.UsesProxy)
         {
             _carriers?.Withdraw(outbound.Name);
-            var address = await HostAddress.ResolveAsync(outbound.Host, ct).ConfigureAwait(false);
+            var held = _attempts.GetValueOrDefault(outbound.Name);
+            if (held is not null && held.Matches(outbound) && held.Addresses.Length > 0
+                && previous?.Endpoint is { } live
+                && OutboundDevice.Alive(previous.LastHandshake, _time.GetUtcNow()))
+            {
+                return (live, held.Addresses);
+            }
 
-            return new IPEndPoint(address, outbound.Port);
+            var addresses = await _resolve(outbound.Host, ct).ConfigureAwait(false);
+            if (previous?.Endpoint is { } endpoint && endpoint.Port == outbound.Port && addresses.Contains(endpoint.Address))
+            {
+                return (endpoint, addresses);
+            }
+
+            var first = addresses.Select(address => new IPEndPoint(address, outbound.Port)).FirstOrDefault(_hasRoute);
+            return (first ?? new IPEndPoint(addresses[0], outbound.Port), addresses);
         }
 
         var carriers = _carriers
             ?? throw new HostNetworkException($"'{outbound.Name}' asks for a websocket the panel does not carry");
         var port = await carriers.RaiseAsync(outbound, ct).ConfigureAwait(false);
 
-        return new IPEndPoint(IPAddress.Loopback, port);
+        return (new IPEndPoint(IPAddress.Loopback, port), []);
     }
 }

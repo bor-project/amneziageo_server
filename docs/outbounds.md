@@ -9,6 +9,21 @@ that inherit it from this linked server. Use the configuration section to paste 
 configuration or choose a file. Import fills the endpoint, interface addresses, DNS, keys, MTU, Keepalive and
 supported AmneziaWG settings. Review or edit the populated fields before saving.
 
+## IPv4 and IPv6 transport
+
+For a direct tunnel to a linked server, enter a DNS name under **Address** and expose the same UDP **Port** on
+the addresses published in its `A` and `AAAA` records. The panel prefers a routable IPv4 address on the first
+attempt. If the tunnel stops answering, it resolves the name again and tries the next routable address. It
+keeps using an address that answers.
+
+For a linked server used through **WebSocket**, publish the `A` and `AAAA` records for the proxy's public host.
+If the carrier fails, it can try another address of that host using the configured proxy port, path, TLS name and
+certificate settings.
+
+A literal IP in **Address** selects that one destination address. Enter an IPv6 literal such as `2001:db8::10`
+without brackets in the panel, with the port in its own field. In a client configuration use
+`Endpoint = [2001:db8::10]:51820`. **Interface address** and **Server DNS** apply to traffic inside the tunnel.
+
 ## Rights
 
 | Route | Right |
