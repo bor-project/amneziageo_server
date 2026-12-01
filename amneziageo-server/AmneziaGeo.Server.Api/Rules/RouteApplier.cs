@@ -8,6 +8,7 @@ using AmneziaGeo.Server.Routing.Access;
 using AmneziaGeo.Server.Routing.Dns;
 using AmneziaGeo.Server.Routing.Host;
 using AmneziaGeo.Server.Routing.Names;
+using AmneziaGeo.Server.Routing.Outbound;
 using AmneziaGeo.Server.Routing.Route;
 
 namespace AmneziaGeo.Server.Api.Rules;
@@ -154,7 +155,8 @@ public sealed class RouteApplier
             _live.Alive,
             clients,
             basic,
-            latencies) with
+            latencies,
+            Paths(_host, outbounds, states)) with
         {
             HostDns = SystemDns.Servers(configs.SelectMany(config => config.Address).Concat(resolver.Listen), resolver.Port, _logger),
             DnsOrigins = clients.Where(client => client.IsEnabled)
@@ -172,9 +174,18 @@ public sealed class RouteApplier
         return plan;
     }
 
-    internal static IReadOnlyDictionary<string, double> Latencies(IReadOnlyList<AmneziaGeo.Server.Routing.Outbound.OutboundState> states) =>
+    internal static IReadOnlyDictionary<string, double> Latencies(IReadOnlyList<OutboundState> states) =>
         states.Where(one => one.Probe?.LatencyMilliseconds is not null)
             .ToDictionary(one => one.Name, one => one.Probe!.LatencyMilliseconds!.Value, StringComparer.Ordinal);
+
+    internal static IReadOnlyDictionary<string, OutboundState> Paths(OutboundHost host,
+        IReadOnlyList<OutboundConfig> outbounds, IReadOnlyList<OutboundState> states)
+    {
+        var installed = outbounds.Where(one => one.IsEnabled && host.HasRule(one.Mark))
+            .Select(one => one.Name).ToHashSet(StringComparer.Ordinal);
+        return states.Where(one => one.HasLink && one.Fault.Length == 0 && installed.Contains(one.Name))
+            .ToDictionary(one => one.Name, StringComparer.Ordinal);
+    }
 
     private static DnsOrigin? Origin(string text, string inbound) =>
         AwgAllowedIp.TryParse(text, out var range)

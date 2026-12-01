@@ -138,6 +138,11 @@ public sealed class OutboundHost : IDisposable
         _sealed && await _network.SealAsync(ct).ConfigureAwait(false);
 
     /// <summary>
+    /// Tells whether the outbound's policy rule was installed.
+    /// </summary>
+    public bool HasRule(uint mark) => _ruled.ContainsKey(mark);
+
+    /// <summary>
     /// Brings up the interface of an outbound the host holds down or lost, telling whether it had to.
     /// </summary>
     public async Task<bool> MendAsync(OutboundConfig outbound, CancellationToken ct)

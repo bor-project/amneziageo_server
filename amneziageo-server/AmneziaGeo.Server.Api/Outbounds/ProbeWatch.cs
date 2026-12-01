@@ -8,6 +8,7 @@ using AmneziaGeo.Server.Routing.Balance;
 using AmneziaGeo.Server.Routing.Host;
 using AmneziaGeo.Server.Routing.Outbound;
 using AmneziaGeo.Server.Routing.Probe;
+using AmneziaGeo.Server.Routing.Route;
 
 namespace AmneziaGeo.Server.Api.Outbounds;
 
@@ -85,12 +86,13 @@ public sealed class ProbeWatch : BackgroundService
             var changed = _changes.Take();
             await _endpoints.LookAsync(services, changed, ct).ConfigureAwait(false);
             var (outbounds, moved) = await KeepAsync(services, changed, ct).ConfigureAwait(false);
-            foreach (var outbound in outbounds.Where(_runner.IsDue))
+            var due = outbounds.Where(_runner.IsDue).ToArray();
+            foreach (var outbound in due)
             {
                 moved |= await _runner.RunAsync(outbound, ct).ConfigureAwait(false);
             }
 
-            if (!moved && !BestChanged(services, outbounds))
+            if (!moved && !SelectionChanged(services, outbounds, changed || due.Length > 0))
             {
                 return;
             }
@@ -104,7 +106,7 @@ public sealed class ProbeWatch : BackgroundService
         }
     }
 
-    private bool BestChanged(IServiceProvider services, IReadOnlyList<OutboundConfig> outbounds)
+    private bool SelectionChanged(IServiceProvider services, IReadOnlyList<OutboundConfig> outbounds, bool rechecked)
     {
         var plan = services.GetRequiredService<RoutePlans>().Held;
         if (plan is null)
@@ -112,22 +114,37 @@ public sealed class ProbeWatch : BackgroundService
             return false;
         }
 
-        var best = plan.Ways.Balancers.Where(one => one.IsEnabled && one.Strategy == BalanceStrategy.Best).ToArray();
-        if (best.Length == 0)
+        var watched = plan.Ways.Balancers.Where(one => one.IsEnabled &&
+            (one.Strategy == BalanceStrategy.Best
+                || rechecked && !one.Members.Any(name => plan.Ways.IsAlive(name) && plan.Ways.Outbound(name) is { IsEnabled: true }))).ToArray();
+        var linked = rechecked
+            ? plan.Legs.Where(leg => leg.IsOnHost && leg.Rule.Action == RouteAction.Out)
+                .Select(leg => leg.Rule.Outbound.Trim()).Distinct(StringComparer.Ordinal)
+                .Select(plan.Ways.Outbound).OfType<OutboundConfig>()
+                .Where(one => one.IsEnabled && OutboundKind.HasLink(one.Kind)).ToArray()
+            : [];
+        if (watched.Length == 0 && linked.Length == 0)
         {
             return false;
         }
 
         var states = _host.States(outbounds);
-        var next = plan.Ways with { Latencies = RouteApplier.Latencies(states), Alive = states.Where(one => one.Carries).Select(one => one.Name).ToHashSet(StringComparer.Ordinal) };
-        return best.Any(one => Preferred(plan.Ways, one) != Preferred(next, one));
+        var next = plan.Ways with
+        {
+            Latencies = RouteApplier.Latencies(states),
+            Alive = states.Where(one => one.Carries).Select(one => one.Name).ToHashSet(StringComparer.Ordinal),
+            Paths = RouteApplier.Paths(_host, outbounds, states),
+        };
+        return linked.Any(one => plan.Ways.CanUse(one) != next.CanUse(one))
+            || watched.Any(one => !Selected(plan.Ways, one).SequenceEqual(Selected(next, one), StringComparer.Ordinal));
     }
 
-    private static string? Preferred(AmneziaGeo.Server.Routing.Route.RouteWays ways, Balancer balancer)
+    private static IEnumerable<string> Selected(RouteWays ways, Balancer balancer)
     {
-        var live = balancer.Members.Select(ways.Outbound).OfType<OutboundConfig>()
-            .Where(one => one.IsEnabled && ways.IsAlive(one.Name)).ToArray();
-        return live.Length == 0 ? null : ways.Preferred(balancer, live).Name;
+        var (_, candidates) = ways.Members(balancer);
+        return candidates.Length > 0 && !BalanceStrategy.Spreads(balancer.Strategy)
+            ? [ways.Preferred(balancer, candidates).Name]
+            : candidates.Select(one => one.Name);
     }
 
     // Reads the outbounds when the database changed and, when the host or the outbounds changed or something the host
