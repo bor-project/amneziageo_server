@@ -29,7 +29,7 @@ public static class DnsExit
                 return DnsWay.Closed("outbound-off", $"the outbound '{name}' is turned off");
             }
 
-            return ways.IsAlive(name)
+            return ways.CanUse(outbound)
                 ? new DnsWay(outbound.Mark, name, null)
                 : new DnsWay(outbound.Mark, name, new DnsFault("outbound-down", $"the outbound '{name}' carries no traffic"));
         }
