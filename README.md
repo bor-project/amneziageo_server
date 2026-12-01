@@ -11,6 +11,7 @@ AmneziaGeo Server is a panel for an AmneziaWG server on Linux. It provides VPN a
 - AmneziaWG interfaces with all the obfuscation of profile 3.1, put into the kernel by the panel itself, without `awg-quick`; interfaces raised by `awg-quick` move into the panel together with their clients.
 - Clients with a configuration file, a QR code, a link and a subscription; templates build `AllowedIPs` from geo keys, networks and domains.
 - Ordered server routing by domains, IP ranges, Geo categories, clients, interfaces and ports. Each rule chooses a direct route, a linked VPN server, a balancer or blocking, and sets its DNS policy. See [routing rules](docs/rules.md).
+- Linked servers support IPv6 fallback for direct VPN and WebSocket proxy connections using DNS. See [linked server configuration](docs/outbounds.md#ipv4-and-ipv6-transport).
 - A resolver for the clients over HTTPS or TLS, so that rules by domains work at the kernel level.
 - Additional VPN transports: WebSocket, HTTP GET/POST and QUIC with mandatory TLS. See the [proxy documentation](https://bor-project.github.io/amneziageo_server/service/panel/proxies.html) for capabilities and limitations.
 - Updates from the panel with a rollback on failure, database backups and the console menu `amneziageo-server` on the host.

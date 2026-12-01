@@ -1,3 +1,4 @@
+using System.Net;
 using AmneziaGeo.Server.Core.Crypto;
 using AmneziaGeo.Server.Routing.Host;
 using AmneziaGeo.Server.Routing.Outbound;
@@ -14,15 +15,17 @@ public sealed class CarrierHost : IDisposable
     private readonly Lock _sync = new();
 
     private readonly Action<string, Exception?>? _note;
+    private readonly Func<string, CancellationToken, Task<IPAddress[]>> _resolve;
 
     private bool _disposed;
 
     /// <summary>
     /// ctor
     /// </summary>
-    public CarrierHost(Action<string, Exception?>? note = null)
+    public CarrierHost(Action<string, Exception?>? note = null, Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null)
     {
         _note = note;
+        _resolve = resolve ?? HostAddress.ResolveAsync;
     }
 
     /// <summary>
@@ -40,9 +43,17 @@ public sealed class CarrierHost : IDisposable
             throw new HostNetworkException($"'{outbound.Name}' names no websocket proxy");
         }
 
-        var address = await HostAddress.ResolveAsync(proxy.Host, ct).ConfigureAwait(false);
         var target = link is null ? null : outbound.Host.Trim('[', ']');
-        var mark = new Connection(proxy, address, outbound.Port, target, link?.Pin, outbound.PublicKey, outbound.PeerKey, outbound.CarrierToken);
+        var mark = new Connection(proxy, outbound.Port, target, link?.Pin, outbound.PublicKey, outbound.PeerKey, outbound.CarrierToken);
+        lock (_sync)
+        {
+            if (_held.TryGetValue(outbound.Name, out var live) && live.Mark == mark)
+            {
+                return live.Carrier.LocalPort;
+            }
+        }
+
+        var addresses = await _resolve(proxy.Host, ct).ConfigureAwait(false);
         var stale = default(WsCarrier);
         var carrier = default(WsCarrier);
         lock (_sync)
@@ -57,7 +68,7 @@ public sealed class CarrierHost : IDisposable
                 stale = live.Carrier;
             }
 
-            carrier = WsCarrier.Start(proxy, address, outbound.Port, Token(outbound), null, _note, target, link?.Pin);
+            carrier = WsCarrier.Start(proxy, addresses, outbound.Port, Token(outbound), null, _note, target, link?.Pin, _resolve);
             _held[outbound.Name] = new Held(carrier, mark);
         }
 
@@ -65,6 +76,22 @@ public sealed class CarrierHost : IDisposable
         _note?.Invoke($"'{outbound.Name}' carries its tunnel to {proxy.Host}:{proxy.Port} from port {carrier.LocalPort}", null);
 
         return carrier.LocalPort;
+    }
+
+    internal bool CanChangeAddress(string name)
+    {
+        lock (_sync)
+        {
+            return _held.TryGetValue(name, out var held) && HostAddress.IsName(held.Mark.Front.Host);
+        }
+    }
+
+    internal bool TryAlternateAddress(string name)
+    {
+        lock (_sync)
+        {
+            return _held.TryGetValue(name, out var held) && held.Carrier.TryAlternateAddress();
+        }
     }
 
     /// <summary>
@@ -127,7 +154,7 @@ public sealed class CarrierHost : IDisposable
             : null;
     }
 
-    private sealed record Connection(WsEndpoint Front, System.Net.IPAddress Address, int Port, string? Target,
+    private sealed record Connection(WsEndpoint Front, int Port, string? Target,
         string? Pin, string PublicKey, string PeerKey, string Token);
 
     private sealed record Held(WsCarrier Carrier, Connection Mark);

@@ -166,20 +166,31 @@ public sealed class ProbeWatch : BackgroundService
         var outbounds = _outbounds;
         var reset = _live.Sync(outbounds);
         var now = _time.GetUtcNow();
-        if (!changed && !fresh && !_resting.Values.Any(again => again <= now) && !(_rulesAgain <= now))
+        var moved = reset;
+        if (changed || fresh || _resting.Values.Any(again => again <= now) || _rulesAgain <= now)
         {
-            return (outbounds, reset);
+            if (fresh)
+            {
+                Forget(outbounds);
+            }
+
+            moved |= await MendAsync(outbounds, fresh, now, ct).ConfigureAwait(false);
+            if (fresh || !(_rulesAgain > now))
+            {
+                await KeepRulesAsync(outbounds, now, ct).ConfigureAwait(false);
+            }
         }
 
-        if (fresh)
+        foreach (var outbound in outbounds)
         {
-            Forget(outbounds);
-        }
-
-        var moved = reset | await MendAsync(outbounds, fresh, now, ct).ConfigureAwait(false);
-        if (fresh || !(_rulesAgain > now))
-        {
-            await KeepRulesAsync(outbounds, now, ct).ConfigureAwait(false);
+            try
+            {
+                moved |= await _host.TryAlternateAddressAsync(outbound, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is HostNetworkException or NetlinkException or SocketException)
+            {
+                _logger.LogWarning(ex, "the alternate address of '{Outbound}' could not be installed", outbound.Name);
+            }
         }
 
         return (outbounds, moved);
