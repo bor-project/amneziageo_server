@@ -151,12 +151,14 @@ public static class OutboundEndpoints
         }
 
         found = await discovery.RefreshAsync(found, ct).ConfigureAwait(false);
-        if (await runner.RunAsync(found, ct).ConfigureAwait(false))
+        var changed = await runner.RunAsync(found, ct).ConfigureAwait(false);
+        var state = host.State(found);
+        if (changed || state.Probe is { IsReached: false })
         {
             await routes.SettleAsync(ct).ConfigureAwait(false);
         }
 
-        return Results.Ok(OutboundAnswers.State(host.State(found)));
+        return Results.Ok(OutboundAnswers.State(state));
     }
 
     private static async Task<IResult> ChangeAsync(

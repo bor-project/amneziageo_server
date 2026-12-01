@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using System.Net;
 using System.Numerics;
 using AmneziaGeo.Server.Routing.Balance;
-using AmneziaGeo.Server.Routing.Outbound;
 using AmneziaGeo.Server.Routing.Route;
 
 namespace AmneziaGeo.Server.Routing.Dns;
@@ -19,9 +18,7 @@ public static class DnsSticky
             return DnsWay.Closed("balancer-off", $"the balancer '{balancer.Name}' is turned off");
         }
 
-        var members = balancer.Members.Select(ways.Outbound)
-            .OfType<OutboundConfig>()
-            .Where(member => member.IsEnabled && ways.IsAlive(member.Name)).ToArray();
+        var (_, members) = ways.Members(balancer);
         if (members.Length == 0)
         {
             return DnsWay.Closed("no-live-member", $"the balancer '{balancer.Name}' has no live member");
