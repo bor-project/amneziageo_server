@@ -381,6 +381,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ProxyIds")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("PublicKey")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -1517,6 +1520,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<bool>("PresetsOnly")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("ProxyFailover")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("ProxyIds")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -1804,6 +1810,10 @@ namespace AmneziaGeo.Server.Dal.Migrations
 
                     b.HasIndex("Name", "Transport")
                         .IsUnique();
+
+                    b.Property<string>("UpstreamCredential")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
 
                     b.ToTable("TransportProxies");
                 });

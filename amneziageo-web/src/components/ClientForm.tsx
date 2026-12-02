@@ -10,6 +10,7 @@ import type { Client, ClientDraft, Inbound } from "@/api/clients"
 import { useConfigs } from "@/api/configs"
 import type { Config } from "@/api/configs"
 import { useDnsCheck, useResolver } from "@/api/dns"
+import { useProxies } from "@/api/proxies"
 import { useRoutingEntries } from "@/api/routingEntries"
 import type { RoutingEntry } from "@/api/routingEntries"
 import { scopes } from "@/api/scopes"
@@ -20,7 +21,7 @@ import { AppCaption } from "@/components/AppMark"
 import { DnsOutcome, DnsPick, DnsServers } from "@/components/DnsField"
 import { choiceKey, lacksServers } from "@/components/dnsWords"
 import { Help, Line, LinkLine, Links, Part, Pick, Regenerate, Switch } from "@/components/fields"
-import { few, names, ruleItems } from "@/components/members"
+import { few, names, proxyItems, ruleItems } from "@/components/members"
 import { danger, field, footer, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import type { Text, TextKey } from "@/i18n"
@@ -55,6 +56,10 @@ export function ClientForm({
   const [draft, setDraft] = useState(start)
   const defaults = useDefaultTemplate()
   const template = draft.templateId === null ? defaults.data : (templates.data ?? []).find((one) => one.id === draft.templateId)
+  const proxies = useProxies()
+  const proxyIds = draft.proxyIds ?? null
+  const inheritedProxies = template?.proxyIds ?? []
+  const mayChooseProxyList = template !== undefined || proxyIds !== null
   const limits = useTrafficLimits(draft.overrideLimits ? start.limits : template?.limits ?? null)
   const overrideLimits = draft.overrideLimits || limits.changed
   const limitsLoading = !draft.overrideLimits && (draft.templateId === null ? defaults.data === undefined : templates.data === undefined)
@@ -277,6 +282,30 @@ export function ClientForm({
         <DnsOutcome check={check.data} caption="dnsCheck.lineClient" view="client" />
       </Part>
 
+      <Part title={t("templates.partProxies")}>
+        <Pick
+          id="client-proxy-list"
+          caption={t("clients.proxyList")}
+          value={proxyIds === null ? "template" : "own"}
+          disabled={!mayChooseProxyList}
+          onChange={(source) => put({ proxyIds: source === "template" ? null : inheritedProxies })}
+        >
+          <option value="template">{t("clients.proxyListTemplate")}</option>
+          <option value="own">{t("clients.proxyListOwn")}</option>
+        </Pick>
+        <div className="sm:col-span-2">
+          <Links
+            id="client-proxies"
+            value={(proxyIds ?? inheritedProxies).map(String)}
+            items={proxyItems(proxies.data ?? [])}
+            placeholder={t("templates.addProxy")}
+            orderLabels={[t("templates.proxyEarlier"), t("templates.proxyLater")]}
+            onChange={proxyIds === null ? undefined : (keys) => put({ proxyIds: keys.map(Number) })}
+          />
+          {proxies.error !== null && <div className="mt-2 text-sm text-alarm">{t(complaint(proxies.error))}</div>}
+        </div>
+      </Part>
+
       <Part title={t("clients.partRouting")}>
         <div className="sm:col-span-2">
           <span className={label}>{t("clients.rules")}</span>
@@ -378,6 +407,7 @@ export function ClientForm({
             address: addresses(),
             dailyLimit: limitsOn ? start.dailyLimit : (allowed ?? start.dailyLimit),
             limits: overrideLimits ? limits.value : start.limits,
+            proxyIds: same(proxyIds, start.proxyIds ?? null) ? undefined : proxyIds,
             overrideLimits,
           }, leave)}
           disabled={!ready}

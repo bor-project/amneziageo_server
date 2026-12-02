@@ -26,7 +26,8 @@ public sealed record TemplateResponse(
     IReadOnlyList<long>? ClientIds = null,
     bool PresetsOnly = false,
     IReadOnlyList<long>? ProxyIds = null,
-    TrafficLimits? Limits = null);
+    TrafficLimits? Limits = null,
+    bool ProxyFailover = false);
 
 /// <summary>
 /// The settings a client template is added or changed with.
@@ -43,7 +44,8 @@ public sealed record TemplateRequest(
     IReadOnlyList<long>? Clients = null,
     bool? PresetsOnly = null,
     IReadOnlyList<long>? ProxyIds = null,
-    TrafficLimits? Limits = null);
+    TrafficLimits? Limits = null,
+    bool? ProxyFailover = null);
 
 /// <summary>
 /// The entries the panel asks what they come out as.
@@ -123,7 +125,8 @@ public static class TemplateAnswers
             clients,
             template.PresetsOnly,
             template.ProxyIds,
-            template.Limits);
+            template.Limits,
+            template.ProxyFailover);
     }
 
     /// <summary>
@@ -166,6 +169,7 @@ public static class TemplateAnswers
             Keepalive = request.Keepalive,
             Presets = [.. (request.Presets ?? []).Distinct()],
             ProxyIds = [.. (request.ProxyIds ?? []).Distinct()],
+            ProxyFailover = request.ProxyFailover ?? false,
             PresetsOnly = request.PresetsOnly ?? false,
             StandIns = request.StandIns ?? false,
             Limits = request.Limits,
@@ -188,6 +192,7 @@ public static class TemplateAnswers
             StandIns = request.StandIns ?? held.StandIns,
             Limits = request.Limits ?? held.Limits,
             ProxyIds = request.ProxyIds is null ? held.ProxyIds : asked.ProxyIds,
+            ProxyFailover = request.ProxyFailover ?? held.ProxyFailover,
             PresetsOnly = request.PresetsOnly ?? (held.PresetsOnly && asked.Presets.Count > 0),
         };
     }

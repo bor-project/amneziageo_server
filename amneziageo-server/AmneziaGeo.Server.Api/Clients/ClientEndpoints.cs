@@ -275,10 +275,12 @@ public static partial class ClientEndpoints
                 subscription: subscriptions.Current, proxies: context.RequestServices.GetService<AmneziaGeo.Server.Api.Proxies.ProxyCertificates>(),
                 configured: configuredProxies, selectedFiles: selectedFiles);
 
+        var proxyList = await AmneziaGeo.Server.Api.Services.ProxyOffer.ConfigAsync(
+            context.RequestServices, endpoint, client, template, host, ct).ConfigureAwait(false);
         return Results.Ok(new ClientConfigResponse(
             ClientText.FileName(endpoint, client, naming, host),
-            ClientText.Text(endpoint, client, template, names, picked, held.Files, servicesTls),
-            ClientLink.Link(endpoint, client, template, names, ClientText.Title(endpoint, client, naming, host), picked, held.Files, servicesTls),
+            ClientText.Text(endpoint, client, template, names, picked, held.Files, servicesTls, proxyList),
+            ClientLink.Link(endpoint, client, template, names, ClientText.Title(endpoint, client, naming, host), picked, held.Files, servicesTls, proxyList),
             address,
             Miss(subscriptions.Current, client),
             carried.Fault,
@@ -334,6 +336,11 @@ public static partial class ClientEndpoints
             return refused;
         }
 
+        if (await TemplateEndpoints.ProxyRefusalAsync(settled.ProxyIds, null, http.RequestServices, ct).ConfigureAwait(false) is { } security)
+        {
+            return security;
+        }
+
         var result = await store.AddAsync(settled, ct).ConfigureAwait(false);
         if (!result.IsOk)
         {
@@ -381,6 +388,12 @@ public static partial class ClientEndpoints
         }
 
         var draft = ClientAnswers.Draft(request, held);
+        if (request.ProxyIdsSpecified
+            && await TemplateEndpoints.ProxyRefusalAsync(draft.ProxyIds, held.ProxyIds, http.RequestServices, ct).ConfigureAwait(false) is { } security)
+        {
+            return security;
+        }
+
         if (draft.ConfigId != held.ConfigId)
         {
             await meter.MeasureAsync(ct).ConfigureAwait(false);
@@ -391,7 +404,7 @@ public static partial class ClientEndpoints
             await signals.SendAsync([held], await configs.ListAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
         }
 
-        var result = await store.ChangeAsync(id, draft, ct, expectedConfigId: held.ConfigId).ConfigureAwait(false);
+        var result = await store.ChangeAsync(id, draft, ct, expectedConfigId: held.ConfigId, replaceProxyIds: request.ProxyIdsSpecified).ConfigureAwait(false);
         if (!result.IsOk)
         {
             return Explain(result);

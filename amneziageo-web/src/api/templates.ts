@@ -14,6 +14,7 @@ export interface Template {
   mtu: number | null
   keepalive: number | null
   proxyIds: number[]
+  proxyFailover: boolean
   presets: number[]
   presetsOnly: boolean
   standIns: boolean
@@ -33,6 +34,7 @@ export interface TemplateDraft {
   mtu: number | null
   keepalive: number | null
   proxyIds: number[]
+  proxyFailover: boolean
   presets: number[]
   presetsOnly: boolean
   standIns: boolean
@@ -136,6 +138,7 @@ export function draftOf(template: Template): TemplateDraft {
     mtu: template.mtu,
     keepalive: template.keepalive,
     proxyIds: template.proxyIds ?? [],
+    proxyFailover: template.proxyFailover ?? false,
     presets: template.presets,
     presetsOnly: template.presetsOnly,
     standIns: template.standIns,
@@ -152,6 +155,7 @@ export const freshTemplate: TemplateDraft = {
   mtu: null,
   keepalive: null,
   proxyIds: [],
+  proxyFailover: false,
   presets: [],
   presetsOnly: false,
   standIns: false,

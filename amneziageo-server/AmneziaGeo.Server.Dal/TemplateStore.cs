@@ -346,24 +346,15 @@ public sealed partial class TemplateStore
                 $"there is no routing preset under the number {missing}");
         }
 
-        if (draft.ProxyIds.Count > 256)
+        if (draft.ProxyIds.Count > 0)
         {
-            return TemplateResult.No(TemplateOutcome.Invalid, "too-many-proxies", "a template carries at most 256 proxies");
-        }
-
-        var named = draft.ProxyIds.ToList();
-        var previous = defaultTemplate ? string.Join(",", (await DefaultAsync(ct).ConfigureAwait(false)).ProxyIds) : id == 0 ? "" : await _db.Templates.Where(one => one.Id == id).Select(one => one.ProxyIds).FirstOrDefaultAsync(ct).ConfigureAwait(false) ?? "";
-        var added = named.Except(Numbers(previous)).ToArray();
-        if (await _db.TransportProxies.AnyAsync(proxy => added.Contains(proxy.Id)
-            && (!proxy.IsEnabled || proxy.UseCertificate == false || proxy.OriginHttp), ct).ConfigureAwait(false))
-        {
-            return TemplateResult.No(TemplateOutcome.Invalid, "proxy-tls-required", "the selected proxy requires TLS");
-        }
-        var held = await _db.TransportProxies.Where(proxy => named.Contains(proxy.Id))
-            .Select(proxy => proxy.Id).ToListAsync(ct).ConfigureAwait(false);
-        if (named.Where(id => !held.Contains(id)).Select(id => (long?)id).FirstOrDefault() is { } missingProxy)
-        {
-            return TemplateResult.No(TemplateOutcome.Invalid, "unknown-proxy", $"there is no proxy under the number {missingProxy}");
+            var previous = defaultTemplate ? (await DefaultAsync(ct).ConfigureAwait(false)).ProxyIds
+                : id == 0 ? null : TransportProxyStore.ReadIds(await _db.Templates.Where(one => one.Id == id)
+                    .Select(one => one.ProxyIds).FirstOrDefaultAsync(ct).ConfigureAwait(false));
+            if (await TransportProxyStore.CheckIdsAsync(_db, draft.ProxyIds, previous, ct).ConfigureAwait(false) is { } proxyFault)
+            {
+                return TemplateResult.No(TemplateOutcome.Invalid, proxyFault.Code, proxyFault.Message);
+            }
         }
 
         return null;
@@ -448,6 +439,7 @@ public sealed partial class TemplateStore
         StandIns = entity.StandIns,
         Presets = Numbers(entity.Presets),
         ProxyIds = Numbers(entity.ProxyIds),
+        ProxyFailover = entity.ProxyFailover,
         PresetsOnly = entity.PresetsOnly,
         Limits = TrafficLimitsData.Read(entity.LimitsJson),
         RefreshedUtc = entity.RefreshedUtc,
@@ -468,6 +460,7 @@ public sealed partial class TemplateStore
         entity.StandIns = template.StandIns;
         entity.Presets = string.Join(", ", template.Presets);
         entity.ProxyIds = string.Join(", ", template.ProxyIds);
+        entity.ProxyFailover = template.ProxyFailover;
         entity.PresetsOnly = template.PresetsOnly;
         entity.LimitsJson = TrafficLimitsData.Write(template.Limits);
         entity.RefreshedUtc = template.RefreshedUtc;

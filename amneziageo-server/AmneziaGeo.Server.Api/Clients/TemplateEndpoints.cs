@@ -199,13 +199,18 @@ public static class TemplateEndpoints
         return await KeepAsync(id, full, TemplateAnswers.Members(request), store, routes, ct).ConfigureAwait(false);
     }
 
-    private static async Task<IResult?> ProxyRefusalAsync(IReadOnlyList<long> selected, IReadOnlyList<long> previous,
+    internal static async Task<IResult?> ProxyRefusalAsync(IReadOnlyList<long>? selected, IReadOnlyList<long>? previous,
         IServiceProvider services, CancellationToken ct)
     {
+        if (selected is not { Count: > 0 })
+        {
+            return null;
+        }
+
         var store = services.GetRequiredService<TransportProxyStore>();
         var panel = services.GetRequiredService<PanelSettings>();
         var options = services.GetRequiredService<WebOptions>();
-        foreach (var id in selected.Except(previous))
+        foreach (var id in selected.Except(previous ?? []))
         {
             if (await store.FindAsync(id, ct).ConfigureAwait(false) is { } proxy
                 && ProxySecurity.Check(proxy, Listening.Chain(options, panel), Listening.Key(options, panel)) is { } fault)

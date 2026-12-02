@@ -23,7 +23,8 @@ public static class ClientText
         IReadOnlyList<string>? resolver = null,
         IReadOnlyList<string>? panel = null,
         DnsFiles? files = null,
-        ServiceTlsIdentity? services = null)
+        ServiceTlsIdentity? services = null,
+        string? proxyList = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(client);
@@ -60,6 +61,8 @@ public static class ClientText
                 Line(text, "# AmneziaGeo Services TLS Pin", services.Pin);
             }
         }
+
+        Line(text, "# AmneziaGeo Proxy List", proxyList);
 
         text.Append("\n[Peer]\n");
         Line(text, "PublicKey", config.PublicKey);

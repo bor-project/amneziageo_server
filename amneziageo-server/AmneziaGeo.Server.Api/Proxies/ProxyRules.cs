@@ -99,6 +99,14 @@ public sealed class ProxyRules
             return new("proxy-tls-required", "the proxy requires TLS");
         }
 
+        if (!proxy.Hosted && proxy.UpstreamCredential.Length > 0
+            && (proxy.UpstreamCredential.Length > 256
+                || !proxy.UpstreamCredential.All(value => char.IsAsciiLetterOrDigit(value) || value is '-' or '_' or '.')
+                || proxy.IsHttp && ProxyAccess.HttpIdentity(proxy.UpstreamCredential).Length == 0))
+        {
+            return new Failure("bad-upstream-credential", "the upstream proxy token format is invalid");
+        }
+
         var path = proxy.Path.Trim().Trim('/');
         if (path.Length is 0 or > 64 || !path.All(letter => char.IsAsciiLetterOrDigit(letter) || letter is '-' or '_')
             || path.Equals("api", StringComparison.OrdinalIgnoreCase))

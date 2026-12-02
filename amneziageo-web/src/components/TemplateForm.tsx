@@ -121,11 +121,16 @@ export function TemplateForm({
 
       <Part title={t("templates.partProxies")}>
         <div className="sm:col-span-2">
+          <Switch id="template-proxy-failover" caption={t("templates.proxyFailover")}
+            value={draft.proxyFailover} onChange={(proxyFailover) => put({ proxyFailover })} disabled={readOnly} />
+        </div>
+        <div className="sm:col-span-2">
           <Links
             id="template-proxies"
             value={draft.proxyIds.map(String)}
             items={proxyItems(proxies.data ?? [])}
             placeholder={t("templates.addProxy")}
+            orderLabels={[t("templates.proxyEarlier"), t("templates.proxyLater")]}
             onChange={(keys) => put({ proxyIds: keys.map(Number) })}
           />
           {proxies.error !== null && <div className="mt-2 text-sm text-alarm">{t(complaint(proxies.error))}</div>}

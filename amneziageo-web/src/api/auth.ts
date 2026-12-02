@@ -47,6 +47,7 @@ const complaints: Record<string, TextKey> = {
   "bad-linked-refresh": "error.badLinkedRefresh",
   "proxy-in-use-by-outbound": "error.proxyInUseByOutbound",
   "proxy-token-name-taken": "error.nameTaken",
+  "bad-upstream-credential": "error.badUpstreamCredential",
   "proxy-token-limit": "error.proxyTokenLimit",
   "proxy-tls-required": "error.proxyTlsRequired",
   "proxy-certificate-missing": "error.proxyCertificateMissing",
