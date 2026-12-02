@@ -61,7 +61,8 @@ public sealed record ClientResponse(
     string DnsMode = DnsChoiceName.Auto,
     IReadOnlyList<string>? Dns = null,
     TrafficLimits? Limits = null,
-    bool OverrideLimits = false);
+    bool OverrideLimits = false,
+    IReadOnlyList<long>? ProxyIds = null);
 
 /// <summary>
 /// The settings a client is added or changed with.
@@ -84,12 +85,17 @@ public sealed record ClientRequest(
     IReadOnlyList<string>? Dns = null,
     IReadOnlyList<long>? Rules = null,
     TrafficLimits? Limits = null,
-    bool? OverrideLimits = null)
+    bool? OverrideLimits = null,
+    IReadOnlyList<long>? ProxyIds = null)
 {
     private long? _templateId = TemplateId;
+    private IReadOnlyList<long>? _proxyIds = ProxyIds;
 
     [JsonIgnore]
     public bool TemplateIdSpecified { get; private set; } = TemplateId.HasValue;
+
+    [JsonIgnore]
+    public bool ProxyIdsSpecified { get; private set; } = ProxyIds is not null;
 
     public long? TemplateId
     {
@@ -98,6 +104,16 @@ public sealed record ClientRequest(
         {
             _templateId = value;
             TemplateIdSpecified = true;
+        }
+    }
+
+    public IReadOnlyList<long>? ProxyIds
+    {
+        get => _proxyIds;
+        init
+        {
+            _proxyIds = value;
+            ProxyIdsSpecified = true;
         }
     }
 
@@ -218,7 +234,8 @@ public static class ClientAnswers
             DnsMode: DnsChoiceName.Of(client.DnsMode),
             Dns: client.Dns,
             Limits: client.Limits,
-            OverrideLimits: client.OverrideLimits);
+            OverrideLimits: client.OverrideLimits,
+            ProxyIds: client.ProxyIds);
     }
 
     /// <summary>
@@ -239,6 +256,7 @@ public static class ClientAnswers
             IsEnabled = request.IsEnabled ?? held?.IsEnabled ?? true,
             Note = (request.Note ?? held?.Note ?? string.Empty).Trim(),
             TemplateId = request.TemplateIdSpecified ? request.TemplateId : held?.TemplateId,
+            ProxyIds = request.ProxyIdsSpecified ? request.ProxyIds : held?.ProxyIds,
             DnsMode = DnsChoiceName.Read(request.DnsMode, held?.DnsMode ?? DnsChoice.Auto),
             Dns = request.Dns is null ? held?.Dns ?? [] : Clean(request.Dns),
             SubscriptionId = request.SubscriptionId?.Trim() ?? held?.SubscriptionId ?? ClientDefaults.SubscriptionId(),

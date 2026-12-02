@@ -689,6 +689,8 @@ public sealed class ClientEntity
 
     public long? TemplateId { get; set; }
 
+    public string? ProxyIds { get; set; }
+
     public string SubscriptionId { get; set; } = string.Empty;
 
     public long DailyLimit { get; set; }
@@ -828,6 +830,7 @@ public sealed class TemplateEntity
     public string Presets { get; set; } = string.Empty;
 
     public string ProxyIds { get; set; } = string.Empty;
+    public bool ProxyFailover { get; set; }
 
     public bool PresetsOnly { get; set; }
 
