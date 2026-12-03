@@ -297,7 +297,7 @@ public static class TemplateEndpoints
             return Refuse(StatusCodes.Status400BadRequest, fault.Code, fault.Message);
         }
 
-        var found = await refresher.FindAsync(entries, request.StandIns ?? false, ct, dns).ConfigureAwait(false);
+        var found = await refresher.FindAsync(entries, request.StandIns ?? TemplateDefaults.RouteByName, ct, dns).ConfigureAwait(false);
 
         return Results.Ok(TemplateAnswers.Preview(found, request.Entries));
     }

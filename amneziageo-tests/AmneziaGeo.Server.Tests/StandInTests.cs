@@ -358,7 +358,7 @@ public class StandInTests
     [Fact]
     public void AStandInTemplateHandsTheResolverTheRangeAndItsNetworks()
     {
-        var template = new ClientTemplate { Name = "blocked", StandIns = true, AllowedIps = ["91.108.4.0/22"], Dns = ["9.9.9.9"], DnsMode = DnsChoice.Own };
+        var template = new ClientTemplate { Name = "blocked", StandIns = true, Entries = ["domain:example.com", "cidr:91.108.4.0/22"], AllowedIps = ["91.108.4.0/22"], Dns = ["9.9.9.9"], DnsMode = DnsChoice.Own };
 
         var text = ClientText.Text(Endpoint(), Client(), template, ["10.8.0.1"]);
 
@@ -369,17 +369,42 @@ public class StandInTests
     [Fact]
     public void AStandInTemplateOfNamesAloneCarriesOnlyTheRange()
     {
-        var template = new ClientTemplate { Name = "names", StandIns = true };
+        var template = new ClientTemplate { Name = "names", StandIns = true, Entries = ["domain:example.com"] };
 
         var text = ClientText.Text(Endpoint(), Client(), template, ["10.8.0.1"]);
 
         Assert.Contains("AllowedIPs = 198.19.0.0/16, 10.8.0.1/32\n", text, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ATemplateWithoutNamesKeepsItsRoutesAndDns(bool includesNetwork)
+    {
+        var template = new ClientTemplate
+        {
+            Name = "networks",
+            StandIns = true,
+            Entries = includesNetwork ? ["cidr:192.0.2.0/24"] : [],
+            AllowedIps = includesNetwork ? ["192.0.2.0/24"] : [],
+            DnsMode = DnsChoice.Own,
+            Dns = ["9.9.9.9"],
+        };
+        var endpoint = Endpoint();
+        var client = Client();
+        var enabled = ClientText.Text(endpoint, client, template, ["10.8.0.1"]);
+        var disabled = ClientText.Text(endpoint, client, template with { StandIns = false }, ["10.8.0.1"]);
+        var routes = includesNetwork ? "192.0.2.0/24" : "0.0.0.0/0, ::/0";
+
+        Assert.Equal(disabled, enabled);
+        Assert.Contains("DNS = 9.9.9.9\n", enabled, StringComparison.Ordinal);
+        Assert.Contains($"AllowedIPs = {routes}\n", enabled, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void AStandInTemplateWithoutTheResolverIsWrittenAsBefore()
     {
-        var template = new ClientTemplate { Name = "blocked", StandIns = true, AllowedIps = ["91.108.4.0/22"], Dns = ["9.9.9.9"], DnsMode = DnsChoice.Own };
+        var template = new ClientTemplate { Name = "blocked", StandIns = true, Entries = ["domain:example.com", "cidr:91.108.4.0/22"], AllowedIps = ["91.108.4.0/22"], Dns = ["9.9.9.9"], DnsMode = DnsChoice.Own };
 
         var text = ClientText.Text(Endpoint(), Client(), template);
 

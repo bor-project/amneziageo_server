@@ -179,14 +179,14 @@ export function EntryList({
               <div className="flex items-center gap-3 px-3 py-1.5 text-sm">
                 <span className="w-16 shrink-0 text-xs text-muted">{t(badge(one))}</span>
                 <span title={one} className="min-w-0 flex-1 truncate font-mono text-ink">{one}</span>
-                {standIns && named(one) ? (
+                {standIns && isNamedEntry(one) ? (
                   <span className="shrink-0 rounded-md bg-active px-1.5 py-0.5 text-xs text-brand-ink">
                     {t("templates.standIn")}
                   </span>
                 ) : (
                   <span className="shrink-0 text-xs text-muted">{held(parts, one)?.total}</span>
                 )}
-                {(geo(one) || !routing && (manual ? named(one) : !program(one))) && (
+                {(geo(one) || !routing && (manual ? isNamedEntry(one) : !program(one))) && (
                   <button
                     type="button"
                     title={t("templates.showEntries")}
@@ -209,7 +209,7 @@ export function EntryList({
                 </button>
               </div>
               {open === one && <Inside token={one} part={held(parts, one)}
-                                       controls={named(one) ? rowControl?.(one) : undefined} />}
+                                       controls={isNamedEntry(one) ? rowControl?.(one) : undefined} />}
             </div>
           ))}
         </div>
@@ -450,7 +450,7 @@ function program(one: string): boolean {
   return one.startsWith("app:")
 }
 
-function named(one: string): boolean {
+export function isNamedEntry(one: string): boolean {
   return one.startsWith("geosite:") || one.startsWith("domain:")
 }
 

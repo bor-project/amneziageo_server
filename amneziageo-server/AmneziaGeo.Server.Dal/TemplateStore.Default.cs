@@ -12,7 +12,7 @@ public sealed partial class TemplateStore
     /// Returns the default client template.
     /// </summary>
     public async Task<ClientTemplate> DefaultAsync(CancellationToken ct) =>
-        await EffectiveAsync(null, ct).ConfigureAwait(false) ?? new ClientTemplate { Name = TemplateDefaults.Name, IsDefault = true };
+        await EffectiveAsync(null, ct).ConfigureAwait(false) ?? new ClientTemplate { Name = TemplateDefaults.Name, IsDefault = true, StandIns = TemplateDefaults.RouteByName };
 
     /// <summary>
     /// Returns the effective template of a client.
