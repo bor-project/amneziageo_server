@@ -17,6 +17,6 @@ public sealed class ClientProxyOverride : Migration
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.DropColumn("ProxyIds", "Clients");
+        migrationBuilder.Sql("ALTER TABLE Clients DROP COLUMN ProxyIds;");
     }
 }

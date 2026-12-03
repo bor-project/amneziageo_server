@@ -85,6 +85,22 @@ public static class DnsRouting
         return Through(Resolve(members.TryGetValue(picked.Outbound, out var specific) ? specific : servers, picked, false), selected);
     }
 
+    public static DnsResolution ForSystem(RoutePlan plan) => Resolve(plan.HostDns, DnsWay.Host, true);
+
+    public static DnsResolution ForServers(IReadOnlyList<string> servers) => Resolve(servers, DnsWay.Host, false);
+
+    public static DnsResolution ForLinked(RoutePlan plan, long? id)
+    {
+        var link = plan.Ways.Outbounds.FirstOrDefault(one => one.Id == id && OutboundKind.HasLink(one.Kind));
+        if (link is null)
+        {
+            return Closed("unknown-outbound", "the selected linked server is missing");
+        }
+
+        var way = DnsExit.Way(link.Name, plan.Ways);
+        return way.Fault is null ? Through(Resolve(link.Dns, way, true), link) : new DnsResolution([], way);
+    }
+
     private static DnsResolution Through(DnsResolution resolution, OutboundConfig? outbound) =>
         outbound is not null && OutboundKind.HasLink(outbound.Kind)
             ? resolution with { Device = outbound.Name, SourceAddresses = outbound.Address }

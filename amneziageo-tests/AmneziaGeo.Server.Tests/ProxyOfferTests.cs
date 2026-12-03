@@ -201,20 +201,25 @@ public sealed class ProxyOfferTests
         proxy.Pin = "";
         bench.Db.TransportProxies.Add(proxy);
         await bench.Db.SaveChangesAsync().ConfigureAwait(false);
-        var peer = Peer(new ClientTemplate { Name = "selected", ProxyIds = [proxy.Id] });
+        var template = new ClientTemplate { Name = "selected", ProxyIds = [proxy.Id], ProxyFailover = true };
+        var peer = Peer(template);
         var offer = new ProxyOffer(bench.Scopes, modern);
 
-        Assert.Equal(first.Pin, await OfferedPinAsync().ConfigureAwait(false));
+        await CheckPinAsync(first.Pin).ConfigureAwait(false);
         proxy.Certificate = replacement.Chain;
         proxy.CertificateKey = replacement.Key;
         await bench.Db.SaveChangesAsync().ConfigureAwait(false);
-        Assert.Equal(replacement.Pin, await OfferedPinAsync().ConfigureAwait(false));
+        await CheckPinAsync(replacement.Pin).ConfigureAwait(false);
         Assert.Empty(proxy.Pin);
 
-        async Task<string?> OfferedPinAsync()
+        async Task CheckPinAsync(string expected)
         {
             var feature = await offer.OfferAsync(peer, default).ConfigureAwait(false);
-            return JsonSerializer.SerializeToElement(feature, Web).GetProperty("items")[0].GetProperty("tls").GetProperty("pin").GetString();
+            var offered = JsonSerializer.SerializeToElement(feature, Web).GetProperty("items")[0].GetProperty("tls");
+            Assert.Equal(expected, offered.GetProperty("pin").GetString());
+            var exported = Decode(await ProxyOffer.ConfigAsync(
+                bench.Services, peer.Endpoint, peer.Client, template, peer.Endpoint.Host, default).ConfigureAwait(false));
+            Assert.Equal(expected, Assert.Single(exported.Items).Tls.Pin);
         }
     }
 

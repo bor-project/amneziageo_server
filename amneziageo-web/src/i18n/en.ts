@@ -110,6 +110,7 @@ export const en = {
   "routing.addressUsage": "Address usage",
   "routing.addressUnused": "Not used yet",
   "routing.dnsDefault": "Default",
+  "dns.system": "System DNS of this server",
   "routing.dnsDefaultFromHandling": "Default (from the routing action)",
   "routing.dnsCustom": "Custom DNS",
   "routing.dnsAddresses": "DNS addresses",
@@ -606,7 +607,10 @@ export const en = {
   "templates.missed": "Nothing found for: {list}",
   "templates.missedShort": "nothing for {count}",
   "templates.refresh": "Refresh",
+  "templates.refreshHint": "Updates addresses from the saved rule lists.",
   "templates.refreshing": "Refreshing",
+  "templates.resetting": "Resetting template",
+  "templates.duplicating": "Copying template",
   "templates.more": "and {count} more",
   "templates.kindGeoIp": "GeoIP",
   "templates.kindGeoSite": "GeoSite",
@@ -645,7 +649,13 @@ export const en = {
   "templates.troubleKept":
     "Routing by name does not work for the clients of {names}: the server firewall keeps them from the DNS server of the panel. To mend it, run on the server:",
   "templates.standInsHint":
-    "The names of the list go into the tunnel whatever address they get: the panel DNS server answers with its own addresses out of 198.19.0.0/16, the server leads the connections to the real ones",
+    "The DNS service resolves names when the client requests them. Turning this off calculates addresses in advance using the template's DNS settings.",
+  "templates.geoDns": "DNS for geo rules and domains",
+  "templates.geoDnsRouting": "Follow routing",
+  "templates.geoDnsLinked": "Linked server DNS",
+  "templates.geoDnsCustom": "Custom value",
+  "error.templateDnsUnavailable": "Could not refresh the addresses using the selected DNS. The saved addresses are still in use.",
+  "error.templateRefreshConflict": "The template changed during the address refresh. Reopen it and try again.",
   "templates.standIn": "by name",
   "templates.notAccepted": "Not accepted: {pieces}",
   "presets.about":

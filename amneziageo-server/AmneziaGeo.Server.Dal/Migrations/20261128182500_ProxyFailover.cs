@@ -18,7 +18,7 @@ public sealed class ProxyFailover : Migration
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.DropColumn("ProxyFailover", "Templates");
-        migrationBuilder.DropColumn("UpstreamCredential", "TransportProxies");
+        migrationBuilder.Sql("ALTER TABLE Templates DROP COLUMN ProxyFailover;");
+        migrationBuilder.Sql("ALTER TABLE TransportProxies DROP COLUMN UpstreamCredential;");
     }
 }

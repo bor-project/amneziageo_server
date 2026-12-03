@@ -167,6 +167,8 @@ const complaints: Record<string, TextKey> = {
   "bad-address": "error.badAddress",
   "bad-allowed": "error.badAllowed",
   "bad-dns": "error.badDns",
+  "template-dns-unavailable": "error.templateDnsUnavailable",
+  "template-refresh-conflict": "error.templateRefreshConflict",
   "bad-dns-mode": "error.badDnsMode",
   "bad-dns-selection": "error.badDnsMode",
   "no-dns-outbound": "rules.pick",

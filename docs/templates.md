@@ -57,14 +57,20 @@ The ranges are not written by hand. The template keeps a list of entries, the wa
 | Address | `cidr:1.2.3.4` | itself |
 | Domain | `domain:example.com` | the addresses the name resolves to |
 
-A network, an address or a name written bare takes its prefix as it is added, and so does a link, which leaves
-its host. A name is asked for both families through the name servers of the panel resolver (`upstreams` in
-[dns.md](dns.md)); of a geosite category only the domains and the exact names are asked, keywords and
-expressions have no address of their own. One pass asks at most 4000 names and stops after a minute; a name that
+A network, address or domain can be added by pressing Enter, using Add in the input, or selecting a suggestion.
+A link contributes its host. The server queries both address families for domains and exact GeoSite names.
+Keywords and expressions have no address of their own. One pass asks at most 4000 names and stops after a minute; a name that
 did not answer in time counts as not found. An answer no packet goes to through a tunnel is left out: the machine
 itself (`127.0.0.0/8`, `::1`), no address at all (`0.0.0.0/8`, `::`), a link-local or group address, the block from
 `240.0.0.0` and the broadcast. A name that answers with nothing else counts as not found. A private address stays,
 since a name of an inner resolver may lead to a host behind the server.
+
+**DNS for geo rules and domains** selects the resolver used to build the static `AllowedIPs` list.
+**Follow routing** uses the server's routing rules and is the default for existing templates.
+The other choices use the system DNS of this server, the DNS of an available linked server through its tunnel,
+Google, Cloudflare, or manually entered DNS endpoints. Each domain or GeoSite row can inherit the template's
+choice or override it. Address, network and GeoIP rows require no DNS queries. The DNS field in the network
+section of the template controls the client's DNS.
 
 What the entries give is folded into the fewest ranges that cover it and kept with the template, together with
 the entries that gave nothing and the time of the pass. This is what goes into `AllowedIPs` of every client of
@@ -73,7 +79,8 @@ the template; when nothing came out, the default ranges go instead.
 A name server of the file inside the network of the interface, the resolver of the panel among them, answers only
 through the tunnel: when the ranges leave it out, it is added to `AllowedIPs` as a single address.
 
-The list is worked out again when the template is saved, by `Refresh` (`POST /api/templates/{id}/refresh`), on
+The list is worked out again when the template is saved, by `Refresh` in the routing section
+(`POST /api/templates/{id}/refresh`), on
 its own once a day and right after the geo databases change: names move and geo databases update, and the files
 of the clients follow only after a new pass. When the name servers give no answer, the panel keeps the list it had
 and tries again in an hour.
@@ -88,6 +95,9 @@ address out of `198.19.0.0/16`: one address per name, the same for as long as th
 on every server as long as two names do not land on one address. The host leads the stand-in to the real address
 the resolver got for the name and decides the connection by the real one, so the rules of the server see it as any
 other ([dns.md](dns.md)).
+
+While Route by name is enabled, the server resolves names at connection time using its routing rules.
+The template's DNS choices are stored for use when calculating static addresses again.
 
 The file of such a client carries the resolver of the panel as its only name server, and in `AllowedIPs` the
 networks and addresses of the template, `198.19.0.0/16` and the address of the resolver. A geo key of addresses

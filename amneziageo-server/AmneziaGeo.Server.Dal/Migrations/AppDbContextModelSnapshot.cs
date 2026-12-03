@@ -1530,6 +1530,10 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<DateTimeOffset?>("RefreshedUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("RoutingDnsJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("StandIns")
                         .HasColumnType("INTEGER");
 
