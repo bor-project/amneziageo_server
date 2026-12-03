@@ -37,6 +37,8 @@ public sealed class ClientHost
     private readonly TrafficLedger? _ledger;
     private readonly UdpPorts? _udp;
 
+    private readonly EndpointRuntime? _runtime;
+
     private readonly Lock _counterSync = new();
 
     private readonly SemaphoreSlim _operations = new(1, 1);
@@ -49,7 +51,7 @@ public sealed class ClientHost
         IAwgDevices devices,
         InterfaceFile file,
         TimeProvider? time = null,
-        TrafficLedger? ledger = null, UdpPorts? udp = null)
+        TrafficLedger? ledger = null, UdpPorts? udp = null, EndpointRuntime? runtime = null)
     {
         _network = network;
         _devices = devices;
@@ -57,6 +59,7 @@ public sealed class ClientHost
         _time = time ?? TimeProvider.System;
         _ledger = ledger;
         _udp = udp;
+        _runtime = runtime;
     }
 
     public Func<ServerConfig, IReadOnlyList<TunnelClient>, CancellationToken, Task<BandwidthSync>>? PrepareLimits { get; set; }
@@ -96,6 +99,13 @@ public sealed class ClientHost
 
         try
         {
+            if (_runtime?.Running == false)
+            {
+                await _file.WriteAsync(config, Laid(clients), ct).ConfigureAwait(false);
+
+                return ClientSync.Done;
+            }
+
             var shaping = PrepareLimits is null ? new BandwidthSync(true, string.Empty)
                 : await PrepareLimits(config, clients, ct).ConfigureAwait(false);
             var laid = Laid(clients);

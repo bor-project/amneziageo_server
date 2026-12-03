@@ -18,15 +18,19 @@ public sealed class ConfigBoot : IHostedService
 
     private readonly ILogger<ConfigBoot> _logger;
 
+    private readonly EndpointRuntime? _runtime;
+
     /// <summary>
     /// ctor
     /// </summary>
-    public ConfigBoot(IServiceScopeFactory scopes, EndpointHost host, ILogger<ConfigBoot> logger, SharedUdpHost? udp = null)
+    public ConfigBoot(IServiceScopeFactory scopes, EndpointHost host, ILogger<ConfigBoot> logger,
+        SharedUdpHost? udp = null, EndpointRuntime? runtime = null)
     {
         _scopes = scopes;
         _host = host;
         _udp = udp;
         _logger = logger;
+        _runtime = runtime;
     }
 
     /// <summary>
@@ -37,6 +41,7 @@ public sealed class ConfigBoot : IHostedService
         using var scope = _scopes.CreateScope();
         var store = scope.ServiceProvider.GetRequiredService<ConfigStore>();
         var configs = await store.ListAsync(cancellationToken).ConfigureAwait(false);
+        var settled = true;
         if (_udp is not null)
         {
             var proxies = await scope.ServiceProvider.GetRequiredService<TransportProxyStore>().ListAsync(cancellationToken).ConfigureAwait(false);
@@ -49,11 +54,14 @@ public sealed class ConfigBoot : IHostedService
             catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or InvalidOperationException)
             {
                 _logger.LogWarning(ex, "The shared UDP listeners could not start");
+                settled = false;
             }
         }
 
         if (configs.Count == 0)
         {
+            _runtime?.Complete(settled);
+
             return;
         }
 
@@ -69,7 +77,13 @@ public sealed class ConfigBoot : IHostedService
                 continue;
             }
 
+            settled = false;
             _logger.LogWarning("the host refused {Endpoint}: {Reason}", sync.Name, sync.Message);
+        }
+
+        if (_runtime?.Running == false)
+        {
+            _runtime.Complete(settled);
         }
     }
 

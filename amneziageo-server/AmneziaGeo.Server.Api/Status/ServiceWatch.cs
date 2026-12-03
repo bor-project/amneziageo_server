@@ -51,6 +51,8 @@ public sealed class ServiceWatch : BackgroundService
 
     private readonly DnsState _resolver;
 
+    private readonly EndpointRuntime? _runtime;
+
     private readonly PanelSettings _panel;
 
     private readonly WebOptions _options;
@@ -91,7 +93,8 @@ public sealed class ServiceWatch : BackgroundService
         TimeProvider time,
         ILogger<ServiceWatch> logger,
         ClientUpdateState? updates = null,
-        SubscriptionCertificates? certificates = null)
+        SubscriptionCertificates? certificates = null,
+        EndpointRuntime? runtime = null)
     {
         ArgumentNullException.ThrowIfNull(health);
 
@@ -103,6 +106,7 @@ public sealed class ServiceWatch : BackgroundService
         _certificates = certificates;
         _firewall = firewall;
         _resolver = resolver;
+        _runtime = runtime;
         _panel = panel;
         _options = options;
         _time = time;
@@ -242,6 +246,7 @@ public sealed class ServiceWatch : BackgroundService
             _certificates?.Served(configs))
         {
             Proxies = await ProxiesAsync(scope.ServiceProvider.GetRequiredService<TransportProxyStore>(), ct).ConfigureAwait(false),
+            TunnelRunning = _runtime?.Running != false,
         };
     }
 

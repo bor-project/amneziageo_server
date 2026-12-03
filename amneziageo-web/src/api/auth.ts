@@ -22,6 +22,7 @@ export interface Session {
 }
 
 const complaints: Record<string, TextKey> = {
+  "awg-state-failed": "overview.awg.failed",
   "certificate-renewing": "certificate.renewing",
   "certificate-renewal-unavailable": "certificate.renewUnavailable",
   "certificate-renewal-failed": "certificate.renewFailed",

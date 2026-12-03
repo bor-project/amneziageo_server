@@ -77,7 +77,8 @@ public sealed class PlainWireGuardApiTests
     }
 
     public static async Task<WebApplication> CreateAsync(
-        Bench bench, int port = 0, Action<WebApplication>? configure = null, IAwgDevices? devices = null)
+        Bench bench, int port = 0, Action<WebApplication>? configure = null, IAwgDevices? devices = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
@@ -107,6 +108,7 @@ public sealed class PlainWireGuardApiTests
         builder.Services.AddSingleton<IHostCommands>(new Tools());
         builder.Services.AddSingleton<IAwgDevices>(devices ?? new Kernel());
         builder.Services.RemoveAll<IHostedService>();
+        configureServices?.Invoke(builder.Services);
         var app = builder.Build();
         app.Use(async (context, next) =>
         {

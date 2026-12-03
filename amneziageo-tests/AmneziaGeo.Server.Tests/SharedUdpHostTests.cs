@@ -5,6 +5,7 @@ using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Awg.Device;
 using AmneziaGeo.Server.Core.Crypto;
 using AmneziaGeo.Server.Core.Tls;
+using AmneziaGeo.Server.Routing.Host;
 using AmneziaGeo.Server.Routing.Udp;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -51,6 +52,32 @@ public sealed class SharedUdpHostTests
                 Directory.Delete(directory, true);
             }
         }
+    }
+
+    [Fact]
+    public async Task StoppingVpnKeepsTheQuicBackendOfTheSharedPort()
+    {
+        var port = Free();
+        var config = ConfigDefaults.Fresh("awg914") with { ListenPort = port };
+        var runtime = new EndpointRuntime();
+        var map = new UdpPorts();
+        await using var shared = new SharedUdpHost(map, new Ledger(), new Kernel(),
+            NullLogger<SharedUdpHost>.Instance, runtime: runtime);
+        var quic = new HashSet<int> { port };
+        await shared.PrepareAsync([config], quic, default).ConfigureAwait(false);
+        var quicBackend = map.Quic[port];
+        Assert.Contains(config.Name, map.Vpn.Keys);
+
+        runtime.Begin(false);
+        await shared.PrepareAsync([config], quic, default).ConfigureAwait(false);
+        Assert.Empty(map.Vpn);
+        Assert.Equal(quicBackend, map.Quic[port]);
+        Assert.Equal(port, Assert.Single(shared.Snapshot()).Port);
+
+        runtime.Begin(true);
+        await shared.PrepareAsync([config], quic, default).ConfigureAwait(false);
+        Assert.Contains(config.Name, map.Vpn.Keys);
+        Assert.Equal(quicBackend, map.Quic[port]);
     }
 
     [Fact]
