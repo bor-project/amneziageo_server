@@ -1,4 +1,8 @@
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Text.Json;
+using AmneziaGeo.Server.Awg.Config;
+using AmneziaGeo.Server.Awg.Client;
 using System.Security.Cryptography;
 using System.Text;
 using AmneziaGeo.Server.Core.Crypto;
@@ -11,10 +15,16 @@ using AmneziaGeo.Server.Core.Panel;
 namespace AmneziaGeo.Server.Api.Services;
 
 /// <summary>
-/// Publishes the proxies selected by the client template.
+/// Publishes the proxies assigned to a client.
 /// </summary>
 public sealed class ProxyOffer : IHelloFeature
 {
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    };
+    private static readonly ConcurrentDictionary<(string Source, string Identity, string Issuer), ProxySourceProof> Proofs = new();
+
     private readonly IServiceScopeFactory _scopes;
     private readonly bool _modern;
     private readonly FrontOptions? _options;
@@ -36,44 +46,78 @@ public sealed class ProxyOffer : IHelloFeature
     public async ValueTask<object?> OfferAsync(HelloPeer peer, CancellationToken ct)
     {
         using var scope = _scopes.CreateScope();
-        var store = scope.ServiceProvider.GetRequiredService<TransportProxyStore>();
+        return await BuildAsync(scope.ServiceProvider, peer.Endpoint, peer.Client, peer.Template,
+            peer.Context.Request.Host.Host, _modern, _options?.Enabled != false, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Writes the proxy list carried in an exported configuration.
+    /// </summary>
+    public static async Task<string?> ConfigAsync(IServiceProvider services, ServerConfig endpoint, TunnelClient client,
+        ClientTemplate? template, string host, CancellationToken ct)
+    {
+        if (!endpoint.IsEnabled || !client.IsEnabled || !Automatic(client, template))
+        {
+            return null;
+        }
+
+        var feature = (ProxiesFeatureV2)await BuildAsync(services, endpoint, client, template, host, modernOffer: true,
+            services.GetService<FrontOptions>()?.Enabled != false, ct).ConfigureAwait(false);
+        return feature.Proof is null ? null : Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(feature, Json));
+    }
+
+    private static async Task<object> BuildAsync(IServiceProvider services, ServerConfig endpoint, TunnelClient client,
+        ClientTemplate? template, string host, bool modernOffer, bool enabled, CancellationToken ct)
+    {
+        host = host.Trim('[', ']');
+        var automatic = Automatic(client, template);
+        var store = services.GetRequiredService<TransportProxyStore>();
         var identity = await store.IdentityAsync(ct).ConfigureAwait(false);
-        var selected = _options?.Enabled == false ? [] : await store.SelectedAsync(peer.Template?.ProxyIds ?? [], ct).ConfigureAwait(false);
-        var panel = scope.ServiceProvider.GetService<PanelSettings>() ?? new PanelSettings();
-        var naming = (await scope.ServiceProvider.GetRequiredService<PanelStore>().ReadAsync(ct).ConfigureAwait(false)).ProxyNameTemplate;
-        var options = scope.ServiceProvider.GetService<WebOptions>() ?? new WebOptions();
+        var ids = client.ProxyIds ?? template?.ProxyIds ?? [];
+        var selected = enabled
+            ? await store.SelectedAsync(ids, ct).ConfigureAwait(false) : [];
+        if (selected.Count == 0 && modernOffer)
+        {
+            return new ProxiesFeatureV2(2, identity.Source, [], Proof(identity, endpoint), automatic);
+        }
+
+        var panel = services.GetService<PanelSettings>() ?? new PanelSettings();
+        var naming = (await services.GetRequiredService<PanelStore>().ReadAsync(ct).ConfigureAwait(false)).ProxyNameTemplate;
+        var options = services.GetService<WebOptions>() ?? new WebOptions();
         var chain = Listening.Chain(options, panel);
         var key = Listening.Key(options, panel);
-        var publicName = peer.Context.Request.Host.Host.Trim('[', ']');
-        var named = new List<(TransportProxyEntity Proxy, string Host, string Pin)>();
+        var validated = new List<(TransportProxyEntity Proxy, string Host, string Pin)>();
         foreach (var proxy in selected)
         {
-            var host = proxy.Host.Length > 0 ? proxy.Host : publicName;
-            if (Uri.CheckHostName(host) == UriHostNameType.Unknown
-                || ProxySecurity.Check(proxy, out var pin, chain, key, publicName: publicName) is not null)
+            var proxyHost = proxy.Host.Length > 0 ? proxy.Host : host;
+            if (Uri.CheckHostName(proxyHost) == UriHostNameType.Unknown
+                || ProxySecurity.Check(proxy, out var pin, chain, key, publicName: host) is not null)
             {
                 continue;
             }
 
-            named.Add((proxy, host, pin));
+            validated.Add((proxy, proxyHost, pin));
         }
 
-        var policies = await store.TargetsAsync(named.Select(item => item.Proxy).ToArray(), ct).ConfigureAwait(false);
-        if (_modern)
+        var policies = await store.TargetsAsync(validated.Select(item => item.Proxy).ToArray(), ct).ConfigureAwait(false);
+        var named = validated.Where(item => !automatic || ProxyTargetRules.Allows(policies[item.Proxy.Id], endpoint.Host, endpoint.ListenPort)
+            && (item.Proxy.Hosted || item.Proxy.AllowAnonymous || item.Proxy.UpstreamCredential.Length > 0));
+        if (modernOffer)
         {
-            var modern = named.Where(item => item.Proxy.Transport is "websocket" or "quic" || item.Proxy.IsHttpV2).Select(item =>
+            var modern = named.Where(item => item.Proxy.Transport is "websocket" or "quic" || item.Proxy.IsHttpV2)
+                .Select(item =>
             {
                 var proxy = item.Proxy;
                 return new ProxyItemV2(proxy.Id.ToString(CultureInfo.InvariantCulture), ProxyText.Title(proxy, naming, item.Host),
                     proxy.IsHttp ? "http" : proxy.Transport, item.Host, proxy.Port, proxy.Path,
                     new ProxyTlsV2(proxy.UsesCertificate, proxy.ServerName.Length > 0 ? proxy.ServerName : item.Host, item.Pin),
-                    new ProxyAuth(proxy.IsHttp ? "hmac-sha256-v2" : "bearer", proxy.AllowAnonymous ? ProxyAccess.AnonymousCredential : TransportProxyStore.Credential(proxy, peer.Client.Id)),
+                    new ProxyAuth(proxy.IsHttp ? "hmac-sha256-v2" : "bearer", Credential(proxy, client.Id)),
                     proxy.UpdatedUtc, proxy.IsHttp ? new ProxyHttp(2, proxy.HttpMethod, proxy.HttpMethod == "GET" ? "header" : "body") : null,
                     proxy.Transport == "quic" ? new ProxyQuic(1, "webtransport", "framed-stream") : null,
                     policies[proxy.Id] is { Restricted: true } targets ? targets : null,
                     ProxyTargetRules.Mode(ProxyTargetRules.Read(proxy.TargetsJson)), proxy.AllowAnonymous);
             }).ToArray();
-            return new ProxiesFeatureV2(2, identity.Source, modern, Proof(identity, peer));
+            return new ProxiesFeatureV2(2, identity.Source, modern, Proof(identity, endpoint), automatic);
         }
 
         var items = named.Where(item => item.Proxy.Transport == "websocket" && item.Proxy.UsesCertificate
@@ -85,24 +129,36 @@ public sealed class ProxyOffer : IHelloFeature
                 proxy.Id.ToString(CultureInfo.InvariantCulture), ProxyText.Title(proxy, naming, item.Host), proxy.IsHttp ? "xhttp" : proxy.Transport,
                 item.Host, proxy.Port, proxy.Path,
                 new ProxyTls(proxy.ServerName.Length > 0 ? proxy.ServerName : item.Host, item.Pin),
-                new ProxyAuth(proxy.IsHttp ? "vless" : "bearer", proxy.AllowAnonymous ? ProxyAccess.AnonymousCredential : TransportProxyStore.Credential(proxy, peer.Client.Id)),
+                new ProxyAuth(proxy.IsHttp ? "vless" : "bearer", Credential(proxy, client.Id)),
                 proxy.UpdatedUtc,
                 proxy.IsHttp ? new ProxyXHttp("packet-up", "GET", "header", proxy.UsesCertificate ? "https" : "http") : null,
                 policies[proxy.Id] is { Restricted: true } targets ? targets : null,
                 ProxyTargetRules.Mode(ProxyTargetRules.Read(proxy.TargetsJson)), proxy.AllowAnonymous);
         }).ToArray();
-        return new ProxiesFeature(1, identity.Source, items, Proof(identity, peer));
+        return new ProxiesFeature(1, identity.Source, items, Proof(identity, endpoint));
     }
 
-    private static ProxySourceProof? Proof(ProxySourceEntity identity, HelloPeer peer)
+    private static bool Automatic(TunnelClient client, ClientTemplate? template) => client.ProxyIds is not null || template?.ProxyFailover == true;
+
+    private static string Credential(TransportProxyEntity proxy, long clientId) => proxy.AllowAnonymous
+        ? ProxyAccess.AnonymousCredential
+        : !proxy.Hosted && proxy.UpstreamCredential.Length > 0 ? proxy.UpstreamCredential : TransportProxyStore.Credential(proxy, clientId);
+
+    private static ProxySourceProof? Proof(ProxySourceEntity identity, ServerConfig endpoint)
     {
-        var issuer = peer.Endpoint.PublicKey;
-        if (!Curve25519.IsKey(issuer) || !Curve25519.IsKey(peer.Endpoint.PrivateKey)
-            || !string.Equals(issuer, Curve25519.PublicOf(peer.Endpoint.PrivateKey), StringComparison.Ordinal))
+        var issuer = endpoint.PublicKey;
+        if (!Curve25519.IsKey(issuer) || !Curve25519.IsKey(endpoint.PrivateKey)
+            || !string.Equals(issuer, Curve25519.PublicOf(endpoint.PrivateKey), StringComparison.Ordinal))
         {
             return null;
         }
 
+        var stamp = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.IdentityKey)));
+        return Proofs.GetOrAdd((identity.Source, stamp, issuer), _ => Sign(identity, issuer));
+    }
+
+    private static ProxySourceProof Sign(ProxySourceEntity identity, string issuer)
+    {
         var bytes = Convert.FromBase64String(identity.IdentityKey);
         try
         {
@@ -161,7 +217,7 @@ public sealed record ProxyXHttp(
     string UplinkDataPlacement, string Scheme = "https", int Version = 2);
 
 
-public sealed record ProxiesFeatureV2(int Version, string Source, IReadOnlyList<ProxyItemV2> Items, ProxySourceProof? Proof);
+public sealed record ProxiesFeatureV2(int Version, string Source, IReadOnlyList<ProxyItemV2> Items, ProxySourceProof? Proof, bool Automatic = false);
 
 public sealed record ProxyItemV2(string Id, string Name, string Transport, string Host, int Port, string Path,
     ProxyTlsV2 Tls, ProxyAuth Auth, DateTimeOffset Updated, ProxyHttp? Http, ProxyQuic? Quic, ProxyTargets? Targets, string Scope = "any", bool Anonymous = false);

@@ -71,6 +71,8 @@ public sealed record ClientTemplate
     /// </summary>
     public IReadOnlyList<long> ProxyIds { get; init; } = [];
 
+    public bool ProxyFailover { get; init; }
+
     /// <summary>
     /// Whether the application of a client routes the configuration by the routing presets of the template alone.
     /// </summary>

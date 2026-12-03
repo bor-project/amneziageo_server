@@ -37,6 +37,7 @@ public sealed class SubscriptionFeed
     private readonly TransportProxyStore? _proxies;
     private readonly PanelSettings? _runningPanel;
     private readonly ServiceServer? _runtime;
+    private readonly IServiceProvider? _services;
 
     /// <summary>
     /// ctor
@@ -55,7 +56,8 @@ public sealed class SubscriptionFeed
         SubscriptionState? subscriptions = null,
         TransportProxyStore? proxies = null,
         PanelSettings? runningPanel = null,
-        ServiceServer? runtime = null)
+        ServiceServer? runtime = null,
+        IServiceProvider? services = null)
     {
         _clients = clients;
         _configs = configs;
@@ -71,6 +73,7 @@ public sealed class SubscriptionFeed
         _proxies = proxies;
         _runningPanel = runningPanel;
         _runtime = runtime;
+        _services = services;
     }
 
     /// <summary>
@@ -105,6 +108,21 @@ public sealed class SubscriptionFeed
             }
         }
 
+        var proxyLists = new Dictionary<long, string>();
+        if (_services is not null)
+        {
+            var active = endpoints.Where(endpoint => endpoint.IsEnabled).ToDictionary(endpoint => endpoint.Id);
+            foreach (var member in members.Where(member => member.IsEnabled && member.PrivateKey.Length > 0))
+            {
+                var template = templates.GetValueOrDefault(member.TemplateId ?? 0);
+                if (active.TryGetValue(member.ConfigId, out var endpoint)
+                    && await ProxyOffer.ConfigAsync(_services, endpoint, member, template, host, ct).ConfigureAwait(false) is { } list)
+                {
+                    proxyLists.Add(member.Id, list);
+                }
+            }
+        }
+
         var identities = new Dictionary<long, ServiceTlsIdentity?>();
         var feed = ClientFeed.Of(
             endpoints,
@@ -116,7 +134,8 @@ public sealed class SubscriptionFeed
             endpoint => DnsHandout.For(endpoint, offering, keptOut),
             held.Files,
             Trust,
-            Accounting);
+            Accounting,
+            proxyLists);
         await KeepAsync(
             endpoints,
             members,

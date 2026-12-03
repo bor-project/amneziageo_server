@@ -13,7 +13,7 @@ import type { ProxyField } from "@/components/proxyValidation"
 import { KeepQuestion } from "@/components/PortNote"
 import { useTail } from "@/components/crumbs"
 import { EditorClose, useEditorExit, useEditorRevision } from "@/components/EditorExit"
-import { danger, footer, note, primary, secondary } from "@/components/styles"
+import { danger, field, footer, label, note, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import type { TextKey } from "@/i18n"
 import { same } from "@/store/draftSlice"
@@ -108,6 +108,15 @@ function ProxyForm({ start, restart }: { start: TransportProxy; restart: () => v
     <Part title={t("proxies.access")}>
       <div><Switch id="proxy-opened" caption={t("proxies.openPort")} value={draft.opened} onChange={(opened) => put({ opened })} />{hint("proxies.help.opened")}</div>
       <div><Switch id="proxy-anonymous" caption={t("proxies.allowAnonymous")} value={draft.allowAnonymous} onChange={(allowAnonymous) => put({ allowAnonymous })} />{hint("proxies.help.anonymous")}</div>
+      {!draft.hosted && <div className="sm:col-span-2">
+        <label htmlFor="upstream-proxy-credential" className={label}>{t("proxies.upstreamCredential")}</label>
+        <input id="upstream-proxy-credential" type="password" autoComplete="new-password" className={field}
+          value={draft.upstreamCredential ?? ""}
+          placeholder={start.hasUpstreamCredential && draft.upstreamCredential === undefined ? t("outbounds.proxyTokenKept") : undefined}
+          onChange={(event) => put({ upstreamCredential: event.target.value })} />
+        {start.hasUpstreamCredential && draft.upstreamCredential === undefined && <button type="button"
+          className={secondary} onClick={() => put({ upstreamCredential: "" })}>{t("proxies.clearUpstreamCredential")}</button>}
+      </div>}
     </Part>
     {start.id > 0 && <ProxyTokens id={start.id} disabled={edited || save.isPending} />}
     <Part title={t("proxies.targets")}>

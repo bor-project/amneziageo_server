@@ -186,7 +186,7 @@ export function EntryList({
                 ) : (
                   <span className="shrink-0 text-xs text-muted">{held(parts, one)?.total}</span>
                 )}
-                {(routing ? geo(one) : !program(one)) && (
+                {(geo(one) || !routing && (manual ? named(one) : !program(one))) && (
                   <button
                     type="button"
                     title={t("templates.showEntries")}

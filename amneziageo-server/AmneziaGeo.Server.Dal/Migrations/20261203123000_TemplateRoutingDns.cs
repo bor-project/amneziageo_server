@@ -14,6 +14,6 @@ public sealed class TemplateRoutingDns : Migration
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.DropColumn("RoutingDnsJson", "Templates");
+        migrationBuilder.Sql("ALTER TABLE Templates DROP COLUMN RoutingDnsJson;");
     }
 }

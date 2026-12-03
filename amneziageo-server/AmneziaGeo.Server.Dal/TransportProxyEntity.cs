@@ -37,6 +37,7 @@ public sealed class TransportProxyEntity
     public string Pin { get; set; } = string.Empty;
     public string TargetsJson { get; set; } = string.Empty;
     public string TokensJson { get; set; } = string.Empty;
+    public string UpstreamCredential { get; set; } = string.Empty;
     public bool AllowAnonymous { get; set; }
     public long AccessVersion { get; set; }
     public string Secret { get; set; } = string.Empty;

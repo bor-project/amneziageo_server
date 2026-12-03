@@ -1,5 +1,6 @@
 using System.Globalization;
 using AmneziaGeo.Server.Core.Proxy;
+using AmneziaGeo.Server.Core.Panel;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using AmneziaGeo.Server.Awg.Config;
@@ -246,6 +247,7 @@ public sealed partial class TransportProxyStore
         held.UseCertificate = draft.UseCertificate;
         held.HttpMethod = draft.HttpMethod;
         held.Hosted = draft.Hosted;
+        held.UpstreamCredential = draft.Hosted ? string.Empty : draft.UpstreamCredential;
         held.ProtocolVersion = draft.ProtocolVersion;
         held.Path = draft.Path.Trim().Trim('/');
         held.Certificate = draft.Certificate.Trim();
@@ -291,7 +293,7 @@ public sealed partial class TransportProxyStore
     }, ct);
 
     /// <summary>
-    /// Removes a proxy and its template references.
+    /// Removes a proxy and its assignments.
     /// </summary>
     public async Task RemoveAsync(long id, CancellationToken ct)
     {
@@ -312,12 +314,22 @@ public sealed partial class TransportProxyStore
                 template.ProxyIds = string.Join(", ", Numbers(template.ProxyIds).Where(one => one != id));
             }
 
+            foreach (var client in await _db.Clients.Where(one => one.ProxyIds != null).ToListAsync(ct).ConfigureAwait(false))
+            {
+                var ids = Numbers(client.ProxyIds!);
+                if (ids.Contains(id))
+                {
+                    client.ProxyIds = string.Join(", ", ids.Where(one => one != id));
+                    client.UpdatedUtc = DateTimeOffset.UtcNow;
+                }
+            }
+
             await _db.SaveChangesAsync(ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Returns the clients authorized by their current template.
+    /// Returns the credentials authorized by the proxy assignments.
     /// </summary>
     public async Task<IReadOnlyList<string>> CredentialsAsync(TransportProxyEntity proxy, CancellationToken ct)
     {
@@ -325,9 +337,11 @@ public sealed partial class TransportProxyStore
         var selected = templates.Where(template => Numbers(template.ProxyIds).Contains(proxy.Id)).Select(template => template.Id).ToArray();
         var fallback = (await new TemplateStore(_db).EffectiveAsync(null, ct).ConfigureAwait(false))?.ProxyIds.Contains(proxy.Id) == true;
         var clients = await _db.Clients.AsNoTracking()
-            .Where(client => client.IsEnabled && (client.TemplateId == null ? fallback : selected.Contains(client.TemplateId.Value)))
-            .Select(client => client.Id).ToListAsync(ct).ConfigureAwait(false);
-        var credentials = clients.Select(id => Credential(proxy, id)).Concat(TokenCredentials(proxy));
+            .Where(client => client.IsEnabled && (client.ProxyIds != null
+                || (client.TemplateId == null ? fallback : selected.Contains(client.TemplateId.Value))))
+            .Select(client => new { client.Id, client.ProxyIds }).ToListAsync(ct).ConfigureAwait(false);
+        var credentials = clients.Where(client => client.ProxyIds is null || Numbers(client.ProxyIds).Contains(proxy.Id))
+            .Select(client => Credential(proxy, client.Id)).Concat(TokenCredentials(proxy));
         return [.. (proxy.AllowAnonymous ? credentials.Append(ProxyAccess.AnonymousCredential) : credentials).Distinct(StringComparer.Ordinal)];
     }
 
@@ -414,6 +428,40 @@ public sealed partial class TransportProxyStore
 
     private static IReadOnlyList<long> Numbers(string text) => [.. text.Split(',', StringSplitOptions.RemoveEmptyEntries)
         .Select(part => long.TryParse(part.Trim(), out var id) ? id : 0).Where(id => id > 0).Distinct()];
+
+    internal static IReadOnlyList<long>? ReadIds(string? text) => text is null ? null : Numbers(text);
+
+    internal static async Task<PanelFault?> CheckIdsAsync(AppDbContext db, IReadOnlyList<long>? ids,
+        IReadOnlyList<long>? previous, CancellationToken ct)
+    {
+        if (ids is null || ids.Count == 0)
+        {
+            return null;
+        }
+
+        if (ids.Count > 256)
+        {
+            return new("too-many-proxies", "a list carries at most 256 proxies");
+        }
+
+        var found = await db.TransportProxies.AsNoTracking().Where(proxy => ids.Contains(proxy.Id))
+            .Select(proxy => new { proxy.Id, proxy.IsEnabled, proxy.UseCertificate, proxy.OriginHttp })
+            .ToDictionaryAsync(proxy => proxy.Id, ct).ConfigureAwait(false);
+        foreach (var id in ids)
+        {
+            if (!found.TryGetValue(id, out var proxy))
+            {
+                return new("unknown-proxy", $"there is no proxy under the number {id}");
+            }
+
+            if (previous?.Contains(id) != true && (!proxy.IsEnabled || proxy.UseCertificate == false || proxy.OriginHttp))
+            {
+                return new("proxy-tls-required", "the selected proxy requires TLS");
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// Derives the transport credential of a client.

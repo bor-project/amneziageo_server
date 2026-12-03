@@ -68,6 +68,11 @@ public sealed record TunnelClient
     public IReadOnlyList<string> Dns { get; init; } = [];
 
     /// <summary>
+    /// Overrides the ordered proxy list.
+    /// </summary>
+    public IReadOnlyList<long>? ProxyIds { get; init; }
+
+    /// <summary>
     /// The subscription that hands the client out, empty for none.
     /// </summary>
     public string SubscriptionId { get; init; } = string.Empty;

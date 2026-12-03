@@ -17,6 +17,6 @@ public sealed class TransportProxyOrder : Migration
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.DropColumn("Position", "TransportProxies");
+        migrationBuilder.Sql("ALTER TABLE TransportProxies DROP COLUMN Position;");
     }
 }

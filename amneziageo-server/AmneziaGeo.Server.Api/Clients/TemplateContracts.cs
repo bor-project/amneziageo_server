@@ -27,6 +27,7 @@ public sealed record TemplateResponse(
     bool PresetsOnly = false,
     IReadOnlyList<long>? ProxyIds = null,
     TrafficLimits? Limits = null,
+    bool ProxyFailover = false,
     TemplateRoutingDns? RoutingDns = null);
 
 /// <summary>
@@ -45,6 +46,7 @@ public sealed record TemplateRequest(
     bool? PresetsOnly = null,
     IReadOnlyList<long>? ProxyIds = null,
     TrafficLimits? Limits = null,
+    bool? ProxyFailover = null,
     TemplateRoutingDns? RoutingDns = null);
 
 /// <summary>
@@ -129,6 +131,7 @@ public static class TemplateAnswers
             template.PresetsOnly,
             template.ProxyIds,
             template.Limits,
+            template.ProxyFailover,
             template.RoutingDns);
     }
 
@@ -172,6 +175,7 @@ public static class TemplateAnswers
             Keepalive = request.Keepalive,
             Presets = [.. (request.Presets ?? []).Distinct()],
             ProxyIds = [.. (request.ProxyIds ?? []).Distinct()],
+            ProxyFailover = request.ProxyFailover ?? false,
             PresetsOnly = request.PresetsOnly ?? false,
             StandIns = request.StandIns ?? false,
             Limits = request.Limits,
@@ -196,6 +200,7 @@ public static class TemplateAnswers
             Limits = request.Limits ?? held.Limits,
             RoutingDns = request.RoutingDns ?? held.RoutingDns,
             ProxyIds = request.ProxyIds is null ? held.ProxyIds : asked.ProxyIds,
+            ProxyFailover = request.ProxyFailover ?? held.ProxyFailover,
             PresetsOnly = request.PresetsOnly ?? (held.PresetsOnly && asked.Presets.Count > 0),
         };
     }

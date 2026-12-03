@@ -51,6 +51,7 @@ export interface Client {
   isEnabled: boolean
   note: string
   templateId: number | null
+  proxyIds?: number[] | null
   subscriptionId: string
   dailyLimit: number
   limits: TrafficLimits | null
@@ -76,6 +77,7 @@ export interface ClientDraft {
   isEnabled: boolean
   note: string
   templateId: number | null
+  proxyIds?: number[] | null
   subscriptionId: string
   dailyLimit: number
   limits: TrafficLimits | null
@@ -175,6 +177,7 @@ export function draftOf(one: Client): ClientDraft {
     isEnabled: one.isEnabled,
     note: one.note,
     templateId: one.templateId,
+    proxyIds: one.proxyIds ?? null,
     subscriptionId: one.subscriptionId,
     dailyLimit: one.dailyLimit,
     limits: one.limits ?? null,
