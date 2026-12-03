@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using AmneziaGeo.Server.Awg.Client;
 
 namespace AmneziaGeo.Server.Awg.Config;
@@ -263,6 +264,12 @@ public sealed record ServerConfig
     /// The obfuscation the endpoint carries.
     /// </summary>
     public ObfuscationSettings Obfuscation { get; init; } = new();
+
+    /// <summary>
+    /// Identifies the selected signature profile.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CpsProfile { get; init; }
 
     /// <summary>
     /// When the endpoint was added.

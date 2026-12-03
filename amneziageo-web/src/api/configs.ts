@@ -23,6 +23,7 @@ export interface Obfuscation {
   i3: string | null
   i4: string | null
   i5: string | null
+  cpsProfile?: "quic" | "custom" | null
   headerProtectionKey: string
   contentPaddingAddition: string
   rekeyAfterTime: string
@@ -152,6 +153,12 @@ export function usePresharedKey() {
 export function useKeyPair() {
   return useMutation({
     mutationFn: async () => (await client.post<KeyPair>("/configs/keys")).data,
+  })
+}
+
+export function useQuicProfile(group: "configs" | "outbounds") {
+  return useMutation({
+    mutationFn: async () => (await client.post<{ i1: string }>(`/${group}/cps/quic`)).data,
   })
 }
 

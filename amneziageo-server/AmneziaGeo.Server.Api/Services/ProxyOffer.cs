@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Core.Tls;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
@@ -91,7 +92,7 @@ public sealed class ProxyOffer : IHelloFeature
         {
             var proxyHost = proxy.Host.Length > 0 ? proxy.Host : host;
             if (Uri.CheckHostName(proxyHost) == UriHostNameType.Unknown
-                || ProxySecurity.Check(proxy, out var pin, chain, key, publicName: host) is not null)
+                || ProxySecurity.Check(proxy, out var pin, chain, key, publicName: host, selection: services.GetService<CertificateSelection>()) is not null)
             {
                 continue;
             }

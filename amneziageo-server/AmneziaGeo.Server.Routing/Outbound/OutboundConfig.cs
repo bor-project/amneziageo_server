@@ -135,6 +135,11 @@ public sealed record OutboundConfig
     public ObfuscationSettings Obfuscation { get; init; } = new();
 
     /// <summary>
+    /// Identifies the selected signature profile.
+    /// </summary>
+    public string? CpsProfile { get; init; }
+
+    /// <summary>
     /// The mark that sends a packet out through this outbound.
     /// </summary>
     public uint Mark { get; init; }

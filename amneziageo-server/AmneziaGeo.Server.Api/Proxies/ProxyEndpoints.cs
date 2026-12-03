@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Core.Tls;
 using AmneziaGeo.Server.Api.Auth;
 using System.Net.Sockets;
 using Microsoft.EntityFrameworkCore;
@@ -91,7 +92,8 @@ public static class ProxyEndpoints
 
             var panel = context.RequestServices.GetRequiredService<PanelSettings>();
             var options = context.RequestServices.GetRequiredService<WebOptions>();
-            if (ProxySecurity.Check(proxy, Listening.Chain(options, panel), Listening.Key(options, panel)) is { } fault)
+            if (ProxySecurity.Check(proxy, Listening.Chain(options, panel), Listening.Key(options, panel),
+                selection: context.RequestServices.GetService<CertificateSelection>()) is { } fault)
             {
                 return Refuse(fault.Code, fault.Message, 409);
             }
@@ -128,7 +130,8 @@ public static class ProxyEndpoints
 
         var panel = services.GetRequiredService<PanelSettings>();
         var options = services.GetRequiredService<WebOptions>();
-        if (ProxySecurity.Check(draft, Listening.Chain(options, panel), Listening.Key(options, panel), logger) is { } certificate)
+        if (ProxySecurity.Check(draft, Listening.Chain(options, panel), Listening.Key(options, panel), logger,
+                selection: services.GetService<CertificateSelection>()) is { } certificate)
         {
             return Refuse(certificate.Code, certificate.Message);
         }

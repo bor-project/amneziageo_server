@@ -77,6 +77,7 @@ public static class ServerDatabase
         services.AddScoped<StandInStore>();
         services.AddScoped<AccessStore>();
         services.AddScoped<PanelStore>();
+        services.AddScoped<CertificateCatalogStore>();
         services.AddScoped<TermsStore>();
         services.AddScoped<TemplateStore>();
         services.AddScoped<TransportProxyStore>();

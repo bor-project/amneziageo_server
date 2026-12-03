@@ -1,3 +1,5 @@
+using AmneziaGeo.Server.Core.Tls;
+using CatalogCertificateFiles = AmneziaGeo.Server.Core.Tls.CertificateFiles;
 using AmneziaGeo.Server.Api.Dns;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -72,6 +74,38 @@ public sealed class ServiceTrustTests
         var identity = ServiceTrust.Of(endpoint, new WebOptions(), panel, subscription: subscription, proxies: selector, configured: [proxy]);
         Assert.Equal(proxy.Host, identity!.Name);
         Assert.Equal(proxyIdentity.Pin.ToLowerInvariant(), identity.Pin);
+    }
+
+    [Fact]
+    public void CatalogIdentityOnAnExactAddressCanBeAdvertisedForADnsName()
+    {
+        using var first = new ProxyTlsFixture("front.example.net");
+        using var second = new ProxyTlsFixture("front.example.net");
+        var proxy = first.Proxy();
+        proxy.Certificate = string.Empty;
+        proxy.CertificateKey = string.Empty;
+        proxy.Pin = string.Empty;
+        var endpoint = ConfigDefaults.Fresh("vpn") with { Host = proxy.Host, ServicesPort = proxy.Port };
+        var panel = PanelDefaults.Settings with { Certificate = string.Empty, CertificateKey = string.Empty };
+        var selection = new CertificateSelection();
+        var binding = new CertificateBinding(1, TlsTransport.Tcp, "192.0.2.41", proxy.Port, proxy.Host);
+        var files = new Dictionary<long, CatalogCertificateFiles>
+        {
+            [1] = new(first.Chain, first.Key),
+            [2] = new(second.Chain, second.Key),
+        };
+
+        selection.Update([binding], files);
+        Assert.Null(ProxySecurity.Check(proxy, out var pin, selection: selection));
+        Assert.Equal(first.Pin, pin, ignoreCase: true);
+        var identity = ServiceTrust.Of(endpoint, new WebOptions(), panel, selection: selection);
+        Assert.Equal(first.Pin, identity!.Pin, ignoreCase: true);
+
+        selection.Update([binding, binding with { CertificateId = 2, Address = "2001:db8::41" }], files);
+        Assert.Equal("proxy-certificate-pin-ambiguous", ProxySecurity.Check(proxy, selection: selection)?.Code);
+        Assert.Null(ServiceTrust.Of(endpoint, new WebOptions(), panel, selection: selection));
+        Assert.Null(ProxySecurity.Check(proxy, out var exactPin, selection: selection, localAddress: System.Net.IPAddress.Parse("2001:db8::41")));
+        Assert.Equal(second.Pin, exactPin, ignoreCase: true);
     }
 
     [Fact]

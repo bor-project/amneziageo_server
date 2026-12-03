@@ -253,6 +253,25 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
             entity.Property(row => row.Login).HasMaxLength(256);
         });
 
+        builder.Entity<CertificateCatalogEntity>(entity =>
+        {
+            entity.ToTable("CertificateCatalog");
+            entity.Property(row => row.Name).HasMaxLength(CertificateCatalogStore.NameLength);
+            entity.Property(row => row.ChainPath).HasMaxLength(CertificateCatalogStore.PathLength);
+            entity.Property(row => row.KeyPath).HasMaxLength(CertificateCatalogStore.PathLength);
+        });
+
+        builder.Entity<CertificateBindingEntity>(entity =>
+        {
+            entity.ToTable("CertificateBindings");
+            entity.HasKey(row => new { row.Transport, row.Address, row.Port, row.ServerName });
+            entity.Property(row => row.Transport).HasConversion<string>().HasMaxLength(8);
+            entity.Property(row => row.Address).HasMaxLength(64);
+            entity.Property(row => row.ServerName).HasMaxLength(253);
+            entity.HasOne<CertificateCatalogEntity>().WithMany().HasForeignKey(row => row.CertificateId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
         builder.Entity<PanelEntity>(entity =>
         {
             entity.Property(row => row.Listen).HasMaxLength(1024);

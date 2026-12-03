@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Text.Json;
+using AmneziaGeo.Server.Core.Tls;
 using System.Security.Cryptography.X509Certificates;
 using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Routing.Udp;
@@ -13,9 +15,10 @@ namespace AmneziaGeo.Server.Api.Proxies;
 /// <summary>
 /// Runs QUIC listeners with destination and credential restrictions.
 /// </summary>
-public sealed class QuicHost(string directory, string executable, ILogger logger, UdpPorts? udp = null) : IAsyncDisposable
+public sealed class QuicHost(string directory, string executable, ILogger logger, UdpPorts? udp = null,
+    CertificateSelection? certificates = null) : IAsyncDisposable
 {
-    private readonly Dictionary<int, (string Configuration, Process Process)> _children = [];
+    private readonly Dictionary<int, (string Configuration, string Manifest, Process Process)> _children = [];
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     public static string Rules(IReadOnlyList<ProxyServiceEntry> proxies)
@@ -43,6 +46,8 @@ public sealed class QuicHost(string directory, string executable, ILogger logger
         {
             var faults = new Dictionary<long, string>();
             var ports = proxies.GroupBy(one => one.ListenPort == 0 ? one.Port : one.ListenPort).ToDictionary(group => group.Key, group => group.ToArray());
+            var bindings = certificates?.Assignments().Where(one => one.Binding.Transport == TlsTransport.Udp)
+                .ToLookup(one => one.Binding.Port);
             foreach (var port in _children.Keys.Where(port => !ports.ContainsKey(port)).ToArray())
             {
                 await StopAsync(port).ConfigureAwait(false);
@@ -53,27 +58,42 @@ public sealed class QuicHost(string directory, string executable, ILogger logger
                 var first = entries[0];
                 var backend = udp?.Quic.GetValueOrDefault(port) ?? 0;
                 var address = backend > 0 ? "127.0.0.1:" + backend : "[::]:" + port;
-                var configuration = address + "\n" + Rules(entries) + "\n" + first.Certificate + "\n" + first.CertificateKey;
-                if (entries.Any(one => ProxySecurity.Check(ProxySecurity.Of(one), logger: logger) is not null || one.Certificate.Length == 0
+                var rules = Rules(entries);
+                var configuration = address + "\n" + rules;
+                var assignments = bindings?[port].ToArray() ?? [];
+                if (assignments.Length == 0 && entries.Any(one => one.Certificate.Length == 0
+                    || ProxySecurity.Check(ProxySecurity.Of(one), logger: logger) is not null
                     || !SameCertificate(one.Certificate, one.CertificateKey, first.Certificate, first.CertificateKey, logger)))
                 {
                     await StopAsync(port).ConfigureAwait(false);
-                    foreach (var entry in entries)
-                    {
-                        faults[entry.Id] = "quic-port-requires-one-certificate";
-                    }
-
+                    Refuse(faults, entries, "quic-port-requires-one-certificate");
                     continue;
                 }
 
-                if (_children.TryGetValue(port, out var held) && held.Configuration == configuration && !held.Process.HasExited)
-                {
-                    continue;
-                }
-
-                await StopAsync(port).ConfigureAwait(false);
+                var mapPath = Path.GetFullPath(Path.Combine(directory, "quic-" + port + ".tls.json"));
                 try
                 {
+                    var plan = QuicCertificatePlan.Create(port, entries, assignments, backend > 0 && OperatingSystem.IsLinux() ? udp : null, logger);
+                    if (plan.Startup is not { } material)
+                    {
+                        await StopAsync(port).ConfigureAwait(false);
+                        Refuse(faults, entries, "proxy-certificate-missing");
+                        continue;
+                    }
+
+                    var manifest = JsonSerializer.Serialize(plan, ProxyCatalog.Json);
+                    if (_children.TryGetValue(port, out var held) && held.Configuration == configuration && !held.Process.HasExited)
+                    {
+                        if (held.Manifest != manifest)
+                        {
+                            await ProxyCatalog.WriteAsync(mapPath, plan, ct).ConfigureAwait(false);
+                            _children[port] = (configuration, manifest, held.Process);
+                        }
+                        continue;
+                    }
+
+                    await ProxyCatalog.WriteAsync(mapPath, plan, ct).ConfigureAwait(false);
+                    await StopAsync(port).ConfigureAwait(false);
                     if (OperatingSystem.IsWindows())
                     {
                         Directory.CreateDirectory(directory);
@@ -83,7 +103,7 @@ public sealed class QuicHost(string directory, string executable, ILogger logger
                         Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
                     }
                     var file = Path.Combine(directory, "quic-" + port + ".yaml");
-                    await File.WriteAllTextAsync(file, Rules(entries), ct).ConfigureAwait(false);
+                    await File.WriteAllTextAsync(file, rules, ct).ConfigureAwait(false);
                     if (!OperatingSystem.IsWindows())
                     {
                         File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
@@ -93,18 +113,19 @@ public sealed class QuicHost(string directory, string executable, ILogger logger
                         UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,
                     } };
                     foreach (var argument in new[] { "server", "wts://" + address, "--enable-webtransport", "--restrict-config", file,
-                        "--tls-certificate", first.Certificate, "--tls-private-key", first.CertificateKey.Length > 0 ? first.CertificateKey : first.Certificate })
+                        "--tls-certificate", material.ChainPath, "--tls-private-key", material.KeyPath })
                     {
                         process.StartInfo.ArgumentList.Add(argument);
                     }
 
+                    process.StartInfo.Environment["AMNEZIAGEO_QUIC_CERTIFICATE_MAP"] = mapPath;
                     if (!process.Start())
                     {
                         process.Dispose();
                         throw new IOException("The QUIC listener did not start.");
                     }
 
-                    _children[port] = (configuration, process);
+                    _children[port] = (configuration, manifest, process);
                     _ = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, CancellationToken.None);
                     _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null, CancellationToken.None);
                     await Task.Delay(250, ct).ConfigureAwait(false);
@@ -113,14 +134,14 @@ public sealed class QuicHost(string directory, string executable, ILogger logger
                         throw new IOException("The QUIC listener exited with code " + process.ExitCode + ".");
                     }
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException or System.ComponentModel.Win32Exception)
                 {
-                    logger.LogWarning(ex, "The QUIC listener on UDP port {Port} did not start", port);
-                    await StopAsync(port).ConfigureAwait(false);
-                    foreach (var entry in entries)
+                    logger.LogWarning(ex, "The QUIC listener on UDP port {Port} could not apply its configuration", port);
+                    if (_children.TryGetValue(port, out var child) && child.Process.HasExited)
                     {
-                        faults[entry.Id] = "quic-listener-unavailable";
+                        await StopAsync(port).ConfigureAwait(false);
                     }
+                    Refuse(faults, entries, "quic-listener-unavailable");
                 }
             }
 
@@ -129,6 +150,14 @@ public sealed class QuicHost(string directory, string executable, ILogger logger
         finally
         {
             _gate.Release();
+        }
+    }
+
+    private static void Refuse(Dictionary<long, string> faults, IEnumerable<ProxyServiceEntry> entries, string code)
+    {
+        foreach (var entry in entries)
+        {
+            faults[entry.Id] = code;
         }
     }
 

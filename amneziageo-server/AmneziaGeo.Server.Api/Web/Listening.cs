@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Core.Tls;
 using System.Globalization;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Proxies;
@@ -109,7 +110,16 @@ public static class Listening
 
         var plan = Bound(entries);
         var certificate = WebCertificate.Of(Chain(options, settings), Key(options, settings));
+        builder.Services.AddSingleton(provider =>
+        {
+            var logger = provider.GetRequiredService<ILogger<CertificateCatalogRefresh>>();
+            return new CertificateSelection((error, id) =>
+                logger.LogWarning(error, "TLS material for certificate {CertificateId} could not be loaded", id));
+        });
+        builder.Services.AddSingleton<CertificateCatalogRefresh>();
+        builder.Services.AddHostedService(provider => provider.GetRequiredService<CertificateCatalogRefresh>());
         builder.Services.AddSingleton(new PanelCertificates(certificate));
+        builder.Services.AddSingleton<PanelCertificateRenewal>();
         var proxyCertificates = new ProxyCertificates();
         builder.Services.AddSingleton(proxyCertificates);
         builder.Services.AddSingleton(options);
@@ -122,14 +132,15 @@ public static class Listening
             Path.Combine(Path.GetDirectoryName(path) ?? ".", HealthFile)));
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
+            var selection = kestrel.ApplicationServices.GetRequiredService<CertificateSelection>();
             foreach (var port in plan.AnyPorts)
             {
-                kestrel.ListenAnyIP(port, listen => Secure(listen, certificate, proxyCertificates, port));
+                kestrel.ListenAnyIP(port, listen => Secure(listen, certificate, proxyCertificates, port, selection));
             }
 
             foreach (var point in plan.Points)
             {
-                kestrel.Listen(point, listen => Secure(listen, certificate, proxyCertificates, point.Port));
+                kestrel.Listen(point, listen => Secure(listen, certificate, proxyCertificates, point.Port, selection));
             }
         });
         Inline(builder.WebHost, options);
@@ -358,12 +369,13 @@ public static class Listening
     /// <summary>
     /// Puts a listener under the certificate, leaving it plain without one.
     /// </summary>
-    internal static void Secure(ListenOptions listen, WebCertificate? certificate, ProxyCertificates? proxies = null, int port = 0)
+    internal static void Secure(ListenOptions listen, WebCertificate? certificate, ProxyCertificates? proxies = null, int port = 0,
+        CertificateSelection? selection = null, bool allowPlain = true)
     {
-        var gate = new PlainGate(() => certificate is null);
+        var gate = new PlainGate(() => allowPlain && certificate is null);
         listen.Use(next => connection => gate.SortAsync(connection, next));
-        listen.UseHttps(https => https.ServerCertificateSelector = (_, host) => proxies?.Pick(port, host)
-            ?? (certificate is null && string.IsNullOrEmpty(host) ? proxies?.Default(port) : null) ?? certificate?.Current());
+        ListenerTls.Secure(listen, selection, port, host => (certificate is null && string.IsNullOrEmpty(host)
+            ? proxies?.Default(port) : null) ?? certificate?.Current(), host => proxies?.Pick(port, host));
         listen.Use(gate.Keep);
     }
 }

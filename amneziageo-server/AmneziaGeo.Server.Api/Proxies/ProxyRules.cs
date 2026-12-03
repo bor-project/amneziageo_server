@@ -1,7 +1,9 @@
+using System.Net;
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Core.Proxy;
+using AmneziaGeo.Server.Core.Tls;
 using AmneziaGeo.Server.Dal;
 using Microsoft.EntityFrameworkCore;
 
@@ -13,13 +15,15 @@ namespace AmneziaGeo.Server.Api.Proxies;
 public sealed class ProxyRules
 {
     private readonly AppDbContext db;
+    private readonly CertificateSelection? _certificates;
 
     /// <summary>
     /// ctor
     /// </summary>
-    public ProxyRules(AppDbContext context)
+    public ProxyRules(AppDbContext context, CertificateSelection? certificates = null)
     {
         db = context;
+        _certificates = certificates;
     }
     /// <summary>
     /// Returns the conflicting entity for a path.
@@ -157,11 +161,49 @@ public sealed class ProxyRules
         var port = proxy.ListenPort == 0 ? proxy.Port : proxy.ListenPort;
         var peers = await db.TransportProxies.AsNoTracking().Where(one => one.Id != id && one.IsEnabled && one.Hosted && one.Transport == "quic")
             .ToListAsync(ct).ConfigureAwait(false);
-        return peers.Any(one => (one.ListenPort == 0 ? one.Port : one.ListenPort) == port
-            && !QuicHost.SameCertificate(Certificate(one, chain, key).Chain, Certificate(one, chain, key).Key,
-                Certificate(proxy, chain, key).Chain, Certificate(proxy, chain, key).Key))
-            ? "QUIC proxies on one UDP port require the same certificate" : null;
+        var assigned = _certificates?.Assignments().Where(one => one.Binding.Transport == TlsTransport.Udp
+            && one.Binding.Port == port && one.Certificate is not null).Select(one => one.Binding).ToArray() ?? [];
+        var bindings = new CertificateBindings(assigned);
+        var name = QuicCertificatePlan.Name(proxy.ServerName, proxy.Host);
+        var files = Certificate(proxy, chain, key);
+        foreach (var other in peers.Where(one => (one.ListenPort == 0 ? one.Port : one.ListenPort) == port))
+        {
+            var theirs = Certificate(other, chain, key);
+            if (QuicHost.SameCertificate(theirs.Chain, theirs.Key, files.Chain, files.Key))
+            {
+                continue;
+            }
+
+            if (assigned.Length == 0)
+            {
+                return "QUIC proxies on one UDP port require the same certificate";
+            }
+
+            var otherName = QuicCertificatePlan.Name(other.ServerName, other.Host);
+            if (!string.Equals(name, otherName, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (name.Length > 0 && bindings.PickNamed(TlsTransport.Udp, null, port, name) is not null)
+            {
+                continue;
+            }
+
+            if (name.Length == 0 && HasDefault(bindings, proxy, port) && HasDefault(bindings, other, port))
+            {
+                continue;
+            }
+
+            return "QUIC proxies with the same TLS name on one UDP port require one certificate assignment";
+        }
+
+        return null;
     }
+
+    private static bool HasDefault(CertificateBindings bindings, TransportProxyEntity proxy, int port) =>
+        IPAddress.TryParse((proxy.ServerName.Length > 0 ? proxy.ServerName : proxy.Host).Trim('[', ']'), out var address)
+        && bindings.PickDefault(TlsTransport.Udp, address, port) is not null;
 
     private static (string Chain, string Key) Certificate(TransportProxyEntity proxy, string chain, string key) =>
         (proxy.Certificate.Length > 0 ? proxy.Certificate : chain,

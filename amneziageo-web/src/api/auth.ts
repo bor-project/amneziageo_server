@@ -22,6 +22,9 @@ export interface Session {
 }
 
 const complaints: Record<string, TextKey> = {
+  "certificate-renewing": "certificate.renewing",
+  "certificate-renewal-unavailable": "certificate.renewUnavailable",
+  "certificate-renewal-failed": "certificate.renewFailed",
   "empty-rule-list": "error.noEntryAddresses",
   "bad-rule-dns": "error.badRuleDns",
   "traffic-rule-in-use": "error.trafficRuleInUse",
@@ -225,6 +228,15 @@ const complaints: Record<string, TextKey> = {
   "certificate-not-found": "error.certificateNotFound",
   "certificate-is-folder": "error.certificateIsFolder",
   "certificate-denied": "error.certificateDenied",
+  "bad-certificate-name": "error.badName",
+  "bad-certificate-path": "certificate.badPaths",
+  "bad-certificate-identity": "certificate.badIdentities",
+  "bad-certificate-binding": "certificate.badBinding",
+  "unknown-certificate": "certificate.notFound",
+  "certificate-in-use": "certificate.inUse",
+  "certificate-name-mismatch": "certificate.sanMismatch",
+  "certificate-binding-conflict": "certificate.bindingConflict",
+  "certificate-output-failed": "certificate.outputFailed",
   "certificate-unreadable": "error.certificateUnreadable",
   "certificate-empty": "error.certificateEmpty",
   "certificate-invalid": "error.certificateInvalid",

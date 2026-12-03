@@ -32,7 +32,8 @@ public sealed record ObfuscationBody(
     string? KeepaliveTimeout,
     string? MaxHandshakeAttempts,
     bool RandomTrailers,
-    bool DisableCookies);
+    bool DisableCookies,
+    string? CpsProfile = null);
 
 /// <summary>
 /// An endpoint as the interface reads it.
@@ -163,7 +164,7 @@ public static class ConfigAnswers
         config.PublicKey,
         secrets ? config.PrivateKey : null,
         secrets ? config.PresharedKey : null,
-        Obfuscation(config.Obfuscation, secrets),
+        Obfuscation(config.Obfuscation, secrets, config.CpsProfile),
         config.CreatedUtc,
         config.UpdatedUtc,
         config.IsDefault,
@@ -174,7 +175,7 @@ public static class ConfigAnswers
     /// <summary>
     /// Describes the obfuscation of an endpoint as the interface reads it.
     /// </summary>
-    public static ObfuscationBody Obfuscation(ObfuscationSettings settings, bool secrets) => new(
+    public static ObfuscationBody Obfuscation(ObfuscationSettings settings, bool secrets, string? cpsProfile = null) => new(
         settings.Jc,
         settings.Jmin,
         settings.Jmax,
@@ -199,7 +200,8 @@ public static class ConfigAnswers
         settings.KeepaliveTimeout,
         settings.MaxHandshakeAttempts,
         settings.RandomTrailers,
-        settings.DisableCookies);
+        settings.DisableCookies,
+        cpsProfile);
 
     /// <summary>
     /// Reads the endpoint an interface sends; a request without opened keeps the one held.
@@ -234,6 +236,7 @@ public static class ConfigAnswers
             ? Curve25519.PublicOf(request.PrivateKey!.Trim()) : held?.PublicKey ?? string.Empty,
         PresharedKey = (request.PresharedKey ?? string.Empty).Trim(),
         Obfuscation = Settings(request.Obfuscation),
+        CpsProfile = Profile(request.Obfuscation),
     };
 
     /// <summary>
@@ -269,6 +272,17 @@ public static class ConfigAnswers
             RandomTrailers = body.RandomTrailers,
             DisableCookies = body.DisableCookies,
         };
+
+    internal static string? Profile(ObfuscationBody? body) => body?.CpsProfile switch
+    {
+        QuicSignature.Profile when !string.IsNullOrWhiteSpace(body.I1)
+            && string.IsNullOrWhiteSpace(body.I2) && string.IsNullOrWhiteSpace(body.I3)
+            && string.IsNullOrWhiteSpace(body.I4) && string.IsNullOrWhiteSpace(body.I5) => QuicSignature.Profile,
+        "custom" when !string.IsNullOrWhiteSpace(body.I1) || !string.IsNullOrWhiteSpace(body.I2)
+            || !string.IsNullOrWhiteSpace(body.I3) || !string.IsNullOrWhiteSpace(body.I4)
+            || !string.IsNullOrWhiteSpace(body.I5) => "custom",
+        _ => null,
+    };
 
     private static string Text(string? value) => (value ?? string.Empty).Trim();
 }

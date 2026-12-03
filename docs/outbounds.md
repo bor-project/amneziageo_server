@@ -32,6 +32,7 @@ without brackets in the panel, with the port in its own field. In a client confi
 | `GET /api/outbounds/{id}` | `state:read` |
 | `GET /api/outbounds/draft` | `routing:write` |
 | `POST /api/outbounds/keys` | `routing:write` |
+| `POST /api/outbounds/cps/quic` | `routing:write` |
 | `POST /api/outbounds/import` | `routing:write` |
 | `POST /api/outbounds` | `routing:write` |
 | `PUT /api/outbounds/{id}` | `routing:write` |
@@ -95,7 +96,8 @@ without a path it comes under `v1`, the path of the endpoints of the releases be
 | Obfuscation | the AmneziaWG shape, which has to match the server exactly |
 
 A tunnel with no obfuscation at all is a plain WireGuard tunnel, and nothing is sent to the kernel about
-it. A tunnel that carries some of it is checked the way an endpoint is.
+it. A tunnel that carries some of it is checked the way an endpoint is. The linked server uses the same
+[signature packet profiles](configs.md#signature-packet-profiles) in its **Obfuscation** section.
 
 ## The probe
 

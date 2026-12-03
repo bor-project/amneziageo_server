@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Core.Tls;
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Api.Rules;
 using AmneziaGeo.Server.Api.Proxies;
@@ -211,7 +212,8 @@ public static class TemplateEndpoints
         foreach (var id in selected.Except(previous ?? []))
         {
             if (await store.FindAsync(id, ct).ConfigureAwait(false) is { } proxy
-                && ProxySecurity.Check(proxy, Listening.Chain(options, panel), Listening.Key(options, panel)) is { } fault)
+                && ProxySecurity.Check(proxy, Listening.Chain(options, panel), Listening.Key(options, panel),
+                    selection: services.GetService<CertificateSelection>()) is { } fault)
             {
                 return Refuse(StatusCodes.Status400BadRequest, fault.Code, fault.Message);
             }

@@ -164,7 +164,7 @@ public sealed class SharedUdpHost(UdpPorts ports, IHostNetwork network, IAwgDevi
 
                     if (!_fronts.TryGetValue(port, out var front))
                     {
-                        front = new UdpFront(port, logger);
+                        front = new UdpFront(port, logger, OperatingSystem.IsLinux() ? ports.QuicRelayAddress : null);
                         _fronts[port] = front;
                         created.Add(port);
                     }

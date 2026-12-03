@@ -36,6 +36,7 @@ public static class OutboundEndpoints
             return Results.Ok(proxies.Select(one => new { one.Id, one.Name, one.Host, one.Port, one.AllowAnonymous }));
         });
         writing.MapPost("/keys", Keys);
+        writing.MapPost("/cps/quic", ConfigEndpoints.QuicProfile);
         writing.MapPost("/import", Import);
         writing.MapPost("/", AddAsync).AddEndpointFilter<UdpChangesFilter>();
         writing.MapPut("/{id:long}", ChangeAsync).AddEndpointFilter<UdpChangesFilter>();

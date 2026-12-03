@@ -222,7 +222,7 @@ public sealed class MenuBootResumeTests
         using var folder = new MenuDockerTests.Folder();
         var (code, told, error) = await MenuQuestionsTests.RunAsync(MenuRebootTests.Layout(folder) +
             $"installation_resumed=1; given[questions_saved]=yes; given[kind]={kind}; given[restore]=; given[channel]=stable; given[docker_dir]='{folder.Path}/compose'; " +
-            "assess_host() { :; }; ask_installation() { echo UNEXPECTED-QUESTIONS; return 1; }; plan() { :; }; answer_yes() { :; }; " +
+            "assess_host() { :; }; assess_package_host() { :; }; ask_installation() { echo UNEXPECTED-QUESTIONS; return 1; }; plan() { :; }; answer_yes() { :; }; " +
             "upgrade_system() { :; }; prepare_host() { :; }; install_package() { :; }; install_container() { :; }; wait_panel() { :; }; " +
             "settle_self() { :; }; start_panel() { :; }; put_shortcut() { :; }; first_admin() { :; }; place_panel() { :; }; " +
             "install_routing_defaults() { :; }; first_endpoint() { :; }; guard_host() { :; }; install_doors() { :; }; final_check() { :; }; " +

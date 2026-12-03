@@ -631,6 +631,7 @@ public sealed class ConfigStore
         CreatedUtc = entity.CreatedUtc,
         UpdatedUtc = entity.UpdatedUtc,
         Obfuscation = Obfuscations.Of(entity),
+        CpsProfile = entity.CpsProfile,
     };
 
     private static void Write(ConfigEntity entity, ServerConfig config)
@@ -658,6 +659,7 @@ public sealed class ConfigStore
         entity.PublicKey = Curve25519.PublicOf(config.PrivateKey);
         entity.PresharedKey = config.PresharedKey.Trim();
         Obfuscations.Write(entity, config.Obfuscation);
+        entity.CpsProfile = config.CpsProfile;
     }
 
     private static IReadOnlyList<string> Parts(string text) =>

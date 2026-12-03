@@ -5,7 +5,7 @@ import type { EditorNavigation } from "@/components/EditorExit"
 import { complaint } from "@/api/auth"
 import type { Obfuscation } from "@/api/configs"
 import { draftOf, useImportOutbound, useOutboundKeys, useOutboundProxies, useOutbounds } from "@/api/outbounds"
-import { useConfigs } from "@/api/configs"
+import { useConfigs, useQuicProfile } from "@/api/configs"
 import { useBalancers } from "@/api/balancers"
 import { interfaceNameFault, interfaceNameValue } from "@/components/interfaceNames"
 import type { Outbound, OutboundDraft } from "@/api/outbounds"
@@ -54,6 +54,8 @@ export function OutboundForm({
   const configs = useConfigs().data ?? []
   const balancers = useBalancers().data ?? []
   const [draft, setDraft] = useState(start)
+  const [obfuscationRevision, setObfuscationRevision] = useState(0)
+  const profile = useQuicProfile("outbounds")
   const [catalog, setCatalog] = useState(start.proxyId != null)
   const proxies = useOutboundProxies(draft.host, draft.port, catalog && draft.kind === "ws")
   const proxy = proxies.data?.find((one) => one.id === draft.proxyId)
@@ -65,7 +67,7 @@ export function OutboundForm({
   const [readingFile, setReadingFile] = useState(false)
   const [fileFailed, setFileFailed] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
-  const reading = readingFile || read.isPending
+  const reading = readingFile || read.isPending || profile.isPending
   const edited = !same(draft, start)
   const { leave, prompt } = useEditorExit(edited || text.length > 0, pending || reading)
   const name = interfaceNameFault(t, draft.name, [...outbounds.filter((one) => one.name !== self).map((one) => one.name), ...balancers.map((one) => one.name), ...(self !== undefined && interfaceNameValue(draft.name) === start.name ? [] : configs.map((one) => one.name))])
@@ -75,11 +77,11 @@ export function OutboundForm({
   }
 
   function twist(change: Partial<Obfuscation>, generated = false) {
-    setDraft({
-      ...draft,
-      mtu: generated ? headerProtectionMtu(draft.mtu, draft.obfuscation.headerProtectionKey) : draft.mtu,
-      obfuscation: { ...draft.obfuscation, ...change },
-    })
+    setDraft((current) => ({
+      ...current,
+      mtu: generated ? headerProtectionMtu(current.mtu, current.obfuscation.headerProtectionKey) : current.mtu,
+      obfuscation: { ...current.obfuscation, ...change },
+    }))
   }
 
   async function pair() {
@@ -119,6 +121,8 @@ export function OutboundForm({
       setDraft(imported)
       setShown(found.publicKey)
     }
+    profile.reset()
+    setObfuscationRevision((value) => value + 1)
     setText("")
   }
 
@@ -349,7 +353,7 @@ export function OutboundForm({
 
       {tunnel && (
         <Part title={t("outbounds.obfuscation")}>
-          <ObfuscationFields id="outbound" cover={draft.obfuscation} onChange={twist} />
+          <ObfuscationFields key={obfuscationRevision} id="outbound" cover={draft.obfuscation} onChange={twist} profile={profile} />
         </Part>
       )}
 

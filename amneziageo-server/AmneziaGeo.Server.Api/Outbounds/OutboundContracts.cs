@@ -163,7 +163,7 @@ public static class OutboundAnswers
             outbound.ClosePrivate,
             outbound.Mark,
             outbound.Table,
-            ConfigAnswers.Obfuscation(outbound.Obfuscation, secrets),
+            ConfigAnswers.Obfuscation(outbound.Obfuscation, secrets, outbound.CpsProfile),
             state is null ? null : State(state),
             outbound.CreatedUtc,
             outbound.UpdatedUtc)
@@ -247,6 +247,7 @@ public static class OutboundAnswers
             ProbeEvery = request.ProbeEvery,
             ClosePrivate = request.ClosePrivate ?? true,
             Obfuscation = ConfigAnswers.Settings(request.Obfuscation),
+            CpsProfile = ConfigAnswers.Profile(request.Obfuscation),
         };
         var service = request.Service is { } wanted
             ? new OutboundService(wanted.Port, Trim(wanted.ServerName), Trim(wanted.Pin))

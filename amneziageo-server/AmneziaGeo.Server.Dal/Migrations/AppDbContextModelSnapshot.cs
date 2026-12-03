@@ -315,6 +315,59 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.ToTable("Balancers");
                 });
 
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.CertificateBindingEntity", b =>
+                {
+                    b.Property<string>("Transport")
+                        .HasMaxLength(8)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Address")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Port")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ServerName")
+                        .HasMaxLength(253)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CertificateId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Transport", "Address", "Port", "ServerName");
+
+                    b.HasIndex("CertificateId");
+
+                    b.ToTable("CertificateBindings", (string)null);
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.CertificateCatalogEntity", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ChainPath")
+                        .IsRequired()
+                        .HasMaxLength(4096)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("KeyPath")
+                        .IsRequired()
+                        .HasMaxLength(4096)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("CertificateCatalog", (string)null);
+                });
+
             modelBuilder.Entity("AmneziaGeo.Server.Dal.ClientEntity", b =>
                 {
                     b.Property<long>("Id")
@@ -517,6 +570,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
 
                     b.Property<string>("ContentPaddingAddition")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CpsProfile")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTimeOffset>("CreatedUtc")
@@ -850,6 +906,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
 
                     b.Property<string>("ContentPaddingAddition")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CpsProfile")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTimeOffset>("CreatedUtc")
@@ -1921,6 +1980,15 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .WithMany()
                         .HasForeignKey("ConfigId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.CertificateBindingEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.CertificateCatalogEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CertificateId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

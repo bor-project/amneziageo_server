@@ -1,3 +1,5 @@
+using System.Net;
+using AmneziaGeo.Server.Core.Tls;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using AmneziaGeo.Server.Api.Web;
@@ -46,6 +48,8 @@ public sealed class SubscriptionServer : IHostedService, IAsyncDisposable
     /// </summary>
     public void ChangingShared(bool changing) => _sharedChanging = changing;
 
+    private readonly CertificateSelection? _selection;
+
     /// <summary>
     /// ctor
     /// </summary>
@@ -56,8 +60,9 @@ public sealed class SubscriptionServer : IHostedService, IAsyncDisposable
         WebOptions options,
         ILogger<SubscriptionServer> logger,
         AnswerSlots? slots = null,
-        SubscriptionCertificates? certificates = null)
+        SubscriptionCertificates? certificates = null, CertificateSelection? selection = null)
     {
+        _selection = selection;
         _scopes = scopes;
         _state = state;
         _panel = panel;
@@ -164,7 +169,7 @@ public sealed class SubscriptionServer : IHostedService, IAsyncDisposable
             return string.Empty;
         }
 
-        if (Chain(settings).Length == 0)
+        if (!HasCertificate(settings))
         {
             _logger.LogWarning("the subscriptions stay off port {Port}: neither they nor the panel hold a certificate", settings.Port);
 
@@ -241,7 +246,7 @@ public sealed class SubscriptionServer : IHostedService, IAsyncDisposable
         try
         {
             var settings = _state.Current;
-            var own = settings.IsEnabled && settings.Separate && settings.Port != _panel.Port
+            var own = settings.IsEnabled && settings.Separate && settings.Port != _panel.Port && HasCertificate(settings)
                 && !await SharedAsync(settings.Port, ct).ConfigureAwait(false);
             if ((_app is not null) == own)
             {
@@ -271,17 +276,17 @@ public sealed class SubscriptionServer : IHostedService, IAsyncDisposable
             kestrel.AddServerHeader = false;
             foreach (var port in plan.AnyPorts)
             {
-                kestrel.ListenAnyIP(port, listen => Listening.Secure(listen, certificate));
+                kestrel.ListenAnyIP(port, listen => Listening.Secure(listen, certificate, port: port, selection: _selection, allowPlain: false));
             }
 
             foreach (var point in plan.Points)
             {
-                kestrel.Listen(point, listen => Listening.Secure(listen, certificate));
+                kestrel.Listen(point, listen => Listening.Secure(listen, certificate, port: point.Port, selection: _selection, allowPlain: false));
             }
         });
 
         var app = builder.Build();
-        app.Run(context => _certificates?.OnRequest(context.Request.Host.Host).IsGood == false
+        app.Run(context => _certificates?.OnRequest(context).IsGood == false
             ? Unanswered(context)
             : _slots.AnswerAsync(() => SubscriptionAnswer.WriteAsync(context, _state.Current, _scopes), context.RequestAborted));
 
@@ -295,6 +300,9 @@ public sealed class SubscriptionServer : IHostedService, IAsyncDisposable
 
         return Task.CompletedTask;
     }
+
+    private bool HasCertificate(SubscriptionSettings settings) => Chain(settings).Length > 0
+        || _selection?.Has(TlsTransport.Tcp, new IPEndPoint(IPAddress.Any, settings.Port)) == true;
 
     private string Chain(SubscriptionSettings settings) =>
         settings.Certificate.Length > 0 ? settings.Certificate : Listening.Chain(_options, _panel);
