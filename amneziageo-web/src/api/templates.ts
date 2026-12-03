@@ -180,7 +180,7 @@ export const freshTemplate: TemplateDraft = {
   proxyFailover: false,
   presets: [],
   presetsOnly: false,
-  standIns: false,
+  standIns: true,
   routingDns,
   limits: null,
   clients: [],

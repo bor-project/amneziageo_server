@@ -59,6 +59,13 @@ public sealed record ClientTemplate
     /// </summary>
     public bool StandIns { get; init; }
 
+    /// <summary>
+    /// Tells whether the template routes domain names.
+    /// </summary>
+    public bool RoutesByName() => StandIns && Entries.Any(entry =>
+        entry.StartsWith("domain:", StringComparison.OrdinalIgnoreCase)
+        || entry.StartsWith("geosite:", StringComparison.OrdinalIgnoreCase));
+
     public TemplateRoutingDns? RoutingDns { get; init; }
 
     /// <summary>

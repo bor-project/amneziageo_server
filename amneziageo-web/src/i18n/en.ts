@@ -696,7 +696,7 @@ export const en = {
   "templates.troubleKept":
     "Routing by name does not work for the clients of {names}: the server firewall keeps them from the DNS server of the panel. To mend it, run on the server:",
   "templates.standInsHint":
-    "The DNS service resolves names when the client requests them. Turning this off calculates addresses in advance using the template's DNS settings.",
+    "When enabled, the panel DNS resolves domains on client requests using the server's routing rules. When disabled, the panel computes IPs for the config in advance using the entry or template DNS.",
   "templates.geoDns": "DNS for geo rules and domains",
   "templates.geoDnsRouting": "Follow routing",
   "templates.geoDnsLinked": "Linked server DNS",

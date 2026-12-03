@@ -96,7 +96,8 @@ on every server as long as two names do not land on one address. The host leads 
 the resolver got for the name and decides the connection by the real one, so the rules of the server see it as any
 other ([dns.md](dns.md)).
 
-While Route by name is enabled, the server resolves names at connection time using its routing rules.
+Route by name is selected for new templates and the factory default template. It takes effect when the template
+contains a domain or GeoSite entry. While active, the server resolves names at connection time using its routing rules.
 The template's DNS choices are stored for use when calculating static addresses again.
 
 The file of such a client carries the resolver of the panel as its only name server, and in `AllowedIPs` the

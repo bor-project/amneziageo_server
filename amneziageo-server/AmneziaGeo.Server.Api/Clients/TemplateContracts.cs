@@ -177,7 +177,7 @@ public static class TemplateAnswers
             ProxyIds = [.. (request.ProxyIds ?? []).Distinct()],
             ProxyFailover = request.ProxyFailover ?? false,
             PresetsOnly = request.PresetsOnly ?? false,
-            StandIns = request.StandIns ?? false,
+            StandIns = request.StandIns ?? TemplateDefaults.RouteByName,
             Limits = request.Limits,
             RoutingDns = request.RoutingDns,
         };

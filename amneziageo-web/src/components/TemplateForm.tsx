@@ -14,7 +14,7 @@ import { useTrafficLimits } from "@/components/useTrafficLimits"
 import { AppCaption } from "@/components/AppMark"
 import { DnsOutcome, DnsPick, DnsServers } from "@/components/DnsField"
 import { choiceKey, lacksServers } from "@/components/dnsWords"
-import { EntryList } from "@/components/EntryList"
+import { EntryList, isNamedEntry } from "@/components/EntryList"
 import { TemplateDnsField } from "@/components/TemplateDnsField"
 import { Help, Hinted, Line, Links, Part, Shown, Switch } from "@/components/fields"
 import { HeadActions } from "@/components/Section"
@@ -79,16 +79,17 @@ export function TemplateForm({
   const limits = useTrafficLimits(start.limits)
   const [touched, setTouched] = useState(false)
   const pending = activity !== undefined
+  const routesByName = draft.standIns && draft.entries.some(isNamedEntry)
   const missingGeoDns = [draft.routingDns.default, ...Object.values(draft.routingDns.overrides)]
     .some((choice) => choice.mode === "custom" && !(choice.servers ?? []).some((value) => /[^,\s]/.test(value)))
-  const preview = useTemplatePreview(touched && !missingGeoDns ? draft.entries : [], draft.standIns, draft.routingDns)
+  const preview = useTemplatePreview(touched && !missingGeoDns ? draft.entries : [], routesByName, draft.routingDns)
   const found = preview.data ?? kept(held)
   const total = found === undefined || preview.isFetching ? null : found.total
   const heavy = total !== null && total > stopAt
   const edited = !same(draft, start) || limits.changed
   const { leave, prompt } = useEditorExit(edited, pending)
   const check = useDnsCheck({ id: held?.id, template: draft })
-  const lacking = lacksServers(draft.dnsMode, draft.dns, draft.standIns)
+  const lacking = lacksServers(draft.dnsMode, draft.dns, routesByName)
 
   useLayoutEffect(() => {
     if (!pending) {
@@ -217,7 +218,7 @@ export function TemplateForm({
       }>
         <div className="sm:col-span-2">
           <TemplateDnsField id="template-geo-dns" choice={draft.routingDns.default}
-                            links={links} onChange={dnsDefault} disabled={draft.standIns} />
+                            links={links} onChange={dnsDefault} disabled={routesByName} />
         </div>
         <div className="sm:col-span-2">
           <div className="flex items-baseline justify-between gap-3">
@@ -242,12 +243,12 @@ export function TemplateForm({
               parts={found?.parts}
               placeholder={draft.entries.length === 0 ? (defaults?.allowedIps.join(", ") ?? "") : ""}
               onChange={list}
-              standIns={draft.standIns}
+              standIns={routesByName}
               manual
               rowControl={(entry) => (
                 <TemplateDnsField id={`template-geo-dns-${draft.entries.indexOf(entry)}`}
                                   choice={draft.routingDns.overrides[entry]} links={links}
-                                  onChange={(choice) => dnsFor(entry, choice)} inherit disabled={draft.standIns} />
+                                  onChange={(choice) => dnsFor(entry, choice)} inherit disabled={routesByName} />
               )}
             />
           </div>
@@ -270,7 +271,7 @@ export function TemplateForm({
             value={draft.standIns}
             onChange={stand}
           />
-          {draft.standIns && <ResolverTrouble trouble={troubleOf(resolver)} kept="templates.troubleKept" />}
+          {routesByName && <ResolverTrouble trouble={troubleOf(resolver)} kept="templates.troubleKept" />}
         </div>
 
         <div className="sm:col-span-2">
@@ -311,9 +312,9 @@ export function TemplateForm({
           mode={draft.dnsMode}
           above={t("dnsPick.asServer", { choice: t(choiceKey(resolver?.filesMode ?? "routing")) })}
           onChange={(dnsMode) => put({ dnsMode })}
-          locked={draft.standIns}
+          locked={routesByName}
         />
-        {!draft.standIns && draft.dnsMode === "own" ? (
+        {!routesByName && draft.dnsMode === "own" ? (
           <DnsServers id="template-dns" mode={draft.dnsMode} servers={draft.dns} onChange={(dns) => put({ dns })} />
         ) : (
           <div className="hidden sm:block" />

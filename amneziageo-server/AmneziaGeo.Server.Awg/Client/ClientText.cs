@@ -174,7 +174,7 @@ public static class ClientText
 
         var needed = resolver is { Count: > 0 } ? resolver : null;
         var offered = (panel ?? resolver) is { Count: > 0 } answered ? answered : null;
-        if (template is { StandIns: true } && offered is not null)
+        if (template?.RoutesByName() == true && offered is not null)
         {
             return new ClientDns(offered, DnsFrom.StandIns, DnsChoice.Panel, true);
         }
@@ -221,7 +221,7 @@ public static class ClientText
     /// Tells whether a client picks the resolver of the panel, itself or through its template or the server.
     /// </summary>
     public static bool Picks(TunnelClient client, ClientTemplate? template, DnsFiles? files = null) =>
-        template is not { StandIns: true } && Chosen(client, template, files).Choice == DnsChoice.Panel;
+        template?.RoutesByName() != true && Chosen(client, template, files).Choice == DnsChoice.Panel;
 
     /// <summary>
     /// Returns the ranges a client routes into the tunnel with the name servers its file names.
