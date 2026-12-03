@@ -45,13 +45,15 @@ public sealed class HostCommands : IHostCommands
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
 
     private readonly bool _sudo;
+    private readonly TimeSpan _limit;
 
     /// <summary>
     /// ctor
     /// </summary>
-    public HostCommands(bool sudo = false)
+    public HostCommands(bool sudo = false, TimeSpan? limit = null)
     {
         _sudo = sudo;
+        _limit = limit ?? Limit;
     }
 
     /// <summary>
@@ -89,7 +91,7 @@ public sealed class HostCommands : IHostCommands
 
         using var process = Start(start, file);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(Limit);
+        limit.CancelAfter(_limit);
 
         var output = new StringBuilder();
         var error = new StringBuilder();
@@ -109,7 +111,7 @@ public sealed class HostCommands : IHostCommands
         {
             Stop(process);
 
-            throw new HostNetworkException($"'{file}' did not answer in {Limit.TotalSeconds:0} seconds");
+            throw new HostNetworkException($"'{file}' did not answer in {_limit.TotalSeconds:0} seconds");
         }
 
         return new CommandResult(process.ExitCode, output.ToString(), error.ToString());

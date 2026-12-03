@@ -459,6 +459,7 @@ public sealed class OutboundStore
         Dns = Parts(entity.Dns),
         CreatedUtc = entity.CreatedUtc,
         UpdatedUtc = entity.UpdatedUtc,
+        CpsProfile = entity.CpsProfile,
         Obfuscation = new ObfuscationSettings
         {
             Jc = entity.Jc,
@@ -531,6 +532,7 @@ public sealed class OutboundStore
         entity.I3 = Text(outbound.Obfuscation.I3);
         entity.I4 = Text(outbound.Obfuscation.I4);
         entity.I5 = Text(outbound.Obfuscation.I5);
+        entity.CpsProfile = outbound.CpsProfile;
         entity.HeaderProtectionKey = outbound.Obfuscation.HeaderProtectionKey.Trim();
         entity.ContentPaddingAddition = outbound.Obfuscation.ContentPaddingAddition.Trim();
         entity.RekeyAfterTime = outbound.Obfuscation.RekeyAfterTime.Trim();

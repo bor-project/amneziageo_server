@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Core.Tls;
 using System.Net;
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Api.Dns;
@@ -262,7 +263,8 @@ public static partial class ClientEndpoints
             Listening.Chain(options, panel).Length > 0,
             context.Request.Host.Host,
             endpoint,
-            client.PrivateKey.Length > 0 ? client.SubscriptionId : string.Empty);
+            client.PrivateKey.Length > 0 ? client.SubscriptionId : string.Empty,
+            context.RequestServices.GetService<CertificateSelection>());
         var carried = certificates.Of(address);
         var asked = Asked(context, certificates, Listening.Chain(options, panel));
         var proxyStore = context.RequestServices.GetRequiredService<TransportProxyStore>();
@@ -273,7 +275,8 @@ public static partial class ClientEndpoints
         var servicesTls = runtime is not null && selectedFiles is null ? null
             : AmneziaGeo.Server.Api.Services.ServiceTrust.Of(endpoint, options, runtime is null ? panel : settings, publicName: host,
                 subscription: subscriptions.Current, proxies: context.RequestServices.GetService<AmneziaGeo.Server.Api.Proxies.ProxyCertificates>(),
-                configured: configuredProxies, selectedFiles: selectedFiles);
+                configured: configuredProxies, selectedFiles: selectedFiles,
+                selection: context.RequestServices.GetService<CertificateSelection>());
 
         var proxyList = await AmneziaGeo.Server.Api.Services.ProxyOffer.ConfigAsync(
             context.RequestServices, endpoint, client, template, host, ct).ConfigureAwait(false);

@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Core.Tls;
 using System.Globalization;
 using System.Security.Cryptography;
 using AmneziaGeo.Server.Api.ClientUpdates;
@@ -39,7 +40,8 @@ public sealed class WebSocketOffer(FrontOptions? options = null, IServiceScopeFa
         var web = scope.ServiceProvider.GetRequiredService<WebOptions>();
         return proxy is { IsEnabled: true }
             && AmneziaGeo.Server.Api.Proxies.ProxySecurity.Check(proxy, Listening.Chain(web, panel), Listening.Key(web, panel),
-                publicName: peer.Context.Request.Host.Host.Trim('[', ']')) is null
+                publicName: peer.Context.Request.Host.Host.Trim('[', ']'),
+                selection: scope.ServiceProvider.GetService<CertificateSelection>(), localAddress: peer.Context.Connection.LocalIpAddress) is null
                 ? new WebSocketFeature(ConfigServices.Port(peer.Endpoint), ConfigServices.WebSocketPath(peer.Endpoint)) : null;
     }
 }
@@ -238,17 +240,18 @@ public sealed class SubscriptionOffer : IHelloFeature
             return null;
         }
 
+        using var scope = _scopes.CreateScope();
         var url = SubscriptionAnswer.Address(
             settings,
             _panel,
             Listening.Chain(_options, _panel).Length > 0,
             peer.Context.Request.Host.Host,
             peer.Endpoint,
-            client.SubscriptionId);
+            client.SubscriptionId,
+            scope.ServiceProvider.GetService<CertificateSelection>());
 
         // Reads the subscription with the host its address names, as the client reads it.
         var host = Uri.TryCreate(url, UriKind.Absolute, out var address) ? address.Host : peer.Context.Request.Host.Host;
-        using var scope = _scopes.CreateScope();
         var feed = await scope.ServiceProvider.GetRequiredService<SubscriptionFeed>()
             .ReadAsync(client.SubscriptionId, host, ct)
             .ConfigureAwait(false);
@@ -356,7 +359,7 @@ public sealed class PresetsOffer : IHelloFeature
         }
 
         var naming = (await scope.ServiceProvider.GetRequiredService<PanelStore>().ReadAsync(ct).ConfigureAwait(false)).NameTemplate;
-        var source = ClientText.Title(peer.Endpoint, peer.Client, naming, Host(peer));
+        var source = ClientText.Title(peer.Endpoint, peer.Client, naming, Host(peer, scope.ServiceProvider.GetService<CertificateSelection>()));
         var lists = presets.Select(preset => new PresetItem(
                 preset.Name,
                 PresetRules.Rules(preset),
@@ -373,7 +376,7 @@ public sealed class PresetsOffer : IHelloFeature
     }
 
     // Returns the host the subscription names the configurations with, the one the client asked at without a subscription.
-    private string Host(HelloPeer peer)
+    private string Host(HelloPeer peer, CertificateSelection? selection)
     {
         var asked = peer.Context.Request.Host.Host;
         var url = SubscriptionAnswer.Address(
@@ -382,7 +385,8 @@ public sealed class PresetsOffer : IHelloFeature
             Listening.Chain(_options, _panel).Length > 0,
             asked,
             peer.Endpoint,
-            peer.Client.SubscriptionId);
+            peer.Client.SubscriptionId,
+            selection);
 
         return Uri.TryCreate(url, UriKind.Absolute, out var address) ? address.Host : asked;
     }
@@ -518,6 +522,7 @@ public sealed class ConfigsOffer : IHelloFeature
             return null;
         }
 
+        using var scope = _scopes.CreateScope();
         var asked = peer.Context.Request.Host.Host;
         var address = SubscriptionAnswer.Address(
             _state.Current,
@@ -525,10 +530,10 @@ public sealed class ConfigsOffer : IHelloFeature
             Listening.Chain(_options, _panel).Length > 0,
             asked,
             peer.Endpoint,
-            peer.Client.SubscriptionId);
+            peer.Client.SubscriptionId,
+            scope.ServiceProvider.GetService<CertificateSelection>());
         var host = Uri.TryCreate(address, UriKind.Absolute, out var named) ? named.Host : asked;
 
-        using var scope = _scopes.CreateScope();
         var feed = await scope.ServiceProvider.GetRequiredService<SubscriptionFeed>()
             .ReadAsync(peer.Client.SubscriptionId, host, ct)
             .ConfigureAwait(false);

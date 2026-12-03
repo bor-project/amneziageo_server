@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Core.Tls;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -25,11 +26,14 @@ public sealed class StandaloneProxyService : IAsyncDisposable
     private readonly XHttpHost _http;
     private readonly ChildProxies _websockets;
     private readonly QuicHost _quic;
+    private readonly CertificateSelection? _selection;
+    private readonly string _certificateCatalog;
     private readonly Dictionary<long, int> _ports = [];
     private readonly List<WebApplication> _fronts = [];
     private readonly Dictionary<long, ProxyServiceEntry> _sockets = [];
     private string _configuration = "";
     private string _failure = "";
+    private string? _certificateFailure;
     private CancellationTokenSource _requests = new();
     private ProxyCatalog _catalog = new(1, []);
     private IReadOnlyDictionary<long, string> _blocked = new Dictionary<long, string>();
@@ -37,13 +41,17 @@ public sealed class StandaloneProxyService : IAsyncDisposable
     /// <summary>
     /// ctor
     /// </summary>
-    public StandaloneProxyService(string state, ILogger logger)
+    public StandaloneProxyService(string state, ILogger logger, string certificateCatalog = "")
     {
         _state = state;
         _logger = logger;
+        _certificateCatalog = certificateCatalog;
+        _selection = certificateCatalog.Length == 0 ? null : new CertificateSelection((error, id) =>
+            logger.LogWarning(error, "TLS material for certificate {CertificateId} could not be loaded", id));
         _http = new XHttpHost(Path.Combine(state, "http"), Path.Combine(AppContext.BaseDirectory, "wstunnel-get"), new ForwardLogger<XHttpHost>(logger));
         _websockets = new ChildProxies(Path.Combine(state, "ws"), Path.Combine(AppContext.BaseDirectory, "wstunnel"));
-        _quic = new QuicHost(Path.Combine(state, "quic"), Path.Combine(AppContext.BaseDirectory, "wstunnel-quic"), logger);
+        _quic = new QuicHost(Path.Combine(state, "quic"), Path.Combine(AppContext.BaseDirectory, "wstunnel-quic"), logger,
+            certificates: _selection);
     }
 
     public async Task WatchAsync(string file, CancellationToken ct)
@@ -62,7 +70,8 @@ public sealed class StandaloneProxyService : IAsyncDisposable
 
                 var catalog = text.Length == 0 ? new ProxyCatalog(1, []) : JsonSerializer.Deserialize<ProxyCatalog>(text, ProxyCatalog.Json)
                     ?? throw new InvalidDataException("The proxy catalog is empty.");
-                var (ready, blocked) = ProxySecurity.Active(catalog, text != _configuration ? _logger : null);
+                RefreshCertificates();
+                var (ready, blocked) = ProxySecurity.Active(catalog, text != _configuration ? _logger : null, _selection);
                 if (JsonSerializer.Serialize(ready, ProxyCatalog.Json) != JsonSerializer.Serialize(_catalog, ProxyCatalog.Json))
                 {
                     await ChangeAsync(ready, ct).ConfigureAwait(false);
@@ -104,6 +113,29 @@ public sealed class StandaloneProxyService : IAsyncDisposable
         }
     }
 
+    private void RefreshCertificates()
+    {
+        if (_selection is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var manifest = CertificateManifest.Read(_certificateCatalog);
+            _selection.Update(manifest.Bindings, manifest.Files);
+            _certificateFailure = null;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or JsonException)
+        {
+            if (_certificateFailure != ex.Message)
+            {
+                _certificateFailure = ex.Message;
+                _logger.LogWarning(ex, "The standalone TLS certificate catalog could not be read");
+            }
+        }
+    }
+
     private async Task ChangeAsync(ProxyCatalog catalog, CancellationToken ct)
     {
         await _requests.CancelAsync().ConfigureAwait(false);
@@ -141,7 +173,9 @@ public sealed class StandaloneProxyService : IAsyncDisposable
         foreach (var group in catalog.Proxies.Where(one => one.Transport != "quic").GroupBy(one => one.ListenPort == 0 ? one.Port : one.ListenPort))
         {
             var entries = group.ToArray();
-            var certificates = entries.Where(one => one.UseCertificate).ToDictionary(one => one.Id, one => Certificate(one));
+            var certificates = entries.Where(one => one.UseCertificate && one.Certificate.Length > 0
+                    && ProxySecurity.Check(ProxySecurity.Of(one)) is null)
+                .ToDictionary(one => one.Id, one => Certificate(one));
             foreach (var certificate in certificates.Values)
             {
                 certificate.Current();
@@ -157,14 +191,16 @@ public sealed class StandaloneProxyService : IAsyncDisposable
                 options.ListenAnyIP(group.Key, listen =>
                 {
                     listen.Protocols = HttpProtocols.Http1AndHttp2;
-                    if (certificates.Count > 0)
+                    if (certificates.Count > 0 || _selection is not null)
                     {
                         var gate = new PlainGate(() => false);
                         listen.Use(next => context => gate.SortAsync(context, next));
-                        listen.UseHttps(https => https.ServerCertificateSelector = (_, name) =>
-                            entries.Where(one => certificates.ContainsKey(one.Id)).Select(one => (Entry: one, Certificate: certificates[one.Id]))
+                        ListenerTls.Secure(listen, _selection, group.Key,
+                            _ => certificates.Values.FirstOrDefault()?.Current(),
+                            name => entries.Where(one => certificates.ContainsKey(one.Id))
+                                .Select(one => (Entry: one, Certificate: certificates[one.Id]))
                                 .FirstOrDefault(one => string.Equals(one.Entry.Host, name, StringComparison.OrdinalIgnoreCase)
-                                    || !string.IsNullOrEmpty(name) && one.Certificate.Current().MatchesHostname(name)).Certificate?.Current() ?? certificates.Values.First().Current());
+                                    || !string.IsNullOrEmpty(name) && one.Certificate.Current().MatchesHostname(name)).Certificate?.Current());
                         listen.Use(gate.Keep);
                     }
                 });

@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Core.Tls;
 using System.Net;
 using AmneziaGeo.Server.Routing.XHttp;
 using AmneziaGeo.Server.Api.Proxies;
@@ -232,6 +233,8 @@ public sealed class ServiceServer : IHostedService, IAsyncDisposable
 
     private bool _bbrMissing;
 
+    private readonly CertificateSelection? _selection;
+
     /// <summary>
     /// ctor
     /// </summary>
@@ -246,8 +249,9 @@ public sealed class ServiceServer : IHostedService, IAsyncDisposable
         SubscriptionState? subscriptions = null,
         ClientUpdateState? updates = null,
         ProxyCertificates? proxyCertificates = null,
-        XHttpHost? xhttp = null, QuicHost? quic = null, FrontOptions? frontOptions = null, SharedUdpHost? udp = null)
+        XHttpHost? xhttp = null, QuicHost? quic = null, FrontOptions? frontOptions = null, SharedUdpHost? udp = null, CertificateSelection? selection = null)
     {
+        _selection = selection;
         _scopes = scopes;
         _desk = desk;
         _fronts = fronts;
@@ -406,7 +410,7 @@ public sealed class ServiceServer : IHostedService, IAsyncDisposable
         var faults = new Dictionary<long, string>();
         foreach (var proxy in registered.Where(proxy => proxy.IsEnabled))
         {
-            if (ProxySecurity.Check(proxy, Listening.Chain(_options, panel), Listening.Key(_options, panel), _logger) is { } fault)
+            if (ProxySecurity.Check(proxy, Listening.Chain(_options, panel), Listening.Key(_options, panel), _logger, selection: _selection) is { } fault)
             {
                 faults[-proxy.Id] = fault.Code;
             }
@@ -668,9 +672,10 @@ public sealed class ServiceServer : IHostedService, IAsyncDisposable
 
                     return gate.SortAsync(connection, next);
                 });
-                listen.UseHttps(https => https.ServerCertificateSelector = (_, name) => PickProxy(served.Point, name)
-                    ?? (certificate is null && string.IsNullOrEmpty(name) ? _proxyCertificates?.Default(point.Port) : null)
-                    ?? (certificate is null && served.Point.Endpoints.Any(endpoint => endpoint.ProxyId > 0) ? null : Pick(certificate)));
+                ListenerTls.Secure(listen, _selection, point.Port,
+                    name => (certificate is null && string.IsNullOrEmpty(name) ? _proxyCertificates?.Default(point.Port) : null)
+                        ?? (certificate is null && served.Point.Endpoints.Any(endpoint => endpoint.ProxyId > 0) ? null : Pick(certificate)),
+                    name => PickProxy(served.Point, name));
                 listen.Use(gate.Keep);
             });
         });
@@ -790,7 +795,8 @@ public sealed class ServiceServer : IHostedService, IAsyncDisposable
             var policies = await store.TargetsAsync(registered, ct).ConfigureAwait(false);
             var panel = await scope.ServiceProvider.GetRequiredService<PanelStore>().ReadAsync(ct).ConfigureAwait(false);
             var rejected = registered.Where(proxy => proxy.IsEnabled)
-                .Select(proxy => (proxy.Id, Fault: ProxySecurity.Check(proxy, Listening.Chain(_options, panel), Listening.Key(_options, panel))))
+                .Select(proxy => (proxy.Id, Fault: ProxySecurity.Check(proxy, Listening.Chain(_options, panel), Listening.Key(_options, panel),
+                    selection: _selection)))
                 .Where(one => one.Fault is not null).ToDictionary(one => one.Id, one => one.Fault!.Code);
             var wanted = new List<XHttpProxy>();
             foreach (var proxy in registered.Where(proxy => _frontOptions.Enabled && proxy.Hosted && proxy.IsEnabled && proxy.IsHttpV2 && !rejected.ContainsKey(proxy.Id)))

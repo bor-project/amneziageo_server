@@ -14,7 +14,7 @@ public sealed class ConfigIpv6CompatibilityTests
     [Fact]
     public void LegacyRevisionsRetainTheSameBytesWithoutAnAutomaticAddress()
     {
-        var config = ConfigDefaults.Fresh("legacy851") with { Id = 15, Address = ["10.85.1.1/24", "fd85:1::1/64"] };
+        var config = ConfigDefaults.Fresh("legacy851") with { Id = 15, Address = ["10.85.1.1/24", "fd85:1::1/64"], CpsProfile = null };
         Assert.Equal(LegacyRevision(config), ConfigDraftStore.Revision(config));
         Assert.NotEqual(ConfigDraftStore.Revision(config), ConfigDraftStore.Revision(config with { Ipv6AutoAddress = "fd85:1::1/64" }));
     }
@@ -28,6 +28,7 @@ public sealed class ConfigIpv6CompatibilityTests
         var config = (await bench.Configs.AddAsync(ConfigDefaults.Fresh("upgrade851") with
         {
             IsEnabled = false,
+            CpsProfile = null,
             Host = "vpn.example.org",
             Address = ["10.85.1.1/24", "fd85:1::1/64"],
         }, default).ConfigureAwait(false)).Record!;
@@ -51,6 +52,36 @@ public sealed class ConfigIpv6CompatibilityTests
     }
 
     [Fact]
+    public async Task UpgradingAutomaticAddressRetainsItsPendingRevision()
+    {
+        using var bench = new Bench();
+        var automatic = "fd85:1::1/64";
+        var config = (await bench.Configs.AddAsync(ConfigDefaults.Fresh("automatic851") with
+        {
+            IsEnabled = false,
+            CpsProfile = null,
+            Host = "vpn.example.org",
+            Address = ["10.85.1.1/24", automatic],
+            Ipv6AutoAddress = automatic,
+        }, default).ConfigureAwait(false)).Record!;
+        var revision = "v2:" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            LegacyJson(config with { CreatedUtc = default, UpdatedUtc = default }, withAutomaticAddress: true))));
+        await new ConfigDraftStore(bench.Db, bench.Clock).SaveAsync(config, "legacy-payload", default).ConfigureAwait(false);
+        await using var legacy = await LegacyDatabase.FromAsync(bench.Db, "20261126083234_AutomaticInterfaceIpv6").ConfigureAwait(false);
+        await legacy.MigrateAsync().ConfigureAwait(false);
+        var current = (await new ConfigStore(legacy.Db, bench.Clock).FindAsync(config.Id, default).ConfigureAwait(false))!;
+        var pending = (await new ConfigDraftStore(legacy.Db, bench.Clock).FindAsync(config.Id, default).ConfigureAwait(false))!;
+        Assert.Null(current.CpsProfile);
+        Assert.Equal(automatic, current.Ipv6AutoAddress);
+        Assert.Equal(config.Address, current.Address);
+        Assert.Equal(revision, pending.BaseRevision);
+        Assert.Equal(revision, ConfigDraftStore.Revision(current));
+        Assert.NotEqual(revision, ConfigDraftStore.Revision(current with { CpsProfile = "quic-cps" }));
+        Assert.Equal("legacy-payload", pending.Payload);
+        Assert.False(legacy.Db.Database.HasPendingModelChanges());
+    }
+
+    [Fact]
     public void RefreshCanExcludeOnlyTheCurrentInterfaceRoute()
     {
         var route = "fd850001000000000000000000000000 40 00000000000000000000000000000000 00 00000000000000000000000000000000 00000100 00000000 00000000 00000001 ";
@@ -68,14 +99,15 @@ public sealed class ConfigIpv6CompatibilityTests
     private static string LegacyRevision(ServerConfig config) => "v2:" + Convert.ToHexStringLower(SHA256.HashData(
         System.Text.Encoding.UTF8.GetBytes(LegacyJson(config with { CreatedUtc = default, UpdatedUtc = default }))));
 
-    private static string LegacyJson(ServerConfig config)
+    private static string LegacyJson(ServerConfig config, bool withAutomaticAddress = false)
     {
         var resolver = new DefaultJsonTypeInfoResolver();
         resolver.Modifiers.Add(info =>
         {
             if (info.Type == typeof(ServerConfig))
             {
-                foreach (var property in info.Properties.Where(one => one.Name == nameof(ServerConfig.Ipv6AutoAddress)).ToArray())
+                foreach (var property in info.Properties.Where(one => one.Name == nameof(ServerConfig.CpsProfile) ||
+                    (!withAutomaticAddress && one.Name == nameof(ServerConfig.Ipv6AutoAddress))).ToArray())
                 {
                     info.Properties.Remove(property);
                 }

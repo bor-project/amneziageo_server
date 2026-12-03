@@ -54,12 +54,23 @@ export interface CertificateDetails {
 export interface PanelCertificate {
   enabled: boolean
   certificates: CertificateDetails[]
+  canRenew?: boolean
 }
 
 export function usePanelCertificate() {
   return useQuery({
     queryKey: ["panel", "certificate"],
     queryFn: async () => (await client.get<PanelCertificate>("/panel/certificate")).data,
+  })
+}
+
+export function useRenewPanelCertificate() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async () => (await client.post<{ renewed: boolean }>("/panel/certificate/renew", undefined, { timeout: 130000 })).data,
+    onSettled: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["panel", "certificate"] })
+    },
   })
 }
 

@@ -11,6 +11,7 @@ import { busy, useApplyUpdate, useCheckUpdate, useSeeUpdate, useUpdate } from "@
 import { Sparkline } from "@/components/Chart"
 import type { Trace } from "@/components/Chart"
 import { Dialog } from "@/components/Dialog"
+import { PanelCertificateCard } from "@/components/PanelCertificateCard"
 import { ServiceStatus } from "@/components/ServiceStatus"
 import { useCrumbs } from "@/components/crumbs"
 import { Help } from "@/components/fields"
@@ -31,7 +32,8 @@ export function Dashboard() {
   const overview = useOverview()
   const data = overview.data
   const failed = useFailure(overview)
-  const keeps = holds(user, scopes.readBackup) || holds(user, scopes.manageAccess)
+  const managesAccess = holds(user, scopes.manageAccess)
+  const keeps = holds(user, scopes.readBackup) || managesAccess
 
   useCrumbs([{ label: t("nav.overview") }])
 
@@ -45,6 +47,7 @@ export function Dashboard() {
           <div className="text-sm text-muted">{t("page.loading")}</div>
         )}
         <ServiceStatus issuesOnly />
+        {managesAccess && <PanelCertificateCard />}
       </div>
     )
   }
@@ -62,6 +65,7 @@ export function Dashboard() {
       <Head data={data} version={health.data?.version} />
 
       <ServiceStatus issuesOnly />
+      {managesAccess && <PanelCertificateCard />}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Meter

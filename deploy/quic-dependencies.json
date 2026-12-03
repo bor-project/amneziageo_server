@@ -4,11 +4,13 @@
   "source_commit": "d4d62ff967860687177ef3ea3388ea31a10e2d59",
   "patch_order": [
     "quic-udp-only.patch",
-    "quic-dependencies.patch"
+    "quic-dependencies.patch",
+    "quic-tls-bindings.patch"
   ],
   "patches": {
     "quic-udp-only.patch": "cfca0758e3715850d38e3899512f8fbf649f00d52ede590b37e70542614f6f84",
-    "quic-dependencies.patch": "5e1dec51d9cd1416641b548a9f028072fc1836153edc497c995f9bd1eaa0cb91"
+    "quic-dependencies.patch": "5e1dec51d9cd1416641b548a9f028072fc1836153edc497c995f9bd1eaa0cb91",
+    "quic-tls-bindings.patch": "340421f255cdfc34e34283cca10f9245bd1c1bc49617deab1a78b4ad96ca177a"
   },
   "patched_files_sha256": {
     "Cargo.lock": "4ac29819ec060ee8a9a5b62ea2c14363d6b01dcaf337942b8d8a6d2422f7b17d",

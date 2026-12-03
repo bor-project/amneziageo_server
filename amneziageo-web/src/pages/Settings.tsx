@@ -9,6 +9,7 @@ import type { Holding } from "@/api/firewall"
 import { draftOf, useNameSample, usePanel, useProxyNameSample, useSavePanel } from "@/api/panel"
 import type { Panel, PanelDraft } from "@/api/panel"
 import { scopes } from "@/api/scopes"
+import { CertificateCatalog } from "@/components/CertificateCatalog"
 import { KeepQuestion, PortNote } from "@/components/PortNote"
 import { PanelCertificateInfo } from "@/components/PanelCertificateInfo"
 import { Count, Flag, Help, Line, Multi, Part, Pick } from "@/components/fields"
@@ -296,7 +297,12 @@ function Editor({ settings, may, part }: { settings: Panel; may: boolean; part: 
         </Part>
       )}
 
-      {part === "certificates" && may && <PanelCertificateInfo />}
+      {part === "certificates" && may && (
+        <>
+          <CertificateCatalog panelPort={settings.running.port} />
+          <PanelCertificateInfo />
+        </>
+      )}
 
       {fault !== null && <div className="text-sm text-alarm">{t(fault)}</div>}
 

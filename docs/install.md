@@ -28,7 +28,13 @@ prints what it carries: the system and the kernel, the upgrades waiting,
 the module of AmneziaWG, memory and disk, Docker and its containers, forwarding and BBR, ufw, the ports taken and the
 services behind them, the interfaces of AmneziaWG and WireGuard, the certificates of Let's Encrypt. It stops on what
 the panel cannot live with: a release missing for the architecture, a container host without the module. The first
-question is a package or a container. A container takes Docker with its compose plugin and a running daemon: where
+question is a package or a container. The native package requires glibc 2.34 or newer and nftables that can validate
+the panel's routing rules. Debian 12 and Ubuntu 22.04 meet these requirements with their standard packages. Ubuntu
+20.04 must be upgraded to install the native package. The installer checks glibc and any installed `nft` before
+applying the plan. It also checks `nft` after installing the dependencies, before changing forwarding or installing
+the panel. Docker uses the libraries and firewall tools in its image.
+
+A container takes Docker with its compose plugin and a running daemon: where
 the host lacks one of them, the script prints the commands that put it on from the repository of Docker and stops
 before it changes anything, and the same command goes on once it is on. Then it asks everything at once: first the consent to the terms of use ([terms.md](terms.md)), then for a
 container the directory of `compose.yaml` and whether the command goes on the host among it, then on a terminal
@@ -240,6 +246,32 @@ Encrypt and the firewall. Its items go as commands too: `update`, `update beta`,
 `install.sh` in it puts the package on as above, `--rollback` goes back a release. The guide of the site is at
 <https://bor-project.github.io/amneziageo_server/service/recipes/updates-service.html>.
 
+### Certificates for the standalone updates server
+
+Set `Updates__CertificateCatalog` in `updates.env` to the path of a TLS manifest. Restart the package service or
+recreate its container to read the setting. For a container, keep the manifest and any local PEM files under the
+mounted `/etc/amneziageo-updates` directory.
+Paths in the manifest can be absolute or relative to the manifest. The service reloads the manifest and the files
+it names every five seconds. Replace the manifest atomically when editing it.
+
+```json
+{
+  "version": 1,
+  "certificates": {
+    "1": { "chainPath": "tls/fullchain.pem", "keyPath": "tls/privkey.pem" }
+  },
+  "bindings": [
+    { "certificateId": 1, "transport": "tcp", "address": "*", "port": 8445, "serverName": "updates.example.org" }
+  ]
+}
+```
+
+A binding selects the certificate for its local IP address, port and SNI. Use `*` for any local IP address and an
+empty `serverName` for the default on that listener. A named binding takes precedence over a default. For the same
+name, an exact local IP takes precedence over `*`. When no catalog binding applies, the service uses its existing
+`Updates__Certificate` and `Updates__CertificateKey` settings or its existing self-signed certificate. With a combined
+PEM, omit `keyPath`. Keep private keys readable by the service and restricted to its administrator.
+
 The rest of this page puts the panel on by hand.
 
 ## Build the package
@@ -304,6 +336,47 @@ renewed on disk. The panel names the same certificate by a pair of paths, on the
 
 The certificate needs an RSA key, so that its chain reaches ISRG Root X1, the root every Android since 7.1 holds:
 see [A certificate older Android trusts](https://bor-project.github.io/amneziageo_server/service/recipes/android-certificate.html).
+
+### Listener certificates
+
+Open **Settings → Certificates** to add the paths of an existing PEM chain and key or issue a self-signed
+certificate. Issuance accepts DNS names and IPv4 or IPv6 addresses. The DNS names and IP addresses become
+subject alternative names. Clients that use a self-signed certificate need to trust it explicitly.
+
+Assign the certificate to the service's local address, port and TLS transport. Use `*` for any local address,
+`TCP` for HTTPS and WebSocket, and `QUIC` for the WebTransport proxy. Enter the TLS name for a named
+assignment or leave it empty for the listener's default. All services on that address and port use one
+certificate for the same TLS name. HTTP paths continue to identify services after the TLS handshake.
+
+A named assignment takes precedence over the old certificate for that name. Other existing certificates
+are still available as before. Connections with unknown or absent SNI use the listener default when set.
+The upgrade adds saved certificate paths to the catalog and keeps existing listener settings in effect.
+
+On a package installation the same catalog can be managed with the server utility:
+
+```bash
+AmneziaGeo.Server.Cli certificate list
+AmneziaGeo.Server.Cli certificate issue --name "Test panel" --names "panel.example.org,192.0.2.10" --days 90
+AmneziaGeo.Server.Cli certificate bind 1 --transport tcp --address '*' --port 8443 --sni panel.example.org
+AmneziaGeo.Server.Cli certificate bindings
+```
+
+Substitute the certificate ID shown after issuing it. Use `certificate add --name <name> --certificate <chain>
+--key <key>` for an existing pair, `certificate replace <id>` with the same options to change its material, and
+`certificate unbind <id>` with the original binding options to remove its assignment. The CLI and panel both
+protect certificates that are still assigned. Renewal can replace the PEM files at the configured paths.
+
+A database backup contains the catalog and paths. Keep the referenced files, including the `tls-certificates`
+directory next to the database for generated keys, when transferring to another host. Keep their permissions
+and restore them at the recorded paths before applying the database.
+
+A standalone proxy can read the same JSON manifest type as the standalone updates server using
+`--certificate-catalog <file>` or the `PROXY_CERTIFICATE_CATALOG` environment variable. Use `tcp` for
+WebSocket and HTTP and `udp` for QUIC in the manifest. Set permissions so the proxy can read the specified
+files. Existing proxy catalog certificate paths remain supported. To export the assignments for a particular
+listener from the panel database, use `AmneziaGeo.Server.Cli certificate manifest <file> --transport <tcp|quic>
+--port <port>`. Repeat the export after editing the assignments. When the standalone service uses another
+host or container, place the files at the paths the manifest names inside that host or container.
 
 ## Take the clients the host carries
 

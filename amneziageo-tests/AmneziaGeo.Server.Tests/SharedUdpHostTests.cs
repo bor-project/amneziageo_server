@@ -4,6 +4,7 @@ using AmneziaGeo.Server.Api.Proxies;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Awg.Device;
 using AmneziaGeo.Server.Core.Crypto;
+using AmneziaGeo.Server.Core.Tls;
 using AmneziaGeo.Server.Routing.Udp;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -178,6 +179,45 @@ public sealed class SharedUdpHostTests
             File.Delete(alias);
             File.Delete(key);
         }
+    }
+
+    [Fact]
+    public async Task AssignedQuicNamesPermitDistinctCertificatesOnTheSharedPort()
+    {
+        using var bench = new Bench();
+        using var first = new ProxyTlsFixture("first.example.test");
+        using var second = new ProxyTlsFixture("second.example.test");
+        var port = Free();
+        var existing = first.Proxy("quic");
+        existing.Port = port;
+        existing.Path = "first";
+        existing.IsEnabled = true;
+        existing.Hosted = true;
+        var store = new AmneziaGeo.Server.Dal.TransportProxyStore(bench.Db);
+        var saved = await store.SaveAsync(0, existing, default).ConfigureAwait(false);
+        var draft = second.Proxy("quic");
+        draft.Port = port;
+        draft.Path = "second";
+        draft.IsEnabled = true;
+        draft.Hosted = true;
+
+        Assert.NotNull(await new ProxyRules(bench.Db).QuicConflictAsync(draft, 0, default).ConfigureAwait(false));
+
+        var catalog = new CertificateSelection();
+        catalog.Update([
+            new(1, TlsTransport.Udp, "*", port, existing.Host),
+            new(2, TlsTransport.Udp, "*", port, draft.Host),
+        ], new Dictionary<long, CertificateFiles>
+        {
+            [1] = new(first.Chain, first.Key),
+            [2] = new(second.Chain, second.Key),
+        });
+        Assert.Null(await new ProxyRules(bench.Db, catalog).QuicConflictAsync(draft, 0, default).ConfigureAwait(false));
+
+        draft.ServerName = "unassigned.example.test";
+        existing.ServerName = draft.ServerName;
+        await store.SaveAsync(saved.Id, existing, default).ConfigureAwait(false);
+        Assert.NotNull(await new ProxyRules(bench.Db, catalog).QuicConflictAsync(draft, 0, default).ConfigureAwait(false));
     }
 
     private static int Free()

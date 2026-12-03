@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Core.Tls;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
@@ -86,21 +87,21 @@ public sealed class ProxyOffer : IHelloFeature
         var options = services.GetService<WebOptions>() ?? new WebOptions();
         var chain = Listening.Chain(options, panel);
         var key = Listening.Key(options, panel);
-        var ready = new List<(TransportProxyEntity Proxy, string Host, string Pin)>();
+        var validated = new List<(TransportProxyEntity Proxy, string Host, string Pin)>();
         foreach (var proxy in selected)
         {
-            var publicHost = proxy.Host.Length > 0 ? proxy.Host : host;
-            if (Uri.CheckHostName(publicHost) == UriHostNameType.Unknown
-                || ProxySecurity.Check(proxy, out var pin, chain, key, publicName: host) is not null)
+            var proxyHost = proxy.Host.Length > 0 ? proxy.Host : host;
+            if (Uri.CheckHostName(proxyHost) == UriHostNameType.Unknown
+                || ProxySecurity.Check(proxy, out var pin, chain, key, publicName: host, selection: services.GetService<CertificateSelection>()) is not null)
             {
                 continue;
             }
 
-            ready.Add((proxy, publicHost, pin));
+            validated.Add((proxy, proxyHost, pin));
         }
 
-        var policies = await store.TargetsAsync(ready.Select(item => item.Proxy).ToArray(), ct).ConfigureAwait(false);
-        var named = ready.Where(item => !automatic || ProxyTargetRules.Allows(policies[item.Proxy.Id], endpoint.Host, endpoint.ListenPort)
+        var policies = await store.TargetsAsync(validated.Select(item => item.Proxy).ToArray(), ct).ConfigureAwait(false);
+        var named = validated.Where(item => !automatic || ProxyTargetRules.Allows(policies[item.Proxy.Id], endpoint.Host, endpoint.ListenPort)
             && (item.Proxy.Hosted || item.Proxy.AllowAnonymous || item.Proxy.UpstreamCredential.Length > 0));
         if (modernOffer)
         {

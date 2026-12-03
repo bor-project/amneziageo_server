@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Core.Tls;
 using AmneziaGeo.Server.Api.Proxies;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Api.Dns;
@@ -38,6 +39,7 @@ public sealed class SubscriptionFeed
     private readonly PanelSettings? _runningPanel;
     private readonly ServiceServer? _runtime;
     private readonly IServiceProvider? _services;
+    private readonly CertificateSelection? _selection;
 
     /// <summary>
     /// ctor
@@ -57,7 +59,7 @@ public sealed class SubscriptionFeed
         TransportProxyStore? proxies = null,
         PanelSettings? runningPanel = null,
         ServiceServer? runtime = null,
-        IServiceProvider? services = null)
+        IServiceProvider? services = null, CertificateSelection? selection = null)
     {
         _clients = clients;
         _configs = configs;
@@ -74,6 +76,7 @@ public sealed class SubscriptionFeed
         _runningPanel = runningPanel;
         _runtime = runtime;
         _services = services;
+        _selection = selection;
     }
 
     /// <summary>
@@ -166,7 +169,8 @@ public sealed class SubscriptionFeed
             var files = listenerFiles.GetValueOrDefault(ConfigServices.Port(endpoint));
             var selected = _runtime is not null && files is null ? null
                 : ServiceTrust.Of(endpoint, _options, _runtime is null ? _runningPanel ?? settings : settings, publicName: host,
-                    subscription: _subscriptions?.Current, proxies: _certificates, configured: configuredProxies, selectedFiles: files);
+                    subscription: _subscriptions?.Current, proxies: _certificates, configured: configuredProxies, selectedFiles: files,
+                    selection: _selection);
             identities.Add(endpoint.Id, selected);
             return selected;
         }

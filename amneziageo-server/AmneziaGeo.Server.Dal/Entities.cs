@@ -315,6 +315,11 @@ public sealed class ConfigEntity : IObfuscated
 
     public string? I5 { get; set; }
 
+    /// <summary>
+    /// Identifies the selected signature profile.
+    /// </summary>
+    public string? CpsProfile { get; set; }
+
     public string HeaderProtectionKey { get; set; } = string.Empty;
 
     public string ContentPaddingAddition { get; set; } = string.Empty;
@@ -458,6 +463,11 @@ public sealed class OutboundEntity
     public string? I4 { get; set; }
 
     public string? I5 { get; set; }
+
+    /// <summary>
+    /// Identifies the selected signature profile.
+    /// </summary>
+    public string? CpsProfile { get; set; }
 
     public string HeaderProtectionKey { get; set; } = string.Empty;
 

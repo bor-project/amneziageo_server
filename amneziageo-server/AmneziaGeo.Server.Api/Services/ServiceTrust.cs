@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Core.Tls;
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -21,7 +22,8 @@ public static class ServiceTrust
     /// </summary>
     public static ServiceTlsIdentity? Of(ServerConfig endpoint, WebOptions options, PanelSettings panel, ILogger? logger = null,
         string publicName = "", SubscriptionSettings? subscription = null, ProxyCertificates? proxies = null,
-        IReadOnlyList<TransportProxyEntity>? configured = null, ServiceCertificateFiles? selectedFiles = null)
+        IReadOnlyList<TransportProxyEntity>? configured = null, ServiceCertificateFiles? selectedFiles = null,
+        CertificateSelection? selection = null)
     {
         var port = ConfigServices.Port(endpoint);
         var panelChain = Listening.Chain(options, panel);
@@ -68,7 +70,7 @@ public static class ServiceTrust
 
                     certificates.AddRange(chain);
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException or ArgumentException)
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or CryptographicException or ArgumentException)
                 {
                     foreach (var item in chain)
                     {
@@ -79,6 +81,20 @@ public static class ServiceTrust
             }
 
             var host = (endpoint.Host.Length > 0 ? endpoint.Host : publicName).Trim('[', ']');
+            if (selection is not null)
+            {
+                var ip = IPAddress.TryParse(host, out var address);
+                var sni = ip ? null : host;
+                var named = selection.Candidates(TlsTransport.Tcp, port, address, sni, includeDefault: false);
+                var assigned = named.Count > 0 || selector.Pick(port, sni) is not null ? named
+                    : selection.Candidates(TlsTransport.Tcp, port, address, sni, includeDefault: true);
+                if (assigned.Count > 0)
+                {
+                    var identities = assigned.Select(candidate => Assigned(candidate, host)).Distinct().ToArray();
+                    return identities.Length == 1 ? identities[0] : null;
+                }
+            }
+
             var selected = Select(host);
             if (selected is null)
             {
@@ -110,7 +126,7 @@ public static class ServiceTrust
             return selected is not null && known.Contains(selected.GetCertHashString(HashAlgorithmName.SHA256))
                 ? Of(selected, certificates, name) : null;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException or ArgumentException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or CryptographicException or ArgumentException or InvalidOperationException)
         {
             (logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance).LogWarning(ex, "the service certificate identity cannot be exported");
             return null;
@@ -121,6 +137,40 @@ public static class ServiceTrust
             foreach (var certificate in certificates)
             {
                 certificate.Dispose();
+            }
+        }
+
+        static ServiceTlsIdentity? Assigned(SelectedCertificate? credential, string host)
+        {
+            if (credential is null)
+            {
+                return null;
+            }
+
+            var leaf = credential.Certificate;
+            var name = host.Length > 0 && leaf.MatchesHostname(host, allowWildcards: true, allowCommonName: false)
+                ? host : ProxySecurity.Name(leaf);
+            if (name.Length == 0)
+            {
+                return null;
+            }
+
+            var publicChain = new X509Certificate2Collection();
+            try
+            {
+                foreach (var pem in credential.PublicChain)
+                {
+                    publicChain.ImportFromPem(pem);
+                }
+
+                return Of(leaf, publicChain, name);
+            }
+            finally
+            {
+                foreach (var part in publicChain)
+                {
+                    part.Dispose();
+                }
             }
         }
 

@@ -97,6 +97,7 @@ public static class ConfigDefaults
             PrivateKey = pair.PrivateKey,
             PublicKey = pair.PublicKey,
             Obfuscation = obfuscation,
+            CpsProfile = QuicSignature.Profile,
         };
     }
 

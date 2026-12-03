@@ -7,21 +7,12 @@ import { useServices } from "@/api/overview"
 import type { ServiceFault, ServiceHealth } from "@/api/overview"
 import { scopes } from "@/api/scopes"
 import { certificateWhy } from "@/components/certificateWords"
+import { serviceTitle } from "@/components/serviceWords"
 import { card } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
 import type { Text, TextKey } from "@/i18n"
 import { holds } from "@/store/authSlice"
 import { useAppSelector } from "@/store/hooks"
-
-const serviceTitles: Record<string, TextKey> = {
-  panel: "services.panel",
-  subscription: "services.subscription",
-  endpoint: "services.endpoint",
-  dns: "services.dns",
-  certificate: "services.certificate",
-  updates: "services.updates",
-  proxy: "services.proxy",
-}
 
 const serviceParts: Record<string, TextKey> = {
   hello: "services.partHello",
@@ -166,8 +157,7 @@ function Service({ one, to }: { one: ServiceHealth; to: string | null }) {
   const language = useLanguage()
   const down = one.faults.length > 0
   const tone = down ? "bg-alarm" : one.notes.length > 0 ? "bg-warn" : "bg-good"
-  const named = serviceTitles[one.kind]
-  const title = named ? t(named, { name: one.name }) : one.kind
+  const title = serviceTitle(one, t)
   const facts = serviceFacts(one, t, language)
 
   return (

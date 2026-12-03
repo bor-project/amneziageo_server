@@ -57,6 +57,7 @@ export or its AmneziaGeo `vpn://` link. See [clients.md](clients.md).
 | `GET /api/configs/{id}` | `state:read` |
 | `GET /api/configs/draft?name=` | `interfaces:write` |
 | `POST /api/configs/keys` | `interfaces:write` |
+| `POST /api/configs/cps/quic` | `interfaces:write` |
 | `POST /api/configs/preshared` | `interfaces:write` |
 | `POST /api/configs/import` | `interfaces:write` |
 | `POST /api/configs` | `interfaces:write` |
@@ -98,7 +99,7 @@ back as null or empty.
 | Jc, Jmin, Jmax | the junk packets before a handshake and their sizes |
 | S1 to S4 | the junk prepended to the four packet kinds |
 | H1 to H4 | the type of the four packet kinds, one number or a span like `194488238-194553774` |
-| I1 to I5 | the special packets the interface sends |
+| Signature packet profile | selects the packets sent before an AmneziaWG handshake |
 | Header protection key | the key the packet header is hidden with, 32 bytes in base64; a fresh AWG endpoint draws its own, clients need AmneziaWG 3.1 |
 | Content padding | the padding added to the content of a transport packet, in bytes |
 | Rekey after, Rekey timeout, Reject after, Keepalive timeout, Handshake attempts | the timings of the session, each one number or a span |
@@ -106,6 +107,24 @@ back as null or empty.
 
 Every span takes one number or two separated by a dash; the kernel picks a value out of it. An empty
 setting leaves the kernel its own default, and the client takes the same lines the interface carries.
+
+## Signature packet profiles
+
+In **Obfuscation**, choose **Do not use** to clear the signature packets, **QUIC** to
+generate a QUIC Initial signature, or **Custom** to edit `I1` through `I5`.
+QUIC is selected by default for a fresh AmneziaWG interface. Existing and imported
+configurations with packets and no saved profile open as **Custom** with their
+values. Choosing another profile does not change the remaining obfuscation
+settings, keys, or the tunnel MTU.
+
+The QUIC profile emits a 1200-byte UDP datagram before the AmneziaWG handshake.
+It does not establish a QUIC session. Its size is separate from the MTU inside
+the tunnel. A path that cannot carry the datagram without fragmentation may
+require a site-specific custom profile.
+
+After saving changes to an interface, update the client profile from its
+subscription or import a new export. The client file and the application link
+carry the original `I1`–`I5` parameters.
 
 ## A fresh configuration
 
