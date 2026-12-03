@@ -35,16 +35,23 @@ public static partial class ClientEndpoints
         var writing = routes.MapGroup("/api/clients").RequireScope(Scopes.ManageClients);
         writing.MapGet("/draft", DraftAsync);
         writing.MapGet("/{id:long}/config", TextAsync);
-        writing.MapPost("/", AddAsync);
-        writing.MapPost("/apply", ApplyAsync);
-        writing.MapPost("/import", ImportAsync);
-        writing.MapPost("/switch", SwitchAllAsync);
-        writing.MapPost("/remove", RemoveAllAsync);
-        writing.MapPut("/{id:long}", ChangeAsync);
-        writing.MapPost("/{id:long}/limits/reset", ResetLimitsAsync);
-        writing.MapPost("/{id:long}/traffic/reset", ResetTrafficAsync);
-        writing.MapPost("/{id:long}/switch", SwitchAsync);
-        writing.MapDelete("/{id:long}", RemoveAsync);
+        var changing = writing.MapGroup(string.Empty).AddEndpointFilter(async (context, next) =>
+        {
+            var host = context.HttpContext.RequestServices.GetRequiredService<EndpointKeeper>();
+            using var hold = await host.HoldAsync(context.HttpContext.RequestAborted).ConfigureAwait(false);
+
+            return await next(context).ConfigureAwait(false);
+        });
+        changing.MapPost("/", AddAsync);
+        changing.MapPost("/apply", ApplyAsync);
+        changing.MapPost("/import", ImportAsync);
+        changing.MapPost("/switch", SwitchAllAsync);
+        changing.MapPost("/remove", RemoveAllAsync);
+        changing.MapPut("/{id:long}", ChangeAsync);
+        changing.MapPost("/{id:long}/limits/reset", ResetLimitsAsync);
+        changing.MapPost("/{id:long}/traffic/reset", ResetTrafficAsync);
+        changing.MapPost("/{id:long}/switch", SwitchAsync);
+        changing.MapDelete("/{id:long}", RemoveAsync);
 
         return routes;
     }

@@ -79,6 +79,7 @@ app.MapGet(PanelServices.HealthPath, () => new
 });
 
 app.MapOverview();
+app.MapAwg();
 app.MapAuth();
 app.MapUsers();
 app.MapRoles();

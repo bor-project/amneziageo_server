@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import axios from "axios"
 import { complaint } from "@/api/auth"
+import { useAwg, useSetAwg } from "@/api/awg"
 import { useBackup, useRestore } from "@/api/backup"
 import { useFailure } from "@/api/failure"
 import { useHealth } from "@/api/health"
@@ -15,7 +16,7 @@ import { PanelCertificateCard } from "@/components/PanelCertificateCard"
 import { ServiceStatus } from "@/components/ServiceStatus"
 import { useCrumbs } from "@/components/crumbs"
 import { Help } from "@/components/fields"
-import { card, danger, quiet, secondary, tool } from "@/components/styles"
+import { card, danger, quiet, secondary, tool, toolRisky } from "@/components/styles"
 import { average, bytes, peak, percent, rate, share, span } from "@/format"
 import { useText } from "@/i18n"
 import type { TextKey } from "@/i18n"
@@ -342,6 +343,7 @@ function Head({ data, version }: { data: Overview; version?: string }) {
           {data.tunnel.loaded ? t("overview.loaded", { version: data.tunnel.version }) : t("overview.missing")}
         </span>
         <span className="text-sm text-muted">{t("overview.interfaces", { count: data.tunnel.interfaces })}</span>
+        <AwgControl />
         <div className="ml-auto flex flex-wrap items-center gap-3 text-sm text-muted">
           {version && <span>{t("overview.version", { version })}</span>}
           <Update />
@@ -349,6 +351,75 @@ function Head({ data, version }: { data: Overview; version?: string }) {
       </div>
 
       <Failed />
+    </div>
+  )
+}
+
+function AwgControl() {
+  const t = useText()
+  const user = useAppSelector((s) => s.auth.user)
+  const mayChange = holds(user, scopes.manageInterfaces)
+  const change = useSetAwg()
+  const status = useAwg(holds(user, scopes.readState) && !change.isPending)
+  const failed = useFailure(status)
+  const [confirm, setConfirm] = useState(false)
+  const state = status.data
+
+  function stop() {
+    setConfirm(false)
+    change.mutate(false)
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      {change.isPending ? (
+        <span className="flex items-center gap-1.5 text-muted" role="status">
+          <span aria-hidden="true"><Again spinning /></span>
+          {t(change.variables ? "overview.awg.starting" : "overview.awg.stopping")}
+        </span>
+      ) : (
+        <>
+          {state && (
+            <span className={state.settled ? "text-muted" : "text-alarm"} role="status">
+              {t(state.running
+                ? (state.settled ? "overview.awg.running" : "overview.awg.startIncomplete")
+                : (state.settled ? "overview.awg.stopped" : "overview.awg.stopIncomplete"))}
+            </span>
+          )}
+          {mayChange && state && (!state.running || !state.settled) && (
+            <button type="button" className={tool} onClick={() => change.mutate(true)}>
+              {t(state.running ? "overview.awg.retryStart" : "overview.awg.start")}
+            </button>
+          )}
+          {mayChange && state && (state.running || !state.settled) && (
+            <button type="button" className={toolRisky} onClick={() => setConfirm(true)}>
+              {t(state.running ? "overview.awg.stop" : "overview.awg.retryStop")}
+            </button>
+          )}
+        </>
+      )}
+
+      {change.isError && <span className="text-alarm" role="alert">{t(complaint(change.error))}</span>}
+      {failed !== null && !change.isError && <span className="text-alarm" role="alert">{t(complaint(failed))}</span>}
+
+      {confirm && (
+        <Dialog
+          title={t("overview.awg.confirmTitle")}
+          onClose={() => setConfirm(false)}
+          actions={
+            <>
+              <button type="button" className={secondary} onClick={() => setConfirm(false)}>
+                {t("backup.cancel")}
+              </button>
+              <button type="button" className={danger} onClick={stop}>
+                {t("overview.awg.stop")}
+              </button>
+            </>
+          }
+        >
+          <p>{t("overview.awg.confirmStop")}</p>
+        </Dialog>
+      )}
     </div>
   )
 }

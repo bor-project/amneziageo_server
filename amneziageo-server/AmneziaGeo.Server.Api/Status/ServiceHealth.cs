@@ -164,6 +164,8 @@ public sealed record ServiceFacts(
     CertificateVerdict? SubscriptionCertificate = null)
 {
     public IReadOnlyList<ProxyFacts> Proxies { get; init; } = [];
+
+    public bool TunnelRunning { get; init; } = true;
 }
 
 /// <summary>
@@ -441,7 +443,7 @@ public static class ServiceChecks
             faults.Add(new ServiceFault(NoHost, string.Empty));
         }
 
-        if (facts.Links is { } links && !links.Contains(config.Name))
+        if (facts.TunnelRunning && facts.Links is { } links && !links.Contains(config.Name))
         {
             faults.Add(new ServiceFault(InterfaceDown, facts.Module ? string.Empty : NoModule));
         }
@@ -456,10 +458,15 @@ public static class ServiceChecks
             faults.Add(front);
         }
 
-        Wall(facts, tunnel, faults);
+        if (facts.TunnelRunning)
+        {
+            Wall(facts, tunnel, faults);
+        }
+
         Wall(facts, services, faults);
 
-        return new ServiceHealth(Endpoint, config.Name, [tunnel, services], services.Port == facts.PanelPort, Parts(facts, config), faults, now);
+        return new ServiceHealth(Endpoint, config.Name, facts.TunnelRunning ? [tunnel, services] : [services],
+            services.Port == facts.PanelPort, Parts(facts, config), faults, now);
     }
 
     private static ServiceHealth OfResolver(ResolverFacts resolver, DateTimeOffset now)
