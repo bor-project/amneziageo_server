@@ -112,6 +112,7 @@ export const ru: Dictionary = {
   "routing.addressUsage": "Использование адресов",
   "routing.addressUnused": "Пока не используется",
   "routing.dnsDefault": "По умолчанию",
+  "dns.system": "Системный DNS текущего сервера",
   "routing.dnsDefaultFromHandling": "По умолчанию (из способа обработки)",
   "routing.dnsCustom": "Свои DNS",
   "routing.dnsAddresses": "Адреса DNS",
@@ -596,7 +597,10 @@ export const ru: Dictionary = {
   "templates.missed": "Не нашлось адресов: {list}",
   "templates.missedShort": "не нашлось: {count}",
   "templates.refresh": "Обновить",
+  "templates.refreshHint": "Актуализирует адреса из сохранённых списков правил.",
   "templates.refreshing": "Обновляю",
+  "templates.resetting": "Сбрасываю шаблон",
+  "templates.duplicating": "Копирую шаблон",
   "templates.more": "и ещё {count}",
   "templates.kindGeoIp": "GeoIP",
   "templates.kindGeoSite": "GeoSite",
@@ -635,7 +639,13 @@ export const ru: Dictionary = {
   "templates.troubleKept":
     "Маршрутизация по именам не работает у клиентов {names}: брандмауэр сервера не пускает их к DNS-серверу панели. Исправить на сервере:",
   "templates.standInsHint":
-    "Имена из списка идут в туннель, какой бы адрес им ни отдали: DNS-сервер панели отвечает своими адресами из 198.19.0.0/16, сервер ведёт соединения к настоящим",
+    "DNS-сервис разрешает имена при обращении клиента. Без этого режима адреса вычисляются заранее с помощью DNS шаблона.",
+  "templates.geoDns": "DNS для геоправил и доменов",
+  "templates.geoDnsRouting": "Как в маршрутизации",
+  "templates.geoDnsLinked": "DNS связанных серверов",
+  "templates.geoDnsCustom": "Своё значение",
+  "error.templateDnsUnavailable": "Не удалось обновить адреса через выбранный DNS. Сохранённые адреса остались в конфигурации.",
+  "error.templateRefreshConflict": "Шаблон изменился во время обновления адресов. Откройте его заново и повторите обновление.",
   "templates.standIn": "по имени",
   "templates.notAccepted": "Не принято: {pieces}",
   "presets.about":

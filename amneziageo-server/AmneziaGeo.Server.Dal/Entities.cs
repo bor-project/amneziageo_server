@@ -811,6 +811,8 @@ public sealed class TemplateEntity
 
     public string Entries { get; set; } = string.Empty;
 
+    public string RoutingDnsJson { get; set; } = string.Empty;
+
     public string AllowedIps { get; set; } = string.Empty;
 
     public string Missed { get; set; } = string.Empty;

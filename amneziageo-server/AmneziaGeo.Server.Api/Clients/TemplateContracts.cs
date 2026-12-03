@@ -26,7 +26,8 @@ public sealed record TemplateResponse(
     IReadOnlyList<long>? ClientIds = null,
     bool PresetsOnly = false,
     IReadOnlyList<long>? ProxyIds = null,
-    TrafficLimits? Limits = null);
+    TrafficLimits? Limits = null,
+    TemplateRoutingDns? RoutingDns = null);
 
 /// <summary>
 /// The settings a client template is added or changed with.
@@ -43,12 +44,16 @@ public sealed record TemplateRequest(
     IReadOnlyList<long>? Clients = null,
     bool? PresetsOnly = null,
     IReadOnlyList<long>? ProxyIds = null,
-    TrafficLimits? Limits = null);
+    TrafficLimits? Limits = null,
+    TemplateRoutingDns? RoutingDns = null);
 
 /// <summary>
 /// The entries the panel asks what they come out as.
 /// </summary>
-public sealed record TemplatePreviewRequest(IReadOnlyList<string>? Entries, bool? StandIns = null);
+public sealed record TemplatePreviewRequest(
+    IReadOnlyList<string>? Entries,
+    bool? StandIns = null,
+    TemplateRoutingDns? RoutingDns = null);
 
 /// <summary>
 /// What one entry of a template gives.
@@ -123,7 +128,8 @@ public static class TemplateAnswers
             clients,
             template.PresetsOnly,
             template.ProxyIds,
-            template.Limits);
+            template.Limits,
+            template.RoutingDns);
     }
 
     /// <summary>
@@ -169,6 +175,7 @@ public static class TemplateAnswers
             PresetsOnly = request.PresetsOnly ?? false,
             StandIns = request.StandIns ?? false,
             Limits = request.Limits,
+            RoutingDns = request.RoutingDns,
         };
     }
 
@@ -187,6 +194,7 @@ public static class TemplateAnswers
         {
             StandIns = request.StandIns ?? held.StandIns,
             Limits = request.Limits ?? held.Limits,
+            RoutingDns = request.RoutingDns ?? held.RoutingDns,
             ProxyIds = request.ProxyIds is null ? held.ProxyIds : asked.ProxyIds,
             PresetsOnly = request.PresetsOnly ?? (held.PresetsOnly && asked.Presets.Count > 0),
         };
@@ -201,15 +209,19 @@ public static class TemplateAnswers
     /// <summary>
     /// Returns what the entries gave, the long lists cut to what one answer carries.
     /// </summary>
-    public static TemplatePreviewResponse Preview(TemplateResolution found)
+    public static TemplatePreviewResponse Preview(TemplateResolution found, IReadOnlyList<string>? input = null)
     {
         ArgumentNullException.ThrowIfNull(found);
+
+        var parts = found.Parts.Select(Part).ToDictionary(one => one.Entry, StringComparer.Ordinal);
+        var shown = input is null ? parts.Values.ToArray() : Clean(input).Distinct(StringComparer.Ordinal)
+            .Select(one => parts[TemplateList.Entry(one) ?? one] with { Entry = one }).ToArray();
 
         return new TemplatePreviewResponse(
             found.AllowedIps.Count,
             [.. found.AllowedIps.Take(MaxShown)],
             found.Missed,
-            [.. found.Parts.Select(Part)]);
+            shown);
     }
 
     private static TemplatePartResponse Part(TemplatePart part) =>

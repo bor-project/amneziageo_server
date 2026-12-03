@@ -67,6 +67,8 @@ public sealed class DnsRoutes : IDnsUpstream, IDisposable
     public IDnsUpstream ForRule(DnsWarmName name) => new Bound(this,
         DnsRouting.Select(_plan(), name.Name, turn: Interlocked.Increment(ref _turn), rule: name.Rule));
 
+    public IDnsUpstream ForResolution(DnsResolution selected) => new Bound(this, selected);
+
     public Task<byte[]?> AskAsync(ReadOnlyMemory<byte> question, bool stream, CancellationToken ct)
     {
         var message = DnsMessage.Read(question.Span);

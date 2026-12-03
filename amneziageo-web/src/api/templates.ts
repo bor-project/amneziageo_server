@@ -3,6 +3,21 @@ import { client } from "./client"
 import type { DnsMode } from "./dns"
 import type { TrafficLimits } from "./trafficLimits"
 
+export type TemplateDnsMode = "routing" | "system" | "linked" | "google" | "cloudflare" | "custom"
+
+export interface TemplateDnsChoice {
+  mode: TemplateDnsMode
+  outboundId?: number | null
+  servers?: string[] | null
+}
+
+export interface TemplateRoutingDns {
+  default: TemplateDnsChoice
+  overrides: Record<string, TemplateDnsChoice>
+}
+
+const routingDns: TemplateRoutingDns = { default: { mode: "routing" }, overrides: {} }
+
 export interface Template {
   id: number
   name: string
@@ -17,6 +32,7 @@ export interface Template {
   presets: number[]
   presetsOnly: boolean
   standIns: boolean
+  routingDns?: Partial<TemplateRoutingDns> | null
   limits: TrafficLimits | null
   clients: number
   clientIds: number[]
@@ -36,6 +52,7 @@ export interface TemplateDraft {
   presets: number[]
   presetsOnly: boolean
   standIns: boolean
+  routingDns: TemplateRoutingDns
   limits: TrafficLimits | null
   clients: number[]
 }
@@ -96,10 +113,11 @@ export function useRefreshDefaultTemplate() {
   return useRefreshing(() => client.post("/templates/default/refresh", null, slow))
 }
 
-export function useTemplatePreview(entries: string[], standIns = false) {
+export function useTemplatePreview(entries: string[], standIns: boolean, dns: TemplateRoutingDns) {
   return useQuery({
-    queryKey: ["template-preview", entries, standIns],
-    queryFn: async () => (await client.post<TemplatePreview>("/templates/preview", { entries, standIns }, slow)).data,
+    queryKey: ["template-preview", entries, standIns, dns],
+    queryFn: async ({ signal }) =>
+      (await client.post<TemplatePreview>("/templates/preview", { entries, standIns, routingDns: dns }, { ...slow, signal })).data,
     enabled: entries.length > 0,
     staleTime: 60000,
   })
@@ -139,6 +157,10 @@ export function draftOf(template: Template): TemplateDraft {
     presets: template.presets,
     presetsOnly: template.presetsOnly,
     standIns: template.standIns,
+    routingDns: {
+      default: template.routingDns?.default ?? routingDns.default,
+      overrides: template.routingDns?.overrides ?? routingDns.overrides,
+    },
     limits: template.limits ?? null,
     clients: template.clientIds,
   }
@@ -155,6 +177,7 @@ export const freshTemplate: TemplateDraft = {
   presets: [],
   presetsOnly: false,
   standIns: false,
+  routingDns,
   limits: null,
   clients: [],
 }

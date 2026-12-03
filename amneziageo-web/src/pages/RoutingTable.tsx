@@ -147,7 +147,10 @@ export function RoutingTable() {
             return <div className="min-w-0 flex flex-col gap-3 text-xs [overflow-wrap:anywhere]">
               {list.map((definition) => {
                 const choice = one.action === "block" && definition.dnsMode !== "skip"
-                  ? t("routing.dnsReject") : <DnsChoiceLabel rule={definition} />
+                  ? t("routing.dnsReject")
+                  : one.action === "direct" && definition.dnsMode === "default"
+                    ? t("dns.system")
+                    : <DnsChoiceLabel rule={definition} />
                 return <div key={definition.id}>
                   {list.length > 1 && <div className="mb-1 text-muted">{definition.name}</div>}
                   {inline ? <Link to={`/routing/rules/${one.id}/edit#entry-dns`} className="text-brand-ink">{choice}</Link> : choice}

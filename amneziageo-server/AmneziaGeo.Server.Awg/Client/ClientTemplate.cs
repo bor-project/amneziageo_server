@@ -59,6 +59,8 @@ public sealed record ClientTemplate
     /// </summary>
     public bool StandIns { get; init; }
 
+    public TemplateRoutingDns? RoutingDns { get; init; }
+
     /// <summary>
     /// The numbers of the routing presets the clients of the template are handed, in the order they get them.
     /// </summary>
