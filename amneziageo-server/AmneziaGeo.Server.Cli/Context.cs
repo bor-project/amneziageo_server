@@ -59,6 +59,7 @@ public sealed class Context : IDisposable
         Configs = scope.ServiceProvider.GetRequiredService<ConfigStore>();
         Clients = scope.ServiceProvider.GetRequiredService<ClientStore>();
         Panel = scope.ServiceProvider.GetRequiredService<PanelStore>();
+        Certificates = scope.ServiceProvider.GetRequiredService<CertificateCatalogStore>();
         Subscriptions = scope.ServiceProvider.GetRequiredService<SubscriptionStore>();
         Dns = scope.ServiceProvider.GetRequiredService<DnsStore>();
         Presets = scope.ServiceProvider.GetRequiredService<PresetStore>();
@@ -91,6 +92,8 @@ public sealed class Context : IDisposable
     public ClientStore Clients { get; }
 
     public PanelStore Panel { get; }
+
+    public CertificateCatalogStore Certificates { get; }
 
     public SubscriptionStore Subscriptions { get; }
 

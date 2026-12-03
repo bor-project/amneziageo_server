@@ -1,5 +1,5 @@
 import { useState } from "react"
-import type { ClipboardEvent, KeyboardEvent } from "react"
+import type { ClipboardEvent, KeyboardEvent, ReactNode } from "react"
 import { useGeoEntries, useGeoKeys } from "@/api/geo"
 import type { GeoKeys } from "@/api/geo"
 import type { TemplatePart } from "@/api/templates"
@@ -22,6 +22,8 @@ export function EntryList({
   standIns = false,
   apps = false,
   routing = false,
+  manual = false,
+  rowControl,
 }: {
   id: string
   value: string[]
@@ -31,6 +33,8 @@ export function EntryList({
   standIns?: boolean
   apps?: boolean
   routing?: boolean
+  manual?: boolean
+  rowControl?: (entry: string) => ReactNode
 }) {
   const t = useText()
   const keys = useGeoKeys()
@@ -39,7 +43,7 @@ export function EntryList({
   const [open, setOpen] = useState<string | null>(null)
   const [refused, setRefused] = useState<string[]>([])
   const query = text.trim().toLowerCase()
-  const read = routing ? routeTarget : (one: string) => entry(one, apps)
+  const read = manual ? templateEntry : routing ? routeTarget : (one: string) => entry(one, apps)
   const keyOf = (one: string) => routing ? one.toLowerCase() : one
   const listed = new Set(value.map(keyOf))
   const typed = read(text)
@@ -99,11 +103,16 @@ export function EntryList({
   }
 
   function press(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== "Enter") {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing) {
       return
     }
 
     event.preventDefault()
+    if (manual) {
+      addPieces(pieces(text, false))
+      return
+    }
+
     const given = pieces(text, apps)
     if (given.length > 1) {
       addPieces(given)
@@ -130,11 +139,17 @@ export function EntryList({
             setRefused([])
           }}
           onKeyDown={press}
-          onPaste={routing ? paste : undefined}
+          onPaste={routing || manual ? paste : undefined}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          className={field}
+          className={manual ? `${field} pr-28` : field}
         />
+        {manual && (
+          <button type="button" onClick={() => addPieces(pieces(text, false))} disabled={!query}
+                  className="absolute inset-y-px right-px rounded-r-[7px] border-l border-line-input px-3 text-sm text-brand-ink hover:bg-active disabled:opacity-50">
+            {t("action.add")}
+          </button>
+        )}
         {offers.length > 0 && (
           <div className={`absolute z-40 mt-1 flex w-full flex-col py-1 shadow-lg ${card}`}>
             {offers.map((one) => (
@@ -163,7 +178,7 @@ export function EntryList({
             <div key={one} className="border-b border-line last:border-b-0">
               <div className="flex items-center gap-3 px-3 py-1.5 text-sm">
                 <span className="w-16 shrink-0 text-xs text-muted">{t(badge(one))}</span>
-                <span className="min-w-0 flex-1 truncate font-mono text-ink">{one}</span>
+                <span title={one} className="min-w-0 flex-1 truncate font-mono text-ink">{one}</span>
                 {standIns && named(one) ? (
                   <span className="shrink-0 rounded-md bg-active px-1.5 py-0.5 text-xs text-brand-ink">
                     {t("templates.standIn")}
@@ -171,11 +186,12 @@ export function EntryList({
                 ) : (
                   <span className="shrink-0 text-xs text-muted">{held(parts, one)?.total}</span>
                 )}
-                {(routing ? geo(one) : !program(one)) && (
+                {(geo(one) || !routing && (manual ? named(one) : !program(one))) && (
                   <button
                     type="button"
                     title={t("templates.showEntries")}
                     aria-label={t("templates.showEntries")}
+                    aria-expanded={open === one}
                     onClick={() => setOpen(open === one ? null : one)}
                     className="px-1 text-muted hover:text-brand-ink"
                   >
@@ -192,7 +208,8 @@ export function EntryList({
                   &times;
                 </button>
               </div>
-              {open === one && <Inside token={one} part={held(parts, one)} />}
+              {open === one && <Inside token={one} part={held(parts, one)}
+                                       controls={named(one) ? rowControl?.(one) : undefined} />}
             </div>
           ))}
         </div>
@@ -201,18 +218,25 @@ export function EntryList({
   )
 }
 
-function Inside({ token, part }: { token: string; part: TemplatePart | undefined }) {
+function Inside({ token, part, controls }: {
+  token: string
+  part: TemplatePart | undefined
+  controls?: ReactNode
+}) {
   const t = useText()
   const inside = useGeoEntries(geo(token) ? token.toLowerCase() : null)
   const data = geo(token) ? inside.data : part && { total: part.total, entries: part.allowedIps }
 
   return (
-    <div className="px-3 pb-2">
+    <div className={controls ? "mx-3 mb-2 rounded-md border border-line bg-canvas p-2" : "px-3 pb-2"}>
+      {controls && <div className="mb-2">{controls}</div>}
       <div className="text-xs text-muted">
         {data === undefined ? t("templates.loading") : summary(t, geo(token), data.total, data.entries.length)}
       </div>
       {data !== undefined && data.entries.length > 0 && (
-        <TextBlock className="mt-1 max-h-40 overflow-auto rounded bg-canvas p-2 text-xs text-ink">{data.entries.join("\n")}</TextBlock>
+        <TextBlock className={`mt-1 max-h-40 overflow-auto rounded ${controls ? "bg-surface" : "bg-canvas"} p-2 text-xs text-ink`}>
+          {data.entries.join("\n")}
+        </TextBlock>
       )}
     </div>
   )
@@ -329,6 +353,37 @@ function entry(text: string, apps = false): string | null {
   }
 
   return /^[\p{L}\p{N}_-]+(\.[\p{L}\p{N}_-]+)+$/u.test(body) ? `domain:${body.toLowerCase()}` : null
+}
+
+function templateEntry(text: string): string | null {
+  const normalized = entry(text)
+  if (!normalized?.startsWith("cidr:")) {
+    return normalized
+  }
+
+  const [address = "", prefix] = normalized.slice(5).split("/")
+  const ipv6 = address.includes(":")
+  const width = ipv6 ? 128 : 32
+  if (prefix !== undefined && Number(prefix) > width) {
+    return null
+  }
+
+  let canonical = address
+  if (ipv6) {
+    try {
+      canonical = new URL(`http://[${address}]/`).hostname.slice(1, -1)
+    } catch {
+      return null
+    }
+  } else {
+    const octets = address.split(".")
+    if (octets.length !== 4 || octets.some((one) => !/^\d{1,3}$/.test(one) || Number(one) > 255)) {
+      return null
+    }
+    canonical = octets.map(Number).join(".")
+  }
+
+  return `cidr:${canonical}${prefix === undefined || Number(prefix) === width ? "" : `/${Number(prefix)}`}`
 }
 
 function host(text: string): string {

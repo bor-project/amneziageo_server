@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Core.Tls;
 using System.Buffers;
 using AmneziaGeo.Server.Core.Panel;
 using System.Globalization;
@@ -310,7 +311,7 @@ public sealed class ServiceDesk
             using var scope = _scopes.CreateScope();
             var proxy = await scope.ServiceProvider.GetRequiredService<TransportProxyStore>()
                 .FindAsync(named[0].PolicyProxyId, context.RequestAborted).ConfigureAwait(false);
-            if (proxy is not { IsEnabled: true, UsesTls: true } || !Usable(scope.ServiceProvider, proxy) || proxy.LegacyConfigId != named[0].ConfigId
+            if (proxy is not { IsEnabled: true, UsesTls: true } || !Usable(scope.ServiceProvider, proxy, context.Connection.LocalIpAddress) || proxy.LegacyConfigId != named[0].ConfigId
                 || !ProxyTargetRules.Allows(await TargetsAsync(proxy, context.RequestAborted).ConfigureAwait(false), ProxyDefaults.Loopback, named[0].Target))
             {
                 await XHttpProbe.RefuseAsync(context, 403, "proxy-target-denied").ConfigureAwait(false);
@@ -442,7 +443,7 @@ public sealed class ServiceDesk
         using var scope = _scopes.CreateScope();
         var store = scope.ServiceProvider.GetRequiredService<TransportProxyStore>();
         var proxy = await store.FindAsync(endpoint.ProxyId, context.RequestAborted).ConfigureAwait(false);
-        if (proxy is not { IsEnabled: true, UsesTls: true } || !Usable(scope.ServiceProvider, proxy))
+        if (proxy is not { IsEnabled: true, UsesTls: true } || !Usable(scope.ServiceProvider, proxy, context.Connection.LocalIpAddress))
         {
             return null;
         }
@@ -463,11 +464,12 @@ public sealed class ServiceDesk
             SHA256.HashData(Encoding.UTF8.GetBytes(credential)))) ? proxy : null;
     }
 
-    private static bool Usable(IServiceProvider services, TransportProxyEntity proxy)
+    private static bool Usable(IServiceProvider services, TransportProxyEntity proxy, System.Net.IPAddress? localAddress)
     {
         var panel = services.GetService<PanelSettings>() ?? new PanelSettings();
         var options = services.GetService<WebOptions>() ?? new WebOptions();
-        return AmneziaGeo.Server.Api.Proxies.ProxySecurity.Check(proxy, Listening.Chain(options, panel), Listening.Key(options, panel)) is null;
+        return AmneziaGeo.Server.Api.Proxies.ProxySecurity.Check(proxy, Listening.Chain(options, panel), Listening.Key(options, panel),
+            selection: services.GetService<CertificateSelection>(), localAddress: localAddress) is null;
     }
 
     // Counts a websocket refused to an address and writes down the start of a row and the start of the holding.
@@ -601,7 +603,7 @@ public sealed class ServiceDesk
         return subscriptions.IsEnabled
             && (!subscriptions.Separate || subscriptions.Port == point.Port)
             && asked is not null
-            && _certificates?.OnRequest(context.Request.Host.Host).IsGood != false
+            && _certificates?.OnRequest(context).IsGood != false
             ? Wanted.Subscription
             : Wanted.None;
     }

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Routing.Template;
@@ -238,20 +239,15 @@ public sealed partial class TemplateStore
             return await RenewDefaultAsync(renewed, ct).ConfigureAwait(false);
         }
 
-        var entity = await _db.Templates
-            .FirstOrDefaultAsync(template => template.Id == renewed.Id, ct)
+        var count = await _db.Templates
+            .Where(template => template.Id == renewed.Id && template.UpdatedUtc == renewed.UpdatedUtc)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(template => template.AllowedIps, string.Join(", ", renewed.AllowedIps))
+                .SetProperty(template => template.Missed, string.Join(", ", renewed.Missed))
+                .SetProperty(template => template.RefreshedUtc, renewed.RefreshedUtc), ct)
             .ConfigureAwait(false);
-        if (entity is null || entity.UpdatedUtc != renewed.UpdatedUtc)
-        {
-            return false;
-        }
 
-        entity.AllowedIps = string.Join(", ", renewed.AllowedIps);
-        entity.Missed = string.Join(", ", renewed.Missed);
-        entity.RefreshedUtc = renewed.RefreshedUtc;
-        await _db.SaveChangesAsync(ct).ConfigureAwait(false);
-
-        return true;
+        return count == 1;
     }
 
     /// <summary>
@@ -325,7 +321,7 @@ public sealed partial class TemplateStore
 
     private async Task<TemplateResult?> RefusalAsync(ClientTemplate draft, long id, CancellationToken ct, bool defaultTemplate = false)
     {
-        if ((TemplateRules.Check(draft) ?? TemplateList.Check(draft.Entries)) is { } fault)
+        if ((TemplateRules.Check(draft) ?? TemplateList.Check(draft.Entries) ?? TemplateDnsRules.Check(draft.RoutingDns)) is { } fault)
         {
             return TemplateResult.No(TemplateOutcome.Invalid, fault.Code, fault.Message);
         }
@@ -346,24 +342,15 @@ public sealed partial class TemplateStore
                 $"there is no routing preset under the number {missing}");
         }
 
-        if (draft.ProxyIds.Count > 256)
+        if (draft.ProxyIds.Count > 0)
         {
-            return TemplateResult.No(TemplateOutcome.Invalid, "too-many-proxies", "a template carries at most 256 proxies");
-        }
-
-        var named = draft.ProxyIds.ToList();
-        var previous = defaultTemplate ? string.Join(",", (await DefaultAsync(ct).ConfigureAwait(false)).ProxyIds) : id == 0 ? "" : await _db.Templates.Where(one => one.Id == id).Select(one => one.ProxyIds).FirstOrDefaultAsync(ct).ConfigureAwait(false) ?? "";
-        var added = named.Except(Numbers(previous)).ToArray();
-        if (await _db.TransportProxies.AnyAsync(proxy => added.Contains(proxy.Id)
-            && (!proxy.IsEnabled || proxy.UseCertificate == false || proxy.OriginHttp), ct).ConfigureAwait(false))
-        {
-            return TemplateResult.No(TemplateOutcome.Invalid, "proxy-tls-required", "the selected proxy requires TLS");
-        }
-        var held = await _db.TransportProxies.Where(proxy => named.Contains(proxy.Id))
-            .Select(proxy => proxy.Id).ToListAsync(ct).ConfigureAwait(false);
-        if (named.Where(id => !held.Contains(id)).Select(id => (long?)id).FirstOrDefault() is { } missingProxy)
-        {
-            return TemplateResult.No(TemplateOutcome.Invalid, "unknown-proxy", $"there is no proxy under the number {missingProxy}");
+            var previous = defaultTemplate ? (await DefaultAsync(ct).ConfigureAwait(false)).ProxyIds
+                : id == 0 ? null : TransportProxyStore.ReadIds(await _db.Templates.Where(one => one.Id == id)
+                    .Select(one => one.ProxyIds).FirstOrDefaultAsync(ct).ConfigureAwait(false));
+            if (await TransportProxyStore.CheckIdsAsync(_db, draft.ProxyIds, previous, ct).ConfigureAwait(false) is { } proxyFault)
+            {
+                return TemplateResult.No(TemplateOutcome.Invalid, proxyFault.Code, proxyFault.Message);
+            }
         }
 
         return null;
@@ -448,8 +435,11 @@ public sealed partial class TemplateStore
         StandIns = entity.StandIns,
         Presets = Numbers(entity.Presets),
         ProxyIds = Numbers(entity.ProxyIds),
+        ProxyFailover = entity.ProxyFailover,
         PresetsOnly = entity.PresetsOnly,
         Limits = TrafficLimitsData.Read(entity.LimitsJson),
+        RoutingDns = entity.RoutingDnsJson.Length == 0 ? null
+            : JsonSerializer.Deserialize<TemplateRoutingDns>(entity.RoutingDnsJson, DefaultJson),
         RefreshedUtc = entity.RefreshedUtc,
         CreatedUtc = entity.CreatedUtc,
         UpdatedUtc = entity.UpdatedUtc,
@@ -468,8 +458,11 @@ public sealed partial class TemplateStore
         entity.StandIns = template.StandIns;
         entity.Presets = string.Join(", ", template.Presets);
         entity.ProxyIds = string.Join(", ", template.ProxyIds);
+        entity.ProxyFailover = template.ProxyFailover;
         entity.PresetsOnly = template.PresetsOnly;
         entity.LimitsJson = TrafficLimitsData.Write(template.Limits);
+        entity.RoutingDnsJson = template.RoutingDns is null ? string.Empty
+            : JsonSerializer.Serialize(template.RoutingDns, DefaultJson);
         entity.RefreshedUtc = template.RefreshedUtc;
     }
 
@@ -477,6 +470,7 @@ public sealed partial class TemplateStore
     {
         Name = draft.Name.Trim(),
         Entries = [.. draft.Entries.Select(one => TemplateList.Entry(one) ?? one.Trim()).Distinct(StringComparer.Ordinal)],
+        RoutingDns = TemplateDnsRules.Keep(draft.RoutingDns, draft.Entries),
         Presets = [.. draft.Presets.Distinct()],
         ProxyIds = [.. draft.ProxyIds.Distinct()],
     };

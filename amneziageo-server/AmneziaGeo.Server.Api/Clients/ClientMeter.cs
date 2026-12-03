@@ -48,6 +48,8 @@ public sealed class ClientMeter : BackgroundService
 
     private readonly ClientBandwidthHost? _bandwidth;
 
+    private readonly EndpointRuntime? _runtime;
+
     private readonly Dictionary<long, string> _generations = [];
 
     private static readonly string Boot = File.Exists("/proc/sys/kernel/random/boot_id")
@@ -84,7 +86,8 @@ public sealed class ClientMeter : BackgroundService
         TimeProvider time,
         ILogger<ClientMeter> logger,
         DatabaseVersion? version = null,
-        ClientBandwidthHost? bandwidth = null)
+        ClientBandwidthHost? bandwidth = null,
+        EndpointRuntime? runtime = null)
     {
         _scopes = scopes;
         _devices = devices;
@@ -94,6 +97,7 @@ public sealed class ClientMeter : BackgroundService
         _logger = logger;
         _version = version;
         _bandwidth = bandwidth;
+        _runtime = runtime;
         _host.PrepareLimits = PrepareAsync;
     }
 
@@ -297,6 +301,11 @@ public sealed class ClientMeter : BackgroundService
 
     private async Task ShapeAsync(CancellationToken ct)
     {
+        if (_runtime?.Running == false)
+        {
+            return;
+        }
+
         foreach (var endpoint in _endpoints)
         {
             var mine = _clients.Where(client => client.ConfigId == endpoint.Id).ToArray();

@@ -85,7 +85,8 @@ public static class ServiceRegistration
             provider.GetRequiredService<ILogger<XHttpHost>>()));
         services.AddSingleton(provider => new AmneziaGeo.Server.Api.Proxies.QuicHost(Path.Combine(options.Directory, "quic"),
             Path.Combine(AppContext.BaseDirectory, options.Isolated ? "AmneziaGeo.Server.Proxy.Host" : "wstunnel-quic"),
-            provider.GetRequiredService<ILoggerFactory>().CreateLogger("QuicHost"), provider.GetRequiredService<AmneziaGeo.Server.Routing.Udp.UdpPorts>()));
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger("QuicHost"), provider.GetRequiredService<AmneziaGeo.Server.Routing.Udp.UdpPorts>(),
+            provider.GetService<AmneziaGeo.Server.Core.Tls.CertificateSelection>()));
         services.AddSingleton<ServiceServer>();
         services.AddHostedService<XHttpRefresh>();
         services.AddHostedService(provider => provider.GetRequiredService<ServiceServer>());

@@ -254,11 +254,12 @@ public sealed class ClientStore
     /// <summary>
     /// Replaces the settings of a client, carrying its new name into the rules.
     /// </summary>
-    public async Task<ClientResult> ChangeAsync(long id, TunnelClient draft, CancellationToken ct, long? expectedConfigId = null)
+    public async Task<ClientResult> ChangeAsync(long id, TunnelClient draft, CancellationToken ct, long? expectedConfigId = null,
+        bool replaceProxyIds = true)
     {
         ArgumentNullException.ThrowIfNull(draft);
 
-        return await InTurnAsync(() => ChangeInTurnAsync(id, draft, expectedConfigId, ct), ct).ConfigureAwait(false);
+        return await InTurnAsync(() => ChangeInTurnAsync(id, draft, expectedConfigId, replaceProxyIds, ct), ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -471,7 +472,7 @@ public sealed class ClientStore
             return ClientResult.Done(Read(entity));
         }, ct);
 
-    private async Task<ClientResult> ChangeInTurnAsync(long id, TunnelClient draft, long? expectedConfigId, CancellationToken ct)
+    private async Task<ClientResult> ChangeInTurnAsync(long id, TunnelClient draft, long? expectedConfigId, bool replaceProxyIds, CancellationToken ct)
     {
         var entity = await _db.Clients.FirstOrDefaultAsync(client => client.Id == id, ct).ConfigureAwait(false);
         if (entity is null)
@@ -484,7 +485,16 @@ public sealed class ClientStore
             return Changed();
         }
 
-        var selected = Whole(draft) with { ConfigId = draft.ConfigId > 0 ? draft.ConfigId : entity.ConfigId };
+        var previousProxies = TransportProxyStore.ReadIds(entity.ProxyIds);
+        var selected = Whole(draft) with
+        {
+            ConfigId = draft.ConfigId > 0 ? draft.ConfigId : entity.ConfigId,
+            ProxyIds = replaceProxyIds ? draft.ProxyIds : previousProxies,
+        };
+        if (replaceProxyIds && await TransportProxyStore.CheckIdsAsync(_db, selected.ProxyIds, previousProxies, ct).ConfigureAwait(false) is { } proxyFault)
+        {
+            return ClientResult.No(ClientOutcome.Invalid, proxyFault.Code, proxyFault.Message);
+        }
         var moving = selected.ConfigId != entity.ConfigId;
         if (moving && selected.IsEnabled && await _db.Configs.AnyAsync(
                 config => config.Id == selected.ConfigId && !config.IsEnabled, ct).ConfigureAwait(false))
@@ -573,6 +583,11 @@ public sealed class ClientStore
 
     private async Task<ClientResult> InsertAsync(TunnelClient wanted, bool fit, CancellationToken ct)
     {
+        if (await TransportProxyStore.CheckIdsAsync(_db, wanted.ProxyIds, null, ct).ConfigureAwait(false) is { } proxyFault)
+        {
+            return ClientResult.No(ClientOutcome.Invalid, proxyFault.Code, proxyFault.Message);
+        }
+
         if (await Refusal(wanted, 0, fit, ct).ConfigureAwait(false) is { } refusal)
         {
             return refusal;
@@ -682,6 +697,7 @@ public sealed class ClientStore
         IsEnabled = entity.IsEnabled,
         Note = entity.Note,
         TemplateId = entity.TemplateId,
+        ProxyIds = TransportProxyStore.ReadIds(entity.ProxyIds),
         DnsMode = (DnsChoice)entity.DnsMode,
         Dns = Parts(entity.Dns),
         SubscriptionId = entity.SubscriptionId,
@@ -705,6 +721,7 @@ public sealed class ClientStore
         entity.IsEnabled = client.IsEnabled;
         entity.Note = client.Note.Trim();
         entity.TemplateId = client.TemplateId;
+        entity.ProxyIds = client.ProxyIds is { } proxies ? string.Join(", ", proxies.Distinct()) : null;
         entity.DnsMode = (int)client.DnsMode;
         entity.Dns = string.Join(", ", client.Dns);
         entity.SubscriptionId = client.SubscriptionId.Trim();

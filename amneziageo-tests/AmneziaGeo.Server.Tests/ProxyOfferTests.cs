@@ -2,6 +2,8 @@ using Microsoft.Extensions.DependencyInjection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using AmneziaGeo.Server.Api.Services;
+using AmneziaGeo.Server.Api.Clients;
+using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Dal;
@@ -49,6 +51,130 @@ public sealed class ProxyOfferTests
     }
 
     [Fact]
+    public async Task AnEnabledTemplateEmbedsUsableCandidatesAndKeepsTheExportStable()
+    {
+        using var bench = new Bench();
+        var first = Proxy("first", "websocket");
+        first.UpstreamCredential = "first-test-credential";
+        var second = Proxy("second", "xhttp");
+        second.UpstreamCredential = Guid.NewGuid().ToString("D");
+        var unavailable = Proxy("no-credential", "websocket");
+        bench.Db.TransportProxies.AddRange(first, second, unavailable);
+        await bench.Db.SaveChangesAsync().ConfigureAwait(false);
+
+        var template = new ClientTemplate { Name = "selected", ProxyIds = [second.Id, unavailable.Id, first.Id] };
+        var peer = Peer(template);
+        using var scope = bench.Scopes.CreateScope();
+        Assert.Null(await ProxyOffer.ConfigAsync(scope.ServiceProvider, peer.Endpoint, peer.Client, template, peer.Endpoint.Host, default).ConfigureAwait(false));
+        var enabled = template with { ProxyFailover = true };
+        var encoded = await ProxyOffer.ConfigAsync(scope.ServiceProvider, peer.Endpoint, peer.Client, enabled, peer.Endpoint.Host, default).ConfigureAwait(false);
+        Assert.NotNull(encoded);
+        var repeated = await ProxyOffer.ConfigAsync(scope.ServiceProvider, peer.Endpoint, peer.Client, enabled, peer.Endpoint.Host, default).ConfigureAwait(false);
+        Assert.Equal(encoded, repeated);
+
+        var feature = JsonSerializer.Deserialize<ProxiesFeatureV2>(Convert.FromBase64String(encoded), Web)!;
+        Assert.True(feature.Automatic);
+        Assert.NotNull(feature.Proof);
+        Assert.Equal([second.Id.ToString(), first.Id.ToString()], feature.Items.Select(item => item.Id));
+        Assert.Equal([second.UpstreamCredential, first.UpstreamCredential], feature.Items.Select(item => item.Auth.Credential));
+        var config = ClientText.Text(peer.Endpoint, peer.Client, enabled, proxyList: encoded);
+        Assert.Contains($"# AmneziaGeo Proxy List = {encoded}", config);
+        Assert.DoesNotContain(first.Secret, config);
+        Assert.DoesNotContain(first.UpstreamCredential, JsonSerializer.Serialize(AmneziaGeo.Server.Api.Proxies.ProxyResponse.Of(first), Web));
+    }
+
+    [Fact]
+    public async Task AClientOverrideReplacesTheTemplateForExportsHelloAndCredentials()
+    {
+        using var bench = new Bench();
+        var first = Proxy("template", "websocket");
+        var second = Proxy("client-ws", "websocket");
+        var third = Proxy("client-http", "xhttp");
+        second.UpstreamCredential = "client-test-credential";
+        third.UpstreamCredential = Guid.NewGuid().ToString("D");
+        bench.Db.TransportProxies.AddRange(first, second, third);
+        await bench.Db.SaveChangesAsync().ConfigureAwait(false);
+        var template = (await bench.Templates.AddAsync(new ClientTemplate { Name = "selected", ProxyIds = [first.Id] }, default).ConfigureAwait(false)).Record!;
+        var endpoint = (await bench.Configs.AddAsync(ConfigDefaults.Fresh("awg1") with
+        {
+            Host = "origin.example.net", Address = ["10.77.0.1/24"],
+        }, default).ConfigureAwait(false)).Record!;
+        var draft = ClientDefaults.Fresh(endpoint.Id, "phone") with
+        {
+            Address = ["10.77.0.2/32"], TemplateId = template.Id, ProxyIds = [third.Id, second.Id, third.Id],
+        };
+        var client = (await bench.Clients.AddAsync(draft, default).ConfigureAwait(false)).Record!;
+        var sibling = (await bench.Clients.AddAsync(ClientDefaults.Fresh(endpoint.Id, "tablet") with
+        {
+            Address = ["10.77.0.3/32"], TemplateId = template.Id,
+        }, default).ConfigureAwait(false)).Record!;
+        var proxies = bench.Services.GetRequiredService<TransportProxyStore>();
+        var legacy = new ProxyOffer(bench.Scopes);
+        var modern = new ProxyOffer(bench.Scopes, modern: true);
+        var expected = new[] { third.Id.ToString(), second.Id.ToString() };
+        var peer = Peer(template) with { Client = client, Endpoint = endpoint };
+
+        Assert.Equal([third.Id, second.Id], (await bench.Clients.FindAsync(client.Id, default).ConfigureAwait(false))!.ProxyIds);
+        Assert.Equal(expected, Assert.IsType<ProxiesFeature>(await legacy.OfferAsync(peer, default).ConfigureAwait(false)).Items.Select(item => item.Id));
+        Assert.Equal(expected, Assert.IsType<ProxiesFeatureV2>(await modern.OfferAsync(peer, default).ConfigureAwait(false)).Items.Select(item => item.Id));
+        var exported = Decode(await ProxyOffer.ConfigAsync(bench.Services, endpoint, client, template, endpoint.Host, default).ConfigureAwait(false));
+        Assert.True(exported.Automatic);
+        Assert.Equal(expected, exported.Items.Select(item => item.Id));
+        var feed = bench.Services.GetRequiredService<SubscriptionFeed>();
+        Assert.Equal(expected, (await ReadSubscriptionAsync(feed, client).ConfigureAwait(false))!.Items.Select(item => item.Id));
+        Assert.Equal(first.Id.ToString(), Assert.Single(Assert.IsType<ProxiesFeature>(await legacy.OfferAsync(peer with { Client = sibling }, default).ConfigureAwait(false)).Items).Id);
+        Assert.Equal([TransportProxyStore.Credential(first, sibling.Id)], await proxies.CredentialsAsync(first, default).ConfigureAwait(false));
+        Assert.Equal([TransportProxyStore.Credential(second, client.Id)], await proxies.CredentialsAsync(second, default).ConfigureAwait(false));
+
+        var cleared = await bench.Clients.ChangeAsync(client.Id, client with { ProxyIds = [] }, default).ConfigureAwait(false);
+        Assert.Empty(cleared.Record!.ProxyIds!);
+        var empty = Decode(await ProxyOffer.ConfigAsync(bench.Services, endpoint, cleared.Record, template, endpoint.Host, default).ConfigureAwait(false));
+        Assert.True(empty.Automatic);
+        Assert.Empty(empty.Items);
+        Assert.Empty((await ReadSubscriptionAsync(feed, cleared.Record).ConfigureAwait(false))!.Items);
+        Assert.Empty(await proxies.CredentialsAsync(second, default).ConfigureAwait(false));
+
+        var inherited = await bench.Clients.ChangeAsync(client.Id, cleared.Record with { ProxyIds = null }, default).ConfigureAwait(false);
+        Assert.Null(inherited.Record!.ProxyIds);
+        Assert.Null(await ReadSubscriptionAsync(feed, inherited.Record).ConfigureAwait(false));
+        var inheritedPeer = peer with { Client = inherited.Record };
+        Assert.Equal(first.Id.ToString(), Assert.Single(Assert.IsType<ProxiesFeature>(await legacy.OfferAsync(inheritedPeer, default).ConfigureAwait(false)).Items).Id);
+        Assert.Contains(TransportProxyStore.Credential(first, client.Id), await proxies.CredentialsAsync(first, default).ConfigureAwait(false));
+    }
+
+    [Fact]
+    public void AClientUpdateDistinguishesOmittedNullAndEmptyProxyLists()
+    {
+        var held = new TunnelClient { Id = 7, Name = "phone", ProxyIds = [3, 1] };
+        var omitted = JsonSerializer.Deserialize<ClientRequest>("{}", Web)!;
+        var inherited = JsonSerializer.Deserialize<ClientRequest>("""{"proxyIds":null}""", Web)!;
+        var empty = JsonSerializer.Deserialize<ClientRequest>("""{"proxyIds":[]}""", Web)!;
+
+        Assert.False(omitted.ProxyIdsSpecified);
+        Assert.Equal(held.ProxyIds, ClientAnswers.Draft(omitted, held).ProxyIds);
+        Assert.True(inherited.ProxyIdsSpecified);
+        Assert.Null(ClientAnswers.Draft(inherited, held).ProxyIds);
+        Assert.True(empty.ProxyIdsSpecified);
+        Assert.Empty(ClientAnswers.Draft(empty, held).ProxyIds!);
+    }
+
+    private static async Task<ProxiesFeatureV2?> ReadSubscriptionAsync(SubscriptionFeed feed, TunnelClient client)
+    {
+        const string prefix = "# AmneziaGeo Proxy List = ";
+        var current = await feed.ReadAsync(client.SubscriptionId, "origin.example.net", default).ConfigureAwait(false);
+        Assert.NotNull(current);
+        var sheet = Assert.Single(current.Sheets);
+        var line = sheet.Text.Split('\n').SingleOrDefault(one => one.StartsWith(prefix, StringComparison.Ordinal));
+        return line is null ? null : Decode(line[prefix.Length..].Trim());
+    }
+
+    private static ProxiesFeatureV2 Decode(string? payload)
+    {
+        Assert.NotNull(payload);
+        return JsonSerializer.Deserialize<ProxiesFeatureV2>(Convert.FromBase64String(payload), Web)!;
+    }
+
+    [Fact]
     public async Task ATemplateWithNoSelectionPublishesAnEmptyCatalog()
     {
         using var bench = new Bench();
@@ -75,20 +201,25 @@ public sealed class ProxyOfferTests
         proxy.Pin = "";
         bench.Db.TransportProxies.Add(proxy);
         await bench.Db.SaveChangesAsync().ConfigureAwait(false);
-        var peer = Peer(new ClientTemplate { Name = "selected", ProxyIds = [proxy.Id] });
+        var template = new ClientTemplate { Name = "selected", ProxyIds = [proxy.Id], ProxyFailover = true };
+        var peer = Peer(template);
         var offer = new ProxyOffer(bench.Scopes, modern);
 
-        Assert.Equal(first.Pin, await OfferedPinAsync().ConfigureAwait(false));
+        await CheckPinAsync(first.Pin).ConfigureAwait(false);
         proxy.Certificate = replacement.Chain;
         proxy.CertificateKey = replacement.Key;
         await bench.Db.SaveChangesAsync().ConfigureAwait(false);
-        Assert.Equal(replacement.Pin, await OfferedPinAsync().ConfigureAwait(false));
+        await CheckPinAsync(replacement.Pin).ConfigureAwait(false);
         Assert.Empty(proxy.Pin);
 
-        async Task<string?> OfferedPinAsync()
+        async Task CheckPinAsync(string expected)
         {
             var feature = await offer.OfferAsync(peer, default).ConfigureAwait(false);
-            return JsonSerializer.SerializeToElement(feature, Web).GetProperty("items")[0].GetProperty("tls").GetProperty("pin").GetString();
+            var offered = JsonSerializer.SerializeToElement(feature, Web).GetProperty("items")[0].GetProperty("tls");
+            Assert.Equal(expected, offered.GetProperty("pin").GetString());
+            var exported = Decode(await ProxyOffer.ConfigAsync(
+                bench.Services, peer.Endpoint, peer.Client, template, peer.Endpoint.Host, default).ConfigureAwait(false));
+            Assert.Equal(expected, Assert.Single(exported.Items).Tls.Pin);
         }
     }
 
@@ -176,6 +307,28 @@ public sealed class ProxyOfferTests
         Assert.Equal(endpoint.Id, stored.LegacyConfigId);
         Assert.Equal(secret, stored.Secret);
         Assert.Equal(credential, TransportProxyStore.Credential(stored, source.Client.Id));
+    }
+
+    [Fact]
+    public async Task ApplyingTheFailoverMigrationKeepsLegacyProxyAssignments()
+    {
+        using var bench = new Bench();
+        var first = Proxy("old-first", "websocket");
+        var second = Proxy("old-second", "xhttp");
+        bench.Db.TransportProxies.AddRange(first, second);
+        await bench.Db.SaveChangesAsync().ConfigureAwait(false);
+        var template = (await bench.Templates.AddAsync(new ClientTemplate
+        {
+            Name = "old-template", ProxyIds = [second.Id, first.Id],
+        }, default).ConfigureAwait(false)).Record!;
+        await using var legacy = await LegacyDatabase.FromAsync(bench.Db, "20261128182000_OutboundConnections").ConfigureAwait(false);
+        await legacy.MigrateAsync().ConfigureAwait(false);
+
+        var migrated = await new TemplateStore(legacy.Db).FindAsync(template.Id, default).ConfigureAwait(false);
+        Assert.NotNull(migrated);
+        Assert.False(migrated.ProxyFailover);
+        Assert.Equal([second.Id, first.Id], migrated.ProxyIds);
+        Assert.All(await legacy.Db.TransportProxies.ToListAsync().ConfigureAwait(false), proxy => Assert.Empty(proxy.UpstreamCredential));
     }
 
     [Fact]

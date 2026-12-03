@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Core.Tls;
 using System.Net;
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Api.Dns;
@@ -34,16 +35,23 @@ public static partial class ClientEndpoints
         var writing = routes.MapGroup("/api/clients").RequireScope(Scopes.ManageClients);
         writing.MapGet("/draft", DraftAsync);
         writing.MapGet("/{id:long}/config", TextAsync);
-        writing.MapPost("/", AddAsync);
-        writing.MapPost("/apply", ApplyAsync);
-        writing.MapPost("/import", ImportAsync);
-        writing.MapPost("/switch", SwitchAllAsync);
-        writing.MapPost("/remove", RemoveAllAsync);
-        writing.MapPut("/{id:long}", ChangeAsync);
-        writing.MapPost("/{id:long}/limits/reset", ResetLimitsAsync);
-        writing.MapPost("/{id:long}/traffic/reset", ResetTrafficAsync);
-        writing.MapPost("/{id:long}/switch", SwitchAsync);
-        writing.MapDelete("/{id:long}", RemoveAsync);
+        var changing = writing.MapGroup(string.Empty).AddEndpointFilter(async (context, next) =>
+        {
+            var host = context.HttpContext.RequestServices.GetRequiredService<EndpointKeeper>();
+            using var hold = await host.HoldAsync(context.HttpContext.RequestAborted).ConfigureAwait(false);
+
+            return await next(context).ConfigureAwait(false);
+        });
+        changing.MapPost("/", AddAsync);
+        changing.MapPost("/apply", ApplyAsync);
+        changing.MapPost("/import", ImportAsync);
+        changing.MapPost("/switch", SwitchAllAsync);
+        changing.MapPost("/remove", RemoveAllAsync);
+        changing.MapPut("/{id:long}", ChangeAsync);
+        changing.MapPost("/{id:long}/limits/reset", ResetLimitsAsync);
+        changing.MapPost("/{id:long}/traffic/reset", ResetTrafficAsync);
+        changing.MapPost("/{id:long}/switch", SwitchAsync);
+        changing.MapDelete("/{id:long}", RemoveAsync);
 
         return routes;
     }
@@ -262,7 +270,8 @@ public static partial class ClientEndpoints
             Listening.Chain(options, panel).Length > 0,
             context.Request.Host.Host,
             endpoint,
-            client.PrivateKey.Length > 0 ? client.SubscriptionId : string.Empty);
+            client.PrivateKey.Length > 0 ? client.SubscriptionId : string.Empty,
+            context.RequestServices.GetService<CertificateSelection>());
         var carried = certificates.Of(address);
         var asked = Asked(context, certificates, Listening.Chain(options, panel));
         var proxyStore = context.RequestServices.GetRequiredService<TransportProxyStore>();
@@ -273,12 +282,15 @@ public static partial class ClientEndpoints
         var servicesTls = runtime is not null && selectedFiles is null ? null
             : AmneziaGeo.Server.Api.Services.ServiceTrust.Of(endpoint, options, runtime is null ? panel : settings, publicName: host,
                 subscription: subscriptions.Current, proxies: context.RequestServices.GetService<AmneziaGeo.Server.Api.Proxies.ProxyCertificates>(),
-                configured: configuredProxies, selectedFiles: selectedFiles);
+                configured: configuredProxies, selectedFiles: selectedFiles,
+                selection: context.RequestServices.GetService<CertificateSelection>());
 
+        var proxyList = await AmneziaGeo.Server.Api.Services.ProxyOffer.ConfigAsync(
+            context.RequestServices, endpoint, client, template, host, ct).ConfigureAwait(false);
         return Results.Ok(new ClientConfigResponse(
             ClientText.FileName(endpoint, client, naming, host),
-            ClientText.Text(endpoint, client, template, names, picked, held.Files, servicesTls),
-            ClientLink.Link(endpoint, client, template, names, ClientText.Title(endpoint, client, naming, host), picked, held.Files, servicesTls),
+            ClientText.Text(endpoint, client, template, names, picked, held.Files, servicesTls, proxyList),
+            ClientLink.Link(endpoint, client, template, names, ClientText.Title(endpoint, client, naming, host), picked, held.Files, servicesTls, proxyList),
             address,
             Miss(subscriptions.Current, client),
             carried.Fault,
@@ -334,6 +346,11 @@ public static partial class ClientEndpoints
             return refused;
         }
 
+        if (await TemplateEndpoints.ProxyRefusalAsync(settled.ProxyIds, null, http.RequestServices, ct).ConfigureAwait(false) is { } security)
+        {
+            return security;
+        }
+
         var result = await store.AddAsync(settled, ct).ConfigureAwait(false);
         if (!result.IsOk)
         {
@@ -381,6 +398,12 @@ public static partial class ClientEndpoints
         }
 
         var draft = ClientAnswers.Draft(request, held);
+        if (request.ProxyIdsSpecified
+            && await TemplateEndpoints.ProxyRefusalAsync(draft.ProxyIds, held.ProxyIds, http.RequestServices, ct).ConfigureAwait(false) is { } security)
+        {
+            return security;
+        }
+
         if (draft.ConfigId != held.ConfigId)
         {
             await meter.MeasureAsync(ct).ConfigureAwait(false);
@@ -391,7 +414,7 @@ public static partial class ClientEndpoints
             await signals.SendAsync([held], await configs.ListAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
         }
 
-        var result = await store.ChangeAsync(id, draft, ct, expectedConfigId: held.ConfigId).ConfigureAwait(false);
+        var result = await store.ChangeAsync(id, draft, ct, expectedConfigId: held.ConfigId, replaceProxyIds: request.ProxyIdsSpecified).ConfigureAwait(false);
         if (!result.IsOk)
         {
             return Explain(result);

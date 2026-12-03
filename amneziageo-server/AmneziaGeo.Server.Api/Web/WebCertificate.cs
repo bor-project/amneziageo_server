@@ -23,6 +23,9 @@ public sealed class WebCertificate
 
     private string _pem = "";
 
+    internal string ChainPath => _chain;
+    internal string KeyPath => _key;
+
     /// <summary>
     /// ctor
     /// </summary>

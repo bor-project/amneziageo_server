@@ -218,7 +218,8 @@ public static partial class ConfigRules
         var headers = new[] { obfuscation.H1, obfuscation.H2, obfuscation.H3, obfuscation.H4 };
         if (headers.Any(string.IsNullOrEmpty))
         {
-            return IsPlain(obfuscation) ? null : Fault("bad-type", "only plain WireGuard omits all packet types");
+            var other = obfuscation with { I1 = null, I2 = null, I3 = null, I4 = null, I5 = null };
+            return IsPlain(other) ? null : Fault("bad-type", "obfuscation other than signature packets needs all packet types");
         }
 
         var types = new List<AwgRange>(4);

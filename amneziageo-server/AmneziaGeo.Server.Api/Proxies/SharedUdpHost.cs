@@ -14,7 +14,7 @@ namespace AmneziaGeo.Server.Api.Proxies;
 /// <summary>
 /// Coordinates shared VPN and QUIC UDP listeners.
 /// </summary>
-public sealed class SharedUdpHost(UdpPorts ports, IHostNetwork network, IAwgDevices devices, ILogger<SharedUdpHost> logger, string? directory = null) : IAsyncDisposable
+public sealed class SharedUdpHost(UdpPorts ports, IHostNetwork network, IAwgDevices devices, ILogger<SharedUdpHost> logger, string? directory = null, EndpointRuntime? runtime = null) : IAsyncDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<int, UdpFront> _fronts = [];
@@ -105,7 +105,7 @@ public sealed class SharedUdpHost(UdpPorts ports, IHostNetwork network, IAwgDevi
                 _loaded = true;
             }
 
-            var live = configs.Where(one => one.IsEnabled).ToArray();
+            var live = runtime?.Running == false ? [] : configs.Where(one => one.IsEnabled).ToArray();
             var stamp = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
             {
                 Configs = live.OrderBy(one => one.Name).ToArray(), Quic = quic.Order().ToArray(),
@@ -164,7 +164,7 @@ public sealed class SharedUdpHost(UdpPorts ports, IHostNetwork network, IAwgDevi
 
                     if (!_fronts.TryGetValue(port, out var front))
                     {
-                        front = new UdpFront(port, logger);
+                        front = new UdpFront(port, logger, OperatingSystem.IsLinux() ? ports.QuicRelayAddress : null);
                         _fronts[port] = front;
                         created.Add(port);
                     }

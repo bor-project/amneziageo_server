@@ -5,7 +5,7 @@ namespace AmneziaGeo.Server.Api.Web;
 /// <summary>
 /// Describes the certificate chain of the running panel.
 /// </summary>
-public sealed record PanelCertificateResponse(bool Enabled, IReadOnlyList<CertificateDetails> Certificates);
+public sealed record PanelCertificateResponse(bool Enabled, IReadOnlyList<CertificateDetails> Certificates, bool CanRenew = false);
 
 /// <summary>
 /// Reads the certificate identity of the running panel.
@@ -13,6 +13,8 @@ public sealed record PanelCertificateResponse(bool Enabled, IReadOnlyList<Certif
 public sealed class PanelCertificates
 {
     private readonly WebCertificate? _certificate;
+
+    internal WebCertificate? Running => _certificate;
 
     /// <summary>
     /// ctor
@@ -30,9 +32,14 @@ public sealed class PanelCertificates
     /// <summary>
     /// Returns the public certificate details.
     /// </summary>
-    public PanelCertificateResponse Read()
+    public PanelCertificateResponse Read() => Read(PublicChain());
+
+    /// <summary>
+    /// Reads the public details of the selected chain.
+    /// </summary>
+    public static PanelCertificateResponse Read(IReadOnlyList<string> publicChain)
     {
-        var details = PublicChain().Select(pem =>
+        var details = publicChain.Select(pem =>
         {
             using var certificate = X509Certificate2.CreateFromPem(pem);
             return CertificateDetails.Of(certificate);

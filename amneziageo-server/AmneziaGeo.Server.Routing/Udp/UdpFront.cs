@@ -20,8 +20,9 @@ public sealed class UdpFront : IAsyncDisposable
     private readonly Socket _socket;
     private readonly int _port;
     private readonly ILogger _logger;
+    private readonly Func<IPAddress, IPAddress?>? _quicRelay;
     private readonly CancellationTokenSource _stop = new();
-    private readonly ConcurrentDictionary<(string Backend, IPEndPoint Client), Flow> _flows = new();
+    private readonly ConcurrentDictionary<FlowKey, Flow> _flows = new();
     private readonly ConcurrentDictionary<uint, ConcurrentDictionary<string, long>> _indices = new();
     private readonly Task _receive;
     private readonly Task _sweep;
@@ -36,9 +37,10 @@ public sealed class UdpFront : IAsyncDisposable
     /// <summary>
     /// ctor
     /// </summary>
-    public UdpFront(int port, ILogger logger)
+    public UdpFront(int port, ILogger logger, Func<IPAddress, IPAddress?>? quicRelay = null)
     {
         _logger = logger;
+        _quicRelay = quicRelay;
         _socket = new Socket(AddressFamily.InterNetworkV6, SocketType.Dgram, ProtocolType.Udp) { DualMode = true, ReceiveBufferSize = 1_048_576, SendBufferSize = 262_144 };
         try
         {
@@ -98,7 +100,7 @@ public sealed class UdpFront : IAsyncDisposable
     public IPEndPoint Relay(string backend, IPEndPoint client)
     {
         var target = _backends.Single(one => one.Id == backend);
-        var flow = Get(target, Normalize(Copy(client))) ?? throw new IOException("The shared UDP listener has too many clients.");
+        var flow = Get(target, Normalize(Copy(client)), null, 0) ?? throw new IOException("The shared UDP listener has too many clients.");
         return Copy(flow.Relay);
     }
 
@@ -124,16 +126,17 @@ public sealed class UdpFront : IAsyncDisposable
                 var result = await _socket.ReceiveMessageFromAsync(buffer, SocketFlags.None, new IPEndPoint(IPAddress.IPv6Any, 0), _stop.Token).ConfigureAwait(false);
                 Interlocked.Increment(ref _received);
                 var client = Normalize((IPEndPoint)result.RemoteEndPoint);
-                var backend = Select(buffer.AsSpan(0, result.ReceivedBytes), client);
-                var local = result.PacketInformation.Interface == ipv4Loopback
-                    || result.PacketInformation.Interface == ipv6Loopback;
+                var packet = result.PacketInformation;
+                var destination = Destination(packet.Address, packet.Interface);
+                var backend = Select(buffer.AsSpan(0, result.ReceivedBytes), client, destination);
+                var local = packet.Interface == ipv4Loopback || packet.Interface == ipv6Loopback;
                 if (backend is null || backend.LocalOnly && !local || _blocked.Contains((backend.Port, client)))
                 {
                     Interlocked.Increment(ref _dropped);
                     continue;
                 }
 
-                var flow = Get(backend, client);
+                var flow = Get(backend, client, destination, packet.Interface);
                 if (flow is null)
                 {
                     Interlocked.Increment(ref _dropped);
@@ -149,7 +152,7 @@ public sealed class UdpFront : IAsyncDisposable
                 catch (SocketException ex)
                 {
                     _logger.LogDebug(ex, "The shared UDP backend did not take a packet");
-                    Remove((backend.Id, client), flow);
+                    Remove(flow.Key, flow);
                 }
             }
         }
@@ -163,10 +166,10 @@ public sealed class UdpFront : IAsyncDisposable
         }
     }
 
-    private UdpBackend? Select(ReadOnlySpan<byte> packet, IPEndPoint client)
+    private UdpBackend? Select(ReadOnlySpan<byte> packet, IPEndPoint client, IPAddress? local)
     {
         var backends = _backends;
-        if (backends.Length == 1 && backends[0].Reader is null && _flows.ContainsKey((backends[0].Id, client)))
+        if (backends.Length == 1 && backends[0].Reader is null && _flows.ContainsKey(Key(backends[0], client, local)))
         {
             return backends[0];
         }
@@ -224,7 +227,7 @@ public sealed class UdpFront : IAsyncDisposable
         var count = 0;
         foreach (var backend in backends)
         {
-            if (_flows.ContainsKey((backend.Id, client)))
+            if (_flows.ContainsKey(Key(backend, client, local)))
             {
                 known = backend;
                 count++;
@@ -238,9 +241,9 @@ public sealed class UdpFront : IAsyncDisposable
         return quic is not null && packet.Length >= 21 && (packet[0] & 0xC0) == 0x40 ? quic : null;
     }
 
-    private Flow? Get(UdpBackend backend, IPEndPoint client)
+    private Flow? Get(UdpBackend backend, IPEndPoint client, IPAddress? local, int interfaceIndex)
     {
-        var key = (backend.Id, client);
+        var key = Key(backend, client, local);
         if (_flows.TryGetValue(key, out var found))
         {
             return found;
@@ -258,10 +261,16 @@ public sealed class UdpFront : IAsyncDisposable
                 return null;
             }
 
+            var relay = key.Local is null ? IPAddress.Loopback : _quicRelay?.Invoke(key.Local);
+            if (relay is null)
+            {
+                return null;
+            }
+
             var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { ReceiveBufferSize = 1_048_576, SendBufferSize = 262_144 };
             try
             {
-                socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+                socket.Bind(new IPEndPoint(relay, 0));
                 socket.Connect(new IPEndPoint(IPAddress.Loopback, backend.Port));
             }
             catch
@@ -270,7 +279,7 @@ public sealed class UdpFront : IAsyncDisposable
                 throw;
             }
 
-            var flow = new Flow(backend, client, socket);
+            var flow = new Flow(key, backend, socket, interfaceIndex);
             _flows[key] = flow;
             Interlocked.Increment(ref _revision);
             flow.Replies = RepliesAsync(flow);
@@ -295,7 +304,15 @@ public sealed class UdpFront : IAsyncDisposable
                     _indices.GetOrAdd(header.Value.Sender, _ => new())[flow.Backend.Id] = flow.Touched;
                 }
 
-                await _socket.SendToAsync(buffer.AsMemory(0, size), SocketFlags.None, flow.Destination, _stop.Token).ConfigureAwait(false);
+                if (flow.Key.Local is { } source && OperatingSystem.IsLinux())
+                {
+                    await UdpSourceReply.SendAsync(_socket, buffer.AsMemory(0, size), flow.Address, source,
+                        flow.InterfaceIndex, _stop.Token).ConfigureAwait(false);
+                }
+                else
+                {
+                    await _socket.SendToAsync(buffer.AsMemory(0, size), SocketFlags.None, flow.Destination, _stop.Token).ConfigureAwait(false);
+                }
             }
         }
         catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or SocketException)
@@ -307,7 +324,7 @@ public sealed class UdpFront : IAsyncDisposable
         }
         finally
         {
-            Remove((flow.Backend.Id, flow.Client), flow);
+            Remove(flow.Key, flow);
         }
     }
 
@@ -349,17 +366,39 @@ public sealed class UdpFront : IAsyncDisposable
         }
     }
 
-    private void Remove((string Backend, IPEndPoint Client) key, Flow flow)
+    private void Remove(FlowKey key, Flow flow)
     {
-        if (_flows.TryRemove(new KeyValuePair<(string, IPEndPoint), Flow>(key, flow)))
+        if (_flows.TryRemove(new KeyValuePair<FlowKey, Flow>(key, flow)))
         {
             flow.Socket.Dispose();
             Interlocked.Increment(ref _revision);
         }
     }
 
+    private FlowKey Key(UdpBackend backend, IPEndPoint client, IPAddress? local) =>
+        new(backend.Id, client, backend.Reader is null && _quicRelay is not null ? local : null);
+
+    private static IPAddress? Destination(IPAddress? address, int interfaceIndex)
+    {
+        if (address is null || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any))
+        {
+            return null;
+        }
+
+        if (address.IsIPv4MappedToIPv6)
+        {
+            return address.MapToIPv4();
+        }
+
+        return address.IsIPv6LinkLocal && address.ScopeId == 0 && interfaceIndex > 0
+            ? new IPAddress(address.GetAddressBytes(), interfaceIndex) : address;
+    }
+
     private static IPEndPoint Normalize(IPEndPoint client) => client.Address.IsIPv4MappedToIPv6
         ? new IPEndPoint(client.Address.MapToIPv4(), client.Port) : client;
+
+    private static IPEndPoint Target(IPEndPoint endpoint) => endpoint.AddressFamily == AddressFamily.InterNetwork
+        ? new IPEndPoint(endpoint.Address.MapToIPv6(), endpoint.Port) : endpoint;
 
     private static IPEndPoint Copy(IPEndPoint endpoint) => new(endpoint.AddressFamily == AddressFamily.InterNetworkV6
         ? new IPAddress(endpoint.Address.GetAddressBytes(), endpoint.Address.ScopeId) : new IPAddress(endpoint.Address.GetAddressBytes()), endpoint.Port);
@@ -385,12 +424,16 @@ public sealed class UdpFront : IAsyncDisposable
         _stop.Dispose();
     }
 
-    private sealed class Flow(UdpBackend backend, IPEndPoint client, Socket socket)
+    private readonly record struct FlowKey(string Backend, IPEndPoint Client, IPAddress? Local);
+
+    private sealed class Flow(FlowKey key, UdpBackend backend, Socket socket, int interfaceIndex)
     {
+        public FlowKey Key { get; } = key;
         public UdpBackend Backend { get; set; } = backend;
-        public IPEndPoint Client { get; } = client;
-        public IPEndPoint Destination { get; } = new(client.AddressFamily == AddressFamily.InterNetwork
-            ? client.Address.MapToIPv6() : client.Address, client.Port);
+        public IPEndPoint Client => Key.Client;
+        public IPEndPoint Destination { get; } = Target(key.Client);
+        public SocketAddress Address { get; } = Target(key.Client).Serialize();
+        public int InterfaceIndex { get; } = interfaceIndex;
         public Socket Socket { get; } = socket;
         public IPEndPoint Relay { get; } = (IPEndPoint)socket.LocalEndPoint!;
         public long Touched = Environment.TickCount64;

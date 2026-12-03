@@ -67,6 +67,27 @@ public sealed class DnsRoutingTests
         Assert.Equal(0u, selected.Way.Mark);
     }
 
+    [Fact]
+    public void TemplateSystemAndLinkedDnsUseTheirOwnPaths()
+    {
+        var link = First with
+        {
+            Id = 42, Kind = OutboundKind.Wg, Dns = ["10.1.0.1"], Address = ["10.1.0.2/32"],
+        };
+        var plan = Plan([Rule()], [link]) with { HostDns = ["127.0.0.53"] };
+
+        var system = DnsRouting.ForSystem(plan);
+        var remote = DnsRouting.ForLinked(plan, link.Id);
+
+        Assert.Equal(DnsWay.Host, system.Way);
+        Assert.Equal(["127.0.0.53"], system.Servers);
+        Assert.Equal(link.Mark, remote.Way.Mark);
+        Assert.Equal(link.Name, remote.Device);
+        Assert.Equal(link.Address, remote.SourceAddresses);
+        Assert.Equal(link.Dns, remote.Servers);
+        Assert.Equal("unknown-outbound", DnsRouting.ForLinked(plan, 100).Way.Fault?.Code);
+    }
+
     [Theory]
     [InlineData(BalanceStrategy.Round)]
     [InlineData(BalanceStrategy.Sticky)]

@@ -24,14 +24,14 @@ export function PanelCertificateInfo() {
         <div className="text-sm text-muted sm:col-span-2">{t("certificate.none")}</div>
       ) : (
         <>
-          <Details certificate={leaf} id="panel-leaf" />
+          <CertificateMetadata certificate={leaf} id="panel-leaf" />
           {data.certificates.length > 1 && (
             <details className="sm:col-span-2">
               <summary className="cursor-pointer text-sm text-brand-ink">{t("certificate.chain")}</summary>
               <div className="mt-3 flex flex-col gap-4">
                 {data.certificates.slice(1).map((one, index) => (
                   <div key={one.sha256} className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                    <Details certificate={one} id={`panel-chain-${index}`} />
+                    <CertificateMetadata certificate={one} id={`panel-chain-${index}`} />
                   </div>
                 ))}
               </div>
@@ -60,7 +60,7 @@ export function PanelCertificateInfo() {
   )
 }
 
-function Details({ certificate, id }: { certificate: CertificateDetails; id: string }) {
+export function CertificateMetadata({ certificate, id }: { certificate: CertificateDetails; id: string }) {
   const t = useText()
   const language = useLanguage()
   const key = certificate.keyBits === null

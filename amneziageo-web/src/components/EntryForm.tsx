@@ -256,7 +256,9 @@ function CriterionDns({ criterion, entry, isDefault, skipRequired, onChange }: {
   return <div id="entry-dns"><Part title={t("routing.dnsHeading")}>
     <div className="sm:col-span-2">
       <Pick id="entry-dns-mode" caption={t("tab.dns")} value={choice} onChange={(value) => put(value as DnsChoice | "skip")}>
-        {(!skipRequired || choice !== "skip") && <option value="default">{t(block ? "routing.dnsReject" : "routing.dnsRoute")}</option>}
+        {(!skipRequired || choice !== "skip") && <option value="default">
+          {t(block ? "routing.dnsReject" : entry.action === "direct" ? "dns.system" : "routing.dnsRoute")}
+        </option>}
         {(block && !isDefault || choice === "skip") && <option value="skip">{t("routing.dnsSkip")}</option>}
         {!block && dnsPresets.map((one) => <option key={one.key} value={one.key}>{one.name} · {one.servers.join(", ")}</option>)}
         {!block && <option value="custom">{t("routing.dnsCustom")}</option>}

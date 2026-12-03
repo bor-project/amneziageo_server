@@ -47,7 +47,7 @@ public static class ProxyDaemon
 
         if (args.Length == 0 || args[0] != "serve")
         {
-            Console.Error.WriteLine("usage: AmneziaGeo.Server.Proxy.Host serve [--config file] [--socket path] [--state directory]");
+            Console.Error.WriteLine("usage: AmneziaGeo.Server.Proxy.Host serve [--config file] [--socket path] [--state directory] [--certificate-catalog file]");
             return 2;
         }
 
@@ -85,7 +85,8 @@ public static class ProxyDaemon
             File.SetUnixFileMode(socket, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             listener.Listen(128);
             await host.StartAsync().ConfigureAwait(false);
-            var standalone = new StandaloneProxyService(state, logger);
+            var certificates = settings["certificate-catalog"] ?? settings["PROXY_CERTIFICATE_CATALOG"] ?? string.Empty;
+            var standalone = new StandaloneProxyService(state, logger, certificates);
             await using var disposing = standalone.ConfigureAwait(false);
             var serving = AcceptAsync(listener, logger, life.ApplicationStopping);
             var watching = standalone.WatchAsync(config, life.ApplicationStopping);

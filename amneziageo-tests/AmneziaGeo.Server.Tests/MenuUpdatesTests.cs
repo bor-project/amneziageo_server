@@ -100,6 +100,22 @@ public sealed class MenuUpdatesTests : IDisposable
     }
 
     [Fact]
+    public async Task ChangingThePortAndLegacyCertificateKeepsTheCertificateCatalog()
+    {
+        Skip.IfNot(OperatingSystem.IsLinux());
+        var (exit, told, _) = await MenuQuestionsTests.RunAsync(
+            Layout + "settle_updates 8445 updates.example.org; " +
+            "printf 'Updates__CertificateCatalog=/etc/amneziageo-updates/tls.json\\n' >> \"$updates_env\"; " +
+            "settle_updates 9445 new.example.org; cat \"$updates_env\"",
+            string.Empty).ConfigureAwait(true);
+
+        Assert.Equal(0, exit);
+        Assert.Contains("Updates__Listen__0=*:9445", told, StringComparison.Ordinal);
+        Assert.Contains("Updates__Certificate=/etc/letsencrypt/live/new.example.org/fullchain.pem", told, StringComparison.Ordinal);
+        Assert.Contains("Updates__CertificateCatalog=/etc/amneziageo-updates/tls.json", told, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AContainerOfItem30_HandsItsPortAndCertificateToTheSettings()
     {
         Skip.IfNot(OperatingSystem.IsLinux());

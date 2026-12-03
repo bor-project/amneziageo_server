@@ -8,6 +8,11 @@ namespace AmneziaGeo.Server.Awg.Config;
 /// </summary>
 public static class QuicSignature
 {
+    /// <summary>
+    /// Names the QUIC signature profile.
+    /// </summary>
+    public const string Profile = "quic";
+
     private const int PacketLength = 1200;
     private const string ServerName = "ya.ru";
 

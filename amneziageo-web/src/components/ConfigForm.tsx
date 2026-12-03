@@ -5,7 +5,7 @@ import { Link } from "react-router-dom"
 import { span } from "@/address"
 import { complaint } from "@/api/auth"
 import { isPlainObfuscation, plainObfuscation } from "@/api/plainWireGuard"
-import { downedOf, failure, useConfigIpv6, useConfigs, useFreshConfig, useImportConfig, useKeyPair, usePresharedKey } from "@/api/configs"
+import { downedOf, failure, useConfigIpv6, useConfigs, useFreshConfig, useImportConfig, useKeyPair, usePresharedKey, useQuicProfile } from "@/api/configs"
 import type { ConfigDraft, ConfigIpv6, Obfuscation } from "@/api/configs"
 import { useClients } from "@/api/clients"
 import { useOutbounds } from "@/api/outbounds"
@@ -86,9 +86,17 @@ export function ConfigForm({
   const taken = useServicesHolders()
   const claimed = [...usePathHolders({ config: self }), ...useSocketHolders({ config: self })]
   const [draft, setDraft] = useState(start)
+  const [obfuscationRevision, setObfuscationRevision] = useState(0)
+  const profile = useQuicProfile("configs")
   const [amnezia, setAmnezia] = useState(!isPlainObfuscation(start.obfuscation))
   const fresh = useFreshConfig(!amnezia && isPlainObfuscation(draft.obfuscation), start.name)
-  const applied = amnezia ? draft : { ...draft, obfuscation: plainObfuscation() }
+  const applied = amnezia ? draft : {
+    ...draft,
+    obfuscation: {
+      ...plainObfuscation(),
+      cpsProfile: start.obfuscation.cpsProfile === undefined ? undefined : null,
+    },
+  }
   const [shown, setShown] = useState(publicKey)
   const [submitted, setSubmitted] = useState<ConfigDraft | null>(null)
   const read = useImportConfig()
@@ -133,17 +141,18 @@ export function ConfigForm({
   const address = addressFault(t, draft.address)
   const host = hostFault(t, draft)
   const edited = !same(applied, start) || opening
-  const { leave, prompt } = useEditorExit(edited || text.length > 0, pending || read.isPending)
+  const { leave, prompt } = useEditorExit(edited || text.length > 0, pending || read.isPending || profile.isPending)
   const check = useDnsCheck({ id: self, config: applied })
   const files = useResolver(false).data?.filesMode
   const ready =
     edited &&
     !pending &&
     !ipv6.isPending &&
+    !profile.isPending &&
     (!amnezia || !isPlainObfuscation(draft.obfuscation)) &&
     draft.name.length > 0 &&
     [port, services, socket, name, address, host].every((one) => one.length === 0)
-  const twisted = JSON.stringify(applied.obfuscation) !== JSON.stringify(start.obfuscation)
+  const twisted = !same({ ...applied.obfuscation, cpsProfile: null }, { ...start.obfuscation, cpsProfile: null })
 
   function put(change: Partial<ConfigDraft>) {
     if (change.address !== undefined) {
@@ -211,11 +220,11 @@ export function ConfigForm({
   }
 
   function twist(change: Partial<Obfuscation>, generated = false) {
-    setDraft({
-      ...draft,
-      mtu: generated ? headerProtectionMtu(draft.mtu, draft.obfuscation.headerProtectionKey) : draft.mtu,
-      obfuscation: { ...draft.obfuscation, ...change },
-    })
+    setDraft((current) => ({
+      ...current,
+      mtu: generated ? headerProtectionMtu(current.mtu, current.obfuscation.headerProtectionKey) : current.mtu,
+      obfuscation: { ...current.obfuscation, ...change },
+    }))
   }
 
   async function pair() {
@@ -252,13 +261,15 @@ export function ConfigForm({
       privateKey: found.privateKey ?? "",
       obfuscation: found.obfuscation,
     }))
+    profile.reset()
+    setObfuscationRevision((value) => value + 1)
     setAmnezia(!isPlainObfuscation(found.obfuscation))
     setShown(found.publicKey)
   }
 
   return (
     <div className="mt-4 flex flex-col gap-4">
-      <EditorClose onClose={onClose} pending={pending || read.isPending} />
+      <EditorClose onClose={onClose} pending={pending || read.isPending || profile.isPending} />
       {prompt}
       <Part title={t("configs.network")}>
         <div className="flex flex-wrap gap-x-8 gap-y-3 sm:col-span-2">
@@ -503,11 +514,11 @@ export function ConfigForm({
             caption={t("configs.amnezia")}
             value={amnezia}
             onChange={protocol}
-            disabled={pending || (!amnezia && isPlainObfuscation(draft.obfuscation) && fresh.data === undefined)}
+            disabled={pending || profile.isPending || (!amnezia && isPlainObfuscation(draft.obfuscation) && fresh.data === undefined)}
           />
           {!amnezia && <span className="text-xs text-alarm">{t("configs.plainWarning")}</span>}
         </div>
-        {amnezia && <ObfuscationFields id="config" cover={draft.obfuscation} onChange={twist} />}
+        {amnezia && <ObfuscationFields key={obfuscationRevision} id="config" cover={draft.obfuscation} onChange={twist} profile={profile} />}
         {!amnezia && isPlainObfuscation(draft.obfuscation) && fresh.error !== null && fresh.error !== undefined && (
           <div className="text-sm text-alarm sm:col-span-2">{failure(t, fresh.error)}</div>
         )}
@@ -534,7 +545,7 @@ export function ConfigForm({
             <button
               type="button"
               onClick={() => void take()}
-              disabled={read.isPending || text.trim().length === 0}
+              disabled={read.isPending || profile.isPending || text.trim().length === 0}
               className={secondary}
             >
               {t("configs.read")}

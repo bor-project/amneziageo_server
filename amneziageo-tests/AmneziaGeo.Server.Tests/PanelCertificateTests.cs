@@ -9,6 +9,8 @@ using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Core.Panel;
+using AmneziaGeo.Server.Core.Tls;
+using AmneziaGeo.Server.Routing.Host;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -55,9 +57,9 @@ public sealed class PanelCertificateTests
     {
         using var files = new Certificates();
         await using var server = await Server.StartAsync(files).ConfigureAwait(false);
-        foreach (var route in new[] { "", "leaf.pem", "chain.pem" })
+        foreach (var route in new[] { "", "leaf.pem", "chain.pem", "renew" })
         {
-            using var response = await server.GetAsync(route, role).ConfigureAwait(false);
+            using var response = await server.GetAsync(route, role, post: route == "renew").ConfigureAwait(false);
             Assert.Equal(expected, response.StatusCode);
             var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             Assert.DoesNotContain("BEGIN CERTIFICATE", text);
@@ -170,6 +172,153 @@ public sealed class PanelCertificateTests
     }
 
     [Theory]
+    [InlineData(0, false, false, HttpStatusCode.OK, "renewed")]
+    [InlineData(0, true, false, HttpStatusCode.OK, "renewed")]
+    [InlineData(0, true, true, HttpStatusCode.ServiceUnavailable, "certificate-unreadable")]
+    [InlineData(1, false, false, HttpStatusCode.ServiceUnavailable, "certificate-renewal-failed")]
+    public async Task RenewalRunsForTheActiveLineageAndReportsTheResult(int code, bool rotate, bool mismatchedKey,
+        HttpStatusCode expected, string message)
+    {
+        using var files = new Certificates(managed: true);
+        var commands = new CertbotStub(() =>
+        {
+            if (rotate)
+            {
+                files.Rotate("renewed.example.test", !mismatchedKey);
+            }
+
+            return new CommandResult(code, "output", "private diagnostic");
+        });
+        var renewal = new PanelCertificateRenewal(commands, files.Folder, "/usr/bin/certbot");
+        await using var server = await Server.StartAsync(files, renewal: renewal).ConfigureAwait(false);
+        using var info = await server.GetAsync("", "admin").ConfigureAwait(false);
+        var before = (await info.Content.ReadFromJsonAsync<PanelCertificateResponse>().ConfigureAwait(false))!;
+        Assert.True(before.CanRenew);
+
+        using var renew = await server.GetAsync("renew?cert-name=other.example.test", "admin", post: true).ConfigureAwait(false);
+        Assert.Equal(expected, renew.StatusCode);
+        Assert.True(renew.Headers.CacheControl!.NoStore);
+        var text = await renew.Content.ReadAsStringAsync().ConfigureAwait(false);
+        Assert.Contains(message, text);
+        Assert.DoesNotContain("private diagnostic", text);
+        Assert.Equal("/usr/bin/certbot", commands.Executable);
+        Assert.Equal(["renew", "--non-interactive", "--no-directory-hooks", "--config-dir", files.Folder, "--cert-name",
+            Certificates.Lineage], commands.Arguments);
+
+        if (expected == HttpStatusCode.OK)
+        {
+            using var payload = JsonDocument.Parse(text);
+            Assert.Equal(rotate, payload.RootElement.GetProperty("renewed").GetBoolean());
+            using var current = await server.GetAsync("", "admin").ConfigureAwait(false);
+            var after = (await current.Content.ReadFromJsonAsync<PanelCertificateResponse>().ConfigureAwait(false))!;
+            Assert.Equal(rotate, before.Certificates[0].Sha256 != after.Certificates[0].Sha256);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, true, true, true)]
+    [InlineData(true, false, true, true)]
+    [InlineData(true, true, false, true)]
+    [InlineData(true, true, true, false)]
+    public async Task RenewalRequiresALocalCertbotLineage(bool managed, bool executable, bool renewalFile, bool matches)
+    {
+        using var files = new Certificates(managed: managed);
+        if (!renewalFile)
+        {
+            File.Delete(files.Renewal);
+        }
+        else if (!matches)
+        {
+            File.WriteAllText(files.Renewal, "fullchain = /other/fullchain.pem\nprivkey = /other/privkey.pem");
+        }
+
+        var commands = new CertbotStub(() => new CommandResult(1, "unexpected call", ""));
+        var renewal = new PanelCertificateRenewal(commands, files.Folder, executable ? "/usr/bin/certbot" : null);
+        await using var server = await Server.StartAsync(files, renewal: renewal).ConfigureAwait(false);
+        using var info = await server.GetAsync("", "admin").ConfigureAwait(false);
+        var details = (await info.Content.ReadFromJsonAsync<PanelCertificateResponse>().ConfigureAwait(false))!;
+        Assert.False(details.CanRenew);
+        using var response = await server.GetAsync("renew", "admin", post: true).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Null(commands.Executable);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TlsRenewalUsesTheServingCatalogFiles(bool managed)
+    {
+        using var legacy = new Certificates(managed: true);
+        using var catalog = new Certificates("catalog.example.test", managed: managed);
+        if (!managed)
+        {
+            File.WriteAllText(catalog.Chain, File.ReadAllText(legacy.Chain) + "\n" + File.ReadAllText(legacy.Key));
+        }
+
+        var commands = new CertbotStub(() => new CommandResult(0, "", ""));
+        var renewalRoot = managed ? catalog.Folder : legacy.Folder;
+        var renewal = new PanelCertificateRenewal(commands, renewalRoot, "/usr/bin/certbot");
+        await using var server = await Server.StartAsync(legacy, secure: true, renewal: renewal, catalog: catalog).ConfigureAwait(false);
+        using var info = await server.GetAsync("", "admin").ConfigureAwait(false);
+        info.EnsureSuccessStatusCode();
+        var details = (await info.Content.ReadFromJsonAsync<PanelCertificateResponse>().ConfigureAwait(false))!;
+        Assert.Equal(3, details.Certificates.Count);
+        Assert.Equal(server.ServedSha256, details.Certificates[0].Sha256);
+        Assert.Equal(managed, details.CanRenew);
+
+        using var response = await server.GetAsync("renew", "admin", post: true).ConfigureAwait(false);
+        Assert.Equal(managed ? HttpStatusCode.OK : HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(managed ? 1 : 0, commands.Calls);
+        if (managed)
+        {
+            Assert.Equal(["renew", "--non-interactive", "--no-directory-hooks", "--config-dir", catalog.Folder,
+                "--cert-name", Certificates.Lineage], commands.Arguments);
+        }
+    }
+
+    [Fact]
+    public async Task ConcurrentRenewalsShareOneCertbotInvocation()
+    {
+        using var files = new Certificates(managed: true);
+        var running = new TaskCompletionSource<CommandResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var commands = new CertbotStub(() => running.Task);
+        var renewal = new PanelCertificateRenewal(commands, files.Folder, "/usr/bin/certbot");
+        var certificates = new PanelCertificates(WebCertificate.Of(files.Chain, files.Key));
+        var first = renewal.RenewAsync(certificates, NullLogger.Instance, CancellationToken.None);
+        try
+        {
+            Assert.Equal(CertificateRenewalStatus.Busy,
+                await renewal.RenewAsync(certificates, NullLogger.Instance, CancellationToken.None).ConfigureAwait(false));
+        }
+        finally
+        {
+            running.SetResult(new CommandResult(0, "", ""));
+        }
+
+        Assert.Equal(CertificateRenewalStatus.Unchanged, await first.ConfigureAwait(false));
+        Assert.Equal(1, commands.Calls);
+    }
+
+    private sealed class CertbotStub(Func<Task<CommandResult>> complete) : IHostCommands
+    {
+        public string? Executable { get; private set; }
+        public IReadOnlyList<string>? Arguments { get; private set; }
+        public int Calls { get; private set; }
+
+        public CertbotStub(Func<CommandResult> complete) : this(() => Task.FromResult(complete()))
+        {
+        }
+
+        public Task<CommandResult> RunAsync(string file, IReadOnlyList<string> arguments, string? input, CancellationToken ct)
+        {
+            Executable = file;
+            Arguments = arguments;
+            Calls++;
+            return complete();
+        }
+    }
+
+    [Theory]
     [InlineData(-20, -10)]
     [InlineData(10, 20)]
     public void InspectionRetainsExpiredOrFutureDates(int start, int end)
@@ -192,20 +341,31 @@ public sealed class PanelCertificateTests
         private readonly X509Certificate2 _root;
         private readonly X509Certificate2 _issuer;
         public string Folder { get; } = Directory.CreateTempSubdirectory("ag772-cert-").FullName;
-        public string Chain => Path.Combine(Folder, "combined.pem");
-        public string Key => Chain;
+        public const string Lineage = "panel.example.test-0001";
+        private readonly bool _managed;
+        private string Live => Path.Combine(Folder, "live", Lineage);
+        public string Chain => _managed ? Path.Combine(Live, "fullchain.pem") : Path.Combine(Folder, "combined.pem");
+        public string Key => _managed ? Path.Combine(Live, "privkey.pem") : Chain;
+        public string Renewal => Path.Combine(Folder, "renewal", Lineage + ".conf");
 
         /// <summary>
         /// ctor
         /// </summary>
-        public Certificates(string host = "panel.example.test")
+        public Certificates(string host = "panel.example.test", bool managed = false)
         {
+            _managed = managed;
+            if (managed)
+            {
+                Directory.CreateDirectory(Live);
+                Directory.CreateDirectory(Path.Combine(Folder, "renewal"));
+                File.WriteAllText(Renewal, $"fullchain = {Chain}\nprivkey = {Key}\n[renewalparams]\n");
+            }
             var now = DateTimeOffset.UtcNow;
             var root = new CertificateRequest("CN=Test Root", _rootKey, HashAlgorithmName.SHA256);
             root.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
             root.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
             _root = root.CreateSelfSigned(now.AddDays(-30), now.AddYears(2));
-            var issuer = new CertificateRequest("CN=Test Intermediate", _issuerKey, HashAlgorithmName.SHA256);
+            var issuer = new CertificateRequest(managed ? "CN=R13, O=Let's Encrypt" : "CN=Test Intermediate", _issuerKey, HashAlgorithmName.SHA256);
             issuer.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
             issuer.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
             using var intermediate = issuer.Create(_root, now.AddDays(-20), now.AddYears(1), RandomNumberGenerator.GetBytes(16));
@@ -213,7 +373,7 @@ public sealed class PanelCertificateTests
             Rotate(host);
         }
 
-        public void Rotate(string host)
+        public void Rotate(string host, bool writeKey = true)
         {
             using var key = RSA.Create(2048);
             var request = new CertificateRequest("CN=" + host, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -230,8 +390,19 @@ public sealed class PanelCertificateTests
             var now = DateTimeOffset.UtcNow;
             using var leaf = request.Create(_issuer.SubjectName, X509SignatureGenerator.CreateForECDsa(_issuerKey),
                 now.AddDays(-1), now.AddDays(30), RandomNumberGenerator.GetBytes(16));
-            File.WriteAllText(Chain, "test preamble\n" + leaf.ExportCertificatePem() + "\n" + key.ExportPkcs8PrivateKeyPem()
-                + "\n" + _issuer.ExportCertificatePem() + "\n" + _root.ExportCertificatePem());
+            var certificates = leaf.ExportCertificatePem() + "\n" + _issuer.ExportCertificatePem() + "\n" + _root.ExportCertificatePem();
+            if (_managed)
+            {
+                File.WriteAllText(Chain, certificates);
+                if (writeKey)
+                {
+                    File.WriteAllText(Key, key.ExportPkcs8PrivateKeyPem());
+                }
+
+                return;
+            }
+
+            File.WriteAllText(Chain, "test preamble\n" + key.ExportPkcs8PrivateKeyPem() + "\n" + certificates);
         }
 
         public void Dispose()
@@ -248,28 +419,41 @@ public sealed class PanelCertificateTests
     {
         public string ServedSha256 { get; private set; } = "";
 
-        public static async Task<Server> StartAsync(Certificates? files, bool secure = false, string pending = "")
+        public static async Task<Server> StartAsync(Certificates? files, bool secure = false, string pending = "",
+            PanelCertificateRenewal? renewal = null, Certificates? catalog = null)
         {
             var certificate = files is null ? null : WebCertificate.Of(files.Chain, files.Key);
             var signing = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var issuer = new TokenIssuer(signing, new AuthOptions());
+            var selection = new CertificateSelection();
             var builder = WebApplication.CreateSlimBuilder();
             builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, listen =>
             {
                 if (secure)
                 {
-                    listen.UseHttps(options => options.ServerCertificateSelector = (_, _) => certificate!.Current());
+                    ListenerTls.Secure(listen, selection, 0, _ => certificate?.Current());
                 }
             }));
             builder.Services.AddSingleton<ITokenIssuer>(issuer);
             builder.Services.AddSingleton(TimeProvider.System);
+            builder.Services.AddSingleton(selection);
             builder.Services.AddSingleton(new PanelCertificates(certificate));
+            builder.Services.AddSingleton(renewal ?? new PanelCertificateRenewal());
             builder.Services.AddSingleton(PanelDefaults.Settings with { Certificate = pending });
             var app = builder.Build();
             app.UseBearer();
             app.MapPanelCertificates();
             await app.StartAsync().ConfigureAwait(false);
+            var address = new Uri(app.Urls.Single());
             var expected = certificate?.Current().GetCertHashString(HashAlgorithmName.SHA256);
+            if (catalog is not null)
+            {
+                selection.Update([new CertificateBinding(1, TlsTransport.Tcp, "*", address.Port, "")],
+                    new Dictionary<long, CertificateFiles> { [1] = new(catalog.Chain, catalog.Key) });
+                using var leaf = X509Certificate2.CreateFromPemFile(catalog.Chain, catalog.Key);
+                expected = leaf.GetCertHashString(HashAlgorithmName.SHA256);
+            }
+
             var served = "";
             var handler = new HttpClientHandler
             {
@@ -289,9 +473,9 @@ public sealed class PanelCertificateTests
             return server;
         }
 
-        public async Task<HttpResponseMessage> GetAsync(string path, string role)
+        public async Task<HttpResponseMessage> GetAsync(string path, string role, bool post = false)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            using var request = new HttpRequestMessage(post ? HttpMethod.Post : HttpMethod.Get, path);
             if (role.Length > 0)
             {
                 var scopes = role switch

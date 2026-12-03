@@ -1,5 +1,7 @@
-import type { Obfuscation } from "@/api/configs"
-import { Count, Flag, Hinted, Line, Regenerate } from "@/components/fields"
+import type { Obfuscation, useQuicProfile } from "@/api/configs"
+import { useRef } from "react"
+import { complaint } from "@/api/auth"
+import { Count, Flag, Hinted, Line, Pick, Regenerate } from "@/components/fields"
 import { headerProtectionChange } from "@/components/headerProtection"
 import { useText } from "@/i18n"
 
@@ -7,10 +9,12 @@ export function ObfuscationFields({
   id,
   cover,
   onChange,
+  profile,
 }: {
   id: string
   cover: Obfuscation
   onChange: (change: Partial<Obfuscation>, generated?: boolean) => void
+  profile: ReturnType<typeof useQuicProfile>
 }) {
   const t = useText()
 
@@ -118,36 +122,7 @@ export function ObfuscationFields({
         value={cover.maxHandshakeAttempts}
         onChange={(value) => onChange({ maxHandshakeAttempts: value })}
       />
-      <Line
-        id={`${id}-i1`}
-        caption={<Hinted caption={t("configs.i1")} text={t("configs.i1Hint")} />}
-        value={cover.i1 ?? ""}
-        onChange={(value) => onChange({ i1: value })}
-      />
-      <Line
-        id={`${id}-i2`}
-        caption={t("configs.i2")}
-        value={cover.i2 ?? ""}
-        onChange={(value) => onChange({ i2: value })}
-      />
-      <Line
-        id={`${id}-i3`}
-        caption={t("configs.i3")}
-        value={cover.i3 ?? ""}
-        onChange={(value) => onChange({ i3: value })}
-      />
-      <Line
-        id={`${id}-i4`}
-        caption={t("configs.i4")}
-        value={cover.i4 ?? ""}
-        onChange={(value) => onChange({ i4: value })}
-      />
-      <Line
-        id={`${id}-i5`}
-        caption={t("configs.i5")}
-        value={cover.i5 ?? ""}
-        onChange={(value) => onChange({ i5: value })}
-      />
+      <CpsFields id={id} cover={cover} profile={profile} onChange={onChange} />
       <Line
         id={`${id}-header-key`}
         caption={<Hinted caption={t("configs.headerKey")} text={t("configs.headerKeyHint")} />}
@@ -173,6 +148,73 @@ export function ObfuscationFields({
         value={cover.disableCookies}
         onChange={(value) => onChange({ disableCookies: value })}
       />
+    </>
+  )
+}
+
+const signatureKeys = ["i1", "i2", "i3", "i4", "i5"] as const
+const noSignatures = { i1: null, i2: null, i3: null, i4: null, i5: null }
+
+function CpsFields({ id, cover, profile, onChange }: {
+  id: string
+  cover: Obfuscation
+  profile: ReturnType<typeof useQuicProfile>
+  onChange: (change: Partial<Obfuscation>) => void
+}) {
+  const t = useText()
+  const custom = useRef<Pick<Obfuscation, typeof signatureKeys[number]> | null>(null)
+  const mode = cover.cpsProfile ?? (signatureKeys.some((key) => cover[key]?.trim()) ? "custom" : "off")
+
+  async function select(value: string) {
+    profile.reset()
+    const { i1, i2, i3, i4, i5 } = cover
+    const packets = { i1, i2, i3, i4, i5 }
+
+    if (mode === "custom") {
+      custom.current = packets
+    }
+
+    if (value === "quic") {
+      const result = await profile.mutateAsync().catch(() => null)
+      if (result !== null) {
+        onChange({ ...noSignatures, i1: result.i1, cpsProfile: "quic" })
+      }
+    } else if (value === "custom") {
+      onChange({ ...(custom.current ?? packets), cpsProfile: "custom" })
+    } else {
+      onChange({ ...noSignatures, cpsProfile: null })
+    }
+  }
+
+  return (
+    <>
+      <Pick
+        id={`${id}-cps`}
+        caption={t("configs.cpsProfile")}
+        value={profile.isPending ? "quic" : mode}
+        disabled={profile.isPending}
+        onChange={(value) => void select(value)}
+        note={profile.isError
+          ? <div role="alert" className="mt-1 text-xs text-alarm">{t(complaint(profile.error))}</div>
+          : undefined}
+        wide
+      >
+        <option value="off">{t("configs.cpsOff")}</option>
+        <option value="quic">{profile.isPending ? t("configs.cpsGenerating") : "QUIC"}</option>
+        <option value="custom">{t("configs.cpsCustom")}</option>
+      </Pick>
+      {mode === "custom" && signatureKeys.map((key) => (
+        <Line
+          key={key}
+          id={`${id}-${key}`}
+          caption={key === "i1"
+            ? <Hinted caption={t("configs.i1")} text={t("configs.i1Hint")} />
+            : t(`configs.${key}`)}
+          value={cover[key] ?? ""}
+          onChange={(value) => onChange({ [key]: value })}
+          disabled={profile.isPending}
+        />
+      ))}
     </>
   )
 }

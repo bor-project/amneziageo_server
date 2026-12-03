@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Core.Tls;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -46,6 +47,8 @@ public sealed class ClientUpdateServer : IHostedService, IAsyncDisposable
 
     private Task? _watching;
 
+    private readonly CertificateSelection? _selection;
+
     /// <summary>
     /// ctor
     /// </summary>
@@ -55,8 +58,9 @@ public sealed class ClientUpdateServer : IHostedService, IAsyncDisposable
         PanelSettings panel,
         WebOptions options,
         TimeProvider time,
-        ILogger<ClientUpdateServer> logger)
+        ILogger<ClientUpdateServer> logger, CertificateSelection? selection = null)
     {
+        _selection = selection;
         _scopes = scopes;
         _state = state;
         _panel = panel;
@@ -330,7 +334,7 @@ public sealed class ClientUpdateServer : IHostedService, IAsyncDisposable
         {
             kestrel.AddServerHeader = false;
             kestrel.Limits.MaxRequestBodySize = null;
-            kestrel.ListenAnyIP(settings.Port, listen => Listening.Secure(listen, certificate));
+            kestrel.ListenAnyIP(settings.Port, listen => Listening.Secure(listen, certificate, port: settings.Port, selection: _selection));
         });
 
         var app = builder.Build();

@@ -124,6 +124,58 @@ public sealed class UdpPacketReaderTests
     }
 
     [Fact]
+    public async Task ASharedQuicFrontPreservesTheLocalDestinationAndStillDispatchesWireGuard()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        using var quic = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var vpn = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var ports = new UdpPorts();
+        await using var front = new UdpFront(0, NullLogger.Instance, ports.QuicRelayAddress);
+        front.Configure([
+            new("quic", ((IPEndPoint)quic.Client.LocalEndPoint!).Port),
+            new("vpn", ((IPEndPoint)vpn.Client.LocalEndPoint!).Port, new UdpPacketReader(Config())),
+        ]);
+        using var client = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var client6 = new UdpClient(new IPEndPoint(IPAddress.IPv6Loopback, 0));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var packet = new byte[32];
+        packet[0] = 0x40;
+
+        var first = await ThroughQuicAsync(client, IPAddress.Parse("127.0.0.2")).ConfigureAwait(false);
+        var second = await ThroughQuicAsync(client, IPAddress.Parse("127.0.0.3")).ConfigureAwait(false);
+        var third = await ThroughQuicAsync(client6, IPAddress.IPv6Loopback).ConfigureAwait(false);
+        Assert.Equal(3, new[] { first, second, third }.Distinct().Count());
+
+        var awg = Convert.FromHexString(Initiation);
+        var target = new IPEndPoint(IPAddress.Loopback, front.Port);
+        await client.SendAsync(awg, target, timeout.Token).ConfigureAwait(false);
+        var routed = await vpn.ReceiveAsync(timeout.Token).ConfigureAwait(false);
+        Assert.Equal(IPAddress.Loopback, routed.RemoteEndPoint.Address);
+        Assert.Equal(awg, routed.Buffer);
+        await vpn.SendAsync(awg, routed.RemoteEndPoint, timeout.Token).ConfigureAwait(false);
+        Assert.Equal(awg, (await client.ReceiveAsync(timeout.Token).ConfigureAwait(false)).Buffer);
+        Assert.Equal(4, front.FlowCount);
+
+        async Task<IPAddress> ThroughQuicAsync(UdpClient sender, IPAddress address)
+        {
+            var destination = new IPEndPoint(address, front.Port);
+            await sender.SendAsync(packet, destination, timeout.Token).ConfigureAwait(false);
+            var held = await quic.ReceiveAsync(timeout.Token).ConfigureAwait(false);
+            Assert.Equal(ports.QuicRelayAddress(address), held.RemoteEndPoint.Address);
+            Assert.Equal(packet, held.Buffer);
+            await quic.SendAsync(packet, held.RemoteEndPoint, timeout.Token).ConfigureAwait(false);
+            var reply = await sender.ReceiveAsync(timeout.Token).ConfigureAwait(false);
+            Assert.Equal(destination, reply.RemoteEndPoint);
+            Assert.Equal(packet, reply.Buffer);
+            return held.RemoteEndPoint.Address;
+        }
+    }
+
+    [Fact]
     public async Task CorruptHandshakesDoNotAllocateRelays()
     {
         await using var front = new UdpFront(0, NullLogger.Instance);

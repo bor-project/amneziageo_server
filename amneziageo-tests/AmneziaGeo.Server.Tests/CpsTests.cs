@@ -1,10 +1,19 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Api.Configs;
+using AmneziaGeo.Server.Api.Outbounds;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Crypto;
+using AmneziaGeo.Server.Dal;
+using AmneziaGeo.Server.Routing.Outbound;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace AmneziaGeo.Server.Tests;
 
@@ -16,6 +25,7 @@ public class CpsTests
         var first = ConfigDefaults.Fresh("awg1");
         var second = ConfigDefaults.Fresh("awg2");
 
+        Assert.Equal(QuicSignature.Profile, first.CpsProfile);
         Assert.NotNull(first.Obfuscation.I1);
         Assert.NotEqual(first.Obfuscation.I1, second.Obfuscation.I1);
         Assert.True(CpsPacket.IsValid(first.Obfuscation.I1));
@@ -89,7 +99,8 @@ public class CpsTests
             string.Join("\n", signatures.Select((signature, index) => "I" + (index + 1) + " = " + signature));
         var imported = ConfigImport.Read(text, "awg2");
         Assert.Null(imported.Fault);
-        Assert.Equal(signatures, new[] { imported.Config!.Obfuscation.I1, imported.Config.Obfuscation.I2,
+        Assert.Null(imported.Config!.CpsProfile);
+        Assert.Equal(signatures, new[] { imported.Config.Obfuscation.I1, imported.Config.Obfuscation.I2,
             imported.Config.Obfuscation.I3, imported.Config.Obfuscation.I4, imported.Config.Obfuscation.I5 });
     }
 
@@ -112,6 +123,7 @@ public class CpsTests
         using var api = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         var fresh = (await api.GetFromJsonAsync<ConfigResponse>("/api/configs/draft?name=awg828").ConfigureAwait(false))!;
         var shape = ConfigAnswers.Settings(fresh.Obfuscation);
+        Assert.Equal(QuicSignature.Profile, fresh.Obfuscation.CpsProfile);
         Assert.NotNull(shape.I1);
         var config = ConfigDefaults.Fresh("awg828") with { Host = "vpn.example", IsEnabled = false, Obfuscation = shape };
         var body = Request(config);
@@ -125,6 +137,7 @@ public class CpsTests
         var client = (await made.Content.ReadFromJsonAsync<ClientResponse>().ConfigureAwait(false))!;
         var exported = (await api.GetFromJsonAsync<ClientConfigResponse>($"/api/clients/{client.Id}/config").ConfigureAwait(false))!;
         Assert.Contains("I1 = " + shape.I1, exported.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("CpsProfile", exported.Text, StringComparison.OrdinalIgnoreCase);
         Assert.InRange(Encoding.UTF8.GetByteCount(exported.Text), 1, 2953);
         Assert.InRange(Encoding.UTF8.GetByteCount(exported.Link), 1, 2953);
 
@@ -132,11 +145,12 @@ public class CpsTests
         var changed = shape with { I1 = full, I2 = full, I3 = full, I4 = full, I5 = full };
         using var updated = await api.PutAsJsonAsync($"/api/configs/{saved.Id}", body with
         {
-            Obfuscation = ConfigAnswers.Obfuscation(changed, true),
+            Obfuscation = ConfigAnswers.Obfuscation(changed, true, "custom"),
         }).ConfigureAwait(false);
         Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
         var read = (await api.GetFromJsonAsync<ConfigResponse>($"/api/configs/{saved.Id}").ConfigureAwait(false))!;
         Assert.Equal(changed, ConfigAnswers.Settings(read.Obfuscation));
+        Assert.Equal("custom", read.Obfuscation.CpsProfile);
         var fullExport = (await api.GetFromJsonAsync<ClientConfigResponse>($"/api/clients/{client.Id}/config").ConfigureAwait(false))!;
         foreach (var index in Enumerable.Range(1, 5))
         {
@@ -144,9 +158,118 @@ public class CpsTests
         }
     }
 
+    [Fact]
+    public async Task ProfileGenerationAndOutboundStorageKeepTheExactSignature()
+    {
+        using var bench = new Bench();
+        await using var app = await PlainWireGuardApiTests.CreateAsync(bench, configure: one => one.MapOutbounds()).ConfigureAwait(false);
+        using var api = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        using var configProfile = await api.PostAsync("/api/configs/cps/quic", null).ConfigureAwait(false);
+        using var outboundProfile = await api.PostAsync("/api/outbounds/cps/quic", null).ConfigureAwait(false);
+        configProfile.EnsureSuccessStatusCode();
+        outboundProfile.EnsureSuccessStatusCode();
+        var configI1 = (await configProfile.Content.ReadFromJsonAsync<QuicProfileResponse>().ConfigureAwait(false))!.I1;
+        var outboundI1 = (await outboundProfile.Content.ReadFromJsonAsync<QuicProfileResponse>().ConfigureAwait(false))!.I1;
+        Assert.NotEqual(configI1, outboundI1);
+        Assert.True(CpsPacket.IsValid(configI1));
+        Assert.True(CpsPacket.IsValid(outboundI1));
+
+        var host = Curve25519.Create();
+        var client = Curve25519.Create();
+        var settings = ConfigDefaults.Plain() with { I1 = outboundI1 };
+        var body = new OutboundRequest("awgout829", OutboundKind.Wg, false, "vpn.example", 51820,
+            null, client.PrivateKey, host.PublicKey, null, ["10.83.0.2/32"], 1330, 25, null, 0,
+            true, ConfigAnswers.Obfuscation(settings, true, QuicSignature.Profile));
+        using var made = await api.PostAsJsonAsync("/api/outbounds", body).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.Created, made.StatusCode);
+        var saved = (await made.Content.ReadFromJsonAsync<OutboundResponse>().ConfigureAwait(false))!;
+        var stored = (await api.GetFromJsonAsync<OutboundResponse>($"/api/outbounds/{saved.Id}").ConfigureAwait(false))!;
+        Assert.Equal(QuicSignature.Profile, stored.Obfuscation.CpsProfile);
+        Assert.Equal(outboundI1, stored.Obfuscation.I1);
+        Assert.Equal(string.Empty, stored.Obfuscation.H1);
+        Assert.Equal(string.Empty, stored.Obfuscation.H2);
+        Assert.Equal(string.Empty, stored.Obfuscation.H3);
+        Assert.Equal(string.Empty, stored.Obfuscation.H4);
+
+        using var changed = await api.PutAsJsonAsync($"/api/outbounds/{saved.Id}", body with
+        {
+            Obfuscation = ConfigAnswers.Obfuscation(settings with { I1 = null }, true, "custom"),
+        }).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        var cleared = (await api.GetFromJsonAsync<OutboundResponse>($"/api/outbounds/{saved.Id}").ConfigureAwait(false))!;
+        Assert.Null(cleared.Obfuscation.CpsProfile);
+        Assert.Null(cleared.Obfuscation.I1);
+        Assert.Equal(settings.HeaderProtectionKey, cleared.Obfuscation.HeaderProtectionKey);
+    }
+
+    [Fact]
+    public void MissingProfilePreservesThePendingDraftRevision()
+    {
+        var config = ConfigDefaults.Fresh("awg829") with
+        {
+            CreatedUtc = default,
+            UpdatedUtc = default,
+            CpsProfile = null,
+        };
+        var resolver = new DefaultJsonTypeInfoResolver();
+        resolver.Modifiers.Add(info =>
+        {
+            if (info.Type == typeof(ServerConfig))
+            {
+                foreach (var property in info.Properties.Where(one => one.Name is "CpsProfile" or "Ipv6AutoAddress").ToArray())
+                {
+                    info.Properties.Remove(property);
+                }
+            }
+        });
+        var legacy = JsonSerializer.SerializeToUtf8Bytes(config, new JsonSerializerOptions { TypeInfoResolver = resolver });
+        var expected = "v2:" + Convert.ToHexStringLower(SHA256.HashData(legacy));
+
+        Assert.Equal(expected, ConfigDraftStore.Revision(config));
+        Assert.NotEqual(expected, ConfigDraftStore.Revision(config with { CpsProfile = QuicSignature.Profile }));
+    }
+
+    [Fact]
+    public async Task ProfileMigrationPreservesLegacySignaturesInBothTables()
+    {
+        using var bench = new Bench();
+        var fresh = ConfigDefaults.Fresh("awg829");
+        var manual = fresh.Obfuscation with { I1 = "<b 0xaa>", I4 = "<r 12>" };
+        var config = await bench.Configs.AddAsync(fresh with { IsEnabled = false, Obfuscation = manual, CpsProfile = null }, default)
+            .ConfigureAwait(false);
+        Assert.True(config.IsOk, config.Message);
+
+        var route = OutboundDefaults.Fresh("awgout829") with
+        {
+            IsEnabled = false,
+            Host = "vpn.example",
+            PeerKey = fresh.PublicKey,
+            Address = ["10.83.0.2/32"],
+            Obfuscation = manual,
+        };
+        var outbound = await bench.Outbounds.AddAsync(route, default).ConfigureAwait(false);
+        Assert.True(outbound.IsOk, outbound.Message);
+        var migrator = bench.Db.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261203123000_TemplateRoutingDns").ConfigureAwait(false);
+        await bench.Db.Database.ExecuteSqlRawAsync("UPDATE Configs SET I2 = '<r 17>'; UPDATE Outbounds SET I2 = '<r 17>';")
+            .ConfigureAwait(false);
+        await migrator.MigrateAsync().ConfigureAwait(false);
+        bench.Db.ChangeTracker.Clear();
+
+        var expected = manual with { I2 = "<r 17>" };
+        var configAfter = (await bench.Configs.FindAsync(config.Record!.Id, default).ConfigureAwait(false))!;
+        var outboundAfter = (await bench.Outbounds.FindAsync(outbound.Record!.Id, default).ConfigureAwait(false))!;
+        Assert.Equal(expected, configAfter.Obfuscation);
+        Assert.Equal(expected, outboundAfter.Obfuscation);
+        Assert.Null(configAfter.CpsProfile);
+        Assert.Null(outboundAfter.CpsProfile);
+    }
+
+    private sealed record QuicProfileResponse(string I1);
+
     private static ConfigRequest Request(ServerConfig config) => new(config.Name, config.Host, config.ListenPort,
         [.. config.Address], [.. config.Dns], [.. config.AllowedIps], config.Mtu, config.Keepalive, false,
         config.Nat, false, [.. config.Blocked], config.PrivateKey, config.PresharedKey,
-        ConfigAnswers.Obfuscation(config.Obfuscation, true), config.OfflineAfter, WebSocket: false,
+        ConfigAnswers.Obfuscation(config.Obfuscation, true, config.CpsProfile), config.OfflineAfter, WebSocket: false,
         ServicesPort: config.ListenPort, WebSocketPath: config.WebSocketPath);
 }

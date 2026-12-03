@@ -70,14 +70,17 @@ public sealed class EndpointHost
 
     private readonly UdpPorts? _udp;
 
+    private readonly EndpointRuntime? _runtime;
+
     /// <summary>
     /// ctor
     /// </summary>
-    public EndpointHost(IHostNetwork network, IAwgDevices devices, UdpPorts? udp = null)
+    public EndpointHost(IHostNetwork network, IAwgDevices devices, UdpPorts? udp = null, EndpointRuntime? runtime = null)
     {
         _network = network;
         _devices = devices;
         _udp = udp;
+        _runtime = runtime;
     }
 
     /// <summary>
@@ -87,8 +90,8 @@ public sealed class EndpointHost
     {
         ArgumentNullException.ThrowIfNull(config);
 
-        config = _udp?.Runtime(config) ?? config;
-        var protectedUdp = !config.UdpPrivate;
+        config = _runtime?.Running == false ? config with { IsEnabled = false } : _udp?.Runtime(config) ?? config;
+        var protectedUdp = !config.IsEnabled || !config.UdpPrivate;
         try
         {
             if (!config.IsEnabled)

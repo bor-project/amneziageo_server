@@ -528,6 +528,7 @@ export function Links({
   items,
   placeholder,
   fixed = [],
+  orderLabels,
   onChange,
 }: {
   id: string
@@ -535,6 +536,7 @@ export function Links({
   items: LinkItem[]
   placeholder: string
   fixed?: string[]
+  orderLabels?: readonly [string, string]
   onChange?: (value: string[]) => void
 }) {
   const [text, setText] = useState("")
@@ -570,7 +572,7 @@ export function Links({
   return (
     <div className="relative">
       <div className={`flex min-h-10 flex-wrap items-center gap-1 ${field} ${onChange === undefined ? "bg-hover/40" : ""}`}>
-        {value.map((key) => {
+        {value.map((key, index) => {
           const item = known.get(key)
 
           return (
@@ -583,6 +585,22 @@ export function Links({
                 </Link>
               )}
               {item?.mark !== undefined && <span className="text-xs text-muted">{item.mark}</span>}
+              {onChange !== undefined && orderLabels?.map((name, direction) => {
+                const next = index + (direction === 0 ? -1 : 1)
+                return (
+                  <button key={name} type="button" aria-label={name} title={name}
+                    className="text-muted hover:text-brand-ink disabled:opacity-30"
+                    disabled={next < 0 || next >= value.length}
+                    onClick={() => {
+                      const ordered = [...value]
+                      ordered[index] = ordered[next]
+                      ordered[next] = key
+                      onChange(ordered)
+                    }}>
+                    {direction === 0 ? "↑" : "↓"}
+                  </button>
+                )
+              })}
               {onChange !== undefined && !fixed.includes(key) && (
                 <button
                   type="button"

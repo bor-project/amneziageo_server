@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Core.Tls;
 using AmneziaGeo.Server.Api.Auth;
 using System.Net.Sockets;
 using Microsoft.EntityFrameworkCore;
@@ -91,7 +92,8 @@ public static class ProxyEndpoints
 
             var panel = context.RequestServices.GetRequiredService<PanelSettings>();
             var options = context.RequestServices.GetRequiredService<WebOptions>();
-            if (ProxySecurity.Check(proxy, Listening.Chain(options, panel), Listening.Key(options, panel)) is { } fault)
+            if (ProxySecurity.Check(proxy, Listening.Chain(options, panel), Listening.Key(options, panel),
+                selection: context.RequestServices.GetService<CertificateSelection>()) is { } fault)
             {
                 return Refuse(fault.Code, fault.Message, 409);
             }
@@ -128,7 +130,8 @@ public static class ProxyEndpoints
 
         var panel = services.GetRequiredService<PanelSettings>();
         var options = services.GetRequiredService<WebOptions>();
-        if (ProxySecurity.Check(draft, Listening.Chain(options, panel), Listening.Key(options, panel), logger) is { } certificate)
+        if (ProxySecurity.Check(draft, Listening.Chain(options, panel), Listening.Key(options, panel), logger,
+                selection: services.GetService<CertificateSelection>()) is { } certificate)
         {
             return Refuse(certificate.Code, certificate.Message);
         }
@@ -254,7 +257,7 @@ public static class ProxyEndpoints
 /// Carries proxy settings from the panel.
 /// </summary>
 public sealed record ProxyRequest(string Name, string Transport, string Host, int Port, string Path,
-    bool IsEnabled, string? Certificate = null, string? CertificateKey = null, string? ServerName = null, string? Pin = null, bool? Opened = null, bool? Keep = null, int? ListenPort = null, bool? OriginHttp = null, ProxyTargets? Targets = null, bool? UseCertificate = null, string? HttpMethod = null, int? ProtocolVersion = null, bool? Hosted = null, bool? AllowAnonymous = null)
+    bool IsEnabled, string? Certificate = null, string? CertificateKey = null, string? ServerName = null, string? Pin = null, bool? Opened = null, bool? Keep = null, int? ListenPort = null, bool? OriginHttp = null, ProxyTargets? Targets = null, bool? UseCertificate = null, string? HttpMethod = null, int? ProtocolVersion = null, bool? Hosted = null, bool? AllowAnonymous = null, string? UpstreamCredential = null)
 {
     /// <summary>
     /// Returns the proxy settings.
@@ -264,6 +267,7 @@ public sealed record ProxyRequest(string Name, string Transport, string Host, in
         Name = (Name ?? "").Trim(), Transport = Transport ?? "", Host = (Host ?? "").Trim(), Port = Port,
         ListenPort = ListenPort ?? held?.ListenPort ?? 0, OriginHttp = OriginHttp ?? held?.OriginHttp ?? false, Path = Path ?? "",
         Hosted = Hosted ?? held?.Hosted ?? true,
+        UpstreamCredential = UpstreamCredential?.Trim() ?? RetainedCredential(held),
         AllowAnonymous = AllowAnonymous ?? held?.AllowAnonymous ?? false,
         UseCertificate = UseCertificate ?? held?.UseCertificate,
         HttpMethod = HttpMethod ?? held?.HttpMethod ?? "GET",
@@ -273,6 +277,12 @@ public sealed record ProxyRequest(string Name, string Transport, string Host, in
         TargetsJson = Targets is null ? held?.TargetsJson ?? ProxyTargetRules.Write(ProxyTargetRules.LocalOnly) : ProxyTargetRules.Write(
             ProxyTargetRules.TryNormalize(Targets, out var normalized) ? normalized : Targets),
     };
+
+    private string RetainedCredential(TransportProxyEntity? held) =>
+        held is not null && !held.Hosted && string.Equals(held.Host, Host?.Trim().Trim('[', ']'), StringComparison.OrdinalIgnoreCase)
+            && held.Port == Port && held.Path == Path?.Trim().Trim('/') && held.Transport == Transport
+            && (ServerName is null || held.ServerName == ServerName.Trim()) && (Pin is null || held.Pin == Pin.Trim())
+            ? held.UpstreamCredential : string.Empty;
 }
 
 /// <summary>
@@ -282,13 +292,17 @@ public sealed record ProxyResponse(long Id, string Name, string Transport, strin
     bool IsEnabled, string Certificate, string CertificateKey, string ServerName, string Pin, long? LegacyConfigId, bool Opened, string Fault = "", int ListenPort = 0, bool OriginHttp = false, ProxyTargets? Targets = null, bool? UseCertificate = null, string? HttpMethod = null, int? ProtocolVersion = null, bool? Hosted = null, bool AllowAnonymous = false)
 {
     public string? DisplayName { get; init; }
+    public bool HasUpstreamCredential { get; init; }
 
     /// <summary>
     /// Returns the public proxy settings.
     /// </summary>
     public static ProxyResponse Of(TransportProxyEntity proxy) => new(
         proxy.Id, proxy.Name, proxy.Transport, proxy.Host, proxy.Port, proxy.Path, proxy.IsEnabled,
-        proxy.Certificate, proxy.CertificateKey, proxy.ServerName, proxy.Pin, proxy.LegacyConfigId, proxy.Opened, "", proxy.ListenPort, proxy.OriginHttp, ProxyTargetRules.Read(proxy.TargetsJson), proxy.UseCertificate, proxy.HttpMethod, proxy.ProtocolVersion, proxy.Hosted, proxy.AllowAnonymous);
+        proxy.Certificate, proxy.CertificateKey, proxy.ServerName, proxy.Pin, proxy.LegacyConfigId, proxy.Opened, "", proxy.ListenPort, proxy.OriginHttp, ProxyTargetRules.Read(proxy.TargetsJson), proxy.UseCertificate, proxy.HttpMethod, proxy.ProtocolVersion, proxy.Hosted, proxy.AllowAnonymous)
+    {
+        HasUpstreamCredential = !proxy.Hosted && proxy.UpstreamCredential.Length > 0,
+    };
 }
 
 public sealed record ProxyTokenRequest(string Name);

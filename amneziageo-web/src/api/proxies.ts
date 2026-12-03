@@ -18,6 +18,7 @@ export interface ProxyDraft {
   protocolVersion: number
   isEnabled: boolean
   allowAnonymous: boolean
+  upstreamCredential?: string
   opened: boolean
   certificate: string
   certificateKey: string
@@ -29,6 +30,7 @@ export interface ProxyDraft {
 export interface TransportProxy extends ProxyDraft {
   id: number
   displayName?: string
+  hasUpstreamCredential?: boolean
   legacyConfigId: number | null
   fault: string
 }
@@ -65,6 +67,8 @@ export function useRemoveProxy() {
   return useMutation({ mutationFn: (id: number) => client.delete(`/proxies/${id}`), onSuccess: async () => {
     await query.invalidateQueries({ queryKey: ["proxies"] })
     await query.invalidateQueries({ queryKey: ["templates"] })
+    await query.invalidateQueries({ queryKey: ["clients"] })
+    await query.invalidateQueries({ queryKey: ["client-config"] })
     await query.invalidateQueries({ queryKey: ["panel"] })
   } })
 }

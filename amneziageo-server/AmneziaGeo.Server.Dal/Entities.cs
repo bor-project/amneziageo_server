@@ -315,6 +315,11 @@ public sealed class ConfigEntity : IObfuscated
 
     public string? I5 { get; set; }
 
+    /// <summary>
+    /// Identifies the selected signature profile.
+    /// </summary>
+    public string? CpsProfile { get; set; }
+
     public string HeaderProtectionKey { get; set; } = string.Empty;
 
     public string ContentPaddingAddition { get; set; } = string.Empty;
@@ -458,6 +463,11 @@ public sealed class OutboundEntity
     public string? I4 { get; set; }
 
     public string? I5 { get; set; }
+
+    /// <summary>
+    /// Identifies the selected signature profile.
+    /// </summary>
+    public string? CpsProfile { get; set; }
 
     public string HeaderProtectionKey { get; set; } = string.Empty;
 
@@ -691,6 +701,8 @@ public sealed class ClientEntity
 
     public long? TemplateId { get; set; }
 
+    public string? ProxyIds { get; set; }
+
     public string SubscriptionId { get; set; } = string.Empty;
 
     public long DailyLimit { get; set; }
@@ -813,6 +825,8 @@ public sealed class TemplateEntity
 
     public string Entries { get; set; } = string.Empty;
 
+    public string RoutingDnsJson { get; set; } = string.Empty;
+
     public string AllowedIps { get; set; } = string.Empty;
 
     public string Missed { get; set; } = string.Empty;
@@ -830,6 +844,7 @@ public sealed class TemplateEntity
     public string Presets { get; set; } = string.Empty;
 
     public string ProxyIds { get; set; } = string.Empty;
+    public bool ProxyFailover { get; set; }
 
     public bool PresetsOnly { get; set; }
 

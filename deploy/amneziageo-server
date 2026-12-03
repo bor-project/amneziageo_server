@@ -1111,6 +1111,10 @@ prepare_host() {
   step "the host"
   apt-get update > /dev/null || return 1
   apt-get install -y --no-install-recommends curl ca-certificates nftables openssl python3 || return 1
+  if [ "${given[kind]}" = package ]; then
+    check_package_firewall || return 1
+  fi
+
   if ! module_loaded && ! modprobe amneziawg 2> /dev/null; then
     install_module || return 1
   fi
@@ -1906,6 +1910,45 @@ client_address() {
   esac
 }
 
+# Validates the firewall syntax the package uses.
+check_package_firewall() {
+  local error version
+  if error=$(LC_ALL=C nft --check --file - 2>&1 <<EOF
+add table inet amneziageo_install_check_$$
+add chain inet amneziageo_install_check_$$ forward { type filter hook forward priority mangle; policy accept; }
+add chain inet amneziageo_install_check_$$ input { type filter hook input priority filter - 20; policy accept; }
+add chain inet amneziageo_install_check_$$ nat { type nat hook postrouting priority srcnat; policy accept; }
+EOF
+  ); then
+    return 0
+  fi
+
+  version=$(LC_ALL=C nft --version 2> /dev/null)
+  bad "nftables cannot validate the panel package's routing rules (${version:-version unknown})"
+  if [ -n "$error" ]; then
+    bad "$error"
+  fi
+
+  return 1
+}
+
+# Checks the package requirements on the host.
+assess_package_host() {
+  local libc required=2.34 result=0
+  libc=$(LC_ALL=C getconf GNU_LIBC_VERSION 2> /dev/null)
+  libc=${libc#glibc }
+  if ! [[ "$libc" =~ ^[0-9]+[.][0-9]+$ ]] || ! dpkg --compare-versions "$libc" ge "$required"; then
+    bad "the panel package requires glibc $required or newer (found ${libc:-unknown}); upgrade the host or choose Docker"
+    result=1
+  fi
+
+  if command -v nft > /dev/null 2>&1 && ! check_package_firewall; then
+    result=1
+  fi
+
+  return "$result"
+}
+
 # Reads what the host carries before the installation, prints it and stops on what the panel cannot live with.
 assess_host() {
   local memory swap tunnels certs
@@ -2166,6 +2209,8 @@ ask_installation() {
     answer_until docker_dir "Directory for compose.yaml" "$docker_dir" compose_dir_ok || return 1
     docker_dir=${given[docker_dir]}
     answer_yes host_menu "Put the command amneziageo-server on the host, to run the menu and the utility without entering the container?" yes || true
+  else
+    assess_package_host || return 1
   fi
 
   if [ "${given[kind]}" = package ] || [ "${given[host_menu]:-yes}" = yes ]; then
@@ -2994,6 +3039,9 @@ install_panel() {
     ask_installation || return 1
   else
     docker_dir=${given[docker_dir]:-$docker_dir}
+    if [ "${given[kind]}" = package ]; then
+      assess_package_host || return 1
+    fi
   fi
 
   plan
@@ -3283,31 +3331,41 @@ fit_host() {
 
 # Puts a backup downloaded from a panel in place of the database, keeping the database it replaces aside, and starts
 # the panel on it.
-restore_copy() {
-  local file=$1 dir said aside
+restore_copy() (
+  local file=$1 dir said aside incoming check
   dir=$(data_dir)
   if [ ! -f "$dir/server.db" ]; then
     cli panel get port > /dev/null 2>&1
   fi
 
-  said=$(check_copy "$file" "$dir/server.db")
-  if [ "$said" != ok ]; then
-    bad "$file: $said"
+  incoming=$(mktemp "$dir/.amneziageo-restore.XXXXXX") || return 1
+  trap 'rm -f -- "$incoming"' EXIT
+  if ! install -m 600 -- "$file" "$incoming"; then
     return 1
   fi
 
-  stop_panel
+  check=$incoming
+  if [ "$(kind)" = docker ]; then
+    check=/var/lib/amneziageo-server/${incoming##*/}
+  fi
+
+  if ! said=$(cli backup check "$check" --restore | tr -d '\r') || [ "$said" != ok ]; then
+    bad "$file: ${said:-the backup could not be checked}"
+    return 1
+  fi
+
+  stop_panel || return 1
   aside=$dir/backup/$(date -u +%Y%m%d-%H%M%S)-before-restore
   mkdir -p "$aside"
   cp -a "$dir"/server.db* "$aside/" 2> /dev/null
   rm -f "$dir/server.db-wal" "$dir/server.db-shm"
-  install -m 600 "$file" "$dir/server.db" || return 1
+  mv -Tf -- "$incoming" "$dir/server.db" || return 1
   good "restored $file, the database before it lies in $aside"
   fit_host || return 1
   start_panel || return 1
   cli geo update
   show_address
-}
+)
 
 # Puts a backup downloaded from a panel on, asking for the file when not given one.
 restore_file() {
@@ -4709,7 +4767,8 @@ fresh_path() {
 # Writes the settings of the client updates server, its port and the certificate it answers under, and gives it a token
 # and a path of the web interface where it has none.
 settle_updates() {
-  local port=$1 name=${2:-}
+  local port=$1 name=${2:-} catalog
+  catalog=$(sed -n '/^Updates__CertificateCatalog=/p' "$updates_env" 2> /dev/null | tail -1 || true)
   mkdir -p "$updates_data" "$updates_etc"
   chmod 700 "$updates_etc"
   (
@@ -4727,6 +4786,9 @@ settle_updates() {
       if [ -n "$name" ]; then
         printf 'Updates__Certificate=/etc/letsencrypt/live/%s/fullchain.pem\n' "$name"
         printf 'Updates__CertificateKey=/etc/letsencrypt/live/%s/privkey.pem\n' "$name"
+      fi
+      if [ -n "$catalog" ]; then
+        printf '%s\n' "$catalog"
       fi
     } > "$updates_env"
   )
