@@ -226,6 +226,11 @@ command of the menu, the upgrade of the system, the channel, the name of the ser
 Encrypt (empty for a certificate of its own), the port, 8445 or the first free one above it, and ufw. It ends with
 the address of the releases, the address of the web interface and, the first time, the token.
 
+A fresh package or Docker installation leaves the service stopped with autostart disabled. Run
+`amneziageo-server start` or choose `10. Start` in the standalone menu to start serving releases. Run
+`amneziageo-server enable` separately to start the service at boot. Updates preserve the running state and the
+autostart setting.
+
 | | Package | Container |
 |---|---|---|
 | the program | `/opt/amneziageo-updates/releases/<release>`, `current` and `previous` links to two of them | the image `ghcr.io/bor-project/amneziageo-updates`, the compose project in `/opt/amneziageo-updates` on the network of the host |
@@ -241,6 +246,10 @@ that of the server: install, update, update to a beta, roll back, uninstall, a n
 interface, the port, the settings, start, stop, restart, the status, the log, the autostart, the certificates of Let's
 Encrypt and the firewall. Its items go as commands too: `update`, `update beta`, `rollback`, `uninstall`, `settings`,
 `start`, `stop`, `restart`, `status`, `log`, `enable`, `disable`, `token`, `path`.
+
+On either a panel or a standalone host, `amneziageo-server updates status --json` reports `installed` and
+`autostart` as booleans. The `kind` is `package`, `docker` or `none`. The `state` is `running`, `stopped` or
+`not installed`. A stopped component is still installed.
 
 `./deploy/publish.sh --updates` builds its package, `out/amneziageo-updates.tar.gz`, with the runtime inside it; the
 `install.sh` in it puts the package on as above, `--rollback` goes back a release. The guide of the site is at
