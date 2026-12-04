@@ -75,6 +75,25 @@ class NativeDatabaseTests(unittest.TestCase):
         self.assertEqual('releases/new', os.readlink(self.f.panel/'current'))
         self.assertEqual(({'RoutingEntries','Canary'}, 'new-change'), inspect(self.db))
 
+    def test_upgrade_preserves_panel_autostart(self):
+        self.f.original[PANEL]['enabled'] = 'disabled'
+        self.f.save(self.f.original)
+        self.f.run_install()
+        self.assertEqual('active', self.f.states()[PANEL]['active'])
+        self.assertEqual('disabled', self.f.states()[PANEL]['enabled'])
+
+    def test_upgrade_keeps_a_stopped_panel_stopped(self):
+        self.f.original[PANEL]['active'] = 'inactive'
+        self.f.original[PANEL]['enabled'] = 'disabled'
+        for name, state in self.f.original.items():
+            if name.startswith('amneziageo-proxy@'):
+                state['active'] = 'inactive'
+        self.f.save(self.f.original)
+        self.f.run_install()
+        self.assertEqual('releases/new', os.readlink(self.f.panel/'current'))
+        self.assertEqual('inactive', self.f.states()[PANEL]['active'])
+        self.assertEqual('disabled', self.f.states()[PANEL]['enabled'])
+
     def test_committed_wal_is_included_in_the_bound_snapshot(self):
         connection = sqlite3.connect(self.db)
         connection.execute('PRAGMA journal_mode=WAL')

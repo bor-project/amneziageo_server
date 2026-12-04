@@ -53,6 +53,11 @@ internal static class ComponentEndpoints
                 return Refuse("component-missing", "the component is not installed", StatusCodes.Status404NotFound);
             }
 
+            if (status.Kind == "local")
+            {
+                return Refuse("component-managed-by-panel", "the component is managed by the panel", StatusCodes.Status409Conflict);
+            }
+
             if (status.State != ComponentRuntime.Desired(run))
             {
                 return Refuse("component-change-failed", "the component did not reach the requested state", StatusCodes.Status409Conflict);

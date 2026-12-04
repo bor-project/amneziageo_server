@@ -1133,6 +1133,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .HasMaxLength(1024)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("LocalComponents")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("NameTemplate")
                         .IsRequired()
                         .HasMaxLength(128)

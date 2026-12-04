@@ -111,6 +111,12 @@ public sealed class PanelStore
         return _db.AloneAsync(() => WriteFreshAsync(fresh, ct), ct);
     }
 
+    /// <summary>
+    /// Checks whether the panel hosts the migrated components.
+    /// </summary>
+    public Task<bool> HasLocalComponentsAsync(CancellationToken ct) =>
+        _db.Panel.AnyAsync(row => row.Id == Row && row.LocalComponents, ct);
+
     // Writes down the fresh settings when the panel holds none, and returns the ones it holds.
     private async Task<PanelSettings> WriteFreshAsync(Func<PanelSettings> fresh, CancellationToken ct)
     {

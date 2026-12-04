@@ -7,7 +7,8 @@ internal sealed record ComponentStatus(bool Installed, string Kind, string State
     public static readonly ComponentStatus Missing = new(false, "none", "not installed", false);
 
     public bool Valid() => Installed
-        ? Kind is "package" or "docker" && State is "running" or "stopped" or "unknown"
+        ? (Kind is "package" or "docker" || Kind == "local" && !Autostart)
+            && State is "running" or "stopped" or "unknown"
         : this == Missing;
 }
 
@@ -20,6 +21,12 @@ internal sealed record ComponentCatalog(ComponentStatus Updates, ComponentStatus
     };
 
     public static readonly ComponentCatalog Empty = new(ComponentStatus.Missing, ComponentStatus.Missing, ComponentStatus.Missing);
+
+    public ComponentCatalog WithLocal(ComponentCatalog local) => new(
+        PreferStandalone(Updates, local.Updates), PreferStandalone(Subscriptions, local.Subscriptions), PreferStandalone(Configs, local.Configs));
+
+    private static ComponentStatus PreferStandalone(ComponentStatus standalone, ComponentStatus local) =>
+        standalone.Installed && standalone.Kind != "local" ? standalone : local;
 
     public static bool Known(string role) => role is "updates" or "subscriptions" or "configs";
 

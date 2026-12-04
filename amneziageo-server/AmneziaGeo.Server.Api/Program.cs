@@ -47,6 +47,7 @@ builder.Services.AddFirewall();
 builder.Services.AddTunnelGate();
 builder.Services.AddSubscriptions();
 builder.Services.AddClientUpdates();
+builder.Services.AddSingleton<LocalComponents>();
 builder.Services.AddSingleton<ComponentRuntime>();
 builder.Services.AddServiceWatch();
 builder.Services.AddUpdates(builder.Configuration);
@@ -60,6 +61,7 @@ app.MigrateDatabase();
 await app.Services.GetRequiredService<CertificateCatalogRefresh>().RefreshAsync(CancellationToken.None, settle: false).ConfigureAwait(false);
 await app.Services.GetRequiredService<ClientMeter>().InitializeAsync(CancellationToken.None).ConfigureAwait(false);
 app.SeedPanel();
+await app.Services.GetRequiredService<LocalComponents>().LoadAsync(CancellationToken.None).ConfigureAwait(false);
 app.SettleFirewall();
 app.StartOverview();
 

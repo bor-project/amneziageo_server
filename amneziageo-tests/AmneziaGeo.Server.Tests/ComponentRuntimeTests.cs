@@ -20,6 +20,22 @@ public sealed class ComponentRuntimeTests
         Assert.Equal(ComponentStatus.Missing, catalog.Configs);
     }
 
+    [Fact]
+    public void PreservesAnIndependentRoleAndUsesThePanelForTheOthers()
+    {
+        var local = new ComponentCatalog(
+            LocalComponents.Embedded("running"), LocalComponents.Embedded("stopped"), LocalComponents.Embedded("stopped"));
+        var standalone = new ComponentStatus(true, "package", "stopped", false);
+        var detected = ComponentCatalog.Empty with { Updates = standalone };
+
+        var catalog = detected.WithLocal(local);
+
+        Assert.Equal(standalone, catalog.Updates);
+        Assert.Equal(local.Subscriptions, catalog.Subscriptions);
+        Assert.Equal(local.Configs, catalog.Configs);
+        Assert.Equal(ComponentCatalog.Empty, local.WithLocal(ComponentCatalog.Empty));
+    }
+
     [Theory]
     [InlineData("{}")]
     [InlineData("null")]

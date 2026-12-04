@@ -13,12 +13,14 @@ internal sealed class ComponentRuntime
     private readonly SemaphoreSlim _changes = new(1);
     private readonly string _socket;
     private readonly bool _container;
+    private readonly LocalComponents _local;
 
     /// <summary>
     /// ctor
     /// </summary>
-    public ComponentRuntime(UpdateOptions options)
+    public ComponentRuntime(UpdateOptions options, LocalComponents local)
     {
+        _local = local;
         _socket = options.Docker;
         _container = UpdateModes.Detect(AppContext.BaseDirectory, File.Exists,
             Environment.GetEnvironmentVariable(UpdateModes.ContainerVariable)) == UpdateModes.Docker;
@@ -28,7 +30,7 @@ internal sealed class ComponentRuntime
     {
         if (!_container)
         {
-            return await HostAsync().ConfigureAwait(false);
+            return (await HostAsync().ConfigureAwait(false)).WithLocal(_local.Catalog);
         }
 
         using var engine = new DockerEngine(_socket);
@@ -37,7 +39,8 @@ internal sealed class ComponentRuntime
             InspectAsync(engine, "subscriptions", ct),
             InspectAsync(engine, "configs", ct)).ConfigureAwait(false);
 
-        return new ComponentCatalog(statuses[0].Status, statuses[1].Status, statuses[2].Status);
+        return new ComponentCatalog(statuses[0].Status, statuses[1].Status, statuses[2].Status)
+            .WithLocal(_local.Catalog);
     }
 
     public async Task<ComponentStatus> ChangeAsync(string role, bool run, CancellationToken ct)
@@ -74,8 +77,8 @@ internal sealed class ComponentRuntime
 
     private async Task<ComponentStatus> ChangeHostAsync(string role, bool run)
     {
-        var status = (await HostAsync().ConfigureAwait(false)).Of(role);
-        if (!status.Installed || status.State == Desired(run))
+        var status = (await HostAsync().ConfigureAwait(false)).WithLocal(_local.Catalog).Of(role);
+        if (!status.Installed || status.Kind == "local" || status.State == Desired(run))
         {
             return status;
         }
@@ -87,14 +90,19 @@ internal sealed class ComponentRuntime
             throw new ComponentChangeException($"Component control returned {answer.Code}");
         }
 
-        return (await HostAsync().ConfigureAwait(false)).Of(role);
+        return (await HostAsync().ConfigureAwait(false)).WithLocal(_local.Catalog).Of(role);
     }
 
     private async Task<ComponentStatus> ChangeDockerAsync(string role, bool run)
     {
         using var engine = new DockerEngine(_socket);
         var held = await InspectAsync(engine, role, CancellationToken.None).ConfigureAwait(false);
-        if (!held.Status.Installed || held.Status.State == Desired(run))
+        if (!held.Status.Installed)
+        {
+            return _local.Catalog.Of(role);
+        }
+
+        if (held.Status.State == Desired(run))
         {
             return held.Status;
         }
