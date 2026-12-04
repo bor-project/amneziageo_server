@@ -363,10 +363,8 @@ public static partial class ClientEndpoints
         var endpoint = await SettleAsync(result.Record!.ConfigId, [], configs, store, host, endpoints, ct)
             .ConfigureAwait(false);
 
-        await FollowAsync(
-            await RuleNaming.NameAsync(rules, RuleSide.Clients, result.Record.Name, listed, ct).ConfigureAwait(false),
-            routes,
-            ct).ConfigureAwait(false);
+        var rulesChanged = await RuleNaming.NameAsync(rules, RuleSide.Clients, result.Record.Name, listed, ct).ConfigureAwait(false);
+        await routes.FollowClientsAsync(ct, rulesChanged).ConfigureAwait(false);
 
         return Results.Created(
             $"/api/clients/{result.Record.Id}",
@@ -450,10 +448,8 @@ public static partial class ClientEndpoints
             return fault;
         }
 
-        await FollowAsync(
-            await RuleNaming.NameAsync(rules, RuleSide.Clients, saved.Name, request.Rules, ct).ConfigureAwait(false),
-            routes,
-            ct).ConfigureAwait(false);
+        var rulesChanged = await RuleNaming.NameAsync(rules, RuleSide.Clients, saved.Name, request.Rules, ct).ConfigureAwait(false);
+        await routes.FollowClientsAsync(ct, rulesChanged).ConfigureAwait(false);
 
         return Results.Ok(Told(Answer(saved, endpoint, host, guard, ledger, true), signals));
     }
@@ -515,6 +511,7 @@ public static partial class ClientEndpoints
         ClientGuard guard,
         TrafficLedger ledger,
         ClientSignals signals,
+        RouteApplier routes,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -543,6 +540,8 @@ public static partial class ClientEndpoints
         var endpoint = await SettleAsync(result.Record!.ConfigId, [], configs, store, host, endpoints, ct)
             .ConfigureAwait(false);
 
+        await routes.FollowClientsAsync(ct).ConfigureAwait(false);
+
         return Results.Ok(Told(Answer(result.Record, endpoint, host, guard, ledger, true), signals));
     }
 
@@ -569,7 +568,7 @@ public static partial class ClientEndpoints
         await SettleAsync(result.Record!.ConfigId, [result.Record.PublicKey], configs, store, host, endpoints, ct)
             .ConfigureAwait(false);
 
-        await FollowAsync(RuleNaming.Names(before, RuleSide.Clients, [result.Record.Name]), routes, ct).ConfigureAwait(false);
+        await routes.FollowClientsAsync(ct, RuleNaming.Names(before, RuleSide.Clients, [result.Record.Name])).ConfigureAwait(false);
 
         return Results.NoContent();
     }
@@ -581,6 +580,7 @@ public static partial class ClientEndpoints
         ClientHost host,
         EndpointHost endpoints,
         ClientSignals signals,
+        RouteApplier routes,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -605,6 +605,11 @@ public static partial class ClientEndpoints
         }
 
         var unsynced = await SettleAllAsync(batch.Done, [], configs, store, host, endpoints, ct).ConfigureAwait(false);
+
+        if (batch.Done.Count > 0)
+        {
+            await routes.FollowClientsAsync(ct).ConfigureAwait(false);
+        }
 
         return Results.Ok(new ClientBatchBody([.. batch.Done.Select(client => client.Id)], batch.Failed, unsynced));
     }
@@ -637,24 +642,11 @@ public static partial class ClientEndpoints
         var unsynced = await SettleAllAsync(batch.Done, batch.Done, configs, store, host, endpoints, ct).ConfigureAwait(false);
         if (batch.Done.Count > 0)
         {
-            await FollowAsync(RuleNaming.Names(before, RuleSide.Clients, batch.Done.Select(client => client.Name)), routes, ct)
-                .ConfigureAwait(false);
+            var rulesChanged = RuleNaming.Names(before, RuleSide.Clients, batch.Done.Select(client => client.Name));
+            await routes.FollowClientsAsync(ct, rulesChanged).ConfigureAwait(false);
         }
 
         return Results.Ok(new ClientBatchBody([.. batch.Done.Select(client => client.Id)], batch.Failed, unsynced));
-    }
-
-    // Puts the rules on the host anew when they changed, and when the rules that match by clients may have.
-    private static async Task FollowAsync(bool changed, RouteApplier routes, CancellationToken ct)
-    {
-        if (changed)
-        {
-            await routes.SettleAsync(ct).ConfigureAwait(false);
-
-            return;
-        }
-
-        await routes.FollowClientsAsync(ct).ConfigureAwait(false);
     }
 
     private static async Task<IResult> ImportAsync(

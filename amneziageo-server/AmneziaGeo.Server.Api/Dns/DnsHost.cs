@@ -71,6 +71,8 @@ public sealed class DnsHost : BackgroundService
 
     private bool _restored;
 
+    private int _holdersDue;
+
     /// <summary>
     /// ctor
     /// </summary>
@@ -97,7 +99,7 @@ public sealed class DnsHost : BackgroundService
         _time = time;
         _logger = logger;
         _plans.Kept += Poke;
-        _book.Stirred += Poke;
+        _book.Stirred += RefreshHolders;
         _holders.Stirred += Poke;
     }
 
@@ -156,7 +158,7 @@ public sealed class DnsHost : BackgroundService
     public override void Dispose()
     {
         _plans.Kept -= Poke;
-        _book.Stirred -= Poke;
+        _book.Stirred -= RefreshHolders;
         _holders.Stirred -= Poke;
         _poke.Dispose();
         _turn.Dispose();
@@ -407,10 +409,17 @@ public sealed class DnsHost : BackgroundService
         return await services.GetRequiredService<ResolverDoors>().KeptOutAsync(running, configs, ct, fresh).ConfigureAwait(false);
     }
 
-    // Takes anew the clients and the templates the stand-in addresses go by when they are due.
+    private void RefreshHolders()
+    {
+        Interlocked.Exchange(ref _holdersDue, 1);
+        Poke();
+    }
+
     private async Task BookAsync(CancellationToken ct)
     {
-        if (!_book.Due)
+        var holdersDue = Interlocked.Exchange(ref _holdersDue, 0) != 0;
+        var bookDue = _book.Due;
+        if (!bookDue && !holdersDue)
         {
             return;
         }
@@ -418,7 +427,11 @@ public sealed class DnsHost : BackgroundService
         try
         {
             using var scope = _scopes.CreateScope();
-            await _book.RefreshAsync(scope.ServiceProvider, ct).ConfigureAwait(false);
+            if (bookDue)
+            {
+                await _book.RefreshAsync(scope.ServiceProvider, ct).ConfigureAwait(false);
+            }
+
             await _holders.RefreshAsync(scope.ServiceProvider, ct).ConfigureAwait(false);
             _standIns.Sweep();
         }

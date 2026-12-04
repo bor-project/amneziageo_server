@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Net.NetworkInformation;
 using AmneziaGeo.Server.Api.ClientUpdates;
 using AmneziaGeo.Server.Api.Components;
+using AmneziaGeo.Server.Api.Rules;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Api.Web;
@@ -253,6 +254,9 @@ public sealed class ServiceWatch : BackgroundService
         {
             Proxies = await ProxiesAsync(scope.ServiceProvider.GetRequiredService<TransportProxyStore>(), ct).ConfigureAwait(false),
             TunnelRunning = _runtime?.Running != false,
+            TunnelFirewall = scope.ServiceProvider.GetService<TunnelFirewall>() is { } firewall
+                ? (await firewall.ReadAsync(configs, _resolver, ct, scope.ServiceProvider.GetService<RoutePlans>()?.Held).ConfigureAwait(false)).Checks
+                : [],
         };
     }
 

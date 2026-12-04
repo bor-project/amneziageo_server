@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom"
-import { downedOf, draftOf, failure, useAddConfig, useChangeConfig, useConfigPreview, useConfigs, useFreshConfig, usePendingConfig } from "@/api/configs"
+import { downedOf, draftOf, failure, subnetOverlapText, useAddConfig, useChangeConfig, useConfigPreview, useConfigs, useFreshConfig, usePendingConfig } from "@/api/configs"
 import type { ConfigChangePreview, ConfigDraft } from "@/api/configs"
 import type { Holding } from "@/api/firewall"
 import { Dialog } from "@/components/Dialog"
@@ -102,6 +102,7 @@ function HeldConfig({ configId }: { configId: number }) {
 
   return (<>
     {may && <PendingConfigChange id={configId} />}
+    {held.subnetOverlap && <div role="alert" className="mt-3 text-sm text-alarm">{subnetOverlapText(t, held.subnetOverlap)}</div>}
     {preview.error && <div role="alert" className="mt-3 text-alarm">{failure(t, preview.error)}</div>}
     <ConfigForm
       key={`${held.id}:${revision}`}

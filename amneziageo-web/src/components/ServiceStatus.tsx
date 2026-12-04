@@ -32,6 +32,10 @@ const serviceFaults: Record<string, TextKey> = {
   "no-endpoint": "services.noEndpoint",
   "resolver-down": "services.resolverDown",
   "resolver-way": "services.resolverWay",
+  "ufw-dns-closed": "services.ufwDnsClosed",
+  "ufw-forward-closed": "services.ufwForwardClosed",
+  "ufw-dns-missing-allow": "services.ufwDnsMissing",
+  "ufw-forward-missing-allow": "services.ufwForwardMissing",
   "certificate-unreadable": "services.certificateUnreadable",
   "updates-directory": "services.updatesDirectory",
   "updates-address": "services.updatesAddress",
@@ -174,7 +178,7 @@ function Service({ one, to }: { one: ServiceHealth; to: string | null }) {
       {facts !== "" && <span className={`text-muted ${serviceLine}`}>{facts}</span>}
       {down && <span className={`text-alarm ${serviceLine}`}>{serviceDown(one, t, language)}</span>}
       {one.notes.map((note) => (
-        <span key={note.code} className={`text-warn ${serviceLine}`}>
+        <span key={note.code + ":" + note.detail} className={`text-warn ${serviceLine}`}>
           {serviceNote(note, t)}
         </span>
       ))}
@@ -245,7 +249,7 @@ function serviceFault(fault: ServiceFault, t: Text): string {
 
 function serviceNote(note: ServiceFault, t: Text): string {
   if (note.code !== "certificate-expiring") {
-    return note.detail !== "" ? `${note.code} (${note.detail})` : note.code
+    return serviceFault(note, t)
   }
 
   return note.detail === "0" ? t("services.certificateToday") : t("services.certificateExpiring", { days: note.detail })
