@@ -249,7 +249,7 @@ settings, and service state. To change the installation mode of a role, move its
 Run `amneziageo-server` to see the installed roles and their current state. A stopped role remains in the
 menu. Open a role to start or stop it or view its logs. **Install** is available for adding roles.
 Open **Settings → Components** in the panel to see installed roles, their installation type and runtime state.
-Administrators can start or stop each role from its page.
+Administrators can start or stop standalone roles from their pages.
 Run the terminal menu on the Docker host. The web panel in Docker manages Docker roles through
 its existing Docker socket. Use the host terminal menu to manage native services on a mixed host.
 
@@ -264,7 +264,7 @@ amneziageo-server components status --json
 ```
 
 The status object has keys `updates`, `subscriptions` and `configs`. Each has `installed` and
-`autostart` booleans, a `kind` of `package`, `docker` or `none`, and a `state` of
+`autostart` booleans, a `kind` of `package`, `docker`, `local` or `none`, and a `state` of
 `running`, `stopped`, `unknown` or `not installed`. An installed Docker role reports `unknown` when the
 engine cannot report its state or the container is paused or transitioning.
 
@@ -274,6 +274,19 @@ For Docker, put the certificate and key in that role's mounted `/etc/amneziageo-
 With native packages, the service account `amneziageo-<role>` needs read access to its TLS files.
 Use a certificate trusted by the clients and matching their hostname. See the [subscriptions server](subscriptions.md#standalone-subscription-server)
 and [configurations server](configurations.md) guides for publication commands.
+
+### Upgrade an existing panel
+
+On its first start after an upgrade, an existing panel registers its embedded update, subscription,
+and configuration services as local components. Keep the existing database and release directory
+in place. Clients continue to use their existing URLs, TLS settings and access credentials.
+A standalone server already installed on the host keeps its own service, data and address and remains
+the managed instance for its role.
+
+A local component uses the panel's startup policy. Its component page links to the existing settings.
+Subscription and configuration delivery for legacy URLs share the subscription listener. The panel
+records the local registration once in its database, including when a legacy database is restored.
+A fresh panel has no migrated roles.
 
 ## The client updates server alone
 

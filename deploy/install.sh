@@ -288,7 +288,9 @@ whole() {
     point "$base/previous-web" "$handover_before_web"
   fi
   shortcuts
-  systemctl enable --quiet "$unit"
+  if [ -z "$handover_before" ]; then
+    systemctl enable --quiet "$unit"
+  fi
   if [ "$handover_was" = active ] && ! start_server; then
     fail "journalctl -u $unit tells what stopped $release; restoring the previous release"
   fi

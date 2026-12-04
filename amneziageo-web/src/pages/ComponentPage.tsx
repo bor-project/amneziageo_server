@@ -1,4 +1,4 @@
-import { Navigate, useNavigate } from "react-router-dom"
+import { Link, Navigate, useNavigate } from "react-router-dom"
 import { complaint } from "@/api/auth"
 import { useChangeComponent, useComponents } from "@/api/components"
 import type { ComponentRole, ComponentState, InstalledComponent } from "@/api/components"
@@ -47,6 +47,8 @@ function ComponentControls({
   const action = state === "running" ? "stop" : "start"
   const currentAction = change.isPending ? change.variables : action
   const fault = change.error ?? queryError
+  const local = component.kind === "local"
+  const settings = role === "updates" ? "/settings/client-updates" : "/settings/subscriptions"
 
   return (
     <div className="mt-4 flex flex-col gap-4">
@@ -58,11 +60,16 @@ function ComponentControls({
           {component.kind !== "none" && (
             <>
               <dt className="text-muted">{t("components.kind")}</dt>
-              <dd>{t(component.kind === "docker" ? "components.docker" : "components.package")}</dd>
+              <dd>{t(local ? "components.local" : component.kind === "docker" ? "components.docker" : "components.package")}</dd>
             </>
           )}
         </dl>
-        {may && (state === "stopped" || state === "running" || change.isPending) && (
+        {may && local && (
+          <Link className={secondary} to={settings}>
+            {t(role === "updates" ? "tab.clientUpdates" : "tab.subscriptions")}
+          </Link>
+        )}
+        {may && !local && (state === "stopped" || state === "running" || change.isPending) && (
           <button
             type="button"
             className={`inline-flex items-center gap-2 ${currentAction === "start" ? primary : secondary}`}

@@ -7,7 +7,7 @@ export type ComponentAction = "start" | "stop"
 
 export interface InstalledComponent {
   installed: boolean
-  kind: "package" | "docker" | "none"
+  kind: "package" | "docker" | "local" | "none"
   state: ComponentState
   autostart: boolean
 }

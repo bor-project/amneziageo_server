@@ -5329,6 +5329,56 @@ component_kind() {
   fi
 }
 
+# Reads the state reported by the panel for a local role.
+component_local_setting() {
+  local role=$1 backend dir file
+  case $role in
+    updates | subscriptions | configs) ;;
+    *) return 1 ;;
+  esac
+
+  backend=$(kind)
+  [ "$backend" != none ] || return 1
+  if [ "$backend" = package ] && [ -d "$base/current" ] &&
+      ! grep -qs '^managed_component_kind() {' "$base/current/amneziageo-server"; then
+    return 1
+  fi
+
+  dir=$(data_dir)
+  file=$dir/local-components
+  [ -f "$file" ] && [ ! -L "$file" ] && [ ! "$file" -ot "$dir/health" ] || return 1
+  sed -nE "s/^$role (running|stopped|unknown)$/\\1/p" "$file" | head -1
+}
+
+# Detects the installed role shown to the operator.
+managed_component_kind() {
+  local backend
+  backend=$(component_kind "$1")
+  if [ "$backend" = none ] && [ -n "$(component_local_setting "$1")" ]; then
+    printf local
+  else
+    printf '%s' "$backend"
+  fi
+}
+
+# Prints the runtime state of a local role.
+component_local_state() {
+  local state panel
+  state=$(component_local_setting "$1")
+  case $(kind) in
+    package) panel=$(systemctl is-active "$unit" 2> /dev/null) || panel=${panel:-unknown} ;;
+    docker) panel=$(container_state) ;;
+    container) panel=$(panel_state) ;;
+    *) panel=unknown ;;
+  esac
+
+  case $panel in
+    active | running) printf '%s' "${state:-unknown}" ;;
+    inactive | failed | stopped | created | exited | dead) printf stopped ;;
+    *) printf unknown ;;
+  esac
+}
+
 # Checks whether the host has a standalone role.
 has_standalone_components() {
   [ "$(updates_kind)" != none ] || [ "$(component_kind subscriptions)" != none ] ||
@@ -5338,7 +5388,7 @@ has_standalone_components() {
 # Retains component management when refreshing an older command.
 component_menu_compatible() {
   local incoming=$1 held=${2:-$self} feature
-  for feature in components_main component_management_menu; do
+  for feature in components_main component_management_menu managed_component_kind; do
     if grep -qs "^$feature() {" "$held" && ! grep -qs "^$feature() {" "$incoming"; then
       return 1
     fi
@@ -5367,6 +5417,7 @@ component_state() {
         *) printf unknown ;;
       esac
       ;;
+    local) component_local_state "$1" ;;
     none) printf 'not installed' ;;
   esac
 }
@@ -5374,12 +5425,12 @@ component_state() {
 # Prints installation and runtime state of one role.
 component_status() {
   local component=$1 backend name=amneziageo-$1 installed=true autostart=false policy
-  if [ "$component" = updates ]; then
+  backend=$(managed_component_kind "$component")
+  if [ "$component" = updates ] && [ "$backend" != local ]; then
     updates_component_status
     return
   fi
 
-  backend=$(component_kind "$component")
   case $backend in
     package)
       if systemctl is-enabled --quiet "$name" 2> /dev/null; then
@@ -5400,7 +5451,7 @@ component_status() {
     "$installed" "$backend" "$(component_state "$component" "$backend")" "$autostart"
 }
 
-# Manages standalone roles without a panel.
+# Reads the role catalog and controls standalone roles.
 components_main() {
   local action=${1:-} component=${2:-}
   if [ "$#" -eq 2 ] && [ "$action" = status ] && [ "$component" = --json ]; then
@@ -5415,10 +5466,19 @@ components_main() {
   fi
 
   case $action:$component in
-    start:updates) updates_start; return ;;
-    stop:updates) updates_stop; return ;;
-    start:subscriptions | stop:subscriptions | start:configs | stop:configs) component_service "$action" "$component" ;;
+    start:updates | stop:updates | start:subscriptions | stop:subscriptions | start:configs | stop:configs) ;;
     *) usage; return 1 ;;
+  esac
+
+  if [ "$(managed_component_kind "$component")" = local ]; then
+    bad "manage the $component component in the panel settings"
+    return 1
+  fi
+
+  case $action:$component in
+    start:updates) updates_start ;;
+    stop:updates) updates_stop ;;
+    *) component_service "$action" "$component" ;;
   esac
 }
 
@@ -6265,6 +6325,14 @@ component_logs() {
 # Manages an installed role.
 component_management_menu() {
   local component=$1 backend choice
+  backend=$(managed_component_kind "$component")
+  if [ "$backend" = local ]; then
+    step "$(component_title "$component")"
+    say "state: $(component_local_state "$component"), local"
+    say "settings: the panel"
+    pause
+    return
+  fi
   if [ "$component" = updates ]; then
     host_only "the service of the client releases" || return 1
     need_updates || return 1
@@ -6388,9 +6456,9 @@ status_block() {
 menu() {
   local choice hold updates subscriptions configs
   while true; do
-    updates=$(component_kind updates)
-    subscriptions=$(component_kind subscriptions)
-    configs=$(component_kind configs)
+    updates=$(managed_component_kind updates)
+    subscriptions=$(managed_component_kind subscriptions)
+    configs=$(managed_component_kind configs)
 
     printf '\n%s\n' '╔───────────────────────────────────────────────╗'
     row "AmneziaGeo Server Management"
@@ -6495,7 +6563,7 @@ usage:
   amneziageo-server install [--restore <file>] [--answers <file>] [--resume]
                                        install the panel or standalone components; read saved answers
   amneziageo-server components status --json
-                                       read installation and runtime state of all standalone roles
+                                       read installation and runtime state of all roles
   amneziageo-server components start | stop <updates|subscriptions|configs>
                                        start or stop one standalone role
   amneziageo-server install --resume   continue the unfinished installation with its saved answers
@@ -6543,13 +6611,13 @@ main() {
     return
   fi
 
+  locate_compose
   if [ "${1:-}" = components ]; then
     shift
     components_main "$@"
     return
   fi
 
-  locate_compose
   if [ -n "${1:-}" ] && [ "$1" != install ] && [ "$1" != updates ] && [ "$(role)" = updates ]; then
     updates_main "$@"
     return

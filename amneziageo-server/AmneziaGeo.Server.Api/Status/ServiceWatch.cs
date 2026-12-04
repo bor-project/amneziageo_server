@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Net.NetworkInformation;
 using AmneziaGeo.Server.Api.ClientUpdates;
+using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Api.Web;
@@ -53,6 +54,8 @@ public sealed class ServiceWatch : BackgroundService
 
     private readonly EndpointRuntime? _runtime;
 
+    private readonly LocalComponents? _components;
+
     private readonly PanelSettings _panel;
 
     private readonly WebOptions _options;
@@ -94,7 +97,8 @@ public sealed class ServiceWatch : BackgroundService
         ILogger<ServiceWatch> logger,
         ClientUpdateState? updates = null,
         SubscriptionCertificates? certificates = null,
-        EndpointRuntime? runtime = null)
+        EndpointRuntime? runtime = null,
+        LocalComponents? components = null)
     {
         ArgumentNullException.ThrowIfNull(health);
 
@@ -107,6 +111,7 @@ public sealed class ServiceWatch : BackgroundService
         _firewall = firewall;
         _resolver = resolver;
         _runtime = runtime;
+        _components = components;
         _panel = panel;
         _options = options;
         _time = time;
@@ -134,6 +139,7 @@ public sealed class ServiceWatch : BackgroundService
             Say(report, before);
             _report = report;
             Write(report);
+            _components?.Watch(report);
 
             return report;
         }

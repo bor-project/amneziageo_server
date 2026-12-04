@@ -128,6 +128,7 @@ const complaints: Record<string, TextKey> = {
   "bad-host-key": "error.badHostKey",
   "components-unavailable": "error.componentsUnavailable",
   "component-change-failed": "error.componentChangeFailed",
+  "component-managed-by-panel": "error.componentManagedByPanel",
   "component-missing": "components.notInstalled",
   "bad-subscription-path": "error.badSubscriptionPath",
   "subscription-path-taken": "error.subscriptionPathTaken",
