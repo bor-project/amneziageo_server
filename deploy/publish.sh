@@ -115,6 +115,8 @@ if [ "$kind" = subscriptions ] || [ "$kind" = configs ]; then
     npm --prefix "$root/amneziageo-web" run build:subscriptions -- --outDir "$(cd "$out" && pwd)/wwwroot"
   fi
   printf '%s\n' "${version:-$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$root/Directory.Build.props")}" > "$out/version"
+  install -m 755 "$root/deploy/components-native.sh" "$out/install.sh"
+  install -m 644 "$root/deploy/components-settings.sh" "$root/deploy/amneziageo-$kind.service" "$out/"
   tar --owner=0 --group=0 --numeric-owner -czf "$out.tar.gz" -C "$(dirname "$out")" "$(basename "$out")"
   echo "$(cat "$out/release") $(du -sh "$out.tar.gz" | cut -f1) $out.tar.gz"
   exit 0

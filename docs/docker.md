@@ -10,6 +10,13 @@ the host, as with the package. A guide in Russian that takes a bare Debian 12 to
 step, is [ru/install-debian12-docker.md](ru/install-debian12-docker.md). The script `amneziageo-server` puts the
 container on a bare host as well, see [The menu](#the-menu).
 
+## Standalone components
+
+Use the [component installer](install.md#install-standalone-components) with `kind=docker` to run any
+combination of updates, subscriptions and configurations servers. Each role has its own Compose project in
+`/opt/amneziageo-<role>`, settings in `/etc/amneziageo-<role>` and data in `/var/lib/amneziageo-<role>`.
+These projects need Docker and Compose on the host. They can run without the panel or an AmneziaWG interface.
+
 ## What the host carries
 
 - AmneziaWG in the kernel. The container brings the panel alone, and the module stays on the host:
