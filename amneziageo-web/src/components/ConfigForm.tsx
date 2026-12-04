@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
+import { InboundAccessFields } from "@/components/InboundAccessFields"
 import { Link } from "react-router-dom"
 import { span } from "@/address"
 import { complaint } from "@/api/auth"
@@ -10,7 +11,6 @@ import type { ConfigDraft, ConfigIpv6, Obfuscation } from "@/api/configs"
 import { useClients } from "@/api/clients"
 import { useOutbounds } from "@/api/outbounds"
 import { interfaceNameFault, interfaceNameValue } from "@/components/interfaceNames"
-import type { Inbound } from "@/api/clients"
 import { useDnsCheck, useResolver } from "@/api/dns"
 import { usePortState } from "@/api/firewall"
 import { useRoutingEntries } from "@/api/routingEntries"
@@ -21,7 +21,7 @@ import { DnsOutcome, DnsServerChoice } from "@/components/DnsField"
 import { ObfuscationFields } from "@/components/Obfuscation"
 import { headerProtectionChange, headerProtectionMtu } from "@/components/headerProtection"
 import { KeepQuestion, PortNote } from "@/components/PortNote"
-import { Count, Flag, Help, Hinted, Line, LinkLine, Links, ListLine, Part, Pick, Regenerate, Switch } from "@/components/fields"
+import { Count, Flag, Hinted, Line, LinkLine, Links, ListLine, Part, Regenerate, Switch } from "@/components/fields"
 import { clientItems, few, names, ruleItems } from "@/components/members"
 import { manual, useOpening } from "@/components/opening"
 import { pathFault, portFault, usePathHolders, useServicesHolders, useSocketHolders } from "@/components/ports"
@@ -67,7 +67,8 @@ export function ConfigForm({
   const nameCustomized = useRef(self !== undefined)
   const nameChanges = useRef(0)
   const user = useAppSelector((s) => s.auth.user)
-  const members = clientItems((useClients().data ?? []).filter((one) => one.configId === self))
+  const allClients = useClients().data ?? []
+  const members = clientItems(allClients.filter((one) => one.configId === self))
   const rules = useRoutingEntries().data ?? []
   const mayRoute = holds(user, scopes.manageRouting)
   const naming = start.name.length === 0 ? [] : rules.filter((one) => names(one, "inbounds", start.name))
@@ -140,7 +141,8 @@ export function ConfigForm({
   const name = interfaceNameFault(t, draft.name, [...others.map((one) => one.name), ...(self !== undefined && interfaceNameValue(draft.name) === start.name ? [] : outbounds.map((one) => one.name))])
   const address = addressFault(t, draft.address)
   const host = hostFault(t, draft)
-  const edited = !same(applied, start) || opening
+  const retry = faultOf === "inbound-access-not-applied" || failed && complaint(error) === "inbound.notApplied"
+  const edited = retry || !same(applied, start) || opening
   const { leave, prompt } = useEditorExit(edited || text.length > 0, pending || read.isPending || profile.isPending)
   const check = useDnsCheck({ id: self, config: applied })
   const files = useResolver(false).data?.filesMode
@@ -358,22 +360,9 @@ export function ConfigForm({
           value={draft.nat}
           onChange={(value) => put({ nat: value })}
         />
-        <Pick
-          id="config-inbound"
-          caption={
-            <span className="flex items-center gap-1">
-              {t("configs.inbound")}
-              <Help text={t("configs.inboundHint")} />
-            </span>
-          }
-          value={draft.inbound}
-          onChange={(value) => put({ inbound: value as Inbound })}
-          wide
-        >
-          <option value="off">{t("clients.inboundOff")}</option>
-          <option value="server">{t("clients.inboundServer")}</option>
-          <option value="network">{t("clients.inboundNetwork")}</option>
-        </Pick>
+        <InboundAccessFields id="config-inbound" value={draft.inboundAccess} legacy={draft.inbound}
+          clients={allClients}
+          onChange={(inboundAccess) => put({ inboundAccess })} />
         <Count
           id="config-services-port"
           caption={<AppCaption caption={t("configs.servicesPort")} what="services" />}

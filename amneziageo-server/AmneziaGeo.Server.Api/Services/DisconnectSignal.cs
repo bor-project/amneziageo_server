@@ -35,7 +35,7 @@ public sealed class DisconnectSignal
     /// <summary>
     /// The TCP port the application takes the signal on, at its address inside the tunnel.
     /// </summary>
-    public const int Port = 28561;
+    public const int Port = ClientServicePorts.Disconnect;
 
     /// <summary>
     /// The word the signal carries.

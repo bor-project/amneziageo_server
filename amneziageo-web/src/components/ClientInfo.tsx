@@ -1,4 +1,6 @@
 import { useState } from "react"
+import type { Inbound } from "@/api/clients"
+import { accessText } from "@/api/inboundAccess"
 import type { ReactNode } from "react"
 import { Link } from "react-router-dom"
 import { complaint } from "@/api/auth"
@@ -124,7 +126,7 @@ export function ClientInfo({ id }: { id: number }) {
             <Fact title="AllowedIPs" origin={source(config.allowedIpsSource)}>{config.allowedIps.length ? <div className="max-h-32 overflow-y-auto">{config.allowedIps.join(", ")}</div> : t("clientInfo.none")}{config.allowedIpsTruncated && <div className="mt-1 text-xs text-muted">{t("clientInfo.shownAddresses", { shown: config.allowedIps.length, total: config.allowedIpsTotal })}</div>}</Fact>
             <Fact title="MTU" origin={source(config.mtuSource)}>{config.mtu}</Fact>
             <Fact title="PersistentKeepalive" origin={source(config.keepaliveSource)}>{config.keepalive === 0 ? t("clientInfo.disabled") : span(t, config.keepalive)}</Fact>
-            <Fact title={t("clients.inbound")}>{t(config.inbound === "server" || config.inbound === "host" ? "clients.inboundServer" : config.inbound === "network" ? "clients.inboundNetwork" : config.inbound === "off" ? "clients.inboundOff" : "clients.inboundEndpoint")}</Fact>
+            <Fact title={t("inbound.allowed")}>{accessText(t, config.inboundAccess, config.inbound as Inbound)}</Fact>
             <Fact title={t("clientInfo.presets")}>{config.presets.length ? config.presets.map((one) => holds(user, scopes.manageClients) ? <Link key={one.id} to={`/clients/presets/${one.id}/edit`} className="mr-2 inline-block text-brand-ink hover:text-brand-lit">{one.name}</Link> : <span className="mr-2 inline-block" key={one.id}>{one.name}</span>) : t("clientInfo.none")}</Fact>
             <Fact title={t("clientInfo.presetsOnly")}>{yes(config.presetsOnly)}</Fact>
             <Fact title={t("clientInfo.availableProxies")}>{config.proxyIds.length.toLocaleString(language)}</Fact>

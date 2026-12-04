@@ -67,7 +67,8 @@ public sealed record ConfigResponse(
     bool RequireUpdate = false,
     bool UdpPrivate = false,
     bool HasPresharedKey = false,
-    string Ipv6AutoAddress = "");
+    string Ipv6AutoAddress = "",
+    InboundAccessPolicy? InboundAccess = null);
 
 /// <summary>
 /// An endpoint as the interface sends it; keep leaves a port the panel held open and holds no longer open in the
@@ -103,7 +104,8 @@ public sealed record ConfigRequest(
     string? ExpectedRevision = null,
     string? ExpectedDraftRevision = null,
     string? ExpectedClientsRevision = null,
-    string? Ipv6AutoAddress = null);
+    string? Ipv6AutoAddress = null,
+    InboundAccessPolicy? InboundAccess = null);
 
 /// <summary>
 /// What a request to turn an endpoint on or off carries.
@@ -173,7 +175,8 @@ public static class ConfigAnswers
         config.RequireUpdate,
         config.UdpPrivate,
         config.PresharedKey.Length > 0,
-        config.Ipv6AutoAddress);
+        config.Ipv6AutoAddress,
+        config.InboundAccess);
 
     /// <summary>
     /// Describes the obfuscation of an endpoint as the interface reads it.
@@ -230,7 +233,8 @@ public static class ConfigAnswers
         RequireUpdate = request.RequireUpdate ?? held?.RequireUpdate ?? false,
         Nat = request.Nat ?? true,
         Opened = request.Opened ?? held?.Opened ?? false,
-        Inbound = InboundName.Read(request.Inbound, ClientInbound.Off),
+        Inbound = InboundName.Read(request.Inbound, held?.Inbound ?? ClientInbound.Off),
+        InboundAccess = request.InboundAccess ?? held?.InboundAccess,
         WebSocket = request.WebSocket ?? held?.WebSocket ?? false,
             ServicesPort = request.ServicesPort ?? held?.ServicesPort ?? 0,
         WebSocketPath = (request.WebSocketPath ?? held?.WebSocketPath ?? string.Empty).Trim().Trim('/'),

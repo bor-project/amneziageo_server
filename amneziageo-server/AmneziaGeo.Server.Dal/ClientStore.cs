@@ -294,6 +294,7 @@ public sealed class ClientStore
 
         var gone = Read(entity);
         await NameFollow.GoneAsync(_db, RuleSide.Clients, [entity.Name], _time.GetUtcNow(), ct).ConfigureAwait(false);
+        await InboundAccessData.ForgetAsync(_db, [id], ct).ConfigureAwait(false);
         _db.Clients.Remove(entity);
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
 
@@ -489,6 +490,8 @@ public sealed class ClientStore
         var selected = Whole(draft) with
         {
             ConfigId = draft.ConfigId > 0 ? draft.ConfigId : entity.ConfigId,
+            InboundAccess = draft.InboundAccess ?? InboundAccessData.Read(entity.InboundAccessJson)
+                ?? InboundAccessPolicy.Upgrade(draft.Inbound, inherited: true),
             ProxyIds = replaceProxyIds ? draft.ProxyIds : previousProxies,
         };
         if (replaceProxyIds && await TransportProxyStore.CheckIdsAsync(_db, selected.ProxyIds, previousProxies, ct).ConfigureAwait(false) is { } proxyFault)
@@ -610,6 +613,11 @@ public sealed class ClientStore
             return ClientResult.No(ClientOutcome.Invalid, fault.Code, fault.Message);
         }
 
+        if (!await InboundAccessData.KnownAsync(_db, draft.InboundAccess, ct).ConfigureAwait(false))
+        {
+            return ClientResult.No(ClientOutcome.Invalid, "unknown-inbound-client", "an allowed client no longer exists");
+        }
+
         var ranges = await _db.Configs.AsNoTracking()
             .Where(config => config.Id == draft.ConfigId)
             .Select(config => config.Address)
@@ -705,6 +713,7 @@ public sealed class ClientStore
         Limits = TrafficLimitsData.Read(entity.LimitsJson),
         OverrideLimits = entity.OverrideLimits,
         Inbound = (ClientInbound)entity.Inbound,
+        InboundAccess = InboundAccessData.Read(entity.InboundAccessJson),
         Disconnect = entity.Disconnect,
         DisconnectRefused = entity.DisconnectRefused,
         CreatedUtc = entity.CreatedUtc,
@@ -729,11 +738,13 @@ public sealed class ClientStore
         entity.LimitsJson = TrafficLimitsData.Write(client.Limits);
         entity.OverrideLimits = client.OverrideLimits;
         entity.Inbound = (int)client.Inbound;
+        entity.InboundAccessJson = InboundAccessData.Write(client.InboundAccess);
         entity.Disconnect = client.Disconnect;
     }
 
     private static TunnelClient Whole(TunnelClient draft) => draft with
     {
+        InboundAccess = draft.InboundAccess ?? InboundAccessPolicy.Upgrade(draft.Inbound, inherited: true),
         Name = draft.Name.Trim(),
         PrivateKey = draft.PrivateKey.Trim(),
         PublicKey = Key(draft),
