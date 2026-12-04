@@ -32,11 +32,21 @@ public sealed class SubscriptionPublications : ISubscriptionSource
     /// ctor
     /// </summary>
     public SubscriptionPublications(string directory)
+        : this(directory, "subscriptions.db")
+    {
+    }
+
+    /// <summary>
+    /// Opens the configuration publication store.
+    /// </summary>
+    public static SubscriptionPublications ForConfigs(string directory) => new(directory, "configs.db");
+
+    private SubscriptionPublications(string directory, string fileName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
 
         _directory = Path.GetFullPath(directory);
-        _file = Path.Combine(_directory, "subscriptions.db");
+        _file = Path.Combine(_directory, fileName);
     }
 
     /// <summary>
@@ -88,9 +98,9 @@ public sealed class SubscriptionPublications : ISubscriptionSource
     /// <inheritdoc />
     public async Task<ClientFeed?> ReadAsync(string id, string host, CancellationToken ct)
     {
-        var publication = await CurrentAsync(id, ct).ConfigureAwait(false);
+        var publication = await ReadPublicationAsync(id, ct).ConfigureAwait(false);
 
-        return publication is null
+        return publication is not { IsEnabled: true }
             ? null
             : new ClientFeed(publication.Configs.Select(config => config.Link).ToArray(),
                 publication.Upload, publication.Download, publication.Total)
@@ -102,12 +112,15 @@ public sealed class SubscriptionPublications : ISubscriptionSource
     /// <inheritdoc />
     public async Task<bool> HasKeyAsync(string id, string publicKey, CancellationToken ct)
     {
-        var publication = await CurrentAsync(id, ct).ConfigureAwait(false);
+        var publication = await ReadPublicationAsync(id, ct).ConfigureAwait(false);
 
-        return publication?.PublicKeys.Contains(publicKey, StringComparer.Ordinal) == true;
+        return publication is { IsEnabled: true } && publication.PublicKeys.Contains(publicKey, StringComparer.Ordinal);
     }
 
-    private async Task<SubscriptionPublication?> CurrentAsync(string id, CancellationToken ct)
+    /// <summary>
+    /// Reads the latest version, including a revocation.
+    /// </summary>
+    public async Task<SubscriptionPublication?> ReadPublicationAsync(string id, CancellationToken ct)
     {
         if (!ClientRules.IsSubscription(id) || !File.Exists(_file))
         {
@@ -129,9 +142,7 @@ public sealed class SubscriptionPublications : ISubscriptionSource
             """;
         command.Parameters.AddWithValue("$id", id);
         var text = await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
-        var publication = text is null ? null : JsonSerializer.Deserialize<SubscriptionPublication>(text, Web);
-
-        return publication is { IsEnabled: true } ? publication : null;
+        return text is null ? null : JsonSerializer.Deserialize<SubscriptionPublication>(text, Web);
     }
 
     private SqliteConnection Connection() => new(new SqliteConnectionStringBuilder

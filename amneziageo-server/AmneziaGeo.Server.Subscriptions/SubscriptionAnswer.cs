@@ -188,13 +188,27 @@ public static class SubscriptionAnswer
         await context.Response.WriteAsync(feed.Body, context.RequestAborted).ConfigureAwait(false);
     }
 
-    // Writes the file of one configuration of a subscription, 404 when the subscription carries no such one.
+    /// <summary>
+    /// Serves a published configuration and its revision.
+    /// </summary>
+    public static Task WritePublishedConfigAsync(HttpContext context, SubscriptionSettings settings, IServiceScopeFactory scopes)
+    {
+        if (AskedConfig(context.Request.Path, settings) is not { } item)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return Task.CompletedTask;
+        }
+
+        return WriteConfigAsync(context, settings, scopes, item.Subscription, item.Config, includeRevision: true);
+    }
+
     private static async Task WriteConfigAsync(
         HttpContext context,
         SubscriptionSettings settings,
         IServiceScopeFactory scopes,
         string id,
-        string config)
+        string config,
+        bool includeRevision = false)
     {
         if (!HttpMethods.IsGet(context.Request.Method) || !Named(context, settings.Domains))
         {
@@ -219,6 +233,11 @@ public static class SubscriptionAnswer
         headers.CacheControl = "no-store";
         headers.Vary = "Accept";
         headers[MarkHeader] = MarkFormat;
+        if (includeRevision)
+        {
+            headers.ETag = "\"" + ConfigRevision(sheet.Link) + "\"";
+        }
+
         context.Response.ContentType = "text/plain; charset=utf-8";
         await context.Response.WriteAsync(sheet.Link, context.RequestAborted).ConfigureAwait(false);
     }
@@ -304,6 +323,12 @@ public static class SubscriptionAnswer
 
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(body)))[..RevisionLength];
     }
+
+    /// <summary>
+    /// Returns the revision of a configuration link.
+    /// </summary>
+    public static string ConfigRevision(string link) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(link)));
 
     private static async Task HoldAsync(HttpContext context, SubscriptionSettings settings, IServiceScopeFactory scopes, string id)
     {
