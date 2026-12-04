@@ -151,6 +151,8 @@ Package services enabled during installation start through systemd. Check only t
 | VPN server and its panel | `amneziageo-server` | `systemctl is-active amneziageo-server` |
 | Independent proxy service | `amneziageo-proxy` | `systemctl is-active amneziageo-proxy` |
 | Independent client updates server | `amneziageo-updates` | `systemctl is-active amneziageo-updates` |
+| Independent subscriptions server | `amneziageo-subscriptions` | `systemctl is-active amneziageo-subscriptions` |
+| Independent configurations server | `amneziageo-configs` | `systemctl is-active amneziageo-configs` |
 
 The VPN service raises its configured enabled interfaces and routing itself; do not also start `awg-quick`
 for those same interfaces. A proxy hosted inside the panel follows the panel service. The independent proxy
@@ -244,6 +246,13 @@ settings, and service state. To change the installation mode of a role, move its
 | `subscriptions` | 2096 (loopback) | `/var/lib/amneziageo-subscriptions` |
 | `configs` | 2097 (loopback) | `/var/lib/amneziageo-configs` |
 
+Run `amneziageo-server` to see the installed roles and their current state. A stopped role remains in the
+menu. Open a role to start or stop it or view its logs. **Install** is available for adding roles.
+Open **Settings → Components** in the panel to see installed roles, their installation type and runtime state.
+Administrators can start or stop each role from its page.
+Run the terminal menu on the Docker host. The web panel in Docker manages Docker roles through
+its existing Docker socket. Use the host terminal menu to manage native services on a mixed host.
+
 Fresh services are installed stopped with autostart off. The updates server keeps its management token and
 web path in `/etc/amneziageo-updates/token` and `/etc/amneziageo-updates/web-path`. Start or stop one role
 and check the state as root.
@@ -256,7 +265,8 @@ amneziageo-server components status --json
 
 The status object has keys `updates`, `subscriptions` and `configs`. Each has `installed` and
 `autostart` booleans, a `kind` of `package`, `docker` or `none`, and a `state` of
-`running`, `stopped` or `not installed`.
+`running`, `stopped`, `unknown` or `not installed`. An installed Docker role reports `unknown` when the
+engine cannot report its state or the container is paused or transitioning.
 
 The subscriptions and configurations servers generate a self-signed certificate for local access. Edit
 `/etc/amneziageo-<role>/<role>.env` to set the listen address, port and PEM certificate for clients.
@@ -270,15 +280,17 @@ and [configurations server](configurations.md) guides for publication commands.
 The second answer of the first question, `2. Client updates server` (`role=updates` in a file of answers), puts on a
 host of its own the server the releases of the client lie on: the apps download them from it, the panels name it to
 their apps with the source `Address` and change its releases with its token. It takes no AmneziaWG, no forwarding
-and no panel; a host carries one of the two, and `install` on a host that carries one names it and puts nothing on.
+and no panel. The **All standalone components** and **Selected standalone components** choices can add
+standalone roles to a panel host or to an existing standalone installation.
 The look over the host is shorter, and the questions are the terms of use, a package or a container, the short
 command of the menu, the upgrade of the system, the channel, the name of the server for a certificate of Let's
 Encrypt (empty for a certificate of its own), the port, 8445 or the first free one above it, and ufw. It ends with
 the address of the releases, the address of the web interface and, the first time, the token.
 
 A fresh package or Docker installation leaves the service stopped with autostart disabled. Run
-`amneziageo-server start` or choose `10. Start` in the standalone menu to start serving releases. Run
-`amneziageo-server enable` separately to start the service at boot. Updates preserve the running state and the
+`amneziageo-server components start updates` or choose `10. Start` under **Client Updates Service**
+to start serving releases. Run `amneziageo-server enable` on a host without the panel, or choose
+`15. Enable Autostart` under **Client Updates Service**, to start the service at boot. Updates preserve the running state and the
 autostart setting.
 
 | | Package | Container |
@@ -291,15 +303,16 @@ autostart setting.
 
 The releases answer at the root of the port, `https://<name>:<port>/`. The web interface answers under a path of
 sixteen letters and digits of its own, `https://<name>:<port>/<path>/`; it is signed into with the token and shows the
-releases alone: their list, a new release of files or of a zip, a change and a removal. The menu on such a host is
-that of the server: install, update, update to a beta, roll back, uninstall, a new token, a new path of the web
-interface, the port, the settings, start, stop, restart, the status, the log, the autostart, the certificates of Let's
-Encrypt and the firewall. Its items go as commands too: `update`, `update beta`, `rollback`, `uninstall`, `settings`,
+releases alone: their list, a new release of files or of a zip, a change and a removal. Open **Client Updates
+Service** or run `amneziageo-server updates` for install, update, update to a beta, roll back, uninstall,
+a new token, a new path of the web interface, the port, the settings, start, stop, restart, the status, the log,
+the autostart, the certificates of Let's Encrypt and the firewall. On a host without the panel its items go as
+commands too: `update`, `update beta`, `rollback`, `uninstall`, `settings`,
 `start`, `stop`, `restart`, `status`, `log`, `enable`, `disable`, `token`, `path`.
 
 On either a panel or a standalone host, `amneziageo-server updates status --json` reports `installed` and
-`autostart` as booleans. The `kind` is `package`, `docker` or `none`. The `state` is `running`, `stopped` or
-`not installed`. A stopped component is still installed.
+`autostart` as booleans. The `kind` is `package`, `docker` or `none`. The `state` is `running`, `stopped`,
+`unknown` or `not installed`. A stopped component is still installed.
 
 `./deploy/publish.sh --updates` builds its package, `out/amneziageo-updates.tar.gz`, with the runtime inside it; the
 `install.sh` in it puts the package on as above, `--rollback` goes back a release. The guide of the site is at

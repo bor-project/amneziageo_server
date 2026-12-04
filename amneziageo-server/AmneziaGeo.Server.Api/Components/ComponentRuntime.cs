@@ -1,0 +1,156 @@
+using System.Text.Json.Nodes;
+using AmneziaGeo.Server.Api.Updates;
+using AmneziaGeo.Server.Routing.Host;
+
+namespace AmneziaGeo.Server.Api.Components;
+
+internal sealed class ComponentRuntime
+{
+    private const string Command = "/usr/local/bin/amneziageo-server";
+    private static readonly TimeSpan StopLimit = TimeSpan.FromSeconds(10);
+    private readonly HostCommands _status = new(limit: TimeSpan.FromSeconds(8));
+    private readonly HostCommands _change = new(limit: TimeSpan.FromSeconds(110));
+    private readonly SemaphoreSlim _changes = new(1);
+    private readonly string _socket;
+    private readonly bool _container;
+
+    /// <summary>
+    /// ctor
+    /// </summary>
+    public ComponentRuntime(UpdateOptions options)
+    {
+        _socket = options.Docker;
+        _container = UpdateModes.Detect(AppContext.BaseDirectory, File.Exists,
+            Environment.GetEnvironmentVariable(UpdateModes.ContainerVariable)) == UpdateModes.Docker;
+    }
+
+    public async Task<ComponentCatalog> ReadAsync(CancellationToken ct)
+    {
+        if (!_container)
+        {
+            return await HostAsync().ConfigureAwait(false);
+        }
+
+        using var engine = new DockerEngine(_socket);
+        var statuses = await Task.WhenAll(
+            InspectAsync(engine, "updates", ct),
+            InspectAsync(engine, "subscriptions", ct),
+            InspectAsync(engine, "configs", ct)).ConfigureAwait(false);
+
+        return new ComponentCatalog(statuses[0].Status, statuses[1].Status, statuses[2].Status);
+    }
+
+    public async Task<ComponentStatus> ChangeAsync(string role, bool run, CancellationToken ct)
+    {
+        await _changes.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return _container
+                ? await ChangeDockerAsync(role, run).ConfigureAwait(false)
+                : await ChangeHostAsync(role, run).ConfigureAwait(false);
+        }
+        finally
+        {
+            _changes.Release();
+        }
+    }
+
+    private async Task<ComponentCatalog> HostAsync()
+    {
+        if (!OperatingSystem.IsLinux() || !File.Exists(Command))
+        {
+            return ComponentCatalog.Empty;
+        }
+
+        var answer = await _status.RunAsync(Command, ["components", "status", "--json"], null, CancellationToken.None)
+            .ConfigureAwait(false);
+        if (!answer.IsOk)
+        {
+            throw new HostNetworkException($"Component status returned {answer.Code}");
+        }
+
+        return ComponentCatalog.Parse(answer.Output);
+    }
+
+    private async Task<ComponentStatus> ChangeHostAsync(string role, bool run)
+    {
+        var status = (await HostAsync().ConfigureAwait(false)).Of(role);
+        if (!status.Installed || status.State == Desired(run))
+        {
+            return status;
+        }
+
+        var answer = await _change.RunAsync(Command, ["components", run ? "start" : "stop", role], null, CancellationToken.None)
+            .ConfigureAwait(false);
+        if (!answer.IsOk)
+        {
+            throw new ComponentChangeException($"Component control returned {answer.Code}");
+        }
+
+        return (await HostAsync().ConfigureAwait(false)).Of(role);
+    }
+
+    private async Task<ComponentStatus> ChangeDockerAsync(string role, bool run)
+    {
+        using var engine = new DockerEngine(_socket);
+        var held = await InspectAsync(engine, role, CancellationToken.None).ConfigureAwait(false);
+        if (!held.Status.Installed || held.Status.State == Desired(run))
+        {
+            return held.Status;
+        }
+
+        try
+        {
+            if (run)
+            {
+                await engine.StartAsync(held.Id, CancellationToken.None).ConfigureAwait(false);
+            }
+            else
+            {
+                await engine.StopAsync(held.Id, StopLimit, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ComponentChangeException("Docker refused component control", ex);
+        }
+
+        return (await InspectAsync(engine, role, CancellationToken.None).ConfigureAwait(false)).Status;
+    }
+
+    private static async Task<(string Id, ComponentStatus Status)> InspectAsync(DockerEngine engine, string role, CancellationToken ct)
+    {
+        var name = "amneziageo-" + role;
+        var container = await engine.HeldAsync(name, ct).ConfigureAwait(false);
+
+        return DockerStatus(container, role);
+    }
+
+    internal static (string Id, ComponentStatus Status) DockerStatus(JsonNode? container, string role)
+    {
+        var name = "amneziageo-" + role;
+        var labels = container?["Config"]?["Labels"];
+        var id = DockerEngine.Text(container?["Id"]);
+        if (DockerEngine.Text(container?["Name"]) != "/" + name
+            || DockerEngine.Text(labels?["com.docker.compose.project"]) != name
+            || DockerEngine.Text(labels?["com.docker.compose.service"]) != role
+            || id.Length != 64 || !id.All(Uri.IsHexDigit))
+        {
+            return (string.Empty, ComponentStatus.Missing);
+        }
+
+        var state = DockerEngine.Text(container?["State"]?["Status"]) switch
+        {
+            "running" => "running",
+            "created" or "exited" or "dead" => "stopped",
+            _ => "unknown",
+        };
+        var policy = DockerEngine.Text(container?["HostConfig"]?["RestartPolicy"]?["Name"]);
+
+        return (id, new ComponentStatus(true, "docker", state, policy is "always" or "unless-stopped" or "on-failure"));
+    }
+
+    public static string Desired(bool run) => run ? "running" : "stopped";
+}
+
+internal sealed class ComponentChangeException(string message, Exception? inner = null) : Exception(message, inner);

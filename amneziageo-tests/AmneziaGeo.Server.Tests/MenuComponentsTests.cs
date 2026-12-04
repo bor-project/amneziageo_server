@@ -117,7 +117,7 @@ public sealed class MenuComponentsTests
             "updates_kind() { printf none; }; " +
             "component_kind() { if [ \"$1\" = subscriptions ]; then printf package; else printf docker; fi; }; " +
             "systemctl() { [ \"$1\" = is-active ] && [ \"$3\" = amneziageo-subscriptions ]; }; " +
-            "docker() { [ \"$2\" = -f ] && [[ \"$3\" = *RestartPolicy* ]] && printf no; }; " +
+            "docker() { case \"$3\" in *RestartPolicy*) printf no ;; *State.Status*) printf exited ;; esac; }; " +
             "components_main status --json",
             string.Empty).ConfigureAwait(false);
 
@@ -127,5 +127,109 @@ public sealed class MenuComponentsTests
             "\"subscriptions\":{\"installed\":true,\"kind\":\"package\",\"state\":\"running\",\"autostart\":false}," +
             "\"configs\":{\"installed\":true,\"kind\":\"docker\",\"state\":\"stopped\",\"autostart\":false}}\n",
             told);
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public async Task MenuShowsOnlyInstalledRolesWithTheirRuntimeState(bool updates, bool subscriptions, bool configs)
+    {
+        Skip.IfNot(OperatingSystem.IsLinux());
+
+        foreach (var panel in new[] { "none", "package", "docker" })
+        {
+            var updatesKind = updates ? "package" : "none";
+            var subscriptionsKind = subscriptions ? "docker" : "none";
+            var configsKind = configs ? "package" : "none";
+            var host = "need_root() { :; }; locate_compose() { :; }; status_block() { :; }; follow_release() { :; }; " +
+                $"kind() {{ printf {panel}; }}; updates_kind() {{ printf {updatesKind}; }}; " +
+                "component_kind() { case \"$1\" in updates) updates_kind ;; " +
+                $"subscriptions) printf {subscriptionsKind} ;; configs) printf {configsKind} ;; esac; }}; " +
+                "systemctl() { return 1; }; docker() { printf running; }; ";
+            var (exit, told, _) = await MenuQuestionsTests.RunAsync(host + "main", "0\n").ConfigureAwait(false);
+
+            Assert.Equal(0, exit);
+            Assert.Contains(". Install", told, StringComparison.Ordinal);
+            Assert.Equal(panel != "none", told.Contains(". DNS for Clients", StringComparison.Ordinal));
+            Assert.Equal(updates, told.Contains(". Client Updates Service (stopped)", StringComparison.Ordinal));
+            Assert.Equal(subscriptions, told.Contains(". Subscriptions Server (running)", StringComparison.Ordinal));
+            Assert.Equal(configs, told.Contains(". Configurations Server (stopped)", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task InstalledRoleMenuStartsStopsAndRefreshesOnlyTheChosenRole()
+    {
+        Skip.IfNot(OperatingSystem.IsLinux());
+
+        var command = "need_root() { :; }; locate_compose() { :; }; kind() { printf none; }; " +
+            "component_kind() { if [ \"$1\" = configs ]; then printf docker; else printf none; fi; }; " +
+            "fixture_state=exited; docker() { printf '%s' \"$fixture_state\"; }; " +
+            "component_service() { printf 'service %s\n' \"$*\"; if [ \"$1\" = start ]; then fixture_state=running; else fixture_state=exited; fi; }; " +
+            "component_logs() { printf 'logs %s\n' \"$*\"; }; main";
+        var (exit, told, _) = await MenuQuestionsTests.RunAsync(command, "4\n1\n\n3\n\n2\n\n0\n0\n").ConfigureAwait(false);
+
+        Assert.Equal(0, exit);
+        Assert.Contains("state: stopped, docker", told, StringComparison.Ordinal);
+        Assert.Contains("service start configs\n", told, StringComparison.Ordinal);
+        Assert.Contains("state: running, docker", told, StringComparison.Ordinal);
+        Assert.Contains("logs configs docker\n", told, StringComparison.Ordinal);
+        Assert.Contains("service stop configs\n", told, StringComparison.Ordinal);
+        Assert.EndsWith("Configurations Server (stopped)          │\n╚───────────────────────────────────────────────╝\n",
+            told, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OlderComponentMenuCannotReplaceRoleNavigation()
+    {
+        Skip.IfNot(OperatingSystem.IsLinux());
+
+        var script = """
+            self=$(mktemp); trap 'rm -f -- "$self"' EXIT
+            printf '#!/bin/bash\ncomponents_main() { :; }\ncomponent_management_menu() { :; }\n' > "$self"
+            kind() { printf docker; }
+            release_menu() { printf '#!/bin/bash\ncomponents_main() { :; }\n'; }
+            refresh_self
+            grep -Fx 'component_management_menu() { :; }' "$self"
+            """;
+        var (exit, told, _) = await MenuQuestionsTests.RunAsync(script, "").ConfigureAwait(false);
+
+        Assert.Equal(0, exit);
+        Assert.Contains("component_management_menu() { :; }", told, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("running", "running")]
+    [InlineData("created", "stopped")]
+    [InlineData("exited", "stopped")]
+    [InlineData("dead", "stopped")]
+    [InlineData("paused", "unknown")]
+    [InlineData("restarting", "unknown")]
+    [InlineData("unavailable", "unknown")]
+    public async Task MenuKeepsDockerRolesInstalledWhenTheirRuntimeStateIsUnknown(string dockerState, string expected)
+    {
+        Skip.IfNot(OperatingSystem.IsLinux());
+
+        var command = "updates_kind() { printf docker; }; " +
+            "component_kind() { case \"$1\" in updates|configs) printf docker ;; *) printf none ;; esac; }; " +
+            $"docker_state={dockerState}; " +
+            "docker() { case \"$3\" in *State.Status*) [ \"$docker_state\" != unavailable ] || return 1; " +
+            "printf '%s' \"$docker_state\" ;; *RestartPolicy*) printf no ;; esac; }; " +
+            "components_main status --json; standalone_menu";
+        var (exit, told, _) = await MenuQuestionsTests.RunAsync(command, "0\n").ConfigureAwait(false);
+
+        Assert.Equal(0, exit);
+        Assert.Contains($"\"configs\":{{\"installed\":true,\"kind\":\"docker\",\"state\":\"{expected}\",\"autostart\":false}}",
+            told, StringComparison.Ordinal);
+        Assert.Contains($"\"updates\":{{\"installed\":true,\"kind\":\"docker\",\"state\":\"{expected}\",\"autostart\":false}}",
+            told, StringComparison.Ordinal);
+        Assert.Contains($"Client Updates Service ({expected})", told, StringComparison.Ordinal);
+        Assert.Contains($"Configurations Server ({expected})", told, StringComparison.Ordinal);
     }
 }
