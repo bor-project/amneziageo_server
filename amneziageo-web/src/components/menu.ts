@@ -1,3 +1,4 @@
+import type { ComponentRole } from "@/api/components"
 import { scopes } from "@/api/scopes"
 import type { AppOnly } from "@/components/AppMark"
 import type { GlyphName } from "@/components/Glyph"
@@ -12,6 +13,7 @@ export interface Item {
   add?: { to: string; scope: string }
   unlisted?: boolean
   only?: AppOnly
+  component?: ComponentRole
 }
 
 export interface Section {
@@ -76,6 +78,15 @@ export const proxies: Item[] = [
   { to: "/proxies", label: "proxies.title", icon: "route", scope: scopes.readState },
 ]
 
+export const settingsComponents: (Item & { component: ComponentRole })[] = [
+  { to: "/settings/components/updates", label: "components.updates", icon: "download",
+    scope: scopes.readState, component: "updates" },
+  { to: "/settings/components/subscriptions", label: "components.subscriptions", icon: "feed",
+    scope: scopes.readState, component: "subscriptions" },
+  { to: "/settings/components/configs", label: "components.configs", icon: "list",
+    scope: scopes.readState, component: "configs" },
+]
+
 export const settingsBlocks: { label: TextKey; items: Item[] }[][] = [
   [
     {
@@ -114,6 +125,7 @@ export const settingsBlocks: { label: TextKey; items: Item[] }[][] = [
           scope: [scopes.manageAccess, scopes.manageClientUpdates], only: "clientUpdates" },
       ],
     },
+    { label: "components.title", items: settingsComponents },
   ],
 ]
 

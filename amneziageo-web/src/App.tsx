@@ -14,7 +14,7 @@ import { Boot } from "@/components/Boot"
 import { Layout } from "@/components/Layout"
 import { RequireAuth, RequireScope } from "@/components/RequireAuth"
 import { Sectioned } from "@/components/Section"
-import { clients, interfaces, proxies, settings } from "@/components/menu"
+import { clients, interfaces, proxies, settings, settingsComponents } from "@/components/menu"
 import { RoutingSection } from "@/components/RoutingEditor"
 import { ServiceStatus } from "@/components/ServiceStatus"
 import { Balancers } from "@/pages/Balancers"
@@ -31,6 +31,7 @@ import { ClientUpdates } from "@/pages/ClientUpdates"
 import { ClientRemove } from "@/pages/ClientRemove"
 import { ClientsRemove } from "@/pages/ClientsRemove"
 import { Clients } from "@/pages/Clients"
+import { ComponentPage } from "@/pages/ComponentPage"
 import { ConfigPage } from "@/pages/ConfigPage"
 import { ConfigRemove } from "@/pages/ConfigRemove"
 import { Configs } from "@/pages/Configs"
@@ -192,6 +193,9 @@ const router = createBrowserRouter(
             </Route>
             <Route element={<RequireScope scope={scopes.readState} />}>
               <Route path="services" element={<ServiceStatus />} />
+              {settingsComponents.map(({ to, component }) => (
+                <Route key={component} path={to.slice("/settings/".length)} element={<ComponentPage role={component} />} />
+              ))}
             </Route>
             <Route element={<RequireScope scope={scopes.readState} />}>
               <Route path="geo" element={<Geo />} />

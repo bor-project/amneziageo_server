@@ -4674,8 +4674,6 @@ install_doors() {
   fi
 }
 
-# The client updates server alone on a host, as a package or a container: the second choice of the installation, its
-# own menu, and item 30 of the panel while a container put on beside the panel by that item stays.
 # Runs docker compose in the directory of the client updates server.
 ucompose() {
   (cd "$updates_dir" && docker compose "$@")
@@ -4711,27 +4709,9 @@ need_updates() {
   fi
 }
 
-# Prints running or stopped for the client updates server, not installed without it.
+# Prints the runtime state of the client updates server.
 updates_state() {
-  case $(updates_kind) in
-    package)
-      if systemctl is-active --quiet "$updates_unit"; then
-        printf 'running'
-      else
-        printf 'stopped'
-      fi
-      ;;
-    docker)
-      if [ "$(docker inspect -f '{{.State.Status}}' amneziageo-updates 2> /dev/null)" = running ]; then
-        printf 'running'
-      else
-        printf 'stopped'
-      fi
-      ;;
-    *)
-      printf 'not installed'
-      ;;
-  esac
+  component_state updates "$(updates_kind)"
 }
 
 # Prints the component state as JSON.
@@ -4991,7 +4971,7 @@ install_updates_archive() (
   fi
 
   bash "$1/install.sh" || rc=$?
-  if [ -n "$saved_menu" ] && ! grep -qs '^components_main() {' "$self"; then
+  if [ -n "$saved_menu" ] && ! component_menu_compatible "$self" "$saved_menu"; then
     install -m 755 "$saved_menu" "$self" || rc=1
   fi
 
@@ -5329,7 +5309,7 @@ install_updates() {
 
   say "the menu: amneziageo-server${made_shortcut:+, or $made_shortcut}"
   if [ "$(updates_state)" = stopped ]; then
-    say "the client updates server is stopped. Run amneziageo-server start or choose item 10 to start it."
+    say "the client updates server is stopped. Open Client Updates Service and choose 10. Start."
   fi
 
   installation_complete=1
@@ -5357,12 +5337,43 @@ has_standalone_components() {
 
 # Retains component management when refreshing an older command.
 component_menu_compatible() {
-  ! grep -qs '^components_main() {' "$self" || grep -qs '^components_main() {' "$1"
+  local incoming=$1 held=${2:-$self} feature
+  for feature in components_main component_management_menu; do
+    if grep -qs "^$feature() {" "$held" && ! grep -qs "^$feature() {" "$incoming"; then
+      return 1
+    fi
+  done
+}
+
+# Prints the runtime state of one role.
+component_state() {
+  local name=amneziageo-$1 state
+  case $2 in
+    package)
+      if [ "$1" = updates ]; then
+        name=$updates_unit
+      fi
+      if systemctl is-active --quiet "$name"; then
+        printf running
+      else
+        printf stopped
+      fi
+      ;;
+    docker)
+      state=$(docker inspect -f '{{.State.Status}}' "$name" 2> /dev/null) || state=
+      case $state in
+        running) printf running ;;
+        created | exited | dead) printf stopped ;;
+        *) printf unknown ;;
+      esac
+      ;;
+    none) printf 'not installed' ;;
+  esac
 }
 
 # Prints installation and runtime state of one role.
 component_status() {
-  local component=$1 backend name=amneziageo-$1 installed=true autostart=false state=stopped policy
+  local component=$1 backend name=amneziageo-$1 installed=true autostart=false policy
   if [ "$component" = updates ]; then
     updates_component_status
     return
@@ -5371,30 +5382,22 @@ component_status() {
   backend=$(component_kind "$component")
   case $backend in
     package)
-      if systemctl is-active --quiet "$name"; then
-        state=running
-      fi
       if systemctl is-enabled --quiet "$name" 2> /dev/null; then
         autostart=true
       fi
       ;;
     docker)
-      if [ "$(docker inspect -f '{{.State.Status}}' "$name" 2> /dev/null)" = running ]; then
-        state=running
-      fi
       policy=$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$name" 2> /dev/null) ||
         policy=$(sed -n 's/^AMNEZIAGEO_COMPONENT_RESTART=//p' "/opt/$name/.env" 2> /dev/null | tail -1)
       if [ -n "$policy" ] && [ "$policy" != no ]; then
         autostart=true
       fi
       ;;
-    none)
-      installed=false
-      state='not installed'
-      ;;
+    none) installed=false ;;
   esac
 
-  printf '{"installed":%s,"kind":"%s","state":"%s","autostart":%s}\n' "$installed" "$backend" "$state" "$autostart"
+  printf '{"installed":%s,"kind":"%s","state":"%s","autostart":%s}\n' \
+    "$installed" "$backend" "$(component_state "$component" "$backend")" "$autostart"
 }
 
 # Manages standalone roles without a panel.
@@ -5535,7 +5538,7 @@ component_fetch() {
 
 # Installs the management command.
 install_component_menu() {
-  if [ -f "$self" ] && grep -qs '^components_main() {' "$self"; then
+  if [ -f "$self" ] && grep -qs '^component_management_menu() {' "$self"; then
     return 0
   fi
 
@@ -5778,12 +5781,11 @@ updates_uninstall() {
     say "the releases stay in $updates_data, the token and the settings in $updates_etc"
   fi
 
-  if ! has_standalone_components; then
+  if [ "$(kind)" = none ] && ! has_standalone_components; then
     drop_shortcuts
     rm -f "$self"
   fi
   good "the client updates server is off the host"
-  exit 0
 }
 
 # Item 6: gives the client updates server a new token and prints it once.
@@ -6105,12 +6107,16 @@ updates_firewall_menu() {
 
 # Draws the menu of the client updates server and runs the item chosen until the menu is left.
 updates_main_menu() {
-  local choice hold
+  local choice hold back=${1:-}
   while true; do
     printf '\n%s\n' '╔───────────────────────────────────────────────╗'
     row "AmneziaGeo Client Updates Server"
     rule
-    entry 0 "Exit Script"
+    if [ "$back" = back ]; then
+      entry 0 "Back"
+    else
+      entry 0 "Exit Script"
+    fi
     rule
     entry 1 "Install"
     entry 2 "Update"
@@ -6136,15 +6142,20 @@ updates_main_menu() {
     entry 18 "Firewall Management"
     printf '%s\n' '╚───────────────────────────────────────────────╝'
     reading updates_status_block
-    choice=$(ask "Choose [0-18]:") || exit 0
+    choice=$(ask "Choose [0-18]:") || return 0
     hold=1
     case $choice in
-      0) exit 0 ;;
+      0) return 0 ;;
       1) install_host ;;
       2) updates_update "$(updates_channel)" ;;
       3) updates_update test ;;
       4) updates_rollback ;;
-      5) updates_uninstall ;;
+      5)
+        updates_uninstall
+        if [ "$(updates_kind)" = none ]; then
+          return 0
+        fi
+        ;;
       6) updates_new_token ;;
       7) updates_new_path ;;
       8) updates_change_port ;;
@@ -6225,34 +6236,99 @@ updates_main() {
   esac
 }
 
-# Takes the container of the client updates server off a host of the panel, leaving its releases and its token.
-updates_remove() {
-  agree "Take the service off this host? Its releases in $updates_data stay." || return 1
-  ucompose down > /dev/null 2>&1
-  rm -rf "$updates_dir"
-  good "the service is off; the releases stay in $updates_data, the token in $updates_etc"
+# Prints the menu label of a role.
+component_title() {
+  case $1 in
+    updates) printf 'Client Updates Service' ;;
+    subscriptions) printf 'Subscriptions Server' ;;
+    configs) printf 'Configurations Server' ;;
+  esac
 }
 
-# Item 30 of the panel: the client updates server put on beside the panel by this item before, while it stays.
-updates_menu() {
-  local choice
-  host_only "the service of the client releases" || return 1
-  need_updates || return 1
+# Draws an installed role with its runtime state.
+component_entry() {
+  local index=$1 component=$2 backend=$3
+  if [ "$backend" != none ]; then
+    entry "$index" "$(component_title "$component") ($(component_state "$component" "$backend"))"
+  fi
+}
+
+# Displays the log of one role.
+component_logs() {
+  local name=amneziageo-$1
+  case $2 in
+    package) journalctl -u "$name" -n 100 --no-pager ;;
+    docker) docker logs --tail 100 "$name" ;;
+  esac
+}
+
+# Manages an installed role.
+component_management_menu() {
+  local component=$1 backend choice
+  if [ "$component" = updates ]; then
+    host_only "the service of the client releases" || return 1
+    need_updates || return 1
+    updates_main_menu back
+    return
+  fi
+
   while true; do
-    step "Client Updates Service"
-    say "state: $(updates_state), port $(updates_port)"
-    say "  1. Update the service"
-    say "  2. New token"
-    say "  3. Logs of the service"
-    say "  4. Remove the service"
+    backend=$(component_kind "$component")
+    if [ "$backend" = none ]; then
+      bad "the $component component is not installed"
+      return 1
+    fi
+
+    step "$(component_title "$component")"
+    say "state: $(component_state "$component" "$backend"), $backend"
+    say "  1. Start"
+    say "  2. Stop"
+    say "  3. Logs"
     say "  0. Back"
     choice=$(ask "Choose:") || return 0
     case $choice in
-      1) updates_update "$(updates_channel)" ;;
-      2) updates_new_token ;;
-      3) ucompose logs --tail 100 -f ;;
-      4) updates_remove && return 0 ;;
+      1) component_service start "$component" ;;
+      2) component_service stop "$component" ;;
+      3) component_logs "$component" "$backend" ;;
       0 | "") return 0 ;;
+      *) bad "there is no item $choice" ;;
+    esac
+    pause
+  done
+}
+
+# Draws the menu of a host with standalone components.
+standalone_menu() {
+  local choice updates subscriptions configs
+  while true; do
+    updates=$(component_kind updates)
+    subscriptions=$(component_kind subscriptions)
+    configs=$(component_kind configs)
+
+    printf '\n%s\n' '╔───────────────────────────────────────────────╗'
+    row "AmneziaGeo Server Components"
+    rule
+    entry 0 "Exit Script"
+    entry 1 "Install"
+    component_entry 2 updates "$updates"
+    component_entry 3 subscriptions "$subscriptions"
+    component_entry 4 configs "$configs"
+    printf '%s\n' '╚───────────────────────────────────────────────╝'
+    choice=$(ask "Choose:") || return 0
+    case $choice in
+      0) return 0 ;;
+      1)
+        install_host
+        pause
+        if [ "$(kind)" != none ]; then
+          menu
+          return
+        fi
+        ;;
+      2) component_management_menu updates ;;
+      3) component_management_menu subscriptions ;;
+      4) component_management_menu configs ;;
+      "") ;;
       *) bad "there is no item $choice" ;;
     esac
   done
@@ -6310,12 +6386,11 @@ status_block() {
 
 # Draws the menu and runs the item chosen until the menu is left.
 menu() {
-  local choice hold last
+  local choice hold updates subscriptions configs
   while true; do
-    last=29
-    if [ "$(updates_kind)" != none ]; then
-      last=30
-    fi
+    updates=$(component_kind updates)
+    subscriptions=$(component_kind subscriptions)
+    configs=$(component_kind configs)
 
     printf '\n%s\n' '╔───────────────────────────────────────────────╗'
     row "AmneziaGeo Server Management"
@@ -6357,14 +6432,16 @@ menu() {
     rule
     entry 28 "Update Geo Files"
     entry 29 "DNS for Clients"
-    if [ "$last" = 30 ]; then
+    if [ "$updates" != none ] || [ "$subscriptions" != none ] || [ "$configs" != none ]; then
       rule
-      entry 30 "Client Updates Service"
+      component_entry 30 updates "$updates"
+      component_entry 31 subscriptions "$subscriptions"
+      component_entry 32 configs "$configs"
     fi
 
     printf '%s\n' '╚───────────────────────────────────────────────╝'
     reading status_block
-    choice=$(ask "Choose [0-$last]:") || exit 0
+    choice=$(ask "Choose:") || exit 0
     hold=1
     case $choice in
       0) exit 0 ;;
@@ -6397,13 +6474,9 @@ menu() {
       27) bbr_item ;;
       28) need_panel && cli geo update ;;
       29) resolver_item ;;
-      30)
-        if [ "$last" = 30 ]; then
-          updates_menu && hold=
-        else
-          bad "there is no item $choice"
-        fi
-        ;;
+      30) component_management_menu updates && hold= ;;
+      31) component_management_menu subscriptions && hold= ;;
+      32) component_management_menu configs && hold= ;;
       "") hold= ;;
       *) bad "there is no item $choice" ;;
     esac
@@ -6437,14 +6510,16 @@ usage:
   amneziageo-server bbr [on | off]     BBR with the fq queue for TCP
   amneziageo-server dns [on | off]     the resolver of the clients: on runs it whenever the routing needs it
   amneziageo-server dns open           let the clients of the endpoints reach the resolver through ufw
-  amneziageo-server updates            the client updates server item 30 put on beside the panel
+  amneziageo-server updates            open the installed client updates server menu
   amneziageo-server updates status --json
                                        read the state of the standalone updates component
   amneziageo-server <command>          a command of the utility: user, role, token, panel, endpoint,
                                        import, device, family, geo, dns, init, login, whoami, update status
 
-on a host of the client updates server alone:
-  amneziageo-server                    open its menu
+on a host with standalone components and no panel:
+  amneziageo-server                    open the installed components menu
+
+on a host of the client updates server without a panel:
   amneziageo-server update [beta]      move it to the newest release, of the test channel for beta
   amneziageo-server rollback | uninstall | settings
   amneziageo-server start | stop | restart | status | log | enable | disable
@@ -6475,15 +6550,19 @@ main() {
   fi
 
   locate_compose
-  if [ "${1:-}" != install ] && [ "$(role)" = updates ]; then
+  if [ -n "${1:-}" ] && [ "$1" != install ] && [ "$1" != updates ] && [ "$(role)" = updates ]; then
     updates_main "$@"
     return
   fi
 
   case ${1:-} in
     "")
-      follow_release
-      menu
+      if [ "$(kind)" = none ]; then
+        standalone_menu
+      else
+        follow_release
+        menu
+      fi
       ;;
     install)
       shift
@@ -6548,7 +6627,7 @@ main() {
         *) cli_in "$@" ;;
       esac
       ;;
-    updates) updates_menu ;;
+    updates) component_management_menu updates ;;
     *) cli_in "$@" ;;
   esac
 }
