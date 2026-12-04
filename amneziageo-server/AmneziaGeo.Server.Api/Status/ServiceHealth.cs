@@ -166,6 +166,8 @@ public sealed record ServiceFacts(
     public IReadOnlyList<ProxyFacts> Proxies { get; init; } = [];
 
     public bool TunnelRunning { get; init; } = true;
+
+    public IReadOnlyList<TunnelFirewallCheck> TunnelFirewall { get; init; } = [];
 }
 
 /// <summary>
@@ -310,7 +312,7 @@ public static class ServiceChecks
         services.AddRange(facts.Proxies.Select(one => OfProxy(one, facts.PanelPort, now)));
         if (facts.Resolver.IsEnabled)
         {
-            services.Add(OfResolver(facts.Resolver, now));
+            services.Add(OfResolver(facts.Resolver, facts.TunnelFirewall, now));
         }
 
         services.AddRange(facts.Certificates.Select(one => OfCertificate(one, now)));
@@ -465,11 +467,17 @@ public static class ServiceChecks
 
         Wall(facts, services, faults);
 
+        var notes = facts.TunnelRunning
+            ? facts.TunnelFirewall.Where(check => check.Interface == config.Name && check.Kind == "forward"
+                && TunnelFirewall.NeedsAttention(check.State)).Select(TunnelFirewallNote).ToArray()
+            : [];
+
         return new ServiceHealth(Endpoint, config.Name, facts.TunnelRunning ? [tunnel, services] : [services],
-            services.Port == facts.PanelPort, Parts(facts, config), faults, now);
+            services.Port == facts.PanelPort, Parts(facts, config), faults, now) { Notes = notes };
     }
 
-    private static ServiceHealth OfResolver(ResolverFacts resolver, DateTimeOffset now)
+    private static ServiceHealth OfResolver(
+        ResolverFacts resolver, IReadOnlyList<TunnelFirewallCheck> firewall, DateTimeOffset now)
     {
         var faults = new List<ServiceFault>();
         if (!resolver.IsRunning)
@@ -481,7 +489,21 @@ public static class ServiceChecks
             faults.Add(new ServiceFault(ResolverWay, resolver.Way));
         }
 
-        return new ServiceHealth(Resolver, string.Empty, [new ServicePort(FirewallPlan.Udp, resolver.Port)], false, [], faults, now);
+        var notes = firewall.Where(check => check.Kind == "dns" && TunnelFirewall.NeedsAttention(check.State))
+            .Select(TunnelFirewallNote).ToArray();
+        return new ServiceHealth(Resolver, string.Empty, [new ServicePort(FirewallPlan.Udp, resolver.Port)], false, [], faults, now)
+        {
+            Notes = notes,
+        };
+    }
+
+    private static ServiceFault TunnelFirewallNote(TunnelFirewallCheck check)
+    {
+        var mode = check.State == PortState.Closed ? "closed" : "missing-allow";
+        var detail = check.Kind == "dns"
+            ? $"{check.Interface}, {check.Source} → {check.Destination}, {check.Protocol}/{check.Port}"
+            : $"{check.Interface} → {check.Destination}, {check.Source}";
+        return new ServiceFault($"ufw-{check.Kind}-{mode}", detail);
     }
 
     private static ServiceHealth OfProxy(ProxyFacts proxy, int panelPort, DateTimeOffset now) =>

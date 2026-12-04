@@ -401,7 +401,7 @@ public class ConfigTests
     {
         using var bench = new Bench();
         var first = (await bench.Configs.AddAsync(ConfigDefaults.Fresh("awg1"), default)).Record!;
-        var again = await bench.Configs.AddAsync(ConfigDefaults.Fresh("awg2") with { ListenPort = first.ListenPort }, default);
+        var again = await bench.Configs.AddAsync(ConfigDefaults.Fresh("awg2") with { ListenPort = first.ListenPort, Address = ["10.8.1.1/24"] }, default);
         Assert.True(again.IsOk, again.Message);
         Assert.Equal(first.ListenPort, again.Record!.ListenPort);
         Assert.NotEqual(first.PublicKey, again.Record.PublicKey);
@@ -417,7 +417,7 @@ public class ConfigTests
         var first = await bench.Configs.AddAsync(ConfigDefaults.Fresh("awg1"), default);
 
         var second = await bench.Configs.AddAsync(
-            ConfigDefaults.Fresh("awg2") with { ListenPort = 51821, ServicesPort = first.Record!.ListenPort },
+            ConfigDefaults.Fresh("awg2") with { ListenPort = 51821, ServicesPort = first.Record!.ListenPort, Address = ["10.8.1.1/24"] },
             default);
 
         Assert.True(second.IsOk);
@@ -446,7 +446,7 @@ public class ConfigTests
 
         var taken = await bench.Configs.AddAsync(draft, default);
         var elsewhere = await bench.Configs.AddAsync(draft with { ServicesPort = 9443 }, default);
-        var off = await bench.Configs.AddAsync(draft with { Name = "awg2", ListenPort = 51821, WebSocket = false }, default);
+        var off = await bench.Configs.AddAsync(draft with { Name = "awg2", ListenPort = 51821, WebSocket = false, Address = ["10.8.1.1/24"] }, default);
         await bench.Panel.SaveAsync(PanelDefaults.Settings with { Port = 8443, Path = "q1w2e3r4t5y6u7i8/panel" }, default);
         var deeper = await bench.Configs.ChangeAsync(off.Record!.Id, off.Record with { WebSocket = true }, default);
 
@@ -482,13 +482,13 @@ public class ConfigTests
         var first = (await bench.Configs.AddAsync(
             ConfigDefaults.Fresh("awg1") with { ServicesPort = 8443, WebSocket = true, WebSocketPath = "front1" },
             default)).Record!;
-        var draft = ConfigDefaults.Fresh("awg2") with { ListenPort = 51821, ServicesPort = 8443, WebSocket = true, WebSocketPath = "FRONT1" };
+        var draft = ConfigDefaults.Fresh("awg2") with { ListenPort = 51821, ServicesPort = 8443, WebSocket = true, WebSocketPath = "FRONT1", Address = ["10.8.1.1/24"] };
 
         var taken = await bench.Configs.AddAsync(draft, default);
         var elsewhere = await bench.Configs.AddAsync(draft with { ServicesPort = 9443 }, default);
         var moved = await bench.Configs.ChangeAsync(elsewhere.Record!.Id, elsewhere.Record with { ServicesPort = 8443 }, default);
         var apart = await bench.Configs.ChangeAsync(elsewhere.Record.Id, elsewhere.Record with { ServicesPort = 8443, WebSocketPath = "front2" }, default);
-        var off = await bench.Configs.AddAsync(draft with { Name = "awg3", ListenPort = 51822, WebSocket = false }, default);
+        var off = await bench.Configs.AddAsync(draft with { Name = "awg3", ListenPort = 51822, WebSocket = false, Address = ["10.8.2.1/24"] }, default);
         var kept = await bench.Configs.ChangeAsync(first.Id, first, default);
 
         Assert.Equal(ConfigOutcome.PortTaken, taken.Outcome);

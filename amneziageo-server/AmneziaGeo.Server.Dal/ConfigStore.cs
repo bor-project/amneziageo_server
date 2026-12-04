@@ -16,12 +16,13 @@ public enum ConfigOutcome
     NameTaken = 2,
     Unknown = 3,
     PortTaken = 4,
+    SubnetOverlap = 6,
 }
 
 /// <summary>
 /// The endpoint a command produced, and why it was refused.
 /// </summary>
-public sealed record ConfigResult(ConfigOutcome Outcome, string Code, string Message, ServerConfig? Record)
+public sealed record ConfigResult(ConfigOutcome Outcome, string Code, string Message, ServerConfig? Record, ConfigSubnetOverlap? Conflict = null)
 {
     /// <summary>
     /// Tells whether the command went through.
@@ -177,7 +178,10 @@ public sealed class ConfigStore
     /// <summary>
     /// Adds an endpoint with the settings it carries.
     /// </summary>
-    public async Task<ConfigResult> AddAsync(ServerConfig draft, CancellationToken ct)
+    public Task<ConfigResult> AddAsync(ServerConfig draft, CancellationToken ct) =>
+        InTransactionAsync(() => AddCoreAsync(draft, ct), ct);
+
+    private async Task<ConfigResult> AddCoreAsync(ServerConfig draft, CancellationToken ct)
     {
         draft = draft.WebSocketPath.Length > 0 ? draft : draft with { WebSocketPath = ConfigDefaults.WebSocketPath() };
         draft = draft with { InboundAccess = draft.InboundAccess ?? InboundAccessPolicy.Upgrade(draft.Inbound, inherited: false) };
@@ -208,6 +212,11 @@ public sealed class ConfigStore
         if (await PathTakenAsync(draft, 0, ct).ConfigureAwait(false) is { } busy)
         {
             return busy;
+        }
+
+        if (await SubnetConflictAsync(draft with { Id = 0 }, null, ct).ConfigureAwait(false) is { } overlap)
+        {
+            return overlap;
         }
 
         var first = !await _db.Configs.AnyAsync(ct).ConfigureAwait(false);
@@ -279,6 +288,11 @@ public sealed class ConfigStore
         if (await PathTakenAsync(draft, id, ct).ConfigureAwait(false) is { } busy)
         {
             return busy;
+        }
+
+        if (await SubnetConflictAsync(draft with { Id = id }, Read(snapshot), ct).ConfigureAwait(false) is { } overlap)
+        {
+            return overlap;
         }
 
         var (plan, members) = await ClientAddressesAsync(draft with { Id = entity.Id }, ct).ConfigureAwait(false);
@@ -420,7 +434,10 @@ public sealed class ConfigStore
     /// <summary>
     /// Turns an endpoint on or off.
     /// </summary>
-    public async Task<ConfigResult> SwitchAsync(long id, bool on, CancellationToken ct)
+    public Task<ConfigResult> SwitchAsync(long id, bool on, CancellationToken ct) =>
+        InTransactionAsync(() => SwitchCoreAsync(id, on, ct), ct);
+
+    private async Task<ConfigResult> SwitchCoreAsync(long id, bool on, CancellationToken ct)
     {
         var held = await _db.Configs.FirstOrDefaultAsync(row => row.Id == id, ct).ConfigureAwait(false);
         if (held is null)
@@ -428,9 +445,19 @@ public sealed class ConfigStore
             return Missing(id);
         }
 
-        if (on && await IdentityTakenAsync(Read(held) with { IsEnabled = true }, id, ct).ConfigureAwait(false) is { } identity)
+        if (on)
         {
-            return identity;
+            var previous = Read(held);
+            var proposed = previous with { IsEnabled = true };
+            if (await IdentityTakenAsync(proposed, id, ct).ConfigureAwait(false) is { } identity)
+            {
+                return identity;
+            }
+
+            if (await SubnetConflictAsync(proposed, previous, ct).ConfigureAwait(false) is { } overlap)
+            {
+                return overlap;
+            }
         }
 
         held.IsEnabled = on;
@@ -605,6 +632,25 @@ public sealed class ConfigStore
 
     private static ConfigResult Taken(string message) =>
         ConfigResult.No(ConfigOutcome.PortTaken, "websocket-path-taken", message);
+
+    /// <summary>
+    /// Checks newly introduced IPv4 conflicts.
+    /// </summary>
+    public async Task<ConfigResult?> SubnetConflictAsync(ServerConfig draft, ServerConfig? previous, CancellationToken ct)
+    {
+        if (!draft.IsEnabled)
+        {
+            return null;
+        }
+
+        var others = await _db.Configs.AsNoTracking().Where(one => one.Id != draft.Id && one.IsEnabled)
+            .OrderBy(one => one.Id).ToArrayAsync(ct).ConfigureAwait(false);
+        var conflict = ConfigSubnets.Conflict(draft, others.Select(Read), previous);
+        return conflict is null
+            ? null
+            : new ConfigResult(ConfigOutcome.SubnetOverlap, "config-subnet-overlap",
+                $"{conflict.Name} ({conflict.Range}) overlaps {conflict.OtherName} ({conflict.OtherRange})", null, conflict);
+    }
 
     private async Task<ConfigResult?> IdentityTakenAsync(ServerConfig draft, long id, CancellationToken ct)
     {
