@@ -4660,7 +4660,7 @@ ucompose() {
 updates_kind() {
   if [ -L "$updates_dir/current" ] && [ -f "/etc/systemd/system/$updates_unit.service" ]; then
     printf 'package'
-  elif [ -f "$updates_dir/compose.yaml" ] && command -v docker > /dev/null 2>&1; then
+  elif [ -f "$updates_dir/compose.yaml" ]; then
     printf 'docker'
   else
     printf 'none'
@@ -4707,6 +4707,22 @@ updates_state() {
       printf 'not installed'
       ;;
   esac
+}
+
+# Prints the component state as JSON.
+updates_component_status() {
+  local kind state installed=false autostart=false
+  kind=$(updates_kind)
+  state=$(updates_state)
+  if [ "$kind" != none ]; then
+    installed=true
+  fi
+
+  if [ "$(updates_autostart_state)" = on ]; then
+    autostart=true
+  fi
+
+  printf '{"installed":%s,"kind":"%s","state":"%s","autostart":%s}\n' "$installed" "$kind" "$state" "$autostart"
 }
 
 # Prints the version of the client updates server the host runs.
@@ -4803,11 +4819,22 @@ adopt_updates() {
   settle_updates "$(updates_port)" "$(updates_certificate)"
 }
 
-# Writes the compose project of the client updates server: the network of the host, its settings and directories, and
-# the certificates of the host when it answers under one of them.
+# Prints the restart policy of the updates container.
+updates_restart_policy() {
+  local policy
+  policy=$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}{{if .HostConfig.RestartPolicy.MaximumRetryCount}}:{{.HostConfig.RestartPolicy.MaximumRetryCount}}{{end}}' amneziageo-updates 2> /dev/null) || policy=
+  if [ -z "$policy" ] && [ -f "$updates_dir/compose.yaml" ]; then
+    policy=$(sed -nE 's/^    restart: "?(no|always|unless-stopped|on-failure(:[0-9]+)?)"?$/\1/p' "$updates_dir/compose.yaml")
+  fi
+
+  printf '%s' "${policy:-no}"
+}
+
+# Writes the compose project of the client updates server.
 write_updates_compose() {
-  local name
+  local name policy
   name=$(updates_certificate)
+  policy=$(updates_restart_policy)
   {
     cat <<EOF
 name: amneziageo-updates
@@ -4834,8 +4861,8 @@ EOF
       options:
         max-size: 10m
         max-file: "3"
-    restart: unless-stopped
 EOF
+    printf '    restart: "%s"\n' "$policy"
   } > "$updates_dir/compose.yaml"
 }
 
@@ -4851,7 +4878,16 @@ refresh_updates_menu() {
   rm -rf "$work"
 }
 
-# Puts the client updates server on as a container of the image of the newest release of a channel, or moves it there.
+# Applies the container settings while preserving its running state.
+apply_updates_container() {
+  if [ "$(updates_state)" = running ]; then
+    ucompose up -d
+  else
+    ucompose create
+  fi
+}
+
+# Installs or updates the client updates container.
 updates_container() {
   local channel=$1 work found version
   step "the container"
@@ -4860,27 +4896,29 @@ updates_container() {
   found=$(manifest "$channel" "$work") || { rm -rf "$work"; return 1; }
   rm -rf "$work"
   version=${found#* }
-  if [ "$version" = "$(updates_version)" ] && grep -qs 'network_mode: host' "$updates_dir/compose.yaml"; then
-    say "the host already runs $version"
+  if [ "$version" = "$(updates_version)" ] && grep -qs 'network_mode: host' "$updates_dir/compose.yaml" \
+    && [ "$(docker inspect -f '{{.Config.Image}}' amneziageo-updates 2> /dev/null)" = "$updates_image:$version" ]; then
+    say "the host already has $version"
     return 0
   fi
 
-  mkdir -p "$updates_dir"
-  adopt_updates
-  printf 'AMNEZIAGEO_UPDATES_TAG=%s\n' "$version" > "$updates_dir/.env"
-  write_updates_compose
-  ucompose pull && ucompose up -d || return 1
+  docker pull "$updates_image:$version" || return 1
+  mkdir -p "$updates_dir" || return 1
+  adopt_updates || return 1
+  printf 'AMNEZIAGEO_UPDATES_TAG=%s\n' "$version" > "$updates_dir/.env" || return 1
+  write_updates_compose || return 1
+  apply_updates_container || return 1
   if [ "$(role)" = updates ]; then
     refresh_updates_menu
   fi
 
-  good "the container of $version runs from $updates_dir/compose.yaml"
+  good "the container of $version is installed from $updates_dir/compose.yaml"
 }
 
 # Downloads the client updates server of the newest release of a channel, checks it against the key of the releases and
 # puts it on as a package.
 updates_package() {
-  local channel=$1 work found tag version file want rc
+  local channel=$1 work found tag version file want rc autostart
   step "the package"
   work=$(mktemp -d) || return 1
   found=$(manifest "$channel" "$work") || { rm -rf "$work"; return 1; }
@@ -4907,10 +4945,15 @@ updates_package() {
     return 1
   fi
 
+  autostart=$(updates_autostart_state)
   rc=0
   tar -xzf "$work/$file" -C "$work" && "$work/amneziageo-updates/install.sh" || rc=$?
   rm -rf "$work"
-  return $rc
+  if [ "$autostart" = off ] && systemctl is-enabled --quiet "$updates_unit"; then
+    systemctl disable --quiet "$updates_unit" || return 1
+  fi
+
+  return "$rc"
 }
 
 # Waits up to a minute for the client updates server to answer.
@@ -4967,6 +5010,13 @@ updates_restart() {
   wait_updates
 }
 
+# Applies settings to a running updates server.
+apply_updates_settings() {
+  if [ "$(updates_state)" = running ]; then
+    updates_restart
+  fi
+}
+
 # Prints how many releases the client updates server keeps, their size and the room left, from its own answer.
 updates_releases_line() {
   local answer
@@ -4997,8 +5047,8 @@ updates_autostart_state() {
       fi
       ;;
     docker)
-      policy=$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' amneziageo-updates 2> /dev/null)
-      if [ -n "$policy" ] && [ "$policy" != no ]; then
+      policy=$(updates_restart_policy)
+      if [ "$policy" != no ]; then
         printf 'on'
       else
         printf 'off'
@@ -5142,7 +5192,7 @@ plan_updates() {
     *) say "- answer under a certificate of its own" ;;
   esac
 
-  say "- answer on TCP ${given[port]} on every address: the releases at the root, the web interface under a path of its own"
+  say "- set TCP ${given[port]} for releases and the web interface, leaving the server stopped"
   if [ "${given[ufw]:-no}" = yes ]; then
     if [ "${seen[ufw]}" = active ]; then
       say "- open $(updates_ports) in ufw"
@@ -5214,10 +5264,8 @@ install_updates() {
     updates_container "${given[channel]}" || return 1
   else
     updates_package "${given[channel]}" || return 1
-    systemctl start "$updates_unit" || return 1
   fi
 
-  wait_updates || return 1
   put_shortcut
   guard_updates || bad "ufw did not take the port: item 18 of the menu opens it"
   step "done"
@@ -5234,29 +5282,34 @@ install_updates() {
   fi
 
   say "the menu: amneziageo-server${made_shortcut:+, or $made_shortcut}"
+  if [ "$(updates_state)" = stopped ]; then
+    say "the client updates server is stopped. Run amneziageo-server start or choose item 10 to start it."
+  fi
+
   installation_complete=1
 }
 
 # Items 2 and 3: moves the client updates server to the newest release of its channel, of the test channel for a beta.
 updates_update() {
+  local state
+  state=$(updates_state)
   case $(updates_kind) in
-    package)
-      updates_package "$1" || return 1
-      if [ "$(updates_state)" = running ]; then
-        wait_updates
-      fi
-      ;;
-    docker) updates_container "$1" && wait_updates ;;
+    package) updates_package "$1" || return 1 ;;
+    docker) updates_container "$1" || return 1 ;;
     *)
       bad "the client updates server is not on this host"
       return 1
       ;;
   esac
+
+  if [ "$state" = running ]; then
+    wait_updates
+  fi
 }
 
 # Item 4: goes back to the release before the current one.
 updates_rollback() {
-  local current previous
+  local current previous state
   need_updates || return 1
   if [ "$(updates_kind)" = package ]; then
     if [ ! -L "$updates_dir/previous" ]; then
@@ -5278,8 +5331,12 @@ updates_rollback() {
   fi
 
   confirm "Go back from $current to $previous?" || return 0
-  printf 'AMNEZIAGEO_UPDATES_TAG=%s\n' "$previous" > "$updates_dir/.env"
-  ucompose up -d > /dev/null && wait_updates
+  printf 'AMNEZIAGEO_UPDATES_TAG=%s\n' "$previous" > "$updates_dir/.env" || return 1
+  state=$(updates_state)
+  apply_updates_container > /dev/null || return 1
+  if [ "$state" = running ]; then
+    wait_updates
+  fi
 }
 
 # Item 5: takes the client updates server off the host, its releases, token and settings too when asked.
@@ -5326,7 +5383,7 @@ updates_new_token() {
     umask 077
     openssl rand -hex 24 > "$updates_etc/token"
   ) || return 1
-  updates_restart > /dev/null || return 1
+  apply_updates_settings > /dev/null || return 1
   say "the new token, shown once: $(cat "$updates_etc/token")"
 }
 
@@ -5337,7 +5394,7 @@ updates_new_path() {
     umask 077
     fresh_path > "$updates_etc/web-path"
   ) || return 1
-  updates_restart > /dev/null || return 1
+  apply_updates_settings > /dev/null || return 1
   good "the web interface: $(updates_window)"
 }
 
@@ -5367,7 +5424,7 @@ updates_change_port() {
     write_updates_compose
   fi
 
-  updates_restart || return 1
+  apply_updates_settings || return 1
   if ufw_active && ! ufw_lets "$port/tcp" && agree "Open TCP port $port in ufw?"; then
     ufw allow "$port/tcp" > /dev/null
   fi
@@ -5410,7 +5467,6 @@ updates_view() {
 updates_check() {
   local port name
   need_updates || return 1
-  port=$(updates_port)
   step "the client updates server"
   if [ "$(updates_kind)" = package ]; then
     systemctl status "$updates_unit" --no-pager -n 0 2> /dev/null | head -4
@@ -5418,6 +5474,12 @@ updates_check() {
     docker ps -a --filter name='^amneziageo-updates$' --format '{{.Names}}  {{.Status}}  {{.Image}}'
   fi
 
+  if [ "$(updates_state)" != running ]; then
+    updates_status_block
+    return
+  fi
+
+  port=$(updates_port)
   if curl -fsk --max-time 5 -o /dev/null "https://127.0.0.1:$port/health"; then
     good "answers on TCP $port, version $(updates_version)"
   else
@@ -5484,17 +5546,21 @@ updates_logs_menu() {
 
 # Items 15 and 16: lets the client updates server start with the host or not.
 updates_autostart() {
+  local policy=no
   need_updates || return 1
   if [ "$(updates_kind)" = package ]; then
     if [ "$1" = on ]; then
-      systemctl enable "$updates_unit" 2> /dev/null
+      systemctl enable "$updates_unit" 2> /dev/null || return 1
     else
-      systemctl disable "$updates_unit" 2> /dev/null
+      systemctl disable "$updates_unit" 2> /dev/null || return 1
     fi
-  elif [ "$1" = on ]; then
-    docker update --restart unless-stopped amneziageo-updates > /dev/null
   else
-    docker update --restart no amneziageo-updates > /dev/null
+    if [ "$1" = on ]; then
+      policy=unless-stopped
+    fi
+
+    docker update --restart "$policy" amneziageo-updates > /dev/null || return 1
+    sed -i "s/^    restart: .*/    restart: \"$policy\"/" "$updates_dir/compose.yaml" || return 1
   fi
 
   good "autostart $(updates_autostart_state)"
@@ -5514,7 +5580,7 @@ updates_use_certificate() {
     write_updates_compose
   fi
 
-  updates_restart || return 1
+  apply_updates_settings || return 1
   good "the releases: $(updates_address)"
   good "the web interface: $(updates_window)"
 }
@@ -5960,6 +6026,8 @@ usage:
   amneziageo-server dns [on | off]     the resolver of the clients: on runs it whenever the routing needs it
   amneziageo-server dns open           let the clients of the endpoints reach the resolver through ufw
   amneziageo-server updates            the client updates server item 30 put on beside the panel
+  amneziageo-server updates status --json
+                                       read the state of the standalone updates component
   amneziageo-server <command>          a command of the utility: user, role, token, panel, endpoint,
                                        import, device, family, geo, dns, init, login, whoami, update status
 
@@ -5983,6 +6051,11 @@ main() {
   esac
 
   need_root
+  if [ "$#" -eq 3 ] && [ "$1" = updates ] && [ "$2" = status ] && [ "$3" = --json ]; then
+    updates_component_status
+    return
+  fi
+
   locate_compose
   if [ "${1:-}" != install ] && [ "$(role)" = updates ]; then
     updates_main "$@"
