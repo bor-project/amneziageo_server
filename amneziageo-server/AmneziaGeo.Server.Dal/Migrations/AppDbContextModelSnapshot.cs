@@ -405,6 +405,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<int>("Inbound")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("InboundAccessJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("IsEnabled")
                         .HasColumnType("INTEGER");
 
@@ -627,6 +630,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
 
                     b.Property<int>("Inbound")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("InboundAccessJson")
+                        .HasColumnType("TEXT");
 
                     b.Property<bool>("IsDefault")
                         .HasColumnType("INTEGER");

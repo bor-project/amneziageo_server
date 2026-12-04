@@ -30,6 +30,7 @@ public static partial class ConfigEndpoints
 
         var writing = routes.MapGroup("/api/configs").RequireScope(Scopes.ManageInterfaces);
         writing.AddEndpointFilter<UdpChangesFilter>();
+        writing.AddEndpointFilter(AmneziaGeo.Server.Api.Clients.InboundAccessApplication.CheckAsync);
         writing.MapGet("/draft", DraftAsync);
         writing.MapPost("/keys", Keys);
         writing.MapPost("/cps/quic", QuicProfile);
@@ -156,6 +157,7 @@ public static partial class ConfigEndpoints
             return Explain(result);
         }
 
+        http.Items[AmneziaGeo.Server.Api.Clients.InboundAccessApplication.CreatedId] = result.Record!.Id;
         await RuleNaming.NameAsync(rules, RuleSide.Inbounds, result.Record!.Name, listed, ct).ConfigureAwait(false);
         await services.PrepareUdpAsync(ct).ConfigureAwait(false);
         var raised = await RaiseAsync(store, clients, host, keeper, result.Record!, ct).ConfigureAwait(false);
@@ -212,6 +214,13 @@ public static partial class ConfigEndpoints
         {
             return Refuse(409, "config-change-pending", "confirm replacement of the pending interface change");
         }
+
+        if (held.InboundAccess is not null && request.InboundAccess is null && request.Inbound is not null
+            && AmneziaGeo.Server.Awg.Client.InboundName.Read(request.Inbound, held.Inbound) != held.Inbound)
+        {
+            return Refuse(400, "inbound-access-required", "change the structured access sources instead of the legacy inbound mode");
+        }
+
         var draft = ConfigAnswers.Draft(request, held);
         if (ConfigRules.CheckReach(draft) is { } unreached)
         {
@@ -462,11 +471,7 @@ public static partial class ConfigEndpoints
         EndpointHost host,
         CancellationToken ct)
     {
-        await host.FirewallAsync(
-                await store.ListAsync(ct).ConfigureAwait(false),
-                await clients.ListAsync(ct).ConfigureAwait(false),
-                ct)
-            .ConfigureAwait(false);
+        await AmneziaGeo.Server.Api.Clients.InboundAccessApplication.RequireAsync(store, clients, host, ct).ConfigureAwait(false);
     }
 
     private static bool Secrets(HttpContext context) =>

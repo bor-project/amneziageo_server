@@ -1,12 +1,13 @@
 import { useState } from "react"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
+import { InboundAccessFields } from "@/components/InboundAccessFields"
 import { Link } from "react-router-dom"
 import { nth, numberOf, parse, reserved, span, write } from "@/address"
 import type { Span } from "@/address"
 import { complaint } from "@/api/auth"
 import { useClients } from "@/api/clients"
-import type { Client, ClientDraft, Inbound } from "@/api/clients"
+import type { Client, ClientDraft } from "@/api/clients"
 import { useConfigs } from "@/api/configs"
 import type { Config } from "@/api/configs"
 import { useDnsCheck, useResolver } from "@/api/dns"
@@ -20,7 +21,7 @@ import { useTrafficLimits } from "@/components/useTrafficLimits"
 import { AppCaption } from "@/components/AppMark"
 import { DnsOutcome, DnsPick, DnsServers } from "@/components/DnsField"
 import { choiceKey, lacksServers } from "@/components/dnsWords"
-import { Help, Line, LinkLine, Links, Part, Pick, Regenerate, Switch } from "@/components/fields"
+import { Line, LinkLine, Links, Part, Pick, Regenerate, Switch } from "@/components/fields"
 import { few, names, proxyItems, ruleItems } from "@/components/members"
 import { danger, field, footer, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
@@ -35,6 +36,7 @@ export function ClientForm({
   self,
   pending,
   error,
+  accessFault = false,
   onSave,
   onCancel,
   onClose,
@@ -44,6 +46,7 @@ export function ClientForm({
   self?: number
   pending: boolean
   error: unknown
+  accessFault?: boolean
   onSave: (draft: ClientDraft, leave: EditorNavigation) => void
   onCancel: () => void
   onClose: () => void
@@ -110,8 +113,9 @@ export function ClientForm({
     (one) => (elsewhere(one) ? t("clients.ruleElsewhere", { name: endpoint }) : undefined),
   )
   const everyone = rules.filter((one) => one.clients.length === 0 && !elsewhere(one))
+  const retry = accessFault || error !== null && error !== undefined && complaint(error) === "inbound.notApplied"
   const edited =
-    !same(draft, start) ||
+    retry || !same(draft, start) ||
     limits.changed ||
     shown !== base ||
     listed !== start.address.join(", ") ||
@@ -359,22 +363,9 @@ export function ClientForm({
           after={<Regenerate title={t("clients.generate")} onClick={() => put({ subscriptionId: randomId() })} />}
         />
 
-        <Pick
-          id="client-inbound"
-          caption={
-            <span className="flex items-center gap-1">
-              {t("clients.inbound")}
-              <Help text={t("clients.inboundHint")} />
-            </span>
-          }
-          value={draft.inbound}
-          onChange={(value) => put({ inbound: value as Inbound })}
-        >
-          <option value="endpoint">{t("clients.inboundEndpoint")}</option>
-          <option value="off">{t("clients.inboundOff")}</option>
-          <option value="server">{t("clients.inboundServer")}</option>
-          <option value="network">{t("clients.inboundNetwork")}</option>
-        </Pick>
+        <InboundAccessFields id="client-inbound" value={draft.inboundAccess} legacy={draft.inbound}
+          clients={others} inherited
+          onChange={(inboundAccess) => put({ inboundAccess })} />
 
         <div className="flex items-end sm:pb-2">
           <Switch
@@ -386,8 +377,8 @@ export function ClientForm({
         </div>
       </Part>
 
-      {error !== null && error !== undefined && (
-        <div className="text-sm text-alarm">{t(complaint(error) as TextKey)}</div>
+      {(accessFault || error !== null && error !== undefined) && (
+        <div role="alert" className="text-sm text-alarm">{t(error !== null && error !== undefined ? complaint(error) as TextKey : "inbound.notApplied")}</div>
       )}
 
       <div className={footer}>

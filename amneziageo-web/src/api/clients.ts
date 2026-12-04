@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
+import type { InboundAccess } from "./inboundAccess"
 import type { DnsMode } from "./dns"
 import type { TrafficLimits, TrafficLimitsState } from "./trafficLimits"
 
@@ -57,6 +58,7 @@ export interface Client {
   limits: TrafficLimits | null
   overrideLimits: boolean
   inbound: Inbound
+  inboundAccess?: InboundAccess | null
   disconnect: boolean
   dnsMode: DnsMode
   dns: string[]
@@ -83,6 +85,7 @@ export interface ClientDraft {
   limits: TrafficLimits | null
   overrideLimits: boolean
   inbound: Inbound
+  inboundAccess?: InboundAccess | null
   disconnect: boolean
   dnsMode: DnsMode
   dns: string[]
@@ -183,6 +186,7 @@ export function draftOf(one: Client): ClientDraft {
     limits: one.limits ?? null,
     overrideLimits: one.overrideLimits ?? false,
     inbound: one.inbound,
+    inboundAccess: one.inboundAccess ?? null,
     disconnect: one.disconnect,
     dnsMode: one.dnsMode,
     dns: one.dns,
@@ -194,7 +198,7 @@ function useRefreshing<TArgs, TResult>(call: (args: TArgs) => Promise<TResult>) 
 
   return useMutation({
     mutationFn: call,
-    onSuccess: async () => {
+    onSettled: async () => {
       await queryClient.invalidateQueries({ queryKey: ["clients"] })
       await queryClient.invalidateQueries({ queryKey: ["templates"] })
       await queryClient.invalidateQueries({ queryKey: ["client-config"] })

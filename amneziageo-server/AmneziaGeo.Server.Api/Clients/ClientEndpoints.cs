@@ -33,6 +33,7 @@ public static partial class ClientEndpoints
         reading.MapGet("/{id:long}/statistics", StatisticsAsync).RequireScope(Scopes.ManageAccess);
 
         var writing = routes.MapGroup("/api/clients").RequireScope(Scopes.ManageClients);
+        writing.AddEndpointFilter(InboundAccessApplication.CheckAsync);
         writing.MapGet("/draft", DraftAsync);
         writing.MapGet("/{id:long}/config", TextAsync);
         var changing = writing.MapGroup(string.Empty).AddEndpointFilter(async (context, next) =>
@@ -357,6 +358,7 @@ public static partial class ClientEndpoints
             return Explain(result);
         }
 
+        http.Items[InboundAccessApplication.CreatedId] = result.Record!.Id;
         var endpoint = await SettleAsync(result.Record!.ConfigId, [], configs, store, host, endpoints, ct)
             .ConfigureAwait(false);
 
@@ -390,6 +392,12 @@ public static partial class ClientEndpoints
         if (held is null)
         {
             return Refuse(StatusCodes.Status404NotFound, "unknown-client", $"there is no client under the number {id}");
+        }
+
+        if (held.InboundAccess is not null && request.InboundAccess is null && request.Inbound is not null
+            && InboundName.Read(request.Inbound, held.Inbound) != held.Inbound)
+        {
+            return Refuse(400, "inbound-access-required", "change the structured access sources instead of the legacy inbound mode");
         }
 
         if (await RuleNaming.RefuseAsync(http, rules, RuleSide.Clients, held.Name, request.Rules, ct).ConfigureAwait(false) is { } refused)
@@ -698,7 +706,7 @@ public static partial class ClientEndpoints
                 sync.Message));
         }
 
-        await FirewallAsync(configs, store, endpoints, ct).ConfigureAwait(false);
+        await InboundAccessApplication.RequireAsync(configs, store, endpoints, ct).ConfigureAwait(false);
 
         return Results.Ok(answers);
     }
@@ -720,7 +728,7 @@ public static partial class ClientEndpoints
 
         var clients = await store.ListAsync(configId, ct).ConfigureAwait(false);
         await host.SyncAsync(endpoint, clients, gone, ct).ConfigureAwait(false);
-        await FirewallAsync(configs, store, endpoints, ct).ConfigureAwait(false);
+        await InboundAccessApplication.RequireAsync(configs, store, endpoints, ct).ConfigureAwait(false);
 
         return endpoint;
     }
@@ -758,7 +766,7 @@ public static partial class ClientEndpoints
 
         if (touched.Count > 0)
         {
-            await FirewallAsync(configs, store, endpoints, ct).ConfigureAwait(false);
+            await InboundAccessApplication.RequireAsync(configs, store, endpoints, ct).ConfigureAwait(false);
         }
 
         return unsynced;

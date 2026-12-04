@@ -180,6 +180,7 @@ public sealed class ConfigStore
     public async Task<ConfigResult> AddAsync(ServerConfig draft, CancellationToken ct)
     {
         draft = draft.WebSocketPath.Length > 0 ? draft : draft with { WebSocketPath = ConfigDefaults.WebSocketPath() };
+        draft = draft with { InboundAccess = draft.InboundAccess ?? InboundAccessPolicy.Upgrade(draft.Inbound, inherited: false) };
         if (ConfigRules.Check(draft) is { } fault)
         {
             return ConfigResult.No(ConfigOutcome.Invalid, fault.Code, fault.Message);
@@ -192,6 +193,11 @@ public sealed class ConfigStore
                 ConfigOutcome.NameTaken,
                 "name-taken",
                 $"the panel already carries an endpoint called '{draft.Name}'");
+        }
+
+        if (!await InboundAccessData.KnownAsync(_db, draft.InboundAccess, ct).ConfigureAwait(false))
+        {
+            return ConfigResult.No(ConfigOutcome.Invalid, "unknown-inbound-client", "an allowed client no longer exists");
         }
 
         if (await IdentityTakenAsync(draft, 0, ct).ConfigureAwait(false) is { } identity)
@@ -240,7 +246,12 @@ public sealed class ConfigStore
         }
         var entity = CurrentConfig(snapshot);
 
-        draft = draft.WebSocketPath.Length > 0 ? draft : draft with { WebSocketPath = entity.WebSocketPath };
+        draft = draft with
+        {
+            WebSocketPath = draft.WebSocketPath.Length > 0 ? draft.WebSocketPath : entity.WebSocketPath,
+            InboundAccess = draft.InboundAccess ?? InboundAccessData.Read(entity.InboundAccessJson)
+                ?? InboundAccessPolicy.Upgrade(draft.Inbound, inherited: false),
+        };
         if (ConfigRules.Check(draft) is { } fault)
         {
             return ConfigResult.No(ConfigOutcome.Invalid, fault.Code, fault.Message);
@@ -253,6 +264,11 @@ public sealed class ConfigStore
                 ConfigOutcome.NameTaken,
                 "name-taken",
                 $"the panel already carries an endpoint called '{draft.Name}'");
+        }
+
+        if (!await InboundAccessData.KnownAsync(_db, draft.InboundAccess, ct).ConfigureAwait(false))
+        {
+            return ConfigResult.No(ConfigOutcome.Invalid, "unknown-inbound-client", "an allowed client no longer exists");
         }
 
         if (await IdentityTakenAsync(draft, id, ct).ConfigureAwait(false) is { } identity)
@@ -512,6 +528,8 @@ public sealed class ConfigStore
             .ConfigureAwait(false);
         await NameFollow.GoneAsync(_db, RuleSide.Clients, clients, now, ct).ConfigureAwait(false);
         await NameFollow.GoneAsync(_db, RuleSide.Inbounds, [entity.Name], now, ct).ConfigureAwait(false);
+        var goneIds = await _db.Clients.Where(one => one.ConfigId == id).Select(one => one.Id).ToListAsync(ct).ConfigureAwait(false);
+        await InboundAccessData.ForgetAsync(_db, goneIds, ct).ConfigureAwait(false);
         _db.Configs.Remove(entity);
         if (entity.IsDefault
             && await _db.Configs.Where(config => config.Id != id).OrderBy(config => config.Id).FirstOrDefaultAsync(ct).ConfigureAwait(false)
@@ -621,6 +639,7 @@ public sealed class ConfigStore
         Nat = entity.Nat,
         Opened = entity.Opened,
         Inbound = (ClientInbound)entity.Inbound,
+        InboundAccess = InboundAccessData.Read(entity.InboundAccessJson),
         WebSocket = entity.WebSocket,
         ServicesPort = entity.ServicesPort,
         WebSocketPath = entity.WebSocketPath,
@@ -651,6 +670,7 @@ public sealed class ConfigStore
         entity.Nat = config.Nat;
         entity.Opened = config.Opened;
         entity.Inbound = (int)config.Inbound;
+        entity.InboundAccessJson = InboundAccessData.Write(config.InboundAccess);
         entity.WebSocket = config.WebSocket;
         entity.ServicesPort = config.ServicesPort;
         entity.WebSocketPath = config.WebSocketPath;

@@ -59,7 +59,7 @@ public sealed class InboundOffer : IHelloFeature
     {
         ArgumentNullException.ThrowIfNull(peer);
 
-        var inbound = InboundName.Taken(peer.Client.Inbound, peer.Endpoint.Inbound);
+        var inbound = InboundAccessPolicy.Legacy(peer.Client, peer.Endpoint);
 
         return ValueTask.FromResult<object?>(inbound == ClientInbound.Off ? null : new InboundFeature(InboundName.Of(inbound)));
     }

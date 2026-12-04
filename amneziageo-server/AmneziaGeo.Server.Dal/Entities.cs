@@ -269,6 +269,8 @@ public sealed class ConfigEntity : IObfuscated
 
     public int Inbound { get; set; }
 
+    public string? InboundAccessJson { get; set; }
+
     public bool WebSocket { get; set; }
 
     public int ServicesPort { get; set; }
@@ -716,6 +718,8 @@ public sealed class ClientEntity
     public bool OverrideLimits { get; set; }
 
     public int Inbound { get; set; }
+
+    public string? InboundAccessJson { get; set; }
 
     public bool Disconnect { get; set; } = true;
 

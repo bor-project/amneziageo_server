@@ -4,6 +4,7 @@ import type { Text } from "@/i18n"
 import { complaint } from "./auth"
 import type { Inbound } from "./clients"
 import { client } from "./client"
+import type { InboundAccess } from "./inboundAccess"
 import type { Holding } from "./firewall"
 
 export interface Obfuscation {
@@ -52,6 +53,7 @@ export interface Config {
   nat: boolean
   opened: boolean
   inbound: Inbound
+  inboundAccess?: InboundAccess | null
   webSocket: boolean
   servicesPort: number
   webSocketPath: string
@@ -80,6 +82,7 @@ export interface ConfigDraft {
   isDefault: boolean
   nat: boolean
   inbound: Inbound
+  inboundAccess?: InboundAccess | null
   webSocket: boolean
   servicesPort: number
   webSocketPath: string
@@ -175,7 +178,7 @@ export interface Downed {
   id: number
 }
 
-const downs = ["port-busy", "no-module", "no-rights", "forwarding-off", "raise-failed", "websocket-down"]
+const downs = ["port-busy", "no-module", "no-rights", "forwarding-off", "raise-failed", "websocket-down", "inbound-access-not-applied"]
 
 export function downedOf(error: unknown): Downed | null {
   if (!axios.isAxiosError(error)) {
@@ -220,6 +223,7 @@ export function draftOf(config: Config): ConfigDraft {
     isDefault: config.isDefault,
     nat: config.nat,
     inbound: config.inbound,
+    inboundAccess: config.inboundAccess ?? null,
     webSocket: config.webSocket,
     servicesPort: config.servicesPort,
     webSocketPath: config.webSocketPath,

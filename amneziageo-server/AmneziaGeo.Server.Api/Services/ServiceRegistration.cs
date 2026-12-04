@@ -63,6 +63,7 @@ public static class ServiceRegistration
         services.AddSingleton<IHelloFeature, ProxyOffer>();
         services.AddSingleton<IHelloFeature>(provider => new ProxyOffer(provider.GetRequiredService<IServiceScopeFactory>(), true, options));
         services.AddSingleton<IHelloFeature, InboundOffer>();
+        services.AddSingleton<IHelloFeature, InboundAccessOffer>();
         services.AddSingleton<IHelloFeature, DisconnectOffer>();
         services.AddSingleton<IHelloFeature, SpeedOffer>();
         services.AddSingleton<IHelloFeature, InsideOffer>();
