@@ -118,6 +118,9 @@ A port the host refuses at start is written down in the log, and the tab shows t
 The standalone host serves published subscriptions from its own SQLite store. It runs with the local store and
 TLS certificate. The settings above continue to apply to subscriptions served by the panel.
 
+Use the [component installer](install.md#install-standalone-components) to install the role as a
+native package or Docker service.
+
 ### Build and run
 
 Build the package from a source checkout with .NET 10 and the web dependencies installed.

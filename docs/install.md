@@ -21,9 +21,8 @@ chmod 755 /usr/local/bin/amneziageo-server
 amneziageo-server install
 ```
 
-`install` asks first what goes on the host: `1. Panel`, which serves the releases of the client itself, or
-`2. Client updates server`, the server of the releases of the client alone, see
-[The client updates server alone](#the-client-updates-server-alone). For the panel it looks the host over first and
+`install` offers the panel, the standalone client updates server, or [all or selected standalone components](#install-standalone-components).
+For the panel it looks the host over first and
 prints what it carries: the system and the kernel, the upgrades waiting,
 the module of AmneziaWG, memory and disk, Docker and its containers, forwarding and BBR, ufw, the ports taken and the
 services behind them, the interfaces of AmneziaWG and WireGuard, the certificates of Let's Encrypt. It stops on what
@@ -66,7 +65,8 @@ every key the installation runs without a question:
 
 | Key | Answer |
 |---|---|
-| `role` | `panel` or `updates`, the client updates server alone |
+| `role` | `panel`, `updates`, `full` or `components` |
+| `components` | `all` or a comma-separated selection of `updates`, `subscriptions` and `configs` when `role=components` |
 | `upgrade` | `yes` upgrades the system first |
 | `kind` | `package` or `docker` |
 | `channel` | `stable` or `test` |
@@ -214,6 +214,56 @@ firewall, endpoints, websocket fronts, BBR and the resolver of the clients. Its 
 
 Any other command goes to the console of the panel, as in `amneziageo-server user list` or
 `amneziageo-server panel show`; `amneziageo-server help` lists them.
+
+## Install standalone components
+
+From the same installer, choose **All standalone components** for the updates, subscriptions, and
+configurations servers, or **Selected standalone components** to install any nonempty subset. Use
+native packages or Docker on the host. The installer verifies the release manifest, checks the packages
+against it, and selects Docker images by digest.
+
+For unattended installation, save these answers in a file and run
+`amneziageo-server install --answers components.txt`.
+
+```text
+role=components
+components=subscriptions,configs
+kind=package
+channel=stable
+license=yes
+go=yes
+```
+
+Set `role=full` for all three and omit `components`. Set `kind=docker` to install with Docker Compose.
+Run the same command with another selection to add roles. Already installed roles keep their data,
+settings, and service state. To change the installation mode of a role, move its data and settings explicitly.
+
+| Role | Default HTTPS port | Persistent data |
+| --- | --- | --- |
+| `updates` | 8445 or the next available port | `/var/lib/amneziageo-updates` |
+| `subscriptions` | 2096 (loopback) | `/var/lib/amneziageo-subscriptions` |
+| `configs` | 2097 (loopback) | `/var/lib/amneziageo-configs` |
+
+Fresh services are installed stopped with autostart off. The updates server keeps its management token and
+web path in `/etc/amneziageo-updates/token` and `/etc/amneziageo-updates/web-path`. Start or stop one role
+and check the state as root.
+
+```bash
+amneziageo-server components start subscriptions
+amneziageo-server components stop subscriptions
+amneziageo-server components status --json
+```
+
+The status object has keys `updates`, `subscriptions` and `configs`. Each has `installed` and
+`autostart` booleans, a `kind` of `package`, `docker` or `none`, and a `state` of
+`running`, `stopped` or `not installed`.
+
+The subscriptions and configurations servers generate a self-signed certificate for local access. Edit
+`/etc/amneziageo-<role>/<role>.env` to set the listen address, port and PEM certificate for clients.
+For Docker, put the certificate and key in that role's mounted `/etc/amneziageo-<role>` directory.
+With native packages, the service account `amneziageo-<role>` needs read access to its TLS files.
+Use a certificate trusted by the clients and matching their hostname. See the [subscriptions server](subscriptions.md#standalone-subscription-server)
+and [configurations server](configurations.md) guides for publication commands.
 
 ## The client updates server alone
 

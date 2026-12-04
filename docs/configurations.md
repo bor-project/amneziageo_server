@@ -5,6 +5,9 @@ creates or exports profiles in the panel, prepares a publication, and imports it
 server stores each accepted version and reads the latest one on each request. It can run independently of the
 VPN, panel, subscriptions server, and updates server.
 
+Use the [component installer](install.md#install-standalone-components) to install the role as a
+native package or Docker service.
+
 ## Build and run
 
 Build the package from a source checkout with .NET 10.

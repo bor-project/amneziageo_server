@@ -728,7 +728,7 @@ refresh_self() {
       ;;
   esac
 
-  if [ -s "$next" ] && bash -n "$next" 2> /dev/null; then
+  if [ -s "$next" ] && bash -n "$next" 2> /dev/null && component_menu_compatible "$next"; then
     chmod 755 "$next"
     mv -f "$next" "$self"
   else
@@ -740,7 +740,7 @@ refresh_self() {
 settle_self() {
   if [ "${given[host_menu]:-yes}" = yes ]; then
     refresh_self new
-  elif grep -qs '^# Manages the AmneziaGeo server on this host' "$self"; then
+  elif grep -qs '^# Manages the AmneziaGeo server on this host' "$self" && ! has_standalone_components; then
     drop_shortcuts
     rm -f "$self"
   fi
@@ -2174,6 +2174,8 @@ ask_license() {
     if [ "${1:-panel}" = updates ]; then
       say "The releases this server hands to the apps are yours: you answer for them and for the laws that apply."
       say "The menu asks GitHub for new versions; nothing about this server is sent."
+    elif [ "${1:-panel}" = components ]; then
+      say "The menu asks GitHub for new versions."
     else
       say "Your clients' traffic passes through this server: you answer for it and for the laws that apply."
       say "The server asks GitHub for new versions; nothing about this server or its clients is sent."
@@ -2888,18 +2890,22 @@ final_check() {
   fi
 }
 
-# Asks what the installation puts on the host: the panel, which serves the client updates itself, or the client updates
-# server alone.
+# Selects what to install.
 ask_role() {
   if [ -z "${given[role]+set}" ]; then
     say "  1. Panel"
     say "  2. Client updates server"
+    say "  3. All standalone components"
+    say "  4. Selected standalone components"
   fi
 
   answer role "What to install" 1
   case ${given[role]} in
+    1 | panel) given[role]=panel ;;
     2 | updates) given[role]=updates ;;
-    *) given[role]=panel ;;
+    3 | full) given[role]=full ;;
+    4 | components) given[role]=components ;;
+    *) bad "choose panel, updates, full or components"; return 1 ;;
   esac
 }
 
@@ -3012,7 +3018,25 @@ install_host_locked() {
 
 # Runs the selected installation.
 install_host_run() {
-  case $([ -z "$installation_resumed" ] && role) in
+  local existing
+  existing=$([ -z "$installation_resumed" ] && role)
+  if [ -n "${given[role]+set}" ] || [ "$existing" = none ] || on_terminal; then
+    ask_role || return 1
+  fi
+
+  case ${given[role]:-} in
+    full)
+      given[components]=all
+      install_components
+      return
+      ;;
+    components)
+      install_components
+      return
+      ;;
+  esac
+
+  case $existing in
     panel)
       say "the panel is already on this host as a $(kind): item 2 updates it"
       return 0
@@ -3023,8 +3047,7 @@ install_host_run() {
       ;;
   esac
 
-  ask_role
-  if [ "${given[role]}" = updates ]; then
+  if [ "${given[role]:-panel}" = updates ]; then
     install_updates
   else
     install_panel
@@ -3635,8 +3658,10 @@ uninstall_panel() {
   fi
 
   say "left on the host: the amneziawg module, $forwarding_conf"
-  drop_shortcuts
-  rm -f "$self"
+  if ! has_standalone_components; then
+    drop_shortcuts
+    rm -f "$self"
+  fi
   good "the panel is off the host"
   exit 0
 }
@@ -4832,7 +4857,11 @@ updates_restart_policy() {
 
 # Writes the compose project of the client updates server.
 write_updates_compose() {
-  local name policy
+  local name policy reference=${1:-}
+  if [ -z "$reference" ]; then
+    reference=$(sed -nE 's#^    image: (ghcr\.io/bor-project/amneziageo-updates@sha256:[a-f0-9]{64})$#\1#p' "$updates_dir/compose.yaml" 2> /dev/null)
+    reference=${reference:-$updates_image:'${AMNEZIAGEO_UPDATES_TAG:-latest}'}
+  fi
   name=$(updates_certificate)
   policy=$(updates_restart_policy)
   {
@@ -4841,7 +4870,7 @@ name: amneziageo-updates
 
 services:
   updates:
-    image: $updates_image:\${AMNEZIAGEO_UPDATES_TAG:-latest}
+    image: $reference
     container_name: amneziageo-updates
     network_mode: host
     env_file:
@@ -4871,7 +4900,7 @@ refresh_updates_menu() {
   local work
   work=$(mktemp -d) || return 0
   if docker cp amneziageo-updates:/opt/amneziageo-updates/amneziageo-server "$work/menu" > /dev/null 2>&1 \
-    && bash -n "$work/menu" && ! cmp -s "$work/menu" "$self"; then
+    && bash -n "$work/menu" && ! cmp -s "$work/menu" "$self" && component_menu_compatible "$work/menu"; then
     install -m 755 "$work/menu" "$self"
   fi
 
@@ -4906,7 +4935,7 @@ updates_container() {
   mkdir -p "$updates_dir" || return 1
   adopt_updates || return 1
   printf 'AMNEZIAGEO_UPDATES_TAG=%s\n' "$version" > "$updates_dir/.env" || return 1
-  write_updates_compose || return 1
+  write_updates_compose "$updates_image:"'${AMNEZIAGEO_UPDATES_TAG:-latest}' || return 1
   apply_updates_container || return 1
   if [ "$(role)" = updates ]; then
     refresh_updates_menu
@@ -4918,7 +4947,7 @@ updates_container() {
 # Downloads the client updates server of the newest release of a channel, checks it against the key of the releases and
 # puts it on as a package.
 updates_package() {
-  local channel=$1 work found tag version file want rc autostart
+  local channel=$1 work found tag version file want rc
   step "the package"
   work=$(mktemp -d) || return 1
   found=$(manifest "$channel" "$work") || { rm -rf "$work"; return 1; }
@@ -4945,16 +4974,33 @@ updates_package() {
     return 1
   fi
 
-  autostart=$(updates_autostart_state)
   rc=0
-  tar -xzf "$work/$file" -C "$work" && "$work/amneziageo-updates/install.sh" || rc=$?
+  tar -xzf "$work/$file" -C "$work" && install_updates_archive "$work/amneziageo-updates" || rc=$?
   rm -rf "$work"
+  return "$rc"
+}
+
+# Installs the verified updates package.
+install_updates_archive() (
+  local rc=0 autostart saved_menu=
+  autostart=$(updates_autostart_state)
+  if grep -qs '^components_main() {' "$self"; then
+    saved_menu=$(mktemp) || return 1
+    trap 'rm -f -- "$saved_menu"' EXIT
+    cp -- "$self" "$saved_menu" || return 1
+  fi
+
+  bash "$1/install.sh" || rc=$?
+  if [ -n "$saved_menu" ] && ! grep -qs '^components_main() {' "$self"; then
+    install -m 755 "$saved_menu" "$self" || rc=1
+  fi
+
   if [ "$autostart" = off ] && systemctl is-enabled --quiet "$updates_unit"; then
     systemctl disable --quiet "$updates_unit" || return 1
   fi
 
   return "$rc"
-}
+)
 
 # Waits up to a minute for the client updates server to answer.
 wait_updates() {
@@ -5289,6 +5335,369 @@ install_updates() {
   installation_complete=1
 }
 
+# Detects the installed backend of one standalone role.
+component_kind() {
+  local name=amneziageo-$1
+  if [ "$1" = updates ]; then
+    updates_kind
+  elif [ -L "/opt/$name/current" ] && [ -f "/etc/systemd/system/$name.service" ]; then
+    printf package
+  elif [ -f "/opt/$name/compose.yaml" ]; then
+    printf docker
+  else
+    printf none
+  fi
+}
+
+# Checks whether the host has a standalone role.
+has_standalone_components() {
+  [ "$(updates_kind)" != none ] || [ "$(component_kind subscriptions)" != none ] ||
+    [ "$(component_kind configs)" != none ]
+}
+
+# Retains component management when refreshing an older command.
+component_menu_compatible() {
+  ! grep -qs '^components_main() {' "$self" || grep -qs '^components_main() {' "$1"
+}
+
+# Prints installation and runtime state of one role.
+component_status() {
+  local component=$1 backend name=amneziageo-$1 installed=true autostart=false state=stopped policy
+  if [ "$component" = updates ]; then
+    updates_component_status
+    return
+  fi
+
+  backend=$(component_kind "$component")
+  case $backend in
+    package)
+      if systemctl is-active --quiet "$name"; then
+        state=running
+      fi
+      if systemctl is-enabled --quiet "$name" 2> /dev/null; then
+        autostart=true
+      fi
+      ;;
+    docker)
+      if [ "$(docker inspect -f '{{.State.Status}}' "$name" 2> /dev/null)" = running ]; then
+        state=running
+      fi
+      policy=$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$name" 2> /dev/null) ||
+        policy=$(sed -n 's/^AMNEZIAGEO_COMPONENT_RESTART=//p' "/opt/$name/.env" 2> /dev/null | tail -1)
+      if [ -n "$policy" ] && [ "$policy" != no ]; then
+        autostart=true
+      fi
+      ;;
+    none)
+      installed=false
+      state='not installed'
+      ;;
+  esac
+
+  printf '{"installed":%s,"kind":"%s","state":"%s","autostart":%s}\n' "$installed" "$backend" "$state" "$autostart"
+}
+
+# Manages standalone roles without a panel.
+components_main() {
+  local action=${1:-} component=${2:-}
+  if [ "$#" -eq 2 ] && [ "$action" = status ] && [ "$component" = --json ]; then
+    printf '{"updates":%s,"subscriptions":%s,"configs":%s}\n' \
+      "$(component_status updates)" "$(component_status subscriptions)" "$(component_status configs)"
+    return
+  fi
+
+  if [ "$#" -ne 2 ]; then
+    usage
+    return 1
+  fi
+
+  case $action:$component in
+    start:updates) updates_start; return ;;
+    stop:updates) updates_stop; return ;;
+    start:subscriptions | stop:subscriptions | start:configs | stop:configs) component_service "$action" "$component" ;;
+    *) usage; return 1 ;;
+  esac
+}
+
+# Starts or stops one standalone service.
+component_service() (
+  local action=$1 component=$2 name=amneziageo-$2 project
+  install -d -m 700 /run/amneziageo-components || return 1
+  exec 9>"/run/amneziageo-components/$component.lock" || return 1
+  flock 9 || return 1
+  case $(component_kind "$component") in
+    package) systemctl "$action" "$name" 9>&- ;;
+    docker)
+      project=/opt/$name
+      (
+        cd "$project" || exit 1
+        unset AMNEZIAGEO_COMPONENT_IMAGE AMNEZIAGEO_COMPONENT_RESTART
+        case $action in
+          start) docker compose --env-file .env -f compose.yaml -p "$name" up -d --wait --wait-timeout 60 "$component" ;;
+          stop) docker compose --env-file .env -f compose.yaml -p "$name" stop "$component" ;;
+        esac
+      )
+      ;;
+    *) bad "the $component component is not installed"; return 1 ;;
+  esac
+)
+
+# Orders and validates the selected roles.
+component_selection() {
+  local input=$1 item option
+  local -a parts
+  local -A selected=()
+
+  if [ "$input" = all ]; then
+    printf '%s\n' updates subscriptions configs
+    return
+  fi
+
+  if [[ ! $input =~ ^[a-z]+(,[a-z]+)*$ ]]; then
+    bad "enter updates, subscriptions, configs or a comma-separated selection"
+    return 1
+  fi
+
+  IFS=, read -r -a parts <<< "$input"
+  for item in "${parts[@]}"; do
+    case $item in
+      updates | subscriptions | configs) ;;
+      *) bad "unknown component: $item"; return 1 ;;
+    esac
+
+    if [ -n "${selected[$item]+set}" ]; then
+      bad "the $item component was selected twice"
+      return 1
+    fi
+
+    selected[$item]=1
+  done
+
+  for option in updates subscriptions configs; do
+    if [ -n "${selected[$option]+set}" ]; then
+      printf '%s\n' "$option"
+    fi
+  done
+}
+
+# Reads the verified manifest entries for the selected roles.
+component_artifacts() {
+  python3 - "$@" <<'PYTHON'
+import json
+import re
+import sys
+
+path, mode, version, arch, *components = sys.argv[1:]
+if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", version):
+    sys.exit("invalid component release version")
+
+def digest(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value)
+
+try:
+    with open(path, encoding="utf-8") as file:
+        manifest = json.load(file)
+
+    if mode == "docker" and any(role != "updates" for role in components):
+        helper = manifest["componentsInstaller"]
+        if helper["name"] != "components-docker.sh" or not digest(helper["sha256"]):
+            sys.exit("invalid Docker installer in the component release")
+        print("installer", helper["name"], helper["sha256"])
+
+    for role in components:
+        entry = manifest[role]
+        if mode == "package":
+            filename = f"amneziageo-{role}-{version}-linux-{arch}.tar.gz"
+            matches = [item for item in entry["packages"] if item["name"] == filename and item["arch"] == arch]
+            if len(matches) != 1 or not digest(matches[0]["sha256"]):
+                sys.exit(f"invalid {role} package in the component release")
+            print(role, filename, matches[0]["sha256"])
+        else:
+            image = entry["image"]
+            pattern = f"ghcr\\.io/bor-project/amneziageo-{role}@sha256:[a-f0-9]{{64}}"
+            if not isinstance(image, str) or not re.fullmatch(pattern, image):
+                sys.exit(f"invalid {role} image in the component release")
+            print(role, image, "-")
+except (KeyError, TypeError, ValueError):
+    sys.exit("the signed release does not provide the selected components in this installation mode")
+PYTHON
+}
+
+# Downloads and verifies a release asset.
+component_fetch() {
+  local tag=$1 file=$2 hash=$3 work=$4
+  fetch "$tag" "$file" "$work" || return 1
+  if ! printf '%s  %s\n' "$hash" "$work/$file" | sha256sum --check --status; then
+    bad "$file does not match the manifest of $tag"
+    return 1
+  fi
+}
+
+# Installs the management command.
+install_component_menu() {
+  if [ -f "$self" ] && grep -qs '^components_main() {' "$self"; then
+    return 0
+  fi
+
+  local next
+  next=$(mktemp "$self.XXXXXX") || return 1
+  if ! install -m 755 "$installer_source" "$next" || ! mv -fT "$next" "$self"; then
+    rm -f -- "$next"
+    return 1
+  fi
+}
+
+# Installs a fresh updates role with its existing package or compose layout.
+install_component_updates() {
+  local mode=$1 artifact=$2 version=$3 channel=$4 result
+  if [ ! -f "$updates_env" ]; then
+    settle_updates "$(free_port 8445 tcp)" || return 1
+  fi
+
+  if [ "$mode" = package ]; then
+    install_updates_archive "$artifact" || return 1
+  else
+    mkdir -p "$updates_dir" || return 1
+    if [ -f "$updates_dir/.env" ]; then
+      bad "$updates_dir/.env exists without a compose project"
+      return 1
+    fi
+
+    result=0
+    printf 'AMNEZIAGEO_UPDATES_TAG=%s\n' "$version" > "$updates_dir/.env" &&
+      write_updates_compose "$artifact" &&
+      ucompose create || result=$?
+    if [ "$result" -ne 0 ]; then
+      if [ -z "$(ucompose ps -aq updates 2> /dev/null)" ]; then
+        rm -f -- "$updates_dir/compose.yaml" "$updates_dir/.env"
+      fi
+      return "$result"
+    fi
+  fi
+
+  printf '%s\n' "$channel" > "$updates_etc/channel"
+}
+
+# Prepares all artifacts and installs missing roles.
+components_apply() (
+  local mode=$1 channel=$2 work found tag version items component artifact hash
+  local -A artifacts=()
+  shift 2
+
+  work=$(mktemp -d) || return 1
+  trap 'rm -rf -- "$work"' EXIT
+  found=$(manifest "$channel" "$work") || return 1
+  tag=${found%% *}
+  version=${found#* }
+  items=$(component_artifacts "$work/update.json" "$mode" "$version" "$(release_arch)" "$@") || return 1
+  while read -r component artifact hash; do
+    if [ "$component" = installer ]; then
+      component_fetch "$tag" "$artifact" "$hash" "$work" || return 1
+      bash -n "$work/$artifact" || return 1
+    elif [ "$mode" = package ]; then
+      component_fetch "$tag" "$artifact" "$hash" "$work" || return 1
+      tar --no-same-owner -xzf "$work/$artifact" -C "$work" || return 1
+      artifact=$work/amneziageo-$component
+      if [ ! -f "$artifact/install.sh" ] || ! bash -n "$artifact/install.sh"; then
+        bad "the $component package has no usable installer"
+        return 1
+      fi
+    elif ! docker image inspect "$artifact" > /dev/null 2>&1; then
+      docker pull "$artifact" || return 1
+    fi
+
+    artifacts[$component]=$artifact
+  done <<< "$items"
+
+  if [ -n "${artifacts[installer]:-}" ]; then
+    # shellcheck disable=SC1090
+    . "$work/${artifacts[installer]}" || return 1
+  fi
+
+  install_component_menu || return 1
+  for component in "$@"; do
+    artifact=${artifacts[$component]}
+    if [ "$component" = updates ]; then
+      install_component_updates "$mode" "$artifact" "$version" "$channel" || return 1
+    elif [ "$mode" = package ]; then
+      bash "$artifact/install.sh" "$component" || return 1
+    else
+      component_docker_install "$component" "$artifact" || return 1
+    fi
+
+    good "installed $component ($mode)"
+  done
+)
+
+# Installs the requested standalone roles.
+install_components() {
+  local selected component backend program
+  local -a pending=()
+  if [ "$(kind)" = container ]; then
+    bad "run component installation on the Docker host"
+    return 1
+  fi
+  if [ -n "${given[restore]:-}" ]; then
+    bad "a panel backup can only be restored with the panel installation"
+    return 1
+  fi
+
+  answer components "Components (updates,subscriptions,configs or all)" ""
+  selected=$(component_selection "${given[components]}") || return 1
+  answer kind "Install as (package or docker)" package
+  case ${given[kind]} in
+    1 | package) given[kind]=package ;;
+    2 | docker) given[kind]=docker ;;
+    *) bad "choose package or docker"; return 1 ;;
+  esac
+
+  while read -r component; do
+    backend=$(component_kind "$component")
+    if [ "$backend" = none ]; then
+      pending+=("$component")
+    elif [ "$backend" = "${given[kind]}" ]; then
+      say "$component is already installed ($backend)"
+    else
+      bad "$component is already installed as $backend"
+      return 1
+    fi
+  done <<< "$selected"
+
+  if [ "${#pending[@]}" -eq 0 ]; then
+    return 0
+  fi
+
+  ask_license components || return 1
+  answer channel "Release channel (stable or test)" stable
+  case ${given[channel]} in
+    1 | stable) given[channel]=stable ;;
+    2 | test | beta) given[channel]=test ;;
+    *) bad "choose stable or test"; return 1 ;;
+  esac
+
+  say "Components to install (${given[kind]}): ${pending[*]}"
+  answer_yes go "Go on?" yes || return 0
+  if [ -z "$(release_arch)" ]; then
+    bad "there are no releases for $(uname -m)"
+    return 1
+  fi
+
+  for program in curl openssl python3 sha256sum tar; do
+    if ! command -v "$program" > /dev/null 2>&1; then
+      bad "install $program and run the installer again"
+      return 1
+    fi
+  done
+
+  if [ "${given[kind]}" = docker ]; then
+    need_docker
+  fi
+
+  components_apply "${given[kind]}" "${given[channel]}" "${pending[@]}" || return 1
+  say "Run amneziageo-server components status --json to view the installed roles."
+  installation_complete=1
+}
+
 # Items 2 and 3: moves the client updates server to the newest release of its channel, of the test channel for a beta.
 updates_update() {
   local state
@@ -5369,8 +5778,10 @@ updates_uninstall() {
     say "the releases stay in $updates_data, the token and the settings in $updates_etc"
   fi
 
-  drop_shortcuts
-  rm -f "$self"
+  if ! has_standalone_components; then
+    drop_shortcuts
+    rm -f "$self"
+  fi
   good "the client updates server is off the host"
   exit 0
 }
@@ -6009,10 +6420,11 @@ usage() {
 usage:
   amneziageo-server                    open the menu
   amneziageo-server install [--restore <file>] [--answers <file>] [--resume]
-                                       ask what goes on the host, the panel or the client updates
-                                       server alone, look the host over, ask what it needs and put
-                                       it on, the panel on a backup downloaded from a panel, with
-                                       answers of a file
+                                       install the panel or standalone components; read saved answers
+  amneziageo-server components status --json
+                                       read installation and runtime state of all standalone roles
+  amneziageo-server components start | stop <updates|subscriptions|configs>
+                                       start or stop one standalone role
   amneziageo-server install --resume   continue the unfinished installation with its saved answers
   amneziageo-server restore <file>     put a backup downloaded from a panel in place of the database
   amneziageo-server update [beta]      move the panel to the newest release, of the test channel for beta
@@ -6053,6 +6465,12 @@ main() {
   need_root
   if [ "$#" -eq 3 ] && [ "$1" = updates ] && [ "$2" = status ] && [ "$3" = --json ]; then
     updates_component_status
+    return
+  fi
+
+  if [ "${1:-}" = components ]; then
+    shift
+    components_main "$@"
     return
   fi
 
