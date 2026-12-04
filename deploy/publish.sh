@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Builds the panel into a package a server takes as it is, whole or its web interface alone; beside a whole package
-# lie its files packed one by one and their list. With --updates it builds the client updates server with its web
-# interface into a package of its own. VERSION names the version of the build, RUNTIME the platform it runs on.
+# Packages the panel, its web interface, or a standalone service. VERSION and RUNTIME select the version and platform.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,12 +19,17 @@ case ${1:-} in
     kind=updates
     shift
     ;;
+  --subscriptions)
+    kind=subscriptions
+    shift
+    ;;
 esac
 
 case $kind in
   ui) out=${1:-$root/out/amneziageo-web} ;;
   proxy) out=${1:-$root/out/amneziageo-proxy} ;;
   updates) out=${1:-$root/out/amneziageo-updates} ;;
+  subscriptions) out=${1:-$root/out/amneziageo-subscriptions} ;;
   *) out=${1:-$root/out/amneziageo-server} ;;
 esac
 
@@ -90,6 +93,21 @@ if [ "$kind" = updates ]; then
   install -m 755 "$root/deploy/updates-install.sh" "$out/install.sh"
   install -m 644 "$root/deploy/amneziageo-updates.service" "$out/"
   install -m 755 "$root/deploy/amneziageo-server" "$out/"
+  tar --owner=0 --group=0 --numeric-owner -czf "$out.tar.gz" -C "$(dirname "$out")" "$(basename "$out")"
+  echo "$(cat "$out/release") $(du -sh "$out.tar.gz" | cut -f1) $out.tar.gz"
+  exit 0
+fi
+
+if [ "$kind" = subscriptions ]; then
+  dotnet publish "$root/amneziageo-server/AmneziaGeo.Server.Subscriptions.Host" \
+    --configuration Release \
+    --runtime "$runtime" \
+    --self-contained true \
+    --nologo \
+    ${version:+-p:Version=$version} \
+    --output "$out"
+  npm --prefix "$root/amneziageo-web" run build:subscriptions -- --outDir "$(cd "$out" && pwd)/wwwroot"
+  printf '%s\n' "${version:-$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$root/Directory.Build.props")}" > "$out/version"
   tar --owner=0 --group=0 --numeric-owner -czf "$out.tar.gz" -C "$(dirname "$out")" "$(basename "$out")"
   echo "$(cat "$out/release") $(du -sh "$out.tar.gz" | cut -f1) $out.tar.gz"
   exit 0

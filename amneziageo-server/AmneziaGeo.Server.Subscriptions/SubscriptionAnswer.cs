@@ -4,18 +4,17 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using AmneziaGeo.Server.Api.Auth;
-using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Crypto;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Core.Tls;
-using AmneziaGeo.Server.Dal;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 
-namespace AmneziaGeo.Server.Api.Subscriptions;
+namespace AmneziaGeo.Server.Subscriptions;
 
 /// <summary>
 /// The configuration a device asks to hold.
@@ -149,7 +148,7 @@ public static class SubscriptionAnswer
         }
 
         using var scope = scopes.CreateScope();
-        var feed = await scope.ServiceProvider.GetRequiredService<SubscriptionFeed>()
+        var feed = await scope.ServiceProvider.GetRequiredService<ISubscriptionSource>()
             .ReadAsync(id, context.Request.Host.Host, context.RequestAborted)
             .ConfigureAwait(false);
         if (feed is null)
@@ -205,10 +204,10 @@ public static class SubscriptionAnswer
         }
 
         using var scope = scopes.CreateScope();
-        var feed = await scope.ServiceProvider.GetRequiredService<SubscriptionFeed>()
+        var feed = await scope.ServiceProvider.GetRequiredService<ISubscriptionSource>()
             .ReadAsync(id, context.Request.Host.Host, context.RequestAborted)
             .ConfigureAwait(false);
-        var sheet = feed?.Sheets.FirstOrDefault(one => string.Equals(ConfigItems.Id(one.MemberId), config, StringComparison.Ordinal));
+        var sheet = feed?.Sheets.FirstOrDefault(one => string.Equals(one.MemberId.ToString(CultureInfo.InvariantCulture), config, StringComparison.Ordinal));
         if (sheet is null)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -334,10 +333,9 @@ public static class SubscriptionAnswer
 
         using var scope = scopes.CreateScope();
         var services = scope.ServiceProvider;
-        var members = await services.GetRequiredService<ClientStore>()
-            .SubscribedAsync(id, context.RequestAborted)
-            .ConfigureAwait(false);
-        if (!members.Any(member => string.Equals(member.PublicKey, key, StringComparison.Ordinal)))
+        var allowed = await services.GetRequiredService<ISubscriptionSource>()
+            .HasKeyAsync(id, key, context.RequestAborted).ConfigureAwait(false);
+        if (!allowed)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
 
@@ -388,7 +386,7 @@ public static class SubscriptionAnswer
     {
         context.Response.StatusCode = StatusCodes.Status400BadRequest;
 
-        return context.Response.WriteAsJsonAsync(new Failure(code, message), context.RequestAborted);
+        return context.Response.WriteAsJsonAsync(new { error = code, message }, context.RequestAborted);
     }
 
     private static string Busy(HttpContext context) =>
@@ -400,7 +398,7 @@ public static class SubscriptionAnswer
     /// Returns the host a subscription address names: the first domain of the subscriptions, then of the panel, then
     /// the host given.
     /// </summary>
-    internal static string Name(SubscriptionSettings settings, PanelSettings panel, string host)
+    public static string Name(SubscriptionSettings settings, PanelSettings panel, string host)
     {
         if (settings.Domains.Count > 0)
         {
