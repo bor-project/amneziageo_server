@@ -23,6 +23,10 @@ case ${1:-} in
     kind=subscriptions
     shift
     ;;
+  --configs)
+    kind=configs
+    shift
+    ;;
 esac
 
 case $kind in
@@ -30,6 +34,7 @@ case $kind in
   proxy) out=${1:-$root/out/amneziageo-proxy} ;;
   updates) out=${1:-$root/out/amneziageo-updates} ;;
   subscriptions) out=${1:-$root/out/amneziageo-subscriptions} ;;
+  configs) out=${1:-$root/out/amneziageo-configs} ;;
   *) out=${1:-$root/out/amneziageo-server} ;;
 esac
 
@@ -98,15 +103,17 @@ if [ "$kind" = updates ]; then
   exit 0
 fi
 
-if [ "$kind" = subscriptions ]; then
-  dotnet publish "$root/amneziageo-server/AmneziaGeo.Server.Subscriptions.Host" \
+if [ "$kind" = subscriptions ] || [ "$kind" = configs ]; then
+  dotnet publish "$root/amneziageo-server/AmneziaGeo.Server.${kind^}.Host" \
     --configuration Release \
     --runtime "$runtime" \
     --self-contained true \
     --nologo \
     ${version:+-p:Version=$version} \
     --output "$out"
-  npm --prefix "$root/amneziageo-web" run build:subscriptions -- --outDir "$(cd "$out" && pwd)/wwwroot"
+  if [ "$kind" = subscriptions ]; then
+    npm --prefix "$root/amneziageo-web" run build:subscriptions -- --outDir "$(cd "$out" && pwd)/wwwroot"
+  fi
   printf '%s\n' "${version:-$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$root/Directory.Build.props")}" > "$out/version"
   tar --owner=0 --group=0 --numeric-owner -czf "$out.tar.gz" -C "$(dirname "$out")" "$(basename "$out")"
   echo "$(cat "$out/release") $(du -sh "$out.tar.gz" | cut -f1) $out.tar.gz"
