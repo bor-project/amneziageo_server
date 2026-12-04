@@ -35,6 +35,13 @@ export interface Obfuscation {
   disableCookies: boolean
 }
 
+export interface ConfigSubnetOverlap {
+  name: string
+  range: string
+  otherName: string
+  otherRange: string
+}
+
 export interface Config {
   id: number
   name: string
@@ -50,6 +57,7 @@ export interface Config {
   offlineAfter: number
   isEnabled: boolean
   isDefault: boolean
+  subnetOverlap?: ConfigSubnetOverlap | null
   nat: boolean
   opened: boolean
   inbound: Inbound
@@ -210,10 +218,20 @@ export function downedOf(error: unknown): Downed | null {
     : null
 }
 
+export function subnetOverlapText(t: Text, overlap: ConfigSubnetOverlap): string {
+  return t("configs.subnetOverlap", {
+    name: overlap.name, range: overlap.range, other: overlap.otherName, otherRange: overlap.otherRange,
+  })
+}
+
 export function failure(t: Text, error: unknown): string {
   if (axios.isAxiosError(error) && error.response?.data?.error === "ipv6-check-failed") return t("error.ipv6CheckFailed")
   if (axios.isAxiosError(error) && error.response?.data?.error === "ipv6-address-unavailable") return t("error.ipv6AddressUnavailable")
   if (axios.isAxiosError(error) && error.response?.data?.error === "ipv6-auto-address-taken") return t("error.ipv6AutoAddressTaken")
+  if (axios.isAxiosError(error) && error.response?.data?.error === "config-subnet-overlap") {
+    const overlap = error.response.data.conflict as ConfigSubnetOverlap | undefined
+    if (overlap) return subnetOverlapText(t, overlap)
+  }
   if (axios.isAxiosError(error) && error.response?.data?.error === "config-change-pending") return t("error.configChangePending")
   if (axios.isAxiosError(error) && error.response?.data?.error === "config-change-stale") return t("error.configChangeStale")
   const downed = downedOf(error)

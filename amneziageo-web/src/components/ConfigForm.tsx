@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react"
+import { TunnelFirewallAccess } from "@/components/TunnelFirewallAccess"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
 import { Link } from "react-router-dom"
@@ -14,7 +15,7 @@ import type { Inbound } from "@/api/clients"
 import { useDnsCheck, useResolver } from "@/api/dns"
 import { usePortState } from "@/api/firewall"
 import { useRoutingEntries } from "@/api/routingEntries"
-import type { Holding } from "@/api/firewall"
+import type { Holding, PortOwner } from "@/api/firewall"
 import { scopes } from "@/api/scopes"
 import { AppCaption } from "@/components/AppMark"
 import { DnsOutcome, DnsServerChoice } from "@/components/DnsField"
@@ -126,7 +127,6 @@ export function ConfigForm({
   const tcpAhead = able && opened && tcpMoved
   const udp = usePortState(draft.listenPort, draft.isEnabled && !draft.udpPrivate && !udpAhead && !opening, "udp")
   const tcp = usePortState(servicesAt, draft.isEnabled && !tcpAhead && !opening)
-  const running = saved !== undefined && saved.isEnabled ? saved : undefined
   const udpLabel = `${draft.listenPort}/udp`
   const tcpLabel = `${servicesAt}/tcp`
   const previous =
@@ -140,7 +140,10 @@ export function ConfigForm({
   const name = interfaceNameFault(t, draft.name, [...others.map((one) => one.name), ...(self !== undefined && interfaceNameValue(draft.name) === start.name ? [] : outbounds.map((one) => one.name))])
   const address = addressFault(t, draft.address)
   const host = hostFault(t, draft)
-  const edited = !same(applied, start) || opening
+  const changed = !same(draft, start) || amnezia === isPlainObfuscation(start.obfuscation)
+  const owner: PortOwner | null = saved?.isEnabled === true && !changed ? { kind: "endpoint", id: saved.id } : null
+  const staged = opening && applied.isEnabled
+  const edited = !same(applied, start) || staged
   const { leave, prompt } = useEditorExit(edited || text.length > 0, pending || read.isPending || profile.isPending)
   const check = useDnsCheck({ id: self, config: applied })
   const files = useResolver(false).data?.filesMode
@@ -199,7 +202,7 @@ export function ConfigForm({
     }
 
     setSubmitted(applied)
-    onSave(applied, opening ? { opened: true } : {}, leave)
+    onSave(applied, staged ? { opened: true } : {}, leave)
   }
 
   function protocol(enabled: boolean) {
@@ -320,8 +323,8 @@ export function ConfigForm({
                 ahead={udpAhead}
                 able={able}
                 manual={manual(t, reach, udpLabel, "configs.portClosed")}
-                owner={running !== undefined && !udpMoved ? { kind: "endpoint", id: running.id } : null}
-                staged={opening}
+                owner={owner}
+                staged={staged}
                 onStage={setOpening}
               />
             )
@@ -389,13 +392,16 @@ export function ConfigForm({
                 ahead={tcpAhead}
                 able={able}
                 manual={manual(t, reach, tcpLabel, "configs.portClosed")}
-                owner={running !== undefined && !tcpMoved ? { kind: "endpoint", id: running.id } : null}
-                staged={opening}
+                owner={owner}
+                staged={staged}
                 onStage={setOpening}
               />
             )
           }
         />
+        {draft.isEnabled && (
+          <TunnelFirewallAccess id={self} owner={owner} available={able} managed={opened} staged={staged} onStage={setOpening} />
+        )}
       </Part>
 
       {proxy.length > 0 && <div className="text-sm text-alarm">{proxy}</div>}

@@ -67,7 +67,8 @@ public sealed record ConfigResponse(
     bool RequireUpdate = false,
     bool UdpPrivate = false,
     bool HasPresharedKey = false,
-    string Ipv6AutoAddress = "");
+    string Ipv6AutoAddress = "",
+    ConfigSubnetOverlap? SubnetOverlap = null);
 
 /// <summary>
 /// An endpoint as the interface sends it; keep leaves a port the panel held open and holds no longer open in the

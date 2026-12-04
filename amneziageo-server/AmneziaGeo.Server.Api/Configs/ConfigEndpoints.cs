@@ -57,7 +57,7 @@ public static partial class ConfigEndpoints
         var found = await store.ListAsync(ct).ConfigureAwait(false);
         var secrets = Secrets(context);
 
-        return Results.Ok(found.Select(config => ConfigAnswers.Config(config, secrets)).ToArray());
+        return Results.Ok(found.Select(config => Describe(config, secrets, found)).ToArray());
     }
 
     private static async Task<IResult> FindAsync(long id, HttpContext context, ConfigStore store, CancellationToken ct)
@@ -66,7 +66,7 @@ public static partial class ConfigEndpoints
 
         return found is null
             ? Refuse(StatusCodes.Status404NotFound, "unknown-config", $"there is no endpoint under the number {id}")
-            : Results.Ok(ConfigAnswers.Config(found, Secrets(context)));
+            : Results.Ok(Describe(found, Secrets(context), await store.ListAsync(ct).ConfigureAwait(false)));
     }
 
     private static async Task<IResult> DraftAsync(
@@ -79,10 +79,12 @@ public static partial class ConfigEndpoints
         CancellationToken ct)
     {
         var wanted = string.IsNullOrWhiteSpace(name) ? "awg0" : name.Trim();
-        var fresh = ConfigDefaults.Fresh(wanted);
+        var endpoints = await store.ListAsync(ct).ConfigureAwait(false);
+        var address = ConfigSubnets.Suggest(endpoints);
+        var fresh = ConfigDefaults.Fresh(wanted) with { Address = address is null ? [] : [address] };
         var port = await store.FreePortAsync(fresh.ListenPort, ct).ConfigureAwait(false);
         var host = ConfigHosts.Guess(
-            await store.ListAsync(ct).ConfigureAwait(false),
+            endpoints,
             await panels.ReadAsync(ct).ConfigureAwait(false),
             options.CertificateRoot,
             context.Request.Host.Host,
@@ -150,6 +152,11 @@ public static partial class ConfigEndpoints
         }
 
         using var hold = await keeper.HoldAsync(ct).ConfigureAwait(false);
+        if (await store.SubnetConflictAsync(draft, null, ct).ConfigureAwait(false) is { } overlap)
+        {
+            return Explain(overlap);
+        }
+
         if (await services.CheckUdpAsync(ct, draft).ConfigureAwait(false) is { } udp)
         {
             return Refuse(409, udp.Error, udp.Message);
@@ -226,6 +233,11 @@ public static partial class ConfigEndpoints
         if (await RuleNaming.RefuseAsync(http, rules, RuleSide.Inbounds, held.Name, request.Rules, ct).ConfigureAwait(false) is { } refused)
         {
             return refused;
+        }
+
+        if (await store.SubnetConflictAsync(draft, held, ct).ConfigureAwait(false) is { } overlap)
+        {
+            return Explain(overlap);
         }
 
         var impact = await changes.PreviewAsync(held, draft, ct).ConfigureAwait(false);
@@ -316,17 +328,23 @@ public static partial class ConfigEndpoints
         }
 
         using var hold = await keeper.HoldAsync(ct).ConfigureAwait(false);
-        if (on
-            && await store.FindAsync(id, ct).ConfigureAwait(false) is { } held
-            && ConfigRules.CheckReach(held with { IsEnabled = true }) is { } unreached)
+        if (on && await store.FindAsync(id, ct).ConfigureAwait(false) is { } held)
         {
-            return Refuse(StatusCodes.Status400BadRequest, unreached.Code, unreached.Message);
-        }
+            var requested = held with { IsEnabled = true };
+            if (ConfigRules.CheckReach(requested) is { } unreached)
+            {
+                return Refuse(StatusCodes.Status400BadRequest, unreached.Code, unreached.Message);
+            }
 
-        if (on && await store.FindAsync(id, ct).ConfigureAwait(false) is { } requested
-            && await services.CheckUdpAsync(ct, requested with { IsEnabled = true }, id).ConfigureAwait(false) is { } udp)
-        {
-            return Refuse(409, udp.Error, udp.Message);
+            if (await store.SubnetConflictAsync(requested, held, ct).ConfigureAwait(false) is { } overlap)
+            {
+                return Explain(overlap);
+            }
+
+            if (await services.CheckUdpAsync(ct, requested, id).ConfigureAwait(false) is { } udp)
+            {
+                return Refuse(409, udp.Error, udp.Message);
+            }
         }
 
         var result = await store.SwitchAsync(id, on, ct).ConfigureAwait(false);
@@ -494,12 +512,17 @@ public static partial class ConfigEndpoints
             : done;
     }
 
-    private static IResult Explain(ConfigResult result) => Refuse(Status(result.Outcome), result.Code, result.Message);
+    private static ConfigResponse Describe(ServerConfig config, bool secrets, IReadOnlyList<ServerConfig> all) =>
+        ConfigAnswers.Config(config, secrets) with { SubnetOverlap = ConfigSubnets.Conflict(config, all) };
+
+    private static IResult Explain(ConfigResult result) => result.Conflict is { } conflict
+        ? Results.Json(new { error = result.Code, result.Message, conflict }, statusCode: Status(result.Outcome))
+        : Refuse(Status(result.Outcome), result.Code, result.Message);
 
     private static int Status(ConfigOutcome outcome) => outcome switch
     {
         ConfigOutcome.Unknown => StatusCodes.Status404NotFound,
-        ConfigOutcome.NameTaken or ConfigOutcome.PortTaken or ConfigOutcome.AddressTaken => StatusCodes.Status409Conflict,
+        ConfigOutcome.NameTaken or ConfigOutcome.PortTaken or ConfigOutcome.AddressTaken or ConfigOutcome.SubnetOverlap => StatusCodes.Status409Conflict,
         _ => StatusCodes.Status400BadRequest,
     };
 

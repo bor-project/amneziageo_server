@@ -209,13 +209,14 @@ public sealed class RouteApplier
     }
 
     /// <summary>
-    /// Puts the rules on the host anew when one of them names clients.
+    /// Refreshes the rules and DNS origins for the clients.
     /// </summary>
-    public async Task FollowClientsAsync(CancellationToken ct)
+    public async Task FollowClientsAsync(CancellationToken ct, bool rulesChanged = false)
     {
-        _book.Stir();
-        var plan = await ReadAsync(ct).ConfigureAwait(false);
-        if (plan.Legs.Any(leg => leg.Rule.Clients.Count > 0))
+        await _book.RefreshAsync(_templates, _geo, _files, _clients, ct).ConfigureAwait(false);
+        _book.NotifyRefreshed();
+        if (rulesChanged || (await ReadAsync(ct).ConfigureAwait(false)).Legs.Any(leg => leg.Rule.Clients.Count > 0
+            || leg.IsOnHost && leg.Rule.Inbounds.Count > 0 && leg.Rule.Protocol != RouteProtocol.BitTorrent))
         {
             await SettleAsync(ct).ConfigureAwait(false);
         }
@@ -227,7 +228,8 @@ public sealed class RouteApplier
     /// </summary>
     public async Task FollowStandInsAsync(CancellationToken ct)
     {
-        _book.Stir();
+        await _book.RefreshAsync(_templates, _geo, _files, _clients, ct).ConfigureAwait(false);
+        _book.NotifyRefreshed();
         var plan = await ReadAsync(ct).ConfigureAwait(false);
         if (plan.StandIns != await StandInsAsync(plan.Dns, ct).ConfigureAwait(false))
         {

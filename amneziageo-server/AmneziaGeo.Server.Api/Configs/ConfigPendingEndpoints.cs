@@ -23,6 +23,11 @@ public static partial class ConfigEndpoints
         {
             return Refuse(400, invalid.Code, invalid.Message);
         }
+        if (await store.SubnetConflictAsync(draft, held, ct).ConfigureAwait(false) is { } overlap)
+        {
+            return Explain(overlap);
+        }
+
         var preview = await changes.PreviewAsync(held, draft, ct).ConfigureAwait(false);
         return preview.AddressFault is { } fault ? Refuse(409, fault.Code, fault.Message) : Results.Ok(preview);
     }
@@ -36,9 +41,12 @@ public static partial class ConfigEndpoints
             return Results.NoContent();
         }
         var request = JsonSerializer.Deserialize<ConfigRequest>(pending.Payload) ?? throw new InvalidDataException("the pending interface change is empty");
-        var impact = await changes.PreviewAsync(held, ConfigAnswers.Draft(request, held), ct).ConfigureAwait(false);
+        var draft = ConfigAnswers.Draft(request, held);
+        var impact = await changes.PreviewAsync(held, draft, ct).ConfigureAwait(false);
+        var conflicts = await store.SubnetConflictAsync(draft, held, ct).ConfigureAwait(false);
         return Results.Ok(new PendingConfigBody(id, held.Name, pending.CreatedUtc,
-            ConfigDraftStore.Revision(held) != pending.BaseRevision || request.ExpectedClientsRevision != impact.ClientsRevision || impact.AddressFault is not null,
+            ConfigDraftStore.Revision(held) != pending.BaseRevision || request.ExpectedClientsRevision != impact.ClientsRevision
+                || impact.AddressFault is not null || conflicts is not null,
             impact, ConfigDraftStore.PayloadRevision(pending.Payload)));
     }
 
