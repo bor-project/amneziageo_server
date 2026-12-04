@@ -1,6 +1,7 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
 
-namespace AmneziaGeo.Server.Api.Subscriptions;
+namespace AmneziaGeo.Server.Subscriptions;
 
 /// <summary>
 /// The page a browser reads a subscription as, built with the panel.

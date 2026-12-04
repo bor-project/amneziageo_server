@@ -4,6 +4,7 @@ using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Api.Dns;
 using AmneziaGeo.Server.Api.Rules;
 using AmneziaGeo.Server.Api.Subscriptions;
+using AmneziaGeo.Server.Subscriptions;
 using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Awg.Client;

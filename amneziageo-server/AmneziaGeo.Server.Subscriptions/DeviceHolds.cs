@@ -1,4 +1,4 @@
-namespace AmneziaGeo.Server.Api.Subscriptions;
+namespace AmneziaGeo.Server.Subscriptions;
 
 /// <summary>
 /// What asking to hold a configuration produced.

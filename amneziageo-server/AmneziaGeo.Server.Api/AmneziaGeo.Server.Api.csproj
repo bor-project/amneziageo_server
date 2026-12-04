@@ -12,6 +12,7 @@
     <ProjectReference Include="..\AmneziaGeo.Server.Geo\AmneziaGeo.Server.Geo.csproj" />
     <ProjectReference Include="..\AmneziaGeo.Server.Routing\AmneziaGeo.Server.Routing.csproj" />
     <ProjectReference Include="..\AmneziaGeo.Server.Updates\AmneziaGeo.Server.Updates.csproj" />
+    <ProjectReference Include="..\AmneziaGeo.Server.Subscriptions\AmneziaGeo.Server.Subscriptions.csproj" />
   </ItemGroup>
 
   <ItemGroup>

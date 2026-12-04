@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Subscriptions;
 using AmneziaGeo.Server.Core.Tls;
 using AmneziaGeo.Server.Api.Proxies;
 using AmneziaGeo.Server.Core.Panel;
@@ -15,7 +16,7 @@ namespace AmneziaGeo.Server.Api.Subscriptions;
 /// <summary>
 /// Gathers what a subscription hands out.
 /// </summary>
-public sealed class SubscriptionFeed
+public sealed class SubscriptionFeed : ISubscriptionSource
 {
     private readonly ClientStore _clients;
 
@@ -174,6 +175,14 @@ public sealed class SubscriptionFeed
             identities.Add(endpoint.Id, selected);
             return selected;
         }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> HasKeyAsync(string id, string publicKey, CancellationToken ct)
+    {
+        var members = await _clients.SubscribedAsync(id, ct).ConfigureAwait(false);
+
+        return members.Any(member => string.Equals(member.PublicKey, publicKey, StringComparison.Ordinal));
     }
 
     // Keeps which of the clients the subscription hands out were handed a file that names the resolver.
