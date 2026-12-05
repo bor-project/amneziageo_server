@@ -911,6 +911,12 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<string>("ReceivedJson")
                         .HasColumnType("TEXT");
 
+                    b.Property<long>("ReplicaReceiveRevision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("ReplicaSendRevision")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("RolesJson")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -921,6 +927,64 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("FederationPeers", (string)null);
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationReplicaEntity", b =>
+                {
+                    b.Property<Guid>("PeerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("TokenHash")
+                        .HasColumnType("BLOB");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LinkId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("ReceivedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("PeerId", "TokenHash");
+
+                    b.HasIndex("ReceivedUtc");
+
+                    b.HasIndex("TokenHash");
+
+                    b.ToTable("FederationReplicas", (string)null);
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationReplicaGrantEntity", b =>
+                {
+                    b.Property<Guid>("PeerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ClientId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LinkId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("SourceTokenHash")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<byte[]>("TokenHash")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.HasKey("PeerId", "ClientId");
+
+                    b.HasIndex("ClientId");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.ToTable("FederationReplicaGrants", (string)null);
                 });
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.GeoSourceEntity", b =>
@@ -2097,6 +2161,30 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.HasOne("AmneziaGeo.Server.Dal.ConfigEntity", null)
                         .WithOne()
                         .HasForeignKey("AmneziaGeo.Server.Dal.ConfigDraftEntity", "ConfigId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationReplicaEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.FederationPeerEntity", null)
+                        .WithMany()
+                        .HasForeignKey("PeerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationReplicaGrantEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.ClientEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ClientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AmneziaGeo.Server.Dal.FederationPeerEntity", null)
+                        .WithMany()
+                        .HasForeignKey("PeerId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

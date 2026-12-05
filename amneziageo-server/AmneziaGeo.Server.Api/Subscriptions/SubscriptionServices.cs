@@ -23,6 +23,7 @@ public static class SubscriptionServices
         services.AddSingleton<SubscriptionServer>();
         services.AddHostedService(provider => provider.GetRequiredService<SubscriptionServer>());
         services.AddScoped<SubscriptionFeed>();
+        services.AddScoped<FederationReplicaFeeds>();
         services.AddScoped<ISubscriptionSource>(provider => provider.GetRequiredService<SubscriptionFeed>());
         services.AddSingleton(provider => SubscriptionPage.Of(provider.GetRequiredService<IWebHostEnvironment>()));
 

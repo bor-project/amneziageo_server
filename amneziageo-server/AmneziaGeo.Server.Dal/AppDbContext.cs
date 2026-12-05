@@ -376,6 +376,24 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
             entity.Property(peer => peer.Id).ValueGeneratedNever();
         });
 
+        builder.Entity<FederationReplicaGrantEntity>(entity =>
+        {
+            entity.ToTable("FederationReplicaGrants");
+            entity.HasKey(row => new { row.PeerId, row.ClientId });
+            entity.HasOne<FederationPeerEntity>().WithMany().HasForeignKey(row => row.PeerId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<ClientEntity>().WithMany().HasForeignKey(row => row.ClientId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(row => row.TokenHash).IsUnique();
+        });
+
+        builder.Entity<FederationReplicaEntity>(entity =>
+        {
+            entity.ToTable("FederationReplicas");
+            entity.HasKey(row => new { row.PeerId, row.TokenHash });
+            entity.HasOne<FederationPeerEntity>().WithMany().HasForeignKey(row => row.PeerId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(row => row.TokenHash);
+            entity.HasIndex(row => row.ReceivedUtc);
+        });
+
         builder.Entity<SeedEntity>(entity =>
         {
             entity.HasKey(seed => seed.Name);

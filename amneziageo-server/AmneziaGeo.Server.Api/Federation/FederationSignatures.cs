@@ -59,18 +59,36 @@ internal sealed class FederationSignatures(ILogger<FederationSignatures> logger)
     {
         var message = new FederationMessage(1, identity.ServerId, recipientId, linkId, revision, now,
             nonce ?? NewNonce(), replyTo, catalogs);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(message, FederationProtocol.Json);
+        return SignDocument(identity, message);
+    }
+
+    internal FederationMessage? Verify(
+        FederationSignedMessage? signed, FederationExchangeState peer, Guid recipientId, DateTimeOffset now)
+    {
+        var message = VerifyDocument<FederationMessage>(signed, peer, MaxPayloadBytes);
+        return message is { Version: 1, Revision: > 0 } && message.SenderId == signed!.SenderId
+            && message.RecipientId == recipientId && message.LinkId == peer.Credentials!.LinkId
+            && Fresh(message.SentAt, now)
+            && ValidNonce(message.Nonce) && (message.ReplyTo is null || ValidNonce(message.ReplyTo))
+            && FederationCatalogs.Valid(message.Catalogs) ? message : null;
+    }
+
+    internal static FederationSignedMessage SignDocument<T>(FederationSigningIdentity identity, T message) =>
+        SignBytes(identity, JsonSerializer.SerializeToUtf8Bytes(message, FederationProtocol.Json));
+
+    internal static FederationSignedMessage SignBytes(FederationSigningIdentity identity, ReadOnlySpan<byte> bytes)
+    {
         using var signer = ECDsa.Create();
         signer.ImportPkcs8PrivateKey(identity.SigningKey, out _);
         var signature = signer.SignData(bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         return new FederationSignedMessage(identity.ServerId, Base64Url.EncodeToString(bytes), Base64Url.EncodeToString(signature));
     }
 
-    internal FederationMessage? Verify(
-        FederationSignedMessage? signed, FederationExchangeState peer, Guid recipientId, DateTimeOffset now)
+    internal T? VerifyDocument<T>(FederationSignedMessage? signed, FederationExchangeState peer, int maxPayloadBytes)
+        where T : class
     {
         if (peer.Credentials is not { } link || signed is null || signed.SenderId != peer.Peer.Id
-            || signed.Payload is not { Length: > 0 and <= MaxPayloadBytes / 3 * 4 }
+            || signed.Payload is not { Length: > 0 } || signed.Payload.Length > (maxPayloadBytes * 4 + 2) / 3
             || signed.Signature is not { Length: 86 } || !UrlCharacters(signed.Payload) || !UrlCharacters(signed.Signature))
         {
             return null;
@@ -82,18 +100,14 @@ internal sealed class FederationSignatures(ILogger<FederationSignatures> logger)
             var signature = Base64Url.DecodeFromChars(signed.Signature);
             using var verifier = ECDsa.Create();
             verifier.ImportSubjectPublicKeyInfo(link.PeerKey, out var read);
-            if (read != link.PeerKey.Length || !verifier.VerifyData(bytes, signature, HashAlgorithmName.SHA256,
-                DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+            if (read != link.PeerKey.Length || bytes.Length > maxPayloadBytes
+                || !verifier.VerifyData(bytes, signature, HashAlgorithmName.SHA256,
+                    DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
             {
                 return null;
             }
 
-            var message = JsonSerializer.Deserialize<FederationMessage>(bytes, FederationProtocol.Json);
-            return message is { Version: 1, Revision: > 0 } && message.SenderId == signed.SenderId
-                && message.RecipientId == recipientId && message.LinkId == link.LinkId
-                && message.SentAt >= now - MessageLifetime && message.SentAt <= now + MessageLifetime
-                && ValidNonce(message.Nonce) && (message.ReplyTo is null || ValidNonce(message.ReplyTo))
-                && FederationCatalogs.Valid(message.Catalogs) ? message : null;
+            return JsonSerializer.Deserialize<T>(bytes, FederationProtocol.Json);
         }
         catch (Exception ex) when (ex is CryptographicException or FormatException or JsonException)
         {
@@ -102,9 +116,12 @@ internal sealed class FederationSignatures(ILogger<FederationSignatures> logger)
         }
     }
 
+    internal static bool Fresh(DateTimeOffset sent, DateTimeOffset now) =>
+        sent >= now - MessageLifetime && sent <= now + MessageLifetime;
+
     internal static string NewNonce() => Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16));
 
-    private static bool ValidNonce(string? value) => value is { Length: 22 } && UrlCharacters(value);
+    internal static bool ValidNonce(string? value) => value is { Length: 22 } && UrlCharacters(value);
 
     private static bool UrlCharacters(string value) =>
         value.All(one => char.IsAsciiLetterOrDigit(one) || one is '_' or '-');

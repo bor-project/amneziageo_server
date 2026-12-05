@@ -93,6 +93,19 @@ public sealed class SubscriptionFeed : ISubscriptionSource
         }
 
         var endpoints = await _configs.ListAsync(ct).ConfigureAwait(false);
+        return await BuildAsync(endpoints, members, host, keep: true, ct).ConfigureAwait(false);
+    }
+
+    internal Task<ClientFeed> ReplicaAsync(ServerConfig endpoint, TunnelClient member, CancellationToken ct) =>
+        BuildAsync([endpoint], [member], endpoint.Host.Trim('[', ']'), keep: false, ct);
+
+    private async Task<ClientFeed> BuildAsync(
+        IReadOnlyList<ServerConfig> endpoints,
+        IReadOnlyList<TunnelClient> members,
+        string host,
+        bool keep,
+        CancellationToken ct)
+    {
         var templates = (await _templates.EffectiveListAsync(ct).ConfigureAwait(false)).ToDictionary(one => one.Id);
         var held = await _dns.ReadAsync(ct).ConfigureAwait(false);
         var handing = _resolver.Handing ?? held with { IsEnabled = false };
@@ -141,14 +154,17 @@ public sealed class SubscriptionFeed : ISubscriptionSource
             Accounting,
             proxyLists,
             UpdatesOffer.Config(_services, _runningPanel ?? settings, host));
-        await KeepAsync(
-            endpoints,
-            members,
-            templates,
-            endpoint => DnsHandout.For(endpoint, handing, keptOut),
-            endpoint => DnsHandout.For(endpoint, offering, keptOut),
-            held.Files,
-            ct).ConfigureAwait(false);
+        if (keep)
+        {
+            await KeepAsync(
+                endpoints,
+                members,
+                templates,
+                endpoint => DnsHandout.For(endpoint, handing, keptOut),
+                endpoint => DnsHandout.For(endpoint, offering, keptOut),
+                held.Files,
+                ct).ConfigureAwait(false);
+        }
 
         return feed;
 

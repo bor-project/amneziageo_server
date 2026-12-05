@@ -158,14 +158,14 @@ public static class SubscriptionAnswer
             return;
         }
 
-        var headers = context.Response.Headers;
-        headers.CacheControl = "no-store";
-        headers.Vary = "Accept";
         var page = WantsPage(context.Request.Headers.Accept)
             ? scope.ServiceProvider.GetService<SubscriptionPage>()?.Text(View(feed, settings, id, context.Request.Host.Host)) ?? string.Empty
             : string.Empty;
         if (page.Length > 0)
         {
+            var headers = context.Response.Headers;
+            headers.CacheControl = "no-store";
+            headers.Vary = "Accept";
             headers.ContentSecurityPolicy = SubscriptionPage.Policy;
             headers.XContentTypeOptions = "nosniff";
             headers["Referrer-Policy"] = "no-referrer";
@@ -175,17 +175,35 @@ public static class SubscriptionAnswer
             return;
         }
 
-        headers.ETag = "\"" + Revision(feed.Body) + "\"";
-        headers["Subscription-Userinfo"] = feed.Usage;
+        await WriteNativeFeedAsync(context, feed.Body, settings, feed.Usage).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Writes a native subscription feed.
+    /// </summary>
+    public static Task WriteNativeFeedAsync(HttpContext context, string body, SubscriptionSettings settings, string? usage = null)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        var headers = context.Response.Headers;
+        headers.CacheControl = "no-store";
+        headers.Vary = "Accept";
+        headers.ETag = "\"" + Revision(body) + "\"";
         headers["Profile-Update-Interval"] = settings.UpdateHours.ToString(CultureInfo.InvariantCulture);
         headers[MarkHeader] = MarkFormat;
+        if (usage is not null)
+        {
+            headers["Subscription-Userinfo"] = usage;
+        }
+
         if (settings.Title.Length > 0)
         {
             headers["Profile-Title"] = ClientFeed.Title(settings.Title);
         }
 
         context.Response.ContentType = "text/plain; charset=utf-8";
-        await context.Response.WriteAsync(feed.Body, context.RequestAborted).ConfigureAwait(false);
+        return context.Response.WriteAsync(body, context.RequestAborted);
     }
 
     /// <summary>
@@ -229,17 +247,28 @@ public static class SubscriptionAnswer
             return;
         }
 
+        await WriteConfigLinkAsync(context, sheet.Link, includeRevision).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Writes a published configuration link.
+    /// </summary>
+    public static Task WriteConfigLinkAsync(HttpContext context, string link, bool includeRevision)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(link);
+
         var headers = context.Response.Headers;
         headers.CacheControl = "no-store";
         headers.Vary = "Accept";
         headers[MarkHeader] = MarkFormat;
         if (includeRevision)
         {
-            headers.ETag = "\"" + ConfigRevision(sheet.Link) + "\"";
+            headers.ETag = "\"" + ConfigRevision(link) + "\"";
         }
 
         context.Response.ContentType = "text/plain; charset=utf-8";
-        await context.Response.WriteAsync(sheet.Link, context.RequestAborted).ConfigureAwait(false);
+        return context.Response.WriteAsync(link, context.RequestAborted);
     }
 
     /// <summary>
