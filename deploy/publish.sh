@@ -151,6 +151,7 @@ chmod +x "$out/install.sh"
 if [ "$kind" = ui ]; then
   cp -a "$root/amneziageo-server/AmneziaGeo.Server.Api/wwwroot" "$out/wwwroot"
 else
+  printf '%s\n' "${version:-$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$root/Directory.Build.props")}" > "$out/version"
   for project in Api Cli Proxy.Host; do
     dotnet publish "$root/amneziageo-server/AmneziaGeo.Server.$project" \
       --configuration Release \

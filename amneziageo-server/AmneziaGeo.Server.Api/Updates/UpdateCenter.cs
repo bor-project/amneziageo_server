@@ -1,4 +1,6 @@
+using System.Net.Sockets;
 using System.Reflection;
+using System.Text.Json.Nodes;
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Dal;
 
@@ -15,6 +17,9 @@ public sealed class UpdateCenter
     public const string Client = "updates";
 
     public const string TestClient = "test-updates";
+
+    private const string PackageRoot = "/opt/amneziageo-server";
+    private const string PackageDatabase = "/var/lib/amneziageo-server/server.db";
 
     /// <summary>
     /// Nothing runs.
@@ -70,6 +75,8 @@ public sealed class UpdateCenter
 
     private readonly string _data;
 
+    private readonly bool _packageDatabase;
+
     private UpdateOffer? _offer;
 
     private DateTimeOffset? _checked;
@@ -94,14 +101,32 @@ public sealed class UpdateCenter
         IHttpClientFactory clients,
         TimeProvider time,
         ILogger<UpdateCenter> logger,
-        IServiceScopeFactory scopes)
+        IServiceScopeFactory scopes,
+        IConfiguration? configuration = null)
+        : this(options, clients, time, logger, scopes,
+            Path.GetDirectoryName(Path.GetFullPath(ServerDatabase.DefaultPath())) ?? "/var/lib/amneziageo-server",
+            UpdateModes.Detect(AppContext.BaseDirectory, File.Exists, Environment.GetEnvironmentVariable(UpdateModes.ContainerVariable)))
+    {
+        var database = configuration?["Database:Path"] is { Length: > 0 } configured ? configured : ServerDatabase.DefaultPath();
+        _packageDatabase = Path.GetFullPath(database) == PackageDatabase;
+    }
+
+    internal UpdateCenter(
+        UpdateOptions options,
+        IHttpClientFactory clients,
+        TimeProvider time,
+        ILogger<UpdateCenter> logger,
+        IServiceScopeFactory scopes,
+        string data,
+        string mode)
     {
         _options = options;
         _clients = clients;
         _time = time;
         _logger = logger;
         _scopes = scopes;
-        _data = Path.GetDirectoryName(ServerDatabase.DefaultPath()) is { Length: > 0 } data ? data : "/var/lib/amneziageo-server";
+        _data = data;
+        _mode = mode;
         _journal = new UpdateJournal(options.Directory.Length > 0 ? options.Directory : Path.Combine(_data, "update"));
         _testChannel = new TestUpdateChannel(_journal.Folder);
         _builtForTest = options.TakesTests || typeof(UpdateCenter).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
@@ -109,10 +134,6 @@ public sealed class UpdateCenter
         var selected = ReadTestChannel();
         _testAvailable = _builtForTest || selected is not null;
         _channel = selected ?? (_builtForTest ? UpdateOptions.Test : InitialChannel());
-        _mode = UpdateModes.Detect(
-            AppContext.BaseDirectory,
-            File.Exists,
-            Environment.GetEnvironmentVariable(UpdateModes.ContainerVariable));
     }
 
     /// <summary>
@@ -142,7 +163,7 @@ public sealed class UpdateCenter
                 _fault,
                 run is null
                     ? null
-                    : new UpdateRunResponse(run.Record.From, run.Record.To, run.State, run.Record.Started, run.Log, run.Record.Seen));
+                    : new UpdateRunResponse(run.Record.From, run.Record.To, run.State, run.Record.Started, run.Log, run.Record.Seen, run.Record.Rollback));
         }
     }
 
@@ -226,12 +247,11 @@ public sealed class UpdateCenter
     /// </summary>
     public Failure? Apply(string version)
     {
-        var run = _journal.Read(Current, _time.GetUtcNow());
         lock (_gate)
         {
-            if (_stage != Idle || run?.State == UpdateJournal.Running)
+            if (_stage != Idle || BackupsBusy())
             {
-                return new Failure("update-busy", "the panel is busy with an update");
+                return UpdateBusy();
             }
 
             if (_offer is null || !Version.TryParse(version, out var asked) || _offer.Manifest.Version < asked)
@@ -252,6 +272,219 @@ public sealed class UpdateCenter
 
         return null;
     }
+
+    internal async Task<UpdateBackupsResponse> BackupsAsync(CancellationToken ct)
+    {
+        var backups = UpdateBackups.List(_data);
+        var place = _mode == UpdateModes.Docker && backups.Any(backup => UpdateBackups.DockerBuild(backup) is not null)
+            ? await FindBackupPlaceAsync(ct).ConfigureAwait(false) : null;
+        var items = await Task.WhenAll(backups.Select(async backup =>
+        {
+            var target = await BackupTargetAsync(backup, place, ct).ConfigureAwait(false);
+            var from = target?.Version ?? backup.From ?? UpdateBackups.PackageVersion(PackageRoot, backup) ?? UpdateBackups.PackageRelease(backup);
+            return new UpdateBackupResponse(backup.Id, backup.InstalledAt, from, backup.To, backup.Bytes, target is not null);
+        })).ConfigureAwait(false);
+
+        lock (_gate)
+        {
+            return new UpdateBackupsResponse(items, BackupsBusy());
+        }
+    }
+
+    internal Failure? DeleteBackup(string id)
+    {
+        lock (_gate)
+        {
+            try
+            {
+                if (BackupsBusy())
+                {
+                    return UpdateBusy();
+                }
+
+                using var operation = UpdateOperation.Enter(_data);
+                var backup = UpdateBackups.Find(_data, id);
+                if (backup is null)
+                {
+                    return new Failure("backup-not-found", "the update backup was not found");
+                }
+
+                UpdateBackups.Delete(backup);
+                Quietly(() => UpdateBackups.DropBinding(_data, backup));
+                _logger.LogInformation("update backup {BackupId} was deleted", id);
+                return null;
+            }
+            catch (UpdateBusyException)
+            {
+                return UpdateBusy();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "the update backup {BackupId} could not be deleted", id);
+                return new Failure("backup-delete-failed", "the update backup could not be deleted");
+            }
+        }
+    }
+
+    internal async Task<Failure?> RollbackAsync(string id, CancellationToken ct)
+    {
+        var reserved = false;
+        var handedOver = false;
+        try
+        {
+            lock (_gate)
+            {
+                if (BackupsBusy())
+                {
+                    return UpdateBusy();
+                }
+
+                _stage = Starting;
+                reserved = true;
+            }
+
+            var backup = UpdateBackups.Find(_data, id);
+            if (backup is null)
+            {
+                return new Failure("backup-not-found", "the update backup was not found");
+            }
+
+            var place = _mode == UpdateModes.Docker ? await FindBackupPlaceAsync(ct).ConfigureAwait(false) : null;
+            var target = await BackupTargetAsync(backup, place, ct).ConfigureAwait(false);
+            if (target is null)
+            {
+                return new Failure("backup-unavailable", "the release matching the backup is unavailable");
+            }
+
+            var from = Current.ToString();
+            var to = target.Version;
+            _journal.Begin(new UpdateRecord(from, to, _mode, _time.GetUtcNow(), Rollback: true));
+            _ = Task.Run(() => RunRollbackAsync(backup, target, place, from));
+            handedOver = true;
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "rollback from {BackupId} could not be prepared", id);
+            return new Failure("backup-unavailable", "the rollback could not be prepared");
+        }
+        finally
+        {
+            if (reserved && !handedOver)
+            {
+                Move(Idle, Starting);
+            }
+        }
+    }
+
+    private async Task RunRollbackAsync(StoredUpdateBackup backup, BackupTarget target, DockerPlace? place, string from)
+    {
+        var to = target.Version;
+        try
+        {
+            _journal.Note(to, Stamp($"starting rollback to {to} from backup {backup.Id}"));
+            if (place is null)
+            {
+                await PackageUpdater.LaunchAsync(target.Artifact, _journal.LogOf(to), _journal.ExitOf(to),
+                    "amneziageo-server-rollback-" + to, CancellationToken.None, ["--rollback", backup.Id]).ConfigureAwait(false);
+            }
+            else
+            {
+                using var engine = new DockerEngine(_options.Docker);
+                var container = await engine.ContainerAsync(place.Container, CancellationToken.None).ConfigureAwait(false);
+                var helper = DockerEngine.Text(container["Image"]);
+                if (helper.Length == 0)
+                {
+                    throw new InvalidOperationException("the image of the running panel is unavailable");
+                }
+
+                var handover = new DockerHandover(target.Artifact, from, to, _data, _journal.Folder,
+                    backup.Id, backup.Identity, helper, target.ComposeTag);
+                await DockerUpdater.StartAsync(_options.Docker, place, handover, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "rollback to {Version} from {BackupId} did not start", to, backup.Id);
+            Quietly(() => _journal.Refuse(to, Stamp(ex.Message)));
+        }
+        finally
+        {
+            Move(Idle, Starting);
+        }
+    }
+
+    private async Task<DockerPlace?> FindBackupPlaceAsync(CancellationToken ct)
+    {
+        try
+        {
+            var (place, _) = await DockerUpdater.FindAsync(_options.Docker, _data, ct).ConfigureAwait(false);
+            return place;
+        }
+        catch (Exception ex) when (ex is IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+        {
+            _logger.LogWarning(ex, "the Docker installation of the panel could not be read");
+            return null;
+        }
+    }
+
+    private async Task<BackupTarget?> BackupTargetAsync(StoredUpdateBackup backup, DockerPlace? place, CancellationToken ct)
+    {
+        if (_mode == UpdateModes.Package && _packageDatabase && PackageUpdater.Blocker().Length == 0
+            && UpdateBackups.CanRestorePackage(PackageRoot, _data, backup)
+            && UpdateBackups.PackageVersion(PackageRoot, backup) is { } version)
+        {
+            var installer = Path.Combine(_data, "proxy-handover", "installer", "install.sh");
+            return new BackupTarget(version, File.Exists(installer) ? installer : Path.Combine(PackageRoot, "current", "install.sh"));
+        }
+
+        if (place is null || !backup.HasDatabase || UpdateBackups.DockerBuild(backup) is not { } id)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var engine = new DockerEngine(_options.Docker);
+            var image = await engine.ImageAsync(id, ct).ConfigureAwait(false);
+            return DockerBackupTarget(place, image, id);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or SocketException or InvalidOperationException
+            || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+        {
+            _logger.LogDebug(ex, "the image for update backup {BackupId} is unavailable", backup.Id);
+            return null;
+        }
+    }
+
+    internal static BackupTarget? DockerBackupTarget(DockerPlace place, JsonNode image, string id)
+    {
+        if (place.Build == id || DockerEngine.Text(image["Id"]) != id || image["RepoTags"] is not JsonArray names)
+        {
+            return null;
+        }
+
+        var prefix = DockerUpdater.Repository(place.Image) + ":";
+        var tags = names.Select(DockerEngine.Text)
+            .Where(name => name.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(name => name[prefix.Length..])
+            .ToArray();
+        var label = DockerEngine.Text(image["Config"]?["Labels"]?["org.opencontainers.image.version"]);
+        var version = UpdateBackups.VersionText(label) ?? tags.Select(UpdateBackups.VersionText).FirstOrDefault(name => name is not null);
+        if (version is null || tags.Length == 0)
+        {
+            return null;
+        }
+
+        var tag = tags.Contains(version, StringComparer.Ordinal) ? version : tags[0];
+        return new BackupTarget(version, prefix + tag, tag);
+    }
+
+    private bool BackupsBusy() => _stage is Starting or Downloading
+        || _journal.Read(Current, _time.GetUtcNow())?.State == UpdateJournal.Running
+        || UpdateOperation.IsBusy(_data);
+
+    private static Failure UpdateBusy() => new("update-busy", "the panel is busy with an update or rollback");
 
     /// <summary>
     /// Writes down that how the update started last ended was seen, or tells why it was not.
@@ -319,7 +552,8 @@ public sealed class UpdateCenter
         Move(Starting, null);
         _journal.Note(to, Stamp($"starting {installer}"));
         await PackageUpdater
-            .LaunchAsync(installer, _journal.LogOf(to), _journal.ExitOf(to), "amneziageo-server-update-" + to, CancellationToken.None)
+            .LaunchAsync(installer, _journal.LogOf(to), _journal.ExitOf(to), "amneziageo-server-update-" + to, CancellationToken.None,
+                fromVersion: Current.ToString())
             .ConfigureAwait(false);
     }
 

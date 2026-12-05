@@ -43,11 +43,14 @@ eligibility in `testAvailable`.
 
 | Route | Right | What it does |
 |---|---|---|
-| `GET /api/update` | `state:read` | the version that runs, the release newer than it, whether the panel can put it on by itself, how the last update went |
+| `GET /api/update` | `state:read` or `updates:write` | the version that runs, the release newer than it, whether the panel can put it on by itself, how the last update went |
 | `POST /api/update/check` | `updates:write` | looks the releases over now |
 | `PUT /api/update/channel` | `updates:write` | selects `stable`, `beta` or `test` using `{"channel":"test"}` |
 | `POST /api/update/apply` | `updates:write` | `{"version": "<version>"}` moves the panel to the newest release, that one or a newer one; a look older than ten minutes is taken again first, waiting for it at most ten seconds |
 | `POST /api/update/seen` | `updates:write` | marks how the last update ended as seen, so the head of `Overview` no longer shows its failure; `409` while an update runs |
+| `GET /api/update/backups` | `backup:read`, `access:write` or `updates:write` | lists update backups, newest first |
+| `POST /api/update/backups/{id}/rollback` | `updates:write` | restores the selected backup with its matching package or Docker image |
+| `DELETE /api/update/backups/{id}` | `updates:write` | removes the selected update backup |
 
 `run` in the answer of `GET /api/update` is the update the panel started last. Its `state` is `running` while the tool
 that puts the release on works, `done` when the tool ended well and the panel runs the version it moved to or a newer
@@ -124,6 +127,13 @@ takes the tag so that `docker compose up -d` by hand later starts the same image
 that ended are removed at the next look.
 
 ## Rollback
+
+**Overview → Update backups** shows the date, versions and size of each stored copy. Older copies show the
+information available on disk. Rollback requires the matching retained package or Docker image and restores
+the database from the specific copy you choose. Confirm the target version before starting the rollback.
+After reconnecting, the panel shows the version that is running. An update or rollback in progress blocks
+rollback and deletion. The API reports a rollback in `run.rollback` and completes it once the tool succeeds
+and the panel reports the target version.
 
 `amneziageo-server rollback` restores the preceding executable or Docker image together with its matching
 pre-upgrade database. Package snapshots are bound to the complete release/build directory identity; Docker
