@@ -11,7 +11,7 @@ import {
   useClientUpdates,
   useSaveClientUpdates,
 } from "@/api/clientUpdates"
-import type { ClientUpdateDraft, ClientUpdates as Settings } from "@/api/clientUpdates"
+import type { ClientUpdateDraft, ClientUpdateSource, ClientUpdates as Settings } from "@/api/clientUpdates"
 import { useConfigs } from "@/api/configs"
 import { useFailure } from "@/api/failure"
 import { scopes } from "@/api/scopes"
@@ -70,6 +70,10 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
     const next = { ...draft, ...change }
     dispatch(clientUpdatesDrafted(same(next, saved) ? null : next))
     setCopied(false)
+  }
+
+  function updateSource(index: number, change: Partial<ClientUpdateSource>) {
+    set({ additionalSources: draft.additionalSources.map((source, i) => i === index ? { ...source, ...change } : source) })
   }
 
   // Takes the source and the token that goes with it: the token of a store of the panel is not handed to a service.
@@ -240,6 +244,44 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
           </div>
         </Part>
       )}
+
+      <Part title={t("clientUpdates.additionalSources")}>
+        <div className="flex flex-col gap-3 sm:col-span-2">
+          {draft.additionalSources.map((source, index) => (
+            <div key={index} className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+              <Line
+                id={`client-updates-extra-url-${index}`}
+                caption={t("clientUpdates.serviceAddress")}
+                placeholder="https://updates.example.net/"
+                value={source.url}
+                onChange={(url) => updateSource(index, { url })}
+              />
+              <Line
+                id={`client-updates-extra-pin-${index}`}
+                caption={t("clientUpdates.sourcePin")}
+                value={source.pin}
+                onChange={(pin) => updateSource(index, { pin })}
+              />
+              <button
+                type="button"
+                className={secondary}
+                disabled={!may || save.isPending}
+                onClick={() => set({ additionalSources: draft.additionalSources.filter((_, i) => i !== index) })}
+              >
+                {t("clientUpdates.removeSource")}
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            className={`${secondary} self-start`}
+            disabled={!may || save.isPending || draft.additionalSources.length >= 16}
+            onClick={() => set({ additionalSources: [...draft.additionalSources, { url: "", pin: "" }] })}
+          >
+            {t("clientUpdates.addSource")}
+          </button>
+        </div>
+      </Part>
 
       {refused !== null && (
         <div className="text-sm text-alarm">

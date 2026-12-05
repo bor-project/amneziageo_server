@@ -298,6 +298,7 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
         {
             entity.Property(row => row.Source).HasMaxLength(16);
             entity.Property(row => row.Address).HasMaxLength(ClientUpdateRules.MaxAddressLength);
+            entity.Property(row => row.AdditionalSourcesJson).HasDefaultValue("[]");
             entity.Property(row => row.Token).HasMaxLength(ClientUpdateRules.MaxTokenLength);
             entity.Property(row => row.Directory).HasMaxLength(PanelRules.MaxFileLength);
             entity.Property(row => row.Path).HasMaxLength(PanelRules.MaxPathLength);

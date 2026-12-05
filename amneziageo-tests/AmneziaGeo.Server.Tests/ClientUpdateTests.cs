@@ -1,3 +1,5 @@
+using System.Buffers.Text;
+using System.Text.Json;
 using AmneziaGeo.Server.Api.ClientUpdates;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Status;
@@ -8,7 +10,11 @@ using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Firewall;
 using AmneziaGeo.Server.Updates;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace AmneziaGeo.Server.Tests;
 
@@ -230,8 +236,111 @@ public sealed class ClientUpdateTests : IDisposable
         Assert.Equal(FeatureNames.Updates, offer.Name);
         Assert.Null(off);
         Assert.Null(unserved);
-        Assert.Equal(new UpdatesFeature("https://vpn.example.net:8443/u7f3/", true, string.Empty), served);
-        Assert.Equal(new UpdatesFeature("https://updates.example.net/u/", false, pin), apart);
+        var local = Assert.IsType<UpdatesFeature>(served);
+        Assert.Equal(new UpdateSourceFeature("https://vpn.example.net:8443/u7f3/", true, string.Empty), Assert.Single(local.Sources));
+        Assert.Equal(local.Sources[0].Url, local.Url);
+        Assert.True(local.Default);
+        Assert.Empty(local.Pin);
+        var external = Assert.IsType<UpdatesFeature>(apart);
+        Assert.Equal(new UpdateSourceFeature("https://updates.example.net/u/", false, pin), Assert.Single(external.Sources));
+        Assert.Equal(external.Sources[0].Url, external.Url);
+        Assert.False(external.Default);
+        Assert.Equal(pin, external.Pin);
+    }
+
+    [Fact]
+    public async Task HelloOffersDistinctUpdateSourcesInConfiguredOrder()
+    {
+        var pin = new string('b', 64);
+        var state = new ClientUpdateState
+        {
+            Current = ClientUpdateDefaults.Settings with
+            {
+                IsEnabled = true, Source = ClientUpdateDefaults.Address, Address = "https://updates.example.net/u",
+                AdditionalSources = [
+                    new("https://updates.example.net/u/", pin),
+                    new("https://backup.example.net/releases", pin),
+                    new("https://archive.example.net/", string.Empty),
+                ],
+            },
+        };
+        var offer = new UpdatesOffer(state, PanelDefaults.Settings);
+        var result = Assert.IsType<UpdatesFeature>(await offer.OfferAsync(Peer("vpn.example.net"), CancellationToken.None));
+        Assert.Equal("https://updates.example.net/u/", result.Url);
+        Assert.Equal([
+            new UpdateSourceFeature("https://updates.example.net/u/", true, string.Empty),
+            new UpdateSourceFeature("https://backup.example.net/releases/", false, pin),
+            new UpdateSourceFeature("https://archive.example.net/", false, string.Empty),
+        ], result.Sources);
+    }
+
+    [Theory]
+    [InlineData("http://updates.example.net/", "")]
+    [InlineData("https://user:pass@updates.example.net/", "")]
+    [InlineData("https://updates.example.net/?token=value", "")]
+    [InlineData("https://updates.example.net/", "invalid")]
+    public void AdditionalUpdateSourcesRequireHttpsAndAValidOptionalPin(string url, string pin)
+    {
+        var settings = ClientUpdateDefaults.Settings with { Path = "u7f3", AdditionalSources = [new(url, pin)] };
+        Assert.Equal("bad-additional-update-sources", ClientUpdateRules.Check(settings, Panel)?.Code);
+    }
+
+    [Fact]
+    public async Task LegacyUpdateSettingsKeepTheirPrimaryAndExportSavedSources()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync().ConfigureAwait(false);
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
+        await using var db = new AppDbContext(options);
+        var migrations = db.GetService<IMigrator>();
+        await migrations.MigrateAsync("20261204172000_LocalComponents").ConfigureAwait(false);
+
+        var legacy = ClientUpdateDefaults.Settings with
+        {
+            IsEnabled = true, Source = ClientUpdateDefaults.Address, Address = "https://primary.example.net/releases",
+            Token = "old-test-token", Directory = "/srv/updates", Port = 10443, Path = "old-updates", Default = false,
+        };
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO ClientUpdates (Id, IsEnabled, Source, Address, Token, Directory, Port, Path, IsDefault, UpdatedUtc)
+            VALUES (1, {legacy.IsEnabled}, {legacy.Source}, {legacy.Address}, {legacy.Token}, {legacy.Directory},
+                    {legacy.Port}, {legacy.Path}, {legacy.Default}, {DateTimeOffset.UtcNow})
+            """).ConfigureAwait(false);
+        await migrations.MigrateAsync().ConfigureAwait(false);
+
+        var store = new ClientUpdateStore(db);
+        var migrated = await store.ReadAsync(CancellationToken.None).ConfigureAwait(false);
+        Assert.Equal(legacy, migrated with { AdditionalSources = legacy.AdditionalSources });
+        Assert.Empty(migrated.AdditionalSources);
+
+        var primaryPin = new string('a', 64);
+        var backupPin = new string('b', 64);
+        var additional = new ClientUpdateSource[]
+        {
+            new("https://backup.example.net/releases", backupPin),
+            new("https://archive.example.net/", string.Empty),
+        };
+        await store.SaveAsync(migrated with { AdditionalSources = additional }, CancellationToken.None).ConfigureAwait(false);
+
+        var reloaded = await store.ReadAsync(CancellationToken.None).ConfigureAwait(false);
+        Assert.Equal(legacy, reloaded with { AdditionalSources = legacy.AdditionalSources });
+        Assert.Equal(additional, reloaded.AdditionalSources);
+
+        var state = new ClientUpdateState { Current = reloaded, Pin = primaryPin };
+        using var services = new ServiceCollection().AddSingleton(state).BuildServiceProvider();
+        var peer = Peer("vpn.example.net");
+        var text = ClientText.Text(peer.Endpoint, peer.Client, updateSources: UpdatesOffer.Config(services, Panel, "vpn.example.net"));
+        const string prefix = "# AmneziaGeo Update Sources = ";
+        var encoded = Assert.Single(text.Split('\n'), line => line.StartsWith(prefix, StringComparison.Ordinal))[prefix.Length..];
+        Assert.Matches("^[A-Za-z0-9_-]+$", encoded);
+
+        using var decoded = JsonDocument.Parse(Base64Url.DecodeFromChars(encoded));
+        Assert.DoesNotContain(legacy.Token, decoded.RootElement.GetRawText(), StringComparison.Ordinal);
+        var sources = Assert.IsType<UpdateSourceFeature[]>(decoded.RootElement.Deserialize<UpdateSourceFeature[]>(JsonSerializerOptions.Web));
+        Assert.Equal([
+            new UpdateSourceFeature("https://primary.example.net/releases/", false, primaryPin),
+            new UpdateSourceFeature("https://backup.example.net/releases/", false, backupPin),
+            new UpdateSourceFeature("https://archive.example.net/", false, string.Empty),
+        ], sources);
     }
 
     // A client of an endpoint that asked the hello through the host given.

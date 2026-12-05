@@ -24,6 +24,7 @@ namespace AmneziaGeo.Server.Api.ClientUpdates;
 /// <param name="PanelPort">The port of the panel.</param>
 /// <param name="DefaultDirectory">The directory the store takes when the settings name none.</param>
 /// <param name="Url">The address the clients read the releases at.</param>
+/// <param name="AdditionalSources">Additional release sources advertised to clients.</param>
 public sealed record ClientUpdateResponse(
     bool IsEnabled,
     string Source,
@@ -41,7 +42,8 @@ public sealed record ClientUpdateResponse(
     StoreStatus? Status,
     int PanelPort,
     string DefaultDirectory,
-    string Url);
+    string Url,
+    IReadOnlyList<ClientUpdateSource> AdditionalSources);
 
 /// <summary>
 /// The settings the releases of the client are changed with; a token left out keeps the one held.
@@ -54,7 +56,8 @@ public sealed record ClientUpdateRequest(
     string? Directory,
     int? Port,
     string? Path,
-    bool? Default);
+    bool? Default,
+    IReadOnlyList<ClientUpdateSource?>? AdditionalSources = null);
 
 /// <summary>
 /// Turns the settings of the releases into what the panel reads and back.
@@ -87,7 +90,8 @@ public static class ClientUpdateAnswers
             status,
             panel.Port,
             ClientUpdateServer.DefaultDirectory,
-            Url(settings, panel, host));
+            Url(settings, panel, host),
+            settings.AdditionalSources);
     }
 
     /// <summary>
@@ -108,6 +112,9 @@ public static class ClientUpdateAnswers
             Port = request.Port ?? 0,
             Path = Trim(request.Path).Trim('/'),
             Default = request.Default ?? true,
+            AdditionalSources = request.AdditionalSources?
+                .Select(source => new ClientUpdateSource(Trim(source?.Url), Trim(source?.Pin).ToLowerInvariant()))
+                .ToArray() ?? held.AdditionalSources,
         };
     }
 

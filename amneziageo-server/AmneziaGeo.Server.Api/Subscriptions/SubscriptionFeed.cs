@@ -139,7 +139,8 @@ public sealed class SubscriptionFeed : ISubscriptionSource
             held.Files,
             Trust,
             Accounting,
-            proxyLists);
+            proxyLists,
+            UpdatesOffer.Config(_services, _runningPanel ?? settings, host));
         await KeepAsync(
             endpoints,
             members,

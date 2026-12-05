@@ -43,6 +43,11 @@ export const channelWords: Record<string, TextKey> = {
 
 export const releasesPerPage = 20
 
+export interface ClientUpdateSource {
+  url: string
+  pin: string
+}
+
 export interface ClientUpdateDraft {
   isEnabled: boolean
   source: string
@@ -52,6 +57,7 @@ export interface ClientUpdateDraft {
   port: number
   path: string
   default: boolean
+  additionalSources: ClientUpdateSource[]
 }
 
 export interface StoreStatus {
@@ -243,6 +249,7 @@ export function draftOf(one: ClientUpdates): ClientUpdateDraft {
     port: one.port,
     path: one.path,
     default: one.default,
+    additionalSources: one.additionalSources ?? [],
   }
 }
 

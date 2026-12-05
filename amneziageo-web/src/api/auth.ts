@@ -141,6 +141,7 @@ const complaints: Record<string, TextKey> = {
   "bad-updates-path": "error.badUpdatesPath",
   "updates-path-taken": "error.updatesPathTaken",
   "bad-updates-address": "error.badUpdatesAddress",
+  "bad-additional-update-sources": "error.badAdditionalUpdateSources",
   "bad-updates-token": "error.badUpdatesToken",
   "updates-directory": "error.updatesDirectory",
   "updates-port-busy": "error.updatesPortBusy",
