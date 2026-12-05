@@ -846,6 +846,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<Guid>("ServerId")
                         .HasColumnType("TEXT");
 
+                    b.Property<byte[]>("SigningKey")
+                        .HasColumnType("BLOB");
+
                     b.HasKey("Id");
 
                     b.ToTable("FederationIdentity", (string)null);
@@ -880,16 +883,40 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ExchangeError")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("HttpsAddress")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("LastAttemptUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("LastSuccessUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LinkId")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime>("PairedUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<byte[]>("PeerKey")
+                        .HasColumnType("BLOB");
+
+                    b.Property<long>("ReceiveRevision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ReceivedJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("RolesJson")
                         .IsRequired()
                         .HasColumnType("TEXT");
+
+                    b.Property<long>("SendRevision")
+                        .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
 

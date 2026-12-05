@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom"
 import { complaint } from "@/api/auth"
 import { useFederationPeers } from "@/api/federation"
-import { federationDirections, federationPeerPath, federationRoles } from "@/components/federationWords"
+import { federationDirections, federationExchangeStatus, federationPeerPath, federationRoles } from "@/components/federationWords"
 import { card, chip } from "@/components/styles"
 import { useText } from "@/i18n"
 
@@ -20,7 +20,9 @@ export function FederationPeers({ find }: { find: string }) {
             <Link to={federationPeerPath(peer.serverId)} className="font-semibold text-ink [overflow-wrap:anywhere] hover:text-brand-ink">
               {peer.address}
             </Link>
-            <div className="mt-1 text-xs text-good">{t("federation.paired")}</div>
+            <div className={`mt-1 text-xs ${peer.exchange?.error ? "text-alarm" : peer.exchange?.lastSuccessAt ? "text-good" : "text-muted"}`}>
+              {t(federationExchangeStatus(peer.exchange))}
+            </div>
           </div>
           <div className="flex flex-wrap gap-1">
             {peer.roles.map((one) => <span key={one.role} className={chip} title={t(federationDirections[one.direction])}>

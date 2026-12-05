@@ -1,0 +1,57 @@
+using AmneziaGeo.Server.Dal;
+
+namespace AmneziaGeo.Server.Api.Federation;
+
+internal sealed class FederationWorker(IServiceScopeFactory scopes, FederationOperations operations, TimeProvider time,
+    ILogger<FederationWorker> logger) : BackgroundService
+{
+    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30), time);
+        while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
+        {
+            try
+            {
+                await RefreshDueAsync(stoppingToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Federation refresh failed");
+            }
+        }
+    }
+
+    private async Task RefreshDueAsync(CancellationToken ct)
+    {
+        var scope = scopes.CreateAsyncScope();
+        await using (scope.ConfigureAwait(false))
+        {
+            var store = scope.ServiceProvider.GetRequiredService<FederationStore>();
+            var sync = scope.ServiceProvider.GetRequiredService<FederationSync>();
+            var due = await store.DueExchangesAsync(time.GetUtcNow() - Interval, 16, ct).ConfigureAwait(false);
+            foreach (var id in due)
+            {
+                using var hold = operations.TryHold(id);
+                if (hold is null || await store.FindExchangeAsync(id, ct).ConfigureAwait(false) is not { } peer)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    await sync.RefreshAsync(peer, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    logger.LogWarning(ex, "Federation refresh failed for {ServerId}", id);
+                    if (peer.Credentials is { } link)
+                    {
+                        await store.RecordExchangeAttemptAsync(id, link.LinkId, time.GetUtcNow(), "unavailable", ct).ConfigureAwait(false);
+                    }
+                }
+            }
+        }
+    }
+}
