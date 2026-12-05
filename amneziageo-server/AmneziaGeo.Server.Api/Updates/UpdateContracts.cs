@@ -7,6 +7,7 @@ namespace AmneziaGeo.Server.Api.Updates;
 /// </summary>
 /// <param name="Current">The version of the panel that runs.</param>
 /// <param name="Channel">The channel releases are taken from.</param>
+/// <param name="TestAvailable">Whether the installation can select the test channel.</param>
 /// <param name="Mode">How the panel was put on the host.</param>
 /// <param name="Blocker">Why the panel cannot put a release on by itself, empty when it can.</param>
 /// <param name="Checked">When the releases were looked over last.</param>
@@ -17,6 +18,7 @@ namespace AmneziaGeo.Server.Api.Updates;
 public sealed record UpdateResponse(
     string Current,
     string Channel,
+    bool TestAvailable,
     string Mode,
     string Blocker,
     DateTimeOffset? Checked,
@@ -49,3 +51,5 @@ public sealed record UpdateRunResponse(string From, string To, string State, Dat
 /// </summary>
 /// <param name="Version">The version of the release.</param>
 public sealed record UpdateApplyRequest(string? Version);
+
+public sealed record UpdateChannelRequest(string? Channel);

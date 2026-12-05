@@ -57,6 +57,8 @@ public static partial class DockerUpdater
 
     private static readonly TimeSpan PullLimit = TimeSpan.FromMinutes(20);
 
+    private const long ArchiveLimit = 2L * 1024 * 1024 * 1024;
+
     /// <summary>
     /// Finds where the panel runs, or tells why it cannot move itself.
     /// </summary>
@@ -215,6 +217,52 @@ public static partial class DockerUpdater
         await engine.TagAsync(manifest.Image, repository, tag, ct).ConfigureAwait(false);
 
         return repository + ":" + tag;
+    }
+
+    public static async Task<string> LoadAsync(
+        string socket,
+        DockerPlace place,
+        UpdateOffer offer,
+        HttpClient http,
+        string folder,
+        CancellationToken ct)
+    {
+        var arch = UpdateModes.Arch();
+        var package = offer.Manifest.DockerPackages.FirstOrDefault(item =>
+            item.Arch == arch && item.Name == $"amneziageo-server-{offer.Manifest.Version}-linux-{arch}.docker.tar.gz");
+        if (package is null || package.Size <= 0 || package.Size > ArchiveLimit)
+        {
+            throw new InvalidDataException($"the test release {offer.Manifest.Version} carries no Docker archive for {arch}");
+        }
+
+        Directory.CreateDirectory(folder);
+        PackageUpdater.Room(folder, package.Size);
+        var archive = Path.Combine(folder, ".docker-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            await new PackageUpdater(http)
+                .DownloadAsync(new Uri(offer.Files, package.Name), archive, package, ct, ArchiveLimit)
+                .ConfigureAwait(false);
+            using var engine = new DockerEngine(socket);
+            await engine.LoadAsync(archive, PullLimit, ct).ConfigureAwait(false);
+            var expected = $"amneziageo-server-test:{offer.Manifest.Version}";
+            var image = await engine.ImageAsync(expected, ct).ConfigureAwait(false);
+            var id = DockerEngine.Text(image["Id"]);
+            if (id.Length == 0)
+            {
+                throw new InvalidDataException($"the archive does not contain {expected}");
+            }
+
+            var repository = Repository(place.Image);
+            var tag = offer.Manifest.Version.ToString();
+            await engine.TagAsync(id, repository, tag, ct).ConfigureAwait(false);
+
+            return $"{repository}:{tag}";
+        }
+        finally
+        {
+            File.Delete(archive);
+        }
     }
 
     /// <summary>

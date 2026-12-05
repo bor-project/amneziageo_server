@@ -16,7 +16,10 @@ public static class UpdateEndpoints
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
-        var options = new UpdateOptions();
+        var options = new UpdateOptions
+        {
+            TestBaseUrl = configuration["AMNEZIAGEO_TEST_UPDATE_URL"] ?? UpdateOptions.DefaultTestBaseUrl,
+        };
         configuration.GetSection("Update").Bind(options);
 
         services.AddSingleton(options);
@@ -25,6 +28,11 @@ public static class UpdateEndpoints
             http.DefaultRequestHeaders.UserAgent.ParseAdd("AmneziaGeo-Server");
             http.Timeout = Timeout.InfiniteTimeSpan;
         });
+        services.AddHttpClient(UpdateCenter.TestClient, http =>
+        {
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("AmneziaGeo-Server");
+            http.Timeout = Timeout.InfiniteTimeSpan;
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         services.AddSingleton<UpdateCenter>();
         services.AddHostedService<UpdateSchedule>();
 
@@ -42,6 +50,7 @@ public static class UpdateEndpoints
 
         var writing = routes.MapGroup("/api/update").RequireScope(Scopes.ManageUpdates);
         writing.MapPost("/check", CheckAsync);
+        writing.MapPut("/channel", SelectAsync);
         writing.MapPost("/apply", ApplyAsync);
         writing.MapPost("/seen", See);
 
@@ -50,6 +59,13 @@ public static class UpdateEndpoints
 
     private static async Task<IResult> CheckAsync(UpdateCenter center, CancellationToken ct) =>
         Results.Ok(await center.CheckAsync(ct).ConfigureAwait(false));
+
+    private static async Task<IResult> SelectAsync(UpdateChannelRequest request, UpdateCenter center, CancellationToken ct)
+    {
+        var refusal = await center.SelectAsync(request.Channel, ct).ConfigureAwait(false);
+
+        return refusal is null ? Results.Ok(center.Status()) : Results.BadRequest(refusal);
+    }
 
     private static async Task<IResult> ApplyAsync(
         UpdateApplyRequest request,

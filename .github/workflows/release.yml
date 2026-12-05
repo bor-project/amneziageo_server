@@ -3,11 +3,11 @@ name: release
 
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', '!v*-test*']
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag: vX.Y.Z.0, vX.Y.Z.W-beta.N or vX.Y.Z.W-test.N'
+        description: 'Release tag: vX.Y.Z.0 or vX.Y.Z.W-beta.N'
         required: true
         type: string
 

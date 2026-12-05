@@ -52,6 +52,17 @@ release_key='-----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEzgZ6s+M0wvE0HMsFuPhwk7cZsCSY
 vbaWhP248NSthVEmlp9mRRjOf9zIFsIZ5P4mM1ETGo+l/Gb+S+7TcwVUew==
 -----END PUBLIC KEY-----'
+test_release_key='-----BEGIN PUBLIC KEY-----
+MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA7I5O/67U0PQGZCVi8ATB
+/TN57w8uGM22xdfoM2UI5t7kG/Emnws7htTPKEvxHZ0mXlblwA6dfVMeqEy4y4xF
+4DMtlykBzMbbcq8tJED+bkisfuiAXB3udP7O3uUbrETrYNf8lBgWXOxtNhvdztNd
+gMLIcAJ0l3nReXQqIUlkXcUsihx7VZHBJuYDhTdVK+CdWnfl1YnPISxx5X6nsYXi
+SOInJSyhPVD/z1WM2v2hN8Gk/QdpvD/FEEMnMiDyJ5AnIPE6HblIGbd6pIAboBmE
+eOxepGNbphFTy+Djd+7S/Ib4sEY8+W4RoIf0/88gpazjldQ1WNipZqxlC6I6RI3r
+XajIt0UvxfSTPQ6bmX+VxuYOI5AH6zNPAyrnNWh1I8b06F0eC01bSxpQoVJHd4lf
+czIoUgct9VsNAGGf2NpXXEg/cUT9o+32NYFeKbdfe+KASxSQ/Mj5oAULnXWnqfzS
+pgBeijBtL1sjllpWG1cH1Wk+1cvgmzrQNmxAExmnfMsVAgMBAAE=
+-----END PUBLIC KEY-----'
 
 if [ -t 1 ]; then
   red=$'\e[31m'
@@ -867,74 +878,153 @@ release_arch() {
   esac
 }
 
-# Prints the tag of the newest release of a channel that carries a signed manifest; fails when GitHub does not answer.
+# Prints the HTTPS address of the test feed.
+test_feed() {
+  local url=${Update__TestBaseUrl:-${AMNEZIAGEO_TEST_UPDATE_URL:-}}
+  if [ -z "$url" ] && [ -f "$etc/server.env" ]; then
+    url=$(sed -n 's/^Update__TestBaseUrl=//p' "$etc/server.env" | tail -1)
+    if [ -z "$url" ]; then
+      url=$(sed -n 's/^AMNEZIAGEO_TEST_UPDATE_URL=//p' "$etc/server.env" | tail -1)
+    fi
+    url=${url%\"}
+    url=${url#\"}
+  fi
+
+  url=${url:-https://aleksej.ddns.net/amneziageo/test}
+  python3 -c '
+import sys
+from urllib.parse import urlsplit
+url = urlsplit(sys.argv[1])
+if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
+    sys.exit("the test update URL must be an HTTPS base URL")
+print(sys.argv[1].rstrip("/") + "/server")
+' "$url"
+}
+
+# Prints a published release tag of the channel.
 release_tag() {
-  local tests=0 list="https://api.github.com/repos/$repo/releases/latest" found
-  if [ "$1" = test ]; then
-    tests=1
+  local channel=$1 list="https://api.github.com/repos/$repo/releases/latest" found feed
+  if [ "$channel" = test ]; then
+    feed=$(test_feed) || return 1
+    found=$(curl -fsS --proto '=https' --compressed --max-time 12 --retry 4 --retry-delay 1 --retry-max-time 60 "$feed/index.json") || return 1
+    printf '%s' "$found" | python3 -c '
+import json, re, sys
+data = json.load(sys.stdin)["releases"]
+if not isinstance(data, list) or not all(isinstance(tag, str) and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+-test\.[1-9][0-9]*", tag) for tag in data):
+    sys.exit("the test update index has an invalid release list")
+requested = sys.argv[1]
+if requested and requested not in data:
+    sys.exit("the requested release is absent from the test index")
+print(requested or next(iter(data), ""))
+' "${AMNEZIAGEO_TEST_UPDATE_TAG:-}"
+    return
+  fi
+
+  if [ "$channel" = beta ]; then
     list="https://api.github.com/repos/$repo/releases?per_page=5"
   fi
 
   found=$(curl -fsSL --compressed --max-time 12 --retry 4 --retry-delay 1 --retry-max-time 60 "$list" 2>/dev/null) || return 1
   printf '%s' "$found" | python3 -c '
-import json, sys
-tests = sys.argv[1] == "1"
+import json, re, sys
+beta = sys.argv[1] == "beta"
 found = json.load(sys.stdin)
 for release in found if isinstance(found, list) else [found]:
-    if release.get("draft") or (release.get("prerelease") and not tests):
+    if release.get("draft") or (release.get("prerelease") and not beta):
+        continue
+    tag = release.get("tag_name", "")
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(?:-beta(?:\.[0-9]+)?)?", tag):
         continue
     names = {asset.get("name") for asset in release.get("assets", [])}
     if "update.json" in names and "update.json.sig" in names:
-        print(release["tag_name"])
+        print(tag)
         break
-' "$tests"
+' "$channel"
 }
 
 # Downloads one file of a release into a directory.
 fetch() {
-  if ! curl -fsSL --retry 2 -o "$3/$2" "https://github.com/$repo/releases/download/$1/$2"; then
-    bad "$2 of $1 did not download"
-    return 1
+  local feed
+  if [[ $1 =~ -test\.[0-9]+$ ]]; then
+    feed=$(test_feed) || return 1
+    curl -fsS --proto '=https' --retry 2 -o "$3/$2" "$feed/$1/$2" && return 0
+  elif curl -fsSL --retry 2 -o "$3/$2" "https://github.com/$repo/releases/download/$1/$2"; then
+    return 0
   fi
+
+  bad "$2 of $1 did not download"
+  return 1
 }
 
-# Tells whether the manifest in a directory is signed with the key of the releases.
+# Tells whether the manifest is signed with the release channel key.
 signed() {
-  printf '%s\n' "$release_key" > "$1/release.pem"
+  local key=$release_key
+  if [ "$2" = test ]; then
+    key=$test_release_key
+  fi
+
+  printf '%s\n' "$key" > "$1/release.pem"
   openssl dgst -sha256 -verify "$1/release.pem" -signature "$1/update.json.sig" "$1/update.json" > /dev/null 2>&1
 }
 
 # Prints the version a manifest names.
 manifest_version() {
-  sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$1" | head -1
+  python3 -c '
+import json, sys
+with open(sys.argv[1]) as file:
+    manifest = json.load(file)
+tag = sys.argv[2]
+channel = sys.argv[3]
+version = tag[1:].split("-", 1)[0]
+if manifest.get("version") != version or (channel == "test" and (manifest.get("channel") != channel or manifest.get("tag") != tag)):
+    sys.exit("the signed manifest does not describe the selected release")
+print(version)
+' "$1" "$2" "$3"
 }
 
-# Downloads and checks the manifest of the newest release of a channel, printing its version.
+# Downloads and checks the manifest of a release, printing its tag and version.
 manifest() {
-  local channel=$1 work=$2 tag
+  local channel=$1 work=$2 tag version
   if ! tag=$(release_tag "$channel"); then
-    bad "GitHub did not answer about the releases of the $channel channel; try again in a minute"
+    bad "the $channel release feed could not be read"
     return 1
   fi
 
   if [ -z "$tag" ]; then
-    bad "GitHub names no release on the $channel channel"
+    bad "there is no release on the $channel channel"
     return 1
   fi
 
   fetch "$tag" update.json "$work" || return 1
   fetch "$tag" update.json.sig "$work" || return 1
-  if ! signed "$work"; then
-    bad "the manifest of $tag is not signed with the key of the releases"
+  if ! signed "$work" "$channel"; then
+    bad "the manifest of $tag is not signed with the key of the $channel channel"
     return 1
   fi
 
-  printf '%s %s' "$tag" "$(manifest_version "$work/update.json")"
+  version=$(manifest_version "$work/update.json" "$tag" "$channel") || return 1
+  printf '%s %s' "$tag" "$version"
 }
 
 # Prints the SHA-256 the manifest of a release gives a file of it.
 manifest_sha() {
-  grep -A3 "\"$2\"" "$1" | sed -n 's/.*"sha256": *"\([0-9a-f]*\)".*/\1/p' | head -1
+  python3 -c '
+import json, re, sys
+def entries(value):
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from entries(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from entries(child)
+with open(sys.argv[1]) as file:
+    rows = (row.get("sha256") for row in entries(json.load(file)) if row.get("name") == sys.argv[2])
+    for digest in rows:
+        if isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest):
+            print(digest)
+            break
+' "$1" "$2"
 }
 
 # Prints the metapackages of the headers that follow the kernel metapackages on the host, else the one of the flavour of
@@ -1309,20 +1399,33 @@ install_package() {
   return $rc
 }
 
-# Puts the panel on as a container of the image of the newest release of a channel.
-install_container() {
-  local channel=$1 work found version
+# Puts the panel on as a container of the signed release.
+install_container() (
+  local channel=$1 work found version tag file want
   step "the container"
   work=$(mktemp -d) || return 1
-  found=$(manifest "$channel" "$work") || { rm -rf "$work"; return 1; }
-  rm -rf "$work"
+  trap 'rm -rf -- "$work"' EXIT
+  found=$(manifest "$channel" "$work") || return 1
+  tag=${found%% *}
   version=${found#* }
+  if [ "$channel" = test ]; then
+    file=amneziageo-server-$version-linux-$(release_arch).docker.tar.gz
+    want=$(manifest_sha "$work/update.json" "$file")
+    [ -n "$want" ] && component_fetch "$tag" "$file" "$want" "$work" || return 1
+    docker load -i "$work/$file" && docker tag "amneziageo-server-test:$version" "$image:$version" || return 1
+  fi
+
   mkdir -p "$docker_dir" "$data" "$etc" "$endpoints"
   printf 'AMNEZIAGEO_TAG=%s\n' "$version" > "$docker_dir/.env"
   write_compose
-  dcompose pull && dcompose up -d || return 1
+  if [ "$channel" = test ]; then
+    dcompose up -d --pull never || return 1
+  else
+    dcompose pull && dcompose up -d || return 1
+  fi
+
   good "the container of $version runs from $docker_dir/compose.yaml"
-}
+)
 
 # Tells whether a person answers the questions on a terminal.
 on_terminal() {
@@ -2175,10 +2278,10 @@ ask_license() {
       say "The releases this server hands to the apps are yours: you answer for them and for the laws that apply."
       say "The menu asks GitHub for new versions; nothing about this server is sent."
     elif [ "${1:-panel}" = components ]; then
-      say "The menu asks GitHub for new versions."
+      say "The menu checks the selected release source for new versions."
     else
       say "Your clients' traffic passes through this server: you answer for it and for the laws that apply."
-      say "The server asks GitHub for new versions; nothing about this server or its clients is sent."
+      say "The server checks the selected release source for new versions."
     fi
 
     say "Terms of use: https://bor-project.github.io/amneziageo_server/TERMS.html"
@@ -2228,11 +2331,13 @@ ask_installation() {
   if [ -z "${given[channel]+set}" ]; then
     say "  1. Stable"
     say "  2. Test"
+    say "  3. Beta"
   fi
 
   answer channel "Channel" 1
   case ${given[channel]} in
-    2 | test | beta) given[channel]='test' ;;
+    2 | test) given[channel]=test ;;
+    3 | beta) given[channel]=beta ;;
     *) given[channel]='stable' ;;
   esac
 
@@ -3101,8 +3206,8 @@ install_panel() {
 
   step "the first administrator"
   first_admin || return 1
-  if [ "${given[channel]}" = test ]; then
-    cli panel set --channel test > /dev/null
+  if [ "${given[channel]}" = beta ]; then
+    cli update channel beta > /dev/null || cli panel set --channel test > /dev/null
   fi
 
   place_panel || return 1
@@ -3114,7 +3219,7 @@ install_panel() {
   installation_complete=1
 }
 
-# Items 2 and 3: moves the panel to the newest release of its channel, of the test channel for a beta.
+# Items 2 and 3: moves the panel to the newest release of its channel, of the beta channel for a beta.
 update_panel() {
   local before rc
   need_panel || return 1
@@ -3523,14 +3628,16 @@ list_backups() {
 # Sets the channel the panel takes its releases from.
 channel_item() {
   local choice channel
-  channel=$(reading setting channel)
+  channel=$(cli update channel) || return 1
   say "the panel takes releases from the $channel channel"
   say "  1. Stable"
-  say "  2. Test"
+  say "  2. Beta"
+  say "  3. Test"
   choice=$(ask "Channel:")
   case $choice in
-    1) cli panel set --channel stable ;;
-    2) cli panel set --channel test ;;
+    1) cli update channel stable ;;
+    2) cli update channel beta ;;
+    3) cli update channel test ;;
   esac
 }
 
@@ -4897,13 +5004,14 @@ apply_updates_container() {
 }
 
 # Installs or updates the client updates container.
-updates_container() {
-  local channel=$1 work found version
+updates_container() (
+  local channel=$1 work found tag version file want
   step "the container"
   need_docker
   work=$(mktemp -d) || return 1
-  found=$(manifest "$channel" "$work") || { rm -rf "$work"; return 1; }
-  rm -rf "$work"
+  trap 'rm -rf -- "$work"' EXIT
+  found=$(manifest "$channel" "$work") || return 1
+  tag=${found%% *}
   version=${found#* }
   if [ "$version" = "$(updates_version)" ] && grep -qs 'network_mode: host' "$updates_dir/compose.yaml" \
     && [ "$(docker inspect -f '{{.Config.Image}}' amneziageo-updates 2> /dev/null)" = "$updates_image:$version" ]; then
@@ -4911,7 +5019,15 @@ updates_container() {
     return 0
   fi
 
-  docker pull "$updates_image:$version" || return 1
+  if [ "$channel" = test ]; then
+    file=amneziageo-updates-$version-linux-$(release_arch).docker.tar.gz
+    want=$(manifest_sha "$work/update.json" "$file")
+    [ -n "$want" ] && component_fetch "$tag" "$file" "$want" "$work" || return 1
+    docker load -i "$work/$file" && docker tag "amneziageo-updates-test:$version" "$updates_image:$version" || return 1
+  else
+    docker pull "$updates_image:$version" || return 1
+  fi
+
   mkdir -p "$updates_dir" || return 1
   adopt_updates || return 1
   printf 'AMNEZIAGEO_UPDATES_TAG=%s\n' "$version" > "$updates_dir/.env" || return 1
@@ -4922,7 +5038,7 @@ updates_container() {
   fi
 
   good "the container of $version is installed from $updates_dir/compose.yaml"
-}
+)
 
 # Downloads the client updates server of the newest release of a channel, checks it against the key of the releases and
 # puts it on as a package.
@@ -5172,11 +5288,13 @@ ask_updates() {
   if [ -z "${given[channel]+set}" ]; then
     say "  1. Stable"
     say "  2. Test"
+    say "  3. Beta"
   fi
 
   answer channel "Channel" 1
   case ${given[channel]} in
-    2 | test | beta) given[channel]='test' ;;
+    2 | test) given[channel]=test ;;
+    3 | beta) given[channel]=beta ;;
     *) given[channel]='stable' ;;
   esac
 
@@ -5561,7 +5679,7 @@ try:
     with open(path, encoding="utf-8") as file:
         manifest = json.load(file)
 
-    if mode == "docker" and any(role != "updates" for role in components):
+    if mode in ("docker", "test-docker") and any(role != "updates" for role in components):
         helper = manifest["componentsInstaller"]
         if helper["name"] != "components-docker.sh" or not digest(helper["sha256"]):
             sys.exit("invalid Docker installer in the component release")
@@ -5569,9 +5687,11 @@ try:
 
     for role in components:
         entry = manifest[role]
-        if mode == "package":
-            filename = f"amneziageo-{role}-{version}-linux-{arch}.tar.gz"
-            matches = [item for item in entry["packages"] if item["name"] == filename and item["arch"] == arch]
+        if mode in ("package", "test-docker"):
+            extension = "docker.tar.gz" if mode == "test-docker" else "tar.gz"
+            packages = "dockerPackages" if mode == "test-docker" else "packages"
+            filename = f"amneziageo-{role}-{version}-linux-{arch}.{extension}"
+            matches = [item for item in entry[packages] if item["name"] == filename and item["arch"] == arch]
             if len(matches) != 1 or not digest(matches[0]["sha256"]):
                 sys.exit(f"invalid {role} package in the component release")
             print(role, filename, matches[0]["sha256"])
@@ -5643,7 +5763,7 @@ install_component_updates() {
 
 # Prepares all artifacts and installs missing roles.
 components_apply() (
-  local mode=$1 channel=$2 work found tag version items component artifact hash
+  local mode=$1 channel=$2 work found tag version items component artifact hash selection
   local -A artifacts=()
   shift 2
 
@@ -5652,7 +5772,11 @@ components_apply() (
   found=$(manifest "$channel" "$work") || return 1
   tag=${found%% *}
   version=${found#* }
-  items=$(component_artifacts "$work/update.json" "$mode" "$version" "$(release_arch)" "$@") || return 1
+  selection=$mode
+  if [ "$mode:$channel" = docker:test ]; then
+    selection=test-docker
+  fi
+  items=$(component_artifacts "$work/update.json" "$selection" "$version" "$(release_arch)" "$@") || return 1
   while read -r component artifact hash; do
     if [ "$component" = installer ]; then
       component_fetch "$tag" "$artifact" "$hash" "$work" || return 1
@@ -5664,6 +5788,15 @@ components_apply() (
       if [ ! -f "$artifact/install.sh" ] || ! bash -n "$artifact/install.sh"; then
         bad "the $component package has no usable installer"
         return 1
+      fi
+    elif [ "$selection" = test-docker ]; then
+      component_fetch "$tag" "$artifact" "$hash" "$work" || return 1
+      docker load -i "$work/$artifact" || return 1
+      artifact=amneziageo-$component-test:$version
+      docker image inspect "$artifact" > /dev/null 2>&1 || return 1
+      if [ "$component" = updates ]; then
+        docker tag "$artifact" "$updates_image:$version" || return 1
+        artifact="$updates_image:"'${AMNEZIAGEO_UPDATES_TAG:-latest}'
       fi
     elif ! docker image inspect "$artifact" > /dev/null 2>&1; then
       docker pull "$artifact" || return 1
@@ -5731,11 +5864,12 @@ install_components() {
   fi
 
   ask_license components || return 1
-  answer channel "Release channel (stable or test)" stable
+  answer channel "Release channel (stable, beta or test)" stable
   case ${given[channel]} in
     1 | stable) given[channel]=stable ;;
-    2 | test | beta) given[channel]=test ;;
-    *) bad "choose stable or test"; return 1 ;;
+    2 | test) given[channel]=test ;;
+    3 | beta) given[channel]=beta ;;
+    *) bad "choose stable, beta or test"; return 1 ;;
   esac
 
   say "Components to install (${given[kind]}): ${pending[*]}"
@@ -5761,7 +5895,7 @@ install_components() {
   installation_complete=1
 }
 
-# Items 2 and 3: moves the client updates server to the newest release of its channel, of the test channel for a beta.
+# Items 2 and 3: moves the client updates server to the newest release of its channel, of the beta channel for a beta.
 updates_update() {
   local state
   state=$(updates_state)
@@ -6208,7 +6342,7 @@ updates_main_menu() {
       0) return 0 ;;
       1) install_host ;;
       2) updates_update "$(updates_channel)" ;;
-      3) updates_update test ;;
+      3) updates_update beta ;;
       4) updates_rollback ;;
       5)
         updates_uninstall
@@ -6264,7 +6398,7 @@ updates_main() {
     update)
       case ${2:-} in
         "") updates_update "$(updates_channel)" ;;
-        beta) updates_update test ;;
+        beta | test) updates_update "$2" ;;
         *)
           usage
           return 1
@@ -6568,7 +6702,7 @@ usage:
                                        start or stop one standalone role
   amneziageo-server install --resume   continue the unfinished installation with its saved answers
   amneziageo-server restore <file>     put a backup downloaded from a panel in place of the database
-  amneziageo-server update [beta]      move the panel to the newest release, of the test channel for beta
+  amneziageo-server update [beta]      move the panel to the newest release, of the beta channel for beta
   amneziageo-server rollback           go back to the release before
   amneziageo-server uninstall          take the panel off this host
   amneziageo-server settings           what the panel answers under
@@ -6588,7 +6722,7 @@ on a host with standalone components and no panel:
   amneziageo-server                    open the installed components menu
 
 on a host of the client updates server without a panel:
-  amneziageo-server update [beta]      move it to the newest release, of the test channel for beta
+  amneziageo-server update [beta|test] move it to the newest release of the chosen channel
   amneziageo-server rollback | uninstall | settings
   amneziageo-server start | stop | restart | status | log | enable | disable
   amneziageo-server token              give it a new token

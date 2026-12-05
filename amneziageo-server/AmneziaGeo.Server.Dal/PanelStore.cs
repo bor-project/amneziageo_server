@@ -91,6 +91,14 @@ public sealed class PanelStore
         return PanelResult.Done(Read(held));
     }
 
+    public async Task SetPrereleasesAsync(bool prereleases, CancellationToken ct)
+    {
+        await SeedAsync(PanelDefaults.Settings, ct).ConfigureAwait(false);
+        var held = await _db.Set<PanelEntity>().FirstAsync(row => row.Id == Row, ct).ConfigureAwait(false);
+        held.Prereleases = prereleases;
+        await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+    }
+
     /// <summary>
     /// Writes down the settings the panel started under when it holds none.
     /// </summary>
