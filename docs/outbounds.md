@@ -1,13 +1,42 @@
 # Linked servers
 
-Linked servers are the registered connections used by routing rules and balancers. A connection can use an
-AmneziaWG tunnel, or carry that tunnel through a WebSocket proxy. The API retains the technical name `outbounds`.
+The linked servers page lists saved VPN connections and panels paired by invitation. Routing rules and balancers
+use saved VPN connections. A connection can use an AmneziaWG tunnel or carry it through a WebSocket proxy. The API retains the technical name `outbounds`.
 Each connection has its own mark and routing table; packets marked for it use that path.
 
 The panel opens a separate settings page from **Routing → Linked servers**. DNS saved here is the source for rules
 that inherit it from this linked server. Use the configuration section to paste an AmneziaWG or WireGuard client
 configuration or choose a file. Import fills the endpoint, interface addresses, DNS, keys, MTU, Keepalive and
 supported AmneziaWG settings. Review or edit the populated fields before saving.
+
+## Exchange between linked panels
+
+In **Routing → Linked servers**, create an invitation on one panel and apply it on the other. Enter the HTTPS
+address of each panel, including its panel path when configured. Choose the roles and directions for the link.
+The direction is relative to the panel displaying it.
+
+| Role | Shared data |
+|---|---|
+| AmneziaGeo | Active direct VPN endpoints with configured addresses and UDP ports |
+| Updates | Latest local published client installers by channel, platform and architecture, with version, size and digest |
+| Subscriptions | Availability of the subscription service and its separate HTTPS port when applicable |
+
+The peer page shows the last attempt, the last successful exchange and incoming catalogs. **Check now** starts
+an exchange immediately. The panel also checks each link about every five minutes. A temporary outage leaves
+the last received catalog visible for up to 24 hours. An explicit rejection clears it. Locally supervised
+standalone update and subscription components can advertise availability when their catalogs live outside the panel.
+
+New invitations exchange signing public keys. Each signed message identifies its sender, recipient, link and
+revision. The receiver enforces the paired directions and rejects stale revisions. The shared catalog contains
+only the local metadata listed above. Configure VPN routes and client subscriptions through their existing settings.
+
+Links created before signed exchange keep their existing roles. To enable exchange, apply a new invitation
+using the same panel addresses, roles and directions. Removing a peer revokes its right to exchange data
+with this panel. If a database restore rolls back the exchange counters, remove the link from both panels
+and pair them with a fresh invitation.
+
+Administrators need both `access:write` and `routing:write` to list links or start an exchange using
+`GET /api/federation/peers` and `POST /api/federation/peers/{serverId}/refresh`.
 
 ## IPv4 and IPv6 transport
 

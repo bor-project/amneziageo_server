@@ -21,17 +21,19 @@ internal static class FederationEndpoints
         admin.MapPost("/inspect", InspectAsync).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
         admin.MapPost("/peers", PairAsync).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
         admin.MapDelete("/peers/{serverId:guid}", RemoveAsync);
+        admin.MapPost("/peers/{serverId:guid}/refresh", RefreshAsync);
 
         var exchange = routes.MapGroup("/api/federation/exchange");
         exchange.MapPost("/inspect", OfferAsync);
         exchange.MapPost("/accept", AcceptAsync).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
+        exchange.MapPost("/sync", SyncAsync).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxSyncBytes));
     }
 
     private static async Task<IResult> RolesAsync(FederationAvailability roles, CancellationToken ct) =>
         Results.Ok(await roles.ReadAsync(ct).ConfigureAwait(false));
 
-    private static async Task<IResult> ListAsync(FederationStore store, CancellationToken ct) =>
-        Results.Ok((await store.ListPeersAsync(ct).ConfigureAwait(false)).Select(Answer).ToArray());
+    private static async Task<IResult> ListAsync(FederationStore store, FederationSync sync, CancellationToken ct) =>
+        Results.Ok((await store.ListExchangeAsync(ct).ConfigureAwait(false)).Select(sync.Answer).ToArray());
 
     private static async Task<IResult> InviteAsync(
         FederationInvitationRequest request, HttpContext http, FederationStore store,
@@ -78,7 +80,8 @@ internal static class FederationEndpoints
 
     private static async Task<IResult> PairAsync(
         FederationPairRequest request, FederationStore store, FederationAvailability available,
-        FederationTransport transport, FederationOperations operations, TimeProvider time, CancellationToken ct)
+        FederationTransport transport, FederationOperations operations, FederationSignatures signatures, FederationSync sync,
+        TimeProvider time, CancellationToken ct)
     {
         if (FederationProtocol.Decode(request.Invitation) is not { } link
             || link.ServerId == await store.GetIdentityAsync(ct).ConfigureAwait(false))
@@ -122,21 +125,28 @@ internal static class FederationEndpoints
             return Refuse(400, "federation-direction", "the requested roles exceed the invitation");
         }
 
-        var localId = await store.GetIdentityAsync(ct).ConfigureAwait(false);
-        var accept = new FederationAcceptRequest(localId, link.ServerId, ownAddress.AbsoluteUri, FederationProtocol.Invert(roles));
+        var identity = await store.GetSigningIdentityAsync(ct).ConfigureAwait(false);
+        var accept = new FederationAcceptRequest(identity.ServerId, link.ServerId, ownAddress.AbsoluteUri,
+            FederationProtocol.Invert(roles), FederationSignatures.PublicKey(identity));
         var receipt = await transport.CallAsync<FederationReceipt>(panel, "accept", link.Token, accept, ct).ConfigureAwait(false);
         if (receipt?.Data?.ServerId != link.ServerId)
         {
             return RemoteFailure(receipt?.Status);
         }
 
-        if (!await store.AddPeerAsync(link.ServerId, panel.AbsoluteUri, rolesJson, time.GetUtcNow(), ct).ConfigureAwait(false))
+        var credentials = ReadCredentials(receipt.Data.PublicKey, link.Token, signatures);
+        if (receipt.Data.PublicKey is not null && credentials is null)
+        {
+            return RemoteFailure(null);
+        }
+
+        if (!await store.AddPeerAsync(link.ServerId, panel.AbsoluteUri, rolesJson, time.GetUtcNow(), ct, credentials).ConfigureAwait(false))
         {
             return AlreadyPaired();
         }
 
-        var peer = await store.FindPeerAsync(link.ServerId, ct).ConfigureAwait(false);
-        return peer is null ? AlreadyPaired() : Results.Ok(Answer(peer));
+        var peer = await store.FindExchangeAsync(link.ServerId, ct).ConfigureAwait(false);
+        return peer is null ? AlreadyPaired() : Results.Ok(sync.Answer(peer));
     }
 
     private static async Task<IResult> OfferAsync(
@@ -155,7 +165,8 @@ internal static class FederationEndpoints
 
     private static async Task<IResult> AcceptAsync(
         FederationAcceptRequest request, HttpContext http, FederationStore store,
-        FederationAvailability available, FederationOperations operations, TimeProvider time, CancellationToken ct)
+        FederationAvailability available, FederationOperations operations, FederationSignatures signatures, TimeProvider time,
+        CancellationToken ct)
     {
         if (InvitationToken(http) is not { } token
             || await store.GetInvitationAsync(token, time.GetUtcNow(), ct).ConfigureAwait(false) is not { } invitation)
@@ -187,12 +198,20 @@ internal static class FederationEndpoints
             return Busy();
         }
 
+        var credentials = ReadCredentials(request.PublicKey, token, signatures);
+        if (request.PublicKey is not null && credentials is null)
+        {
+            return Refuse(400, "federation-invalid", "invalid server public key");
+        }
+
+        var localKey = credentials is null ? null
+            : FederationSignatures.PublicKey(await store.GetSigningIdentityAsync(ct).ConfigureAwait(false));
         var result = await store.AcceptInvitationAsync(
-            token, request.ServerId, address.AbsoluteUri, Write(roles), time.GetUtcNow(), ct).ConfigureAwait(false);
+            token, request.ServerId, address.AbsoluteUri, Write(roles), time.GetUtcNow(), ct, credentials).ConfigureAwait(false);
         http.Response.Headers.CacheControl = "no-store";
         return result switch
         {
-            FederationAcceptResult.Accepted => Results.Ok(new FederationReceipt(serverId)),
+            FederationAcceptResult.Accepted => Results.Ok(new FederationReceipt(serverId, localKey)),
             FederationAcceptResult.PeerExists => AlreadyPaired(),
             _ => InvalidInvitation(StatusCodes.Status403Forbidden),
         };
@@ -231,8 +250,46 @@ internal static class FederationEndpoints
         return null;
     }
 
-    private static FederationPeerAnswer Answer(FederationPeer peer) =>
-        new(peer.Id, peer.HttpsAddress, peer.PairedUtc, Read(peer.RolesJson));
+    private static async Task<IResult> RefreshAsync(
+        Guid serverId, FederationStore store, FederationOperations operations, FederationSync sync, CancellationToken ct)
+    {
+        using var hold = operations.TryHold(serverId);
+        if (hold is null)
+        {
+            return Busy();
+        }
+
+        var state = await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false);
+        if (state is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (state.Credentials is null)
+        {
+            return Refuse(409, "federation-link-upgrade", "pair the servers again with a fresh invitation");
+        }
+
+        var refreshed = await sync.RefreshAsync(state, ct).ConfigureAwait(false);
+        return refreshed is null ? Results.NotFound() : Results.Ok(sync.Answer(refreshed));
+    }
+
+    private static async Task<IResult> SyncAsync(
+        FederationSignedMessage request, HttpContext http, FederationSync sync, CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        if (!http.Request.IsHttps)
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        var reply = await sync.AcceptAsync(request, ct).ConfigureAwait(false);
+        return reply.Data is { } data ? Results.Ok(data) : Results.StatusCode(reply.Status);
+    }
+
+    private static FederationCredentials? ReadCredentials(string? value, string token, FederationSignatures signatures) =>
+        value is not null && signatures.ReadPublicKey(value) is { } key
+            ? new FederationCredentials(FederationSignatures.LinkId(token), key) : null;
 
     private static FederationRole[] Read(string value) =>
         JsonSerializer.Deserialize<FederationRole[]>(value, FederationProtocol.Json) ?? [];

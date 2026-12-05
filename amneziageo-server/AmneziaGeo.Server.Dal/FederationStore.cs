@@ -15,7 +15,7 @@ public enum FederationAcceptResult
     PeerExists,
 }
 
-public sealed class FederationStore
+public sealed partial class FederationStore
 {
     private const int IdentityRowId = 1;
 
@@ -89,7 +89,7 @@ public sealed class FederationStore
     }
 
     public Task<FederationAcceptResult> AcceptInvitationAsync(
-        string token, Guid peerId, string httpsAddress, string rolesJson, DateTimeOffset now, CancellationToken ct) =>
+        string token, Guid peerId, string httpsAddress, string rolesJson, DateTimeOffset now, CancellationToken ct, FederationCredentials? credentials = null) =>
         _db.AloneAsync(
             async () =>
             {
@@ -102,38 +102,34 @@ public sealed class FederationStore
                 var peer = await FindPeerRowAsync(peerId, ct).ConfigureAwait(false);
                 if (invite.AcceptedPeerId is { } accepted)
                 {
-                    return accepted == peerId && Matches(peer, httpsAddress, rolesJson)
+                    return accepted == peerId && Matches(peer, httpsAddress, rolesJson) && SameCredentials(peer!, credentials)
                         ? FederationAcceptResult.Accepted
                         : FederationAcceptResult.InvalidInvitation;
                 }
 
-                if (peer is not null && !Matches(peer, httpsAddress, rolesJson))
+                if (peer is not null && (!Matches(peer, httpsAddress, rolesJson) || !CanPair(peer, credentials)))
                 {
                     return FederationAcceptResult.PeerExists;
                 }
 
                 await Invitations(token, now)
                     .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.AcceptedPeerId, (Guid?)peerId), ct).ConfigureAwait(false);
-                if (peer is null)
-                {
-                    await InsertPeerAsync(peerId, httpsAddress, rolesJson, now, ct).ConfigureAwait(false);
-                }
-
+                await SavePairAsync(peer, peerId, httpsAddress, rolesJson, credentials, now, ct).ConfigureAwait(false);
                 return FederationAcceptResult.Accepted;
             },
             ct);
 
-    public Task<bool> AddPeerAsync(Guid peerId, string httpsAddress, string rolesJson, DateTimeOffset now, CancellationToken ct) =>
+    public Task<bool> AddPeerAsync(Guid peerId, string httpsAddress, string rolesJson, DateTimeOffset now, CancellationToken ct, FederationCredentials? credentials = null) =>
         _db.AloneAsync(
             async () =>
             {
                 var peer = await FindPeerRowAsync(peerId, ct).ConfigureAwait(false);
-                if (peer is not null)
+                if (peer is not null && (!Matches(peer, httpsAddress, rolesJson) || !CanPair(peer, credentials)))
                 {
-                    return Matches(peer, httpsAddress, rolesJson);
+                    return false;
                 }
 
-                await InsertPeerAsync(peerId, httpsAddress, rolesJson, now, ct).ConfigureAwait(false);
+                await SavePairAsync(peer, peerId, httpsAddress, rolesJson, credentials, now, ct).ConfigureAwait(false);
                 return true;
             },
             ct);
@@ -182,12 +178,38 @@ public sealed class FederationStore
         && string.Equals(peer.HttpsAddress, httpsAddress, StringComparison.Ordinal)
         && string.Equals(peer.RolesJson, rolesJson, StringComparison.Ordinal);
 
-    private async Task InsertPeerAsync(Guid peerId, string httpsAddress, string rolesJson, DateTimeOffset now, CancellationToken ct)
+    private static bool CanPair(FederationPeerEntity peer, FederationCredentials? credentials) =>
+        peer.LinkId is null && peer.PeerKey is null || SameCredentials(peer, credentials);
+
+    private static bool SameCredentials(FederationPeerEntity peer, FederationCredentials? credentials) =>
+        credentials is null
+            ? peer.LinkId is null && peer.PeerKey is null
+            : peer.LinkId == credentials.LinkId && peer.PeerKey is { } key && key.AsSpan().SequenceEqual(credentials.PeerKey);
+
+    private async Task SavePairAsync(FederationPeerEntity? peer, Guid peerId, string address, string rolesJson,
+        FederationCredentials? credentials, DateTimeOffset now, CancellationToken ct)
     {
-        var peer = new FederationPeerEntity { Id = peerId, HttpsAddress = httpsAddress, RolesJson = rolesJson, PairedUtc = now.UtcDateTime };
-        _db.Set<FederationPeerEntity>().Add(peer);
-        await _db.SaveChangesAsync(ct).ConfigureAwait(false);
-        _db.Entry(peer).State = EntityState.Detached;
+        if (peer is null)
+        {
+            var row = new FederationPeerEntity
+            {
+                Id = peerId,
+                HttpsAddress = address,
+                RolesJson = rolesJson,
+                PairedUtc = now.UtcDateTime,
+                LinkId = credentials?.LinkId,
+                PeerKey = credentials?.PeerKey,
+            };
+            _db.Set<FederationPeerEntity>().Add(row);
+            await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+            _db.Entry(row).State = EntityState.Detached;
+        }
+        else if (peer.LinkId is null && credentials is not null)
+        {
+            await _db.Set<FederationPeerEntity>().Where(row => row.Id == peerId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.LinkId, credentials.LinkId)
+                    .SetProperty(row => row.PeerKey, credentials.PeerKey), ct).ConfigureAwait(false);
+        }
     }
 
     private static FederationPeer View(FederationPeerEntity peer) =>

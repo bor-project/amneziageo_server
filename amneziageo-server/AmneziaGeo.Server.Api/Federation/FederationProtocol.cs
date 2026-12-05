@@ -7,7 +7,8 @@ internal sealed record FederationRole(string Role, string Direction);
 
 internal sealed record FederationOffer(Guid ServerId, DateTimeOffset ExpiresAt, FederationRole[] Roles);
 
-internal sealed record FederationPeerAnswer(Guid ServerId, string Address, DateTimeOffset PairedAt, FederationRole[] Roles);
+internal sealed record FederationPeerAnswer(Guid ServerId, string Address, DateTimeOffset PairedAt, FederationRole[] Roles,
+    FederationExchangeAnswer Exchange);
 
 internal sealed record FederationInvitationRequest(string? Address, FederationRole[]? Roles);
 
@@ -15,15 +16,17 @@ internal sealed record FederationInspectRequest(string? Invitation);
 
 internal sealed record FederationPairRequest(string? Invitation, string? Address, FederationRole[]? Roles);
 
-internal sealed record FederationAcceptRequest(Guid ServerId, Guid IssuerId, string? Address, FederationRole[]? Roles);
+internal sealed record FederationAcceptRequest(Guid ServerId, Guid IssuerId, string? Address, FederationRole[]? Roles,
+    string? PublicKey = null);
 
-internal sealed record FederationReceipt(Guid ServerId);
+internal sealed record FederationReceipt(Guid ServerId, string? PublicKey = null);
 
 internal sealed record FederationInvitationLink(int Version, Guid ServerId, string Address, string Token);
 
 internal static class FederationProtocol
 {
     internal const int MaxBodyBytes = 16 * 1024;
+    internal const int MaxSyncBytes = 64 * 1024;
     private const string Prefix = "ageo-link:";
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {

@@ -15,7 +15,8 @@ internal sealed class FederationTransport(IConfiguration configuration, ILogger<
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(6);
 
     internal async Task<FederationReply<T>?> CallAsync<T>(
-        Uri panel, string action, string token, object? body, CancellationToken ct)
+        Uri panel, string action, string? token, object? body, CancellationToken ct,
+        int maxResponseBytes = FederationProtocol.MaxBodyBytes)
     {
         try
         {
@@ -30,13 +31,17 @@ internal sealed class FederationTransport(IConfiguration configuration, ILogger<
             using var client = new HttpClient(handler)
             {
                 Timeout = Deadline,
-                MaxResponseContentBufferSize = FederationProtocol.MaxBodyBytes,
+                MaxResponseContentBufferSize = maxResponseBytes,
             };
             using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(panel, "api/federation/exchange/" + action))
             {
                 Content = JsonContent.Create(body ?? new { }, options: FederationProtocol.Json),
             };
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            if (token is not null)
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            }
+
             using var reply = await client.SendAsync(request, ct).ConfigureAwait(false);
             if (!reply.IsSuccessStatusCode)
             {

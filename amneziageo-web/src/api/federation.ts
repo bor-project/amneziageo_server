@@ -9,11 +9,37 @@ export interface RoleDirection {
   direction: FederationDirection
 }
 
+export interface FederationCatalogItem {
+  id: string
+  address?: string | null
+  port?: number | null
+  version?: string | null
+  channel?: string | null
+  platform?: string | null
+  architecture?: string | null
+  bytes?: number | null
+}
+
+export interface FederationCatalog {
+  role: FederationRole
+  available: boolean
+  items: FederationCatalogItem[]
+}
+
+export interface FederationExchange {
+  enabled: boolean
+  lastAttemptAt: string | null
+  lastSuccessAt: string | null
+  error: string | null
+  catalogs: FederationCatalog[]
+}
+
 export interface FederationPeer {
   serverId: string
   address: string
   roles: RoleDirection[]
   pairedAt: string
+  exchange?: FederationExchange
 }
 
 export interface InvitationPreview {
@@ -55,6 +81,10 @@ export async function inspectInvitation(invitation: string) {
 
 export async function applyInvitation(invitation: string, address: string, roles: RoleDirection[]) {
   return (await client.post<FederationPeer>("/federation/peers", { invitation, address, roles })).data
+}
+
+export async function refreshFederationPeer(serverId: string) {
+  return (await client.post<FederationPeer>(`/federation/peers/${encodeURIComponent(serverId)}/refresh`)).data
 }
 
 export async function removeFederationPeer(serverId: string) {

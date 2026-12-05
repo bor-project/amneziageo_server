@@ -6,6 +6,7 @@ import { peerKey, removeFederationPeer, useFederationPeers } from "@/api/federat
 import type { FederationPeer } from "@/api/federation"
 import { useTail } from "@/components/crumbs"
 import { Dialog } from "@/components/Dialog"
+import { FederationExchangeCard } from "@/components/FederationExchangeCard"
 import { federationDirections, federationRoles } from "@/components/federationWords"
 import { card, danger, footer, label, secondary, toolRisky } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
@@ -77,7 +78,8 @@ export function FederationPeerPage() {
         </ul>
       </section>
     </div>
-    <div className={footer}>
+    <FederationExchangeCard key={peer.serverId} peer={peer} />
+    <div className={`max-sm:static ${footer}`}>
       <button type="button" className={`mr-auto ${toolRisky}`}
         onClick={() => {
           setError(null)
