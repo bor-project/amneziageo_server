@@ -140,6 +140,151 @@ public sealed class FederationReplicaStoreTests
         Assert.Equal(3, migratedPeers);
     }
 
+    [Fact]
+    public async Task MigrationPreservesExistingSingleProfileGrantsAndCachedFeeds()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        var ct = TestContext.Current.CancellationToken;
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        using var db = CreateContext(connection);
+        var migrations = db.GetService<IMigrator>();
+        const string previous = "20261205202217_FederationReplicas";
+        await migrations.MigrateAsync(previous, ct).ConfigureAwait(false);
+        var store = new FederationStore(db);
+        var peer = await AddPeerAsync(store, Both, "previous", ct).ConfigureAwait(false);
+        var config = new ConfigEntity { Name = "vpn" };
+        db.Configs.Add(config);
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        var member = new ClientEntity { ConfigId = config.Id, Name = "previous", PublicKey = "public-key", SubscriptionId = Token };
+        db.Clients.Add(member);
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        var grants = await store.SetReplicaGrantsAsync(peer, "previous", [member.Id], [], ct).ConfigureAwait(false);
+        var original = Assert.Single(grants!);
+        var hash = RefreshTokenStore.Fingerprint("source-feed");
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            INSERT INTO FederationReplicas (PeerId, TokenHash, LinkId, Body, ReceivedUtc)
+            VALUES ({peer}, {hash}, 'previous', 'legacy-protected-feed', {Now.UtcDateTime})
+            """, ct).ConfigureAwait(false);
+
+        await migrations.MigrateAsync(cancellationToken: ct).ConfigureAwait(false);
+        Assert.False(db.Database.HasPendingModelChanges());
+        var retained = Assert.Single(await store.GetReplicaGrantsAsync(peer, "previous", ct).ConfigureAwait(false));
+        Assert.Equal(RefreshTokenStore.Fingerprint(original.Token), retained.TokenHash);
+        Assert.Equal(new FederationReplica(hash, "legacy-protected-feed"),
+            await store.FindReplicaAsync(hash, Now, ct, "subscriptions").ConfigureAwait(false));
+        Assert.Null(await store.FindReplicaAsync(hash, Now, ct, "configs").ConfigureAwait(false));
+    }
+
+    [Fact]
+    public async Task WholeSubscriptionGrantKeepsItsTokenAcrossAnchorChangesAndRejectsStaleMembership()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        var ct = TestContext.Current.CancellationToken;
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        using var db = CreateContext(connection);
+        await db.Database.MigrateAsync(ct).ConfigureAwait(false);
+        var store = new FederationStore(db);
+        var sender = await AddPeerAsync(store, Send, "send-group", ct).ConfigureAwait(false);
+        var receiver = await AddPeerAsync(store, Receive, "receive-group", ct).ConfigureAwait(false);
+        var config = new ConfigEntity { Name = "vpn" };
+        db.Configs.Add(config);
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        var first = new ClientEntity { ConfigId = config.Id, Name = "first", SubscriptionId = Token, PublicKey = "public-key-a" };
+        var second = new ClientEntity { ConfigId = config.Id, Name = "second", SubscriptionId = Token, PublicKey = "public-key-b" };
+        var third = new ClientEntity { ConfigId = config.Id, Name = "third", SubscriptionId = Token, PublicKey = "public-key-c" };
+        var outside = new ClientEntity { ConfigId = config.Id, Name = "external", SubscriptionId = "other", PublicKey = "external" };
+        db.Clients.AddRange(first, second, third, outside);
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+
+        var stale = new FederationReplicaGroupSelection(first.Id, null,
+            FederationStore.ReplicaGroupVersion(Token, [first.Id, second.Id]));
+        Assert.Null(await store.SetReplicaSelectionsAsync(sender, "send-group", [outside.Id], [], [stale], [], ct).ConfigureAwait(false));
+        Assert.Empty(await store.GetReplicaGrantsAsync(sender, "send-group", ct).ConfigureAwait(false));
+
+        var group = stale with { Version = FederationStore.ReplicaGroupVersion(Token, [first.Id, second.Id, third.Id]) };
+        Assert.Null(await store.SetReplicaSelectionsAsync(receiver, "receive-group", [], [], [group], [], ct).ConfigureAwait(false));
+        Assert.Null(await store.SetReplicaSelectionsAsync(sender, "send-group", [], [], [group, group], [], ct).ConfigureAwait(false));
+        var saved = await store.SetReplicaSelectionsAsync(sender, "send-group", [outside.Id], [], [group], [], ct).ConfigureAwait(false);
+        Assert.NotNull(saved);
+        var minted = Assert.Single(saved.Groups);
+        var single = Assert.Single(saved.Clients);
+        var fingerprint = RefreshTokenStore.Fingerprint(minted.Token);
+        Assert.NotEqual(single.Token, minted.Token);
+        Assert.NotEqual(Token, minted.Token);
+        Assert.Equal(fingerprint, Assert.Single(await store.GetReplicaGroupGrantsAsync(sender, "send-group", ct).ConfigureAwait(false)).TokenHash);
+
+        await db.Clients.Where(row => row.Id == first.Id)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.SubscriptionId, "changed"), ct).ConfigureAwait(false);
+        Assert.Equal(second.Id, Assert.Single(await store.GetReplicaGroupGrantsAsync(sender, "send-group", ct).ConfigureAwait(false)).AnchorClientId);
+        await db.Clients.Where(row => row.Id == second.Id).ExecuteDeleteAsync(ct).ConfigureAwait(false);
+        var moved = Assert.Single(await store.GetReplicaGroupGrantsAsync(sender, "send-group", ct).ConfigureAwait(false));
+        Assert.Equal(third.Id, moved.AnchorClientId);
+        Assert.Equal(fingerprint, moved.TokenHash);
+        Assert.Equal(minted.Id, moved.Id);
+
+        var retained = group with { GrantId = moved.Id };
+        var refreshed = await store.SetReplicaSelectionsAsync(sender, "send-group", [outside.Id], [outside.Id],
+            [retained], [moved.Id], ct).ConfigureAwait(false);
+        Assert.NotNull(refreshed);
+        Assert.Empty(refreshed.Groups);
+        Assert.Empty(refreshed.Clients);
+
+        await db.Clients.Where(row => row.Id == third.Id)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.SubscriptionId, "changed"), ct).ConfigureAwait(false);
+        await db.Clients.Where(row => row.Id == third.Id)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.SubscriptionId, Token), ct).ConfigureAwait(false);
+        Assert.Empty(await store.GetReplicaGroupGrantsAsync(sender, "send-group", ct).ConfigureAwait(false));
+        Assert.Single(await store.GetReplicaGrantsAsync(sender, "send-group", ct).ConfigureAwait(false));
+    }
+
+    [Fact]
+    public async Task ConfigGrantWorksWithoutSubscriptionAndLegacyExchangeCannotReplaceExpandedReplica()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        var ct = TestContext.Current.CancellationToken;
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        using var db = CreateContext(connection);
+        await db.Database.MigrateAsync(ct).ConfigureAwait(false);
+        var store = new FederationStore(db);
+        var sender = await AddPeerAsync(store, """[{"role":"configs","direction":"send"}]""", "send-config", ct).ConfigureAwait(false);
+        var receiver = await AddPeerAsync(store, """
+            [{"role":"configs","direction":"receive"},{"role":"subscriptions","direction":"receive"}]
+            """, "receive-mixed", ct).ConfigureAwait(false);
+        var subscriptions = await AddPeerAsync(store, Receive, "receive-subscriptions", ct).ConfigureAwait(false);
+        var config = new ConfigEntity { Name = "vpn" };
+        db.Configs.Add(config);
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        var member = new ClientEntity { ConfigId = config.Id, Name = "config", PublicKey = "public-key" };
+        db.Clients.Add(member);
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+
+        Assert.Null(await store.SetReplicaSelectionsAsync(sender, "send-config", [member.Id], [], [], [], ct).ConfigureAwait(false));
+        var made = await store.SetReplicaSelectionsAsync(sender, "send-config", [member.Id], [], [], [], ct, "configs").ConfigureAwait(false);
+        Assert.NotNull(made);
+        var token = Assert.Single(made.Clients).Token;
+        var hash = RefreshTokenStore.Fingerprint(token);
+        Assert.Equal(hash, Assert.Single(await store.GetReplicaGrantsAsync(sender, "send-config", ct, "configs").ConfigureAwait(false)).TokenHash);
+        Assert.Empty(await store.GetReplicaGrantsAsync(sender, "send-config", ct).ConfigureAwait(false));
+
+        var direct = new FederationReplica(hash, "encrypted-index", "configs", Extended: true);
+        var groupHash = RefreshTokenStore.Fingerprint("group");
+        var group = new FederationReplica(groupHash, "encrypted-group", Extended: true);
+        Assert.False(await store.ReceiveReplicasAsync(subscriptions, "receive-subscriptions", 1, Now, [direct], ct, extended: true)
+            .ConfigureAwait(false));
+        Assert.True(await store.ReceiveReplicasAsync(receiver, "receive-mixed", 1, Now, [direct, group], ct, extended: true)
+            .ConfigureAwait(false));
+        Assert.Null(await store.FindReplicaAsync(hash, Now, ct, "subscriptions").ConfigureAwait(false));
+        Assert.Equal(direct.Body, (await store.FindReplicaAsync(hash, Now, ct, "configs").ConfigureAwait(false))?.Body);
+        Assert.True(await store.ReceiveReplicasAsync(receiver, "receive-mixed", 2, Now, [new FederationReplica(groupHash, "legacy")], ct)
+            .ConfigureAwait(false));
+        Assert.Equal(group.Body, (await store.FindReplicaAsync(groupHash, Now, ct).ConfigureAwait(false))?.Body);
+        Assert.NotNull(await store.FindReplicaAsync(hash, Now, ct, "configs").ConfigureAwait(false));
+        Assert.True(await store.ReceiveReplicasAsync(receiver, "receive-mixed", 3, Now, [], ct, extended: true).ConfigureAwait(false));
+        Assert.Null(await store.FindReplicaAsync(hash, Now, ct).ConfigureAwait(false));
+        Assert.Null(await store.FindReplicaAsync(groupHash, Now, ct).ConfigureAwait(false));
+    }
+
     private static AppDbContext CreateContext(SqliteConnection connection) =>
         new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
 

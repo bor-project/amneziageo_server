@@ -19,6 +19,12 @@ COPY Directory.Build.props .editorconfig ./
 COPY amneziageo-server/AmneziaGeo.Server.Core/ amneziageo-server/AmneziaGeo.Server.Core/
 COPY amneziageo-server/AmneziaGeo.Server.Awg/ amneziageo-server/AmneziaGeo.Server.Awg/
 COPY amneziageo-server/AmneziaGeo.Server.Subscriptions/ amneziageo-server/AmneziaGeo.Server.Subscriptions/
+COPY amneziageo-server/AmneziaGeo.Server.Auth/ amneziageo-server/AmneziaGeo.Server.Auth/
+COPY amneziageo-server/AmneziaGeo.Server.Geo/ amneziageo-server/AmneziaGeo.Server.Geo/
+COPY amneziageo-server/AmneziaGeo.Server.Routing/ amneziageo-server/AmneziaGeo.Server.Routing/
+COPY amneziageo-server/AmneziaGeo.Server.Dal/ amneziageo-server/AmneziaGeo.Server.Dal/
+COPY amneziageo-server/AmneziaGeo.Server.Updates/ amneziageo-server/AmneziaGeo.Server.Updates/
+COPY amneziageo-server/AmneziaGeo.Server.Federation/ amneziageo-server/AmneziaGeo.Server.Federation/
 RUN case "$TARGETARCH" in \
       amd64) printf '%s\n' linux-x64 > /rid ;; \
       arm64) printf '%s\n' linux-arm64 > /rid ;; \

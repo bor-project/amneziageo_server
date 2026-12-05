@@ -12,16 +12,22 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AmneziaGeo.Server.Api.Federation;
 
-internal sealed record FederationReplicaGrantRequest(long[]? ClientIds, long[]? ExpectedClientIds, string? ExpectedLinkVersion);
+internal sealed record FederationReplicaGrantRequest(
+    long[]? ClientIds, long[]? ExpectedClientIds, string? ExpectedLinkVersion,
+    FederationReplicaGroupSelection[]? Groups = null, Guid[]? ExpectedGroupIds = null);
 
 internal sealed record FederationReplicaChoice(long ClientId, string Name, string InterfaceName, bool Available);
 
+internal sealed record FederationReplicaGroupChoice(
+    long AnchorClientId, Guid? GrantId, string Version, bool Available, FederationReplicaChoice[] Members);
+
 internal sealed record FederationReplicaGrantAnswer(
-    long[] ClientIds, FederationReplicaChoice[] Choices, int Limit, string LinkVersion);
+    long[] ClientIds, FederationReplicaChoice[] Choices, int Limit, string LinkVersion, FederationReplicaGroupChoice[] Groups);
 
-internal sealed record FederationReplicaLink(long ClientId, string Url);
+internal sealed record FederationReplicaLink(long ClientId, string Url, Guid? GroupId = null);
 
-internal sealed record FederationReplicaGrantSaved(long[] ClientIds, FederationReplicaLink[] Links);
+internal sealed record FederationReplicaGrantSaved(
+    long[] ClientIds, FederationReplicaLink[] Links, FederationReplicaGroupChoice[] Groups);
 
 internal static class FederationReplicaAdmin
 {
@@ -36,38 +42,66 @@ internal static class FederationReplicaAdmin
     }
 
     private static async Task<IResult> ReadAsync(
-        Guid serverId, HttpContext http, FederationStore store, AppDbContext db, CancellationToken ct)
+        Guid serverId, string? role, HttpContext http, FederationStore store, AppDbContext db, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
-        if (await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false) is not { Credentials: { } link } state
-            || !CanSend(state))
+        var kind = role ?? "subscriptions";
+        if (!ReplicaRole(kind) || await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false) is not { Credentials: { } link } state
+            || !CanSend(state, kind))
         {
             return Results.NotFound();
         }
 
-        var grants = await store.GetReplicaGrantsAsync(serverId, link.LinkId, ct).ConfigureAwait(false);
+        var grants = await store.GetReplicaGrantsAsync(serverId, link.LinkId, ct, kind).ConfigureAwait(false);
         var ids = grants.Select(one => one.ClientId).Order().ToArray();
+        var choices = await ReadChoicesAsync(db, ids, kind, ct).ConfigureAwait(false);
+        var groups = kind == "subscriptions"
+            ? await ReadGroupsAsync(store, serverId, link.LinkId, choices, ct).ConfigureAwait(false)
+            : [];
+        return Results.Ok(new FederationReplicaGrantAnswer(
+            ids, [.. choices.Select(row => row.Choice).Where(one => one.Available || ids.Contains(one.ClientId))],
+            FederationStore.MaxReplicaGrants, LinkVersion(link.LinkId), groups));
+    }
+
+    private static async Task<ReplicaChoiceRow[]> ReadChoicesAsync(
+        AppDbContext db, long[] selected, string role, CancellationToken ct)
+    {
         var rows = await (
             from member in db.Clients.AsNoTracking()
             join endpoint in db.Configs.AsNoTracking() on member.ConfigId equals endpoint.Id
-            let active = member.IsEnabled && endpoint.IsEnabled && member.PrivateKey != "" && member.SubscriptionId != ""
+            where role == "configs" || member.SubscriptionId != "" || selected.Contains(member.Id)
+            let active = member.IsEnabled && endpoint.IsEnabled && member.PrivateKey != ""
                 && endpoint.ListenPort > 0 && endpoint.ListenPort <= 65535
-            where active || ids.Contains(member.Id)
             orderby member.Name, endpoint.Name, member.Id
             select new { member.Id, member.Name, InterfaceName = endpoint.Name, endpoint.Host, endpoint.PublicKey, member.SubscriptionId, Active = active })
             .ToListAsync(ct).ConfigureAwait(false);
-        var choices = rows.Select(one => new FederationReplicaChoice(one.Id, one.Name, one.InterfaceName,
-                one.Active && ClientRules.IsSubscription(one.SubscriptionId) && FederationReplicaFeeds.EligibleHost(one.Host)
-                && Curve25519.IsKey(one.PublicKey)))
-            .Where(one => one.Available || ids.Contains(one.ClientId))
-            .ToArray();
+        return [.. rows.Select(one => new ReplicaChoiceRow(one.SubscriptionId, new FederationReplicaChoice(
+            one.Id, one.Name, one.InterfaceName, one.Active && (role == "configs" || ClientRules.IsSubscription(one.SubscriptionId))
+                && FederationReplicaFeeds.EligibleHost(one.Host) && Curve25519.IsKey(one.PublicKey))))];
+    }
 
-        return Results.Ok(new FederationReplicaGrantAnswer(ids, choices, FederationStore.MaxReplicaGrants, LinkVersion(link.LinkId)));
+    private static async Task<FederationReplicaGroupChoice[]> ReadGroupsAsync(
+        FederationStore store, Guid serverId, string linkId, ReplicaChoiceRow[] choices, CancellationToken ct)
+    {
+        var grants = await store.GetReplicaGroupGrantsAsync(serverId, linkId, ct).ConfigureAwait(false);
+        var bySource = grants.ToDictionary(one => Convert.ToHexString(one.SourceTokenHash), StringComparer.Ordinal);
+        return [.. choices.Where(one => ClientRules.IsSubscription(one.SubscriptionId))
+            .GroupBy(one => one.SubscriptionId, StringComparer.Ordinal)
+            .Select(group =>
+            {
+                var members = group.Select(one => one.Choice).ToArray();
+                var grant = bySource.GetValueOrDefault(Convert.ToHexString(RefreshTokenStore.Fingerprint(group.Key)));
+                var anchor = grant?.AnchorClientId ?? members.Min(one => one.ClientId);
+                var version = FederationStore.ReplicaGroupVersion(group.Key, members.Select(one => one.ClientId));
+                return new FederationReplicaGroupChoice(anchor, grant?.Id, version,
+                    members.Length <= FederationStore.MaxReplicaMembers && members.Any(one => one.Available), members);
+            })
+            .Where(group => group.GrantId is not null || group.Members.Length > 1)];
     }
 
     private static async Task<IResult> SaveAsync(
-        Guid serverId, FederationReplicaGrantRequest request, HttpContext http, FederationStore store,
-        ClientStore clients, ConfigStore configs, FederationOperations operations, CancellationToken ct)
+        Guid serverId, string? role, FederationReplicaGrantRequest request, HttpContext http, FederationStore store,
+        ClientStore clients, ConfigStore configs, AppDbContext db, FederationOperations operations, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
         if (!http.Request.IsHttps)
@@ -75,8 +109,13 @@ internal static class FederationReplicaAdmin
             return Refuse(403, "federation-replica-https", "manage replication using HTTPS");
         }
 
-        if (request.ClientIds is not { } wanted || request.ExpectedClientIds is not { } expected
-            || !Valid(wanted) || !Valid(expected))
+        var kind = role ?? "subscriptions";
+        var groups = request.Groups ?? [];
+        var expectedGroups = request.ExpectedGroupIds ?? [];
+        if (!ReplicaRole(kind) || request.ClientIds is not { } wanted || request.ExpectedClientIds is not { } expected
+            || !Valid(wanted) || !Valid(expected) || !Valid(groups, expectedGroups, kind)
+            || wanted.Length + groups.Length > FederationStore.MaxReplicaGrants
+            || expected.Length + expectedGroups.Length > FederationStore.MaxReplicaGrants)
         {
             return Refuse(400, "federation-replica-selection", "select eligible configurations within the allowed limit");
         }
@@ -88,7 +127,7 @@ internal static class FederationReplicaAdmin
         }
 
         if (await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false) is not { Credentials: { } link } state
-            || !CanSend(state) || FederationProtocol.Address(state.Peer.HttpsAddress) is not { } panel)
+            || !CanSend(state, kind) || FederationProtocol.Address(state.Peer.HttpsAddress) is not { } panel)
         {
             return Results.NotFound();
         }
@@ -98,7 +137,7 @@ internal static class FederationReplicaAdmin
             return Changed();
         }
 
-        var grants = await store.GetReplicaGrantsAsync(serverId, link.LinkId, ct).ConfigureAwait(false);
+        var grants = await store.GetReplicaGrantsAsync(serverId, link.LinkId, ct, kind).ConfigureAwait(false);
         var existing = grants.Select(one => one.ClientId).Order().ToArray();
         if (!existing.SequenceEqual(expected.Order()))
         {
@@ -109,31 +148,65 @@ internal static class FederationReplicaAdmin
         {
             if (await clients.FindAsync(id, ct).ConfigureAwait(false) is not { } member
                 || await configs.FindAsync(member.ConfigId, ct).ConfigureAwait(false) is not { } endpoint
-                || !FederationReplicaFeeds.Eligible(member, endpoint))
+                || !FederationReplicaFeeds.Eligible(member, endpoint, kind))
             {
                 return Refuse(400, "federation-replica-selection", "select eligible configurations within the allowed limit");
             }
         }
 
-        var created = await store.SetReplicaGrantsAsync(serverId, link.LinkId, wanted, expected, ct).ConfigureAwait(false);
+        if (groups.Any(one => one.GrantId is null))
+        {
+            var rows = await ReadChoicesAsync(db, [], kind, ct).ConfigureAwait(false);
+            var choices = await ReadGroupsAsync(store, serverId, link.LinkId, rows, ct).ConfigureAwait(false);
+            if (groups.Any(one => one.GrantId is null && !choices.Any(choice => choice is { GrantId: null, Available: true }
+                && choice.AnchorClientId == one.AnchorClientId && choice.Version == one.Version)))
+            {
+                return Changed();
+            }
+        }
+
+        var created = await store.SetReplicaSelectionsAsync(serverId, link.LinkId, wanted, expected, groups, expectedGroups, ct, kind)
+            .ConfigureAwait(false);
         if (created is null)
         {
             return Changed();
         }
 
-        var links = created.Select(one => new FederationReplicaLink(
-            one.ClientId, new Uri(panel, $"api/federation/subscriptions/{one.Token}").AbsoluteUri)).ToArray();
-        return Results.Ok(new FederationReplicaGrantSaved(wanted.Order().ToArray(), links));
+        var links = created.Clients.Select(one => new FederationReplicaLink(
+            one.ClientId, new Uri(panel, $"api/federation/{kind}/{one.Token}").AbsoluteUri))
+            .Concat(created.Groups.Select(one => new FederationReplicaLink(
+                one.AnchorClientId, new Uri(panel, $"api/federation/subscriptions/{one.Token}").AbsoluteUri, one.Id)))
+            .ToArray();
+        var savedGroups = kind == "subscriptions"
+            ? await ReadGroupsAsync(store, serverId, link.LinkId, await ReadChoicesAsync(db, [], kind, ct).ConfigureAwait(false), ct).ConfigureAwait(false)
+            : [];
+        return Results.Ok(new FederationReplicaGrantSaved(wanted.Order().ToArray(), links, savedGroups));
     }
+
+    private sealed record ReplicaChoiceRow(string SubscriptionId, FederationReplicaChoice Choice);
 
     private static string LinkVersion(string linkId) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("ageo-replica-grant:" + linkId)));
 
-    private static bool CanSend(FederationExchangeState state) =>
-        FederationReplicaSync.Direction(state) is "send" or "both";
+    private static bool ReplicaRole(string role) => role is "subscriptions" or "configs";
+
+    private static bool CanSend(FederationExchangeState state, string role) =>
+        FederationReplicaSync.Direction(state, role) is "send" or "both";
 
     private static bool Valid(long[] ids) =>
         ids.Length <= FederationStore.MaxReplicaGrants && ids.All(id => id > 0) && ids.Distinct().Count() == ids.Length;
+
+    private static bool Valid(FederationReplicaGroupSelection[] groups, Guid[] expected, string role) =>
+        (role == "subscriptions" || groups.Length + expected.Length == 0)
+        && groups.Length <= FederationStore.MaxReplicaGrants && expected.Length <= FederationStore.MaxReplicaGrants
+        && groups.All(one => one is { AnchorClientId: > 0 } && (one.GrantId is { } id
+            ? id != Guid.Empty && expected.Contains(id)
+            : one.Version is { Length: 64 } && one.Version.All(Uri.IsHexDigit)))
+        && groups.Where(one => one.GrantId is not null).Select(one => one.GrantId).Distinct().Count()
+            == groups.Count(one => one.GrantId is not null)
+        && groups.Where(one => one.GrantId is null).Select(one => one.AnchorClientId).Distinct().Count()
+            == groups.Count(one => one.GrantId is null)
+        && expected.All(one => one != Guid.Empty) && expected.Distinct().Count() == expected.Length;
 
     private static IResult Changed() =>
         Refuse(409, "federation-replica-changed", "reload the grants and try again");

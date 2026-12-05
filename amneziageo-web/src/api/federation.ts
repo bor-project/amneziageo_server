@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query"
 import { client } from "./client"
 
-export type FederationRole = "amnezia" | "updates" | "subscriptions"
+export type FederationReplicationRole = "subscriptions" | "configs"
+export type FederationRole = "amnezia" | "updates" | FederationReplicationRole
 export type FederationDirection = "send" | "receive" | "both"
 
 export interface RoleDirection {
@@ -98,39 +99,58 @@ export interface FederationReplicaChoice {
   available: boolean
 }
 
+export interface FederationReplicaGroup {
+  anchorClientId: number
+  grantId: string | null
+  version: string
+  available: boolean
+  members: FederationReplicaChoice[]
+}
+
+export interface FederationReplicaGroupSelection {
+  anchorClientId: number
+  grantId: string | null
+  version: string
+}
+
 export interface FederationReplication {
   clientIds: number[]
   choices: FederationReplicaChoice[]
+  groups: FederationReplicaGroup[]
   limit: number
   linkVersion: string
 }
 
 export interface FederationReplicaLink {
   clientId: number
+  groupId?: string | null
   url: string
 }
 
 interface FederationReplicationSaved {
   clientIds: number[]
+  groups: FederationReplicaGroup[]
   links: FederationReplicaLink[]
 }
 
-export function replicationKey(serverId: string) {
-  return ["federation", "replication", serverId]
+export function replicationKey(serverId: string, role: FederationReplicationRole) {
+  return ["federation", "replication", serverId, role]
 }
 
-export function useFederationReplication(serverId: string) {
+export function useFederationReplication(serverId: string, role: FederationReplicationRole) {
   return useQuery({
-    queryKey: replicationKey(serverId),
+    queryKey: replicationKey(serverId, role),
     queryFn: async ({ signal }) =>
-      (await client.get<FederationReplication>(replicationPath(serverId), { signal })).data,
+      (await client.get<FederationReplication>(replicationPath(serverId), { signal, params: { role } })).data,
   })
 }
 
 export async function saveFederationReplication(
-  serverId: string, clientIds: number[], expectedClientIds: number[], expectedLinkVersion: string,
+  serverId: string, role: FederationReplicationRole, clientIds: number[], expectedClientIds: number[], expectedLinkVersion: string,
+  groups: FederationReplicaGroupSelection[], expectedGroupIds: string[],
 ) {
-  return (await client.put<FederationReplicationSaved>(replicationPath(serverId), { clientIds, expectedClientIds, expectedLinkVersion })).data
+  return (await client.put<FederationReplicationSaved>(replicationPath(serverId),
+    { clientIds, expectedClientIds, expectedLinkVersion, groups, expectedGroupIds }, { params: { role } })).data
 }
 
 function replicationPath(serverId: string) {

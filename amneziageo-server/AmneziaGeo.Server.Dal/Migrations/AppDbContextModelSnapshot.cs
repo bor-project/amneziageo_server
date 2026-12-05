@@ -947,12 +947,23 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("Extended")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("LinkId")
                         .IsRequired()
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime>("ReceivedUtc")
                         .HasColumnType("TEXT");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("subscriptions");
 
                     b.HasKey("PeerId", "TokenHash");
 
@@ -991,6 +1002,46 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .IsUnique();
 
                     b.ToTable("FederationReplicaGrants", (string)null);
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationReplicaSelectionEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("AnchorClientId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LinkId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("PeerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("SourceTokenHash")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<byte[]>("TokenHash")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AnchorClientId");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("PeerId", "Role", "AnchorClientId")
+                        .IsUnique();
+
+                    b.ToTable("FederationReplicaSelections", (string)null);
                 });
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.GeoSourceEntity", b =>
@@ -2185,6 +2236,21 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.HasOne("AmneziaGeo.Server.Dal.ClientEntity", null)
                         .WithMany()
                         .HasForeignKey("ClientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AmneziaGeo.Server.Dal.FederationPeerEntity", null)
+                        .WithMany()
+                        .HasForeignKey("PeerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationReplicaSelectionEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.ClientEntity", null)
+                        .WithMany()
+                        .HasForeignKey("AnchorClientId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 

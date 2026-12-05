@@ -35,6 +35,29 @@ public sealed class FederationReplicaFeedTests
     }
 
     [Fact]
+    public void ExpandedBodyKeepsTheOriginalLinkOrderAndBindsEachMember()
+    {
+        var endpoint = Endpoint();
+        var first = ClientDefaults.Fresh(endpoint.Id, "first") with { Address = ["10.0.0.2/32"] };
+        var second = ClientDefaults.Fresh(endpoint.Id, "second") with { Address = ["10.0.0.3/32"] };
+        var links = new[] { ClientLink.Link(endpoint, second), ClientLink.Link(endpoint, first) };
+        var body = Body(string.Join('\n', links));
+        var digest = Base64Url.EncodeToString(new byte[32]);
+        var document = new FederationReplicaDocument(digest, body, [27, 11]);
+
+        Assert.Equal(links, FederationReplicaFormat.Links(body, [27, 11]));
+        Assert.Null(FederationReplicaFormat.Links(body, [27, 27]));
+        Assert.Null(FederationReplicaFormat.Links(body, [27]));
+        Assert.Null(FederationReplicaFormat.Links(body, [27, 0]));
+        Assert.Null(FederationReplicaFormat.Links(Body(links[0] + "\\ninvalid"), [27, 11]));
+        Assert.False(FederationReplicaSync.ValidDocuments([document]));
+        Assert.True(FederationReplicaSync.ValidDocuments([document], FederationReplicaSync.ExpandedVersion));
+        Assert.False(FederationReplicaSync.ValidDocuments([document with { Role = "updates" }], FederationReplicaSync.ExpandedVersion));
+        Assert.False(FederationReplicaSync.ValidDocuments(
+            [document, document with { Role = "configs" }], FederationReplicaSync.ExpandedVersion));
+    }
+
+    [Fact]
     public void RejectsWrongFramingBrokenCompressionAndOversize()
     {
         var size = new byte[4];

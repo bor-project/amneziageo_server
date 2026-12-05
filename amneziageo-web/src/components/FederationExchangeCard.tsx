@@ -78,7 +78,7 @@ function Catalog({ catalog }: { catalog: FederationCatalog }) {
     {catalog.available && catalog.items.length > 0 && <ul className="mt-1 divide-y divide-line pl-3">
       {catalog.items.map((item) => <CatalogItem key={item.id} item={item} role={catalog.role} />)}
     </ul>}
-    {catalog.available && catalog.items.length === 0 && catalog.role !== "subscriptions" &&
+    {catalog.available && catalog.items.length === 0 && (catalog.role === "amnezia" || catalog.role === "updates") &&
       <p className="mt-1 text-xs text-muted">{t("federation.noCatalogItems")}</p>}
   </section>
 }
@@ -101,7 +101,7 @@ function CatalogItem({ item, role }: { item: FederationCatalogItem, role: Federa
 function catalogEndpoint(item: FederationCatalogItem, role: FederationRole) {
   const { address, port } = item
   if (port == null) { return address }
-  if (!address) { return role === "subscriptions" ? `HTTPS · ${port}` : null }
+  if (!address) { return role === "subscriptions" || role === "configs" ? `HTTPS · ${port}` : null }
   const host = address.includes(":") && !address.includes("://") && !address.startsWith("[") ? `[${address}]` : address
   return `${host}:${port}`
 }

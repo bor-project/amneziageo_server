@@ -1,5 +1,9 @@
+using System.Buffers.Text;
 using System.Security.Cryptography;
 using AmneziaGeo.Server.Api.Federation;
+using AmneziaGeo.Server.Awg.Client;
+using AmneziaGeo.Server.Awg.Config;
+using AmneziaGeo.Server.Core.Crypto;
 using AmneziaGeo.Server.Dal;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -27,19 +31,54 @@ public sealed class FederationReplicaProtocolTests
         var signed = FederationSignatures.SignDocument(identity, message);
 
         Assert.Equal("receive", FederationReplicaSync.Direction(peer));
-        Assert.NotNull(sync.Verify(signed, peer, credentials, "receive", recipient, requestNonce, now));
-        Assert.Null(sync.Verify(signed, peer, credentials, "receive", Guid.NewGuid(), requestNonce, now));
-        Assert.Null(sync.Verify(signed, peer, credentials with { LinkId = "other" }, "receive", recipient, requestNonce, now));
-        Assert.Null(sync.Verify(signed, peer, credentials, "receive", recipient, null, now));
-        Assert.Null(sync.Verify(signed, peer, credentials, "receive", recipient, requestNonce, now.AddMinutes(4)));
-        Assert.Null(sync.Verify(signed with { SenderId = Guid.NewGuid() }, peer, credentials, "receive", recipient, requestNonce, now));
+        Assert.NotNull(sync.Verify(signed, peer, credentials, FederationReplicaSync.LegacyVersion, recipient, requestNonce, now));
+        Assert.Null(sync.Verify(signed, peer, credentials, FederationReplicaSync.LegacyVersion, Guid.NewGuid(), requestNonce, now));
+        Assert.Null(sync.Verify(signed, peer, credentials with { LinkId = "other" }, FederationReplicaSync.LegacyVersion, recipient, requestNonce, now));
+        Assert.Null(sync.Verify(signed, peer, credentials, FederationReplicaSync.LegacyVersion, recipient, null, now));
+        Assert.Null(sync.Verify(signed, peer, credentials, FederationReplicaSync.LegacyVersion, recipient, requestNonce, now.AddMinutes(4)));
+        Assert.Null(sync.Verify(signed with { SenderId = Guid.NewGuid() }, peer, credentials, FederationReplicaSync.LegacyVersion, recipient, requestNonce, now));
 
         var catalog = FederationSignatures.Sign(identity, recipient, credentials.LinkId, 17, now,
             [new FederationCatalog("subscriptions", true, [])], replyTo: requestNonce);
-        Assert.Null(sync.Verify(catalog, peer, credentials, "receive", recipient, requestNonce, now));
+        Assert.Null(sync.Verify(catalog, peer, credentials, FederationReplicaSync.LegacyVersion, recipient, requestNonce, now));
         Assert.Null(signer.Verify(signed, peer, recipient, now));
         var forged = signed with { Payload = (signed.Payload[0] == 'A' ? "B" : "A") + signed.Payload[1..] };
-        Assert.Null(sync.Verify(forged, peer, credentials, "receive", recipient, requestNonce, now));
+        Assert.Null(sync.Verify(forged, peer, credentials, FederationReplicaSync.LegacyVersion, recipient, requestNonce, now));
+    }
+
+    [Fact]
+    public void ExpandedMessageValidatesEachRoleBeforeReplacingTheSnapshot()
+    {
+        var now = new DateTimeOffset(2026, 12, 6, 0, 30, 0, TimeSpan.Zero);
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var identity = new FederationSigningIdentity(Guid.NewGuid(), key.ExportPkcs8PrivateKey());
+        var credentials = new FederationCredentials("test-link", key.ExportSubjectPublicKeyInfo());
+        var signer = new FederationSignatures(NullLogger<FederationSignatures>.Instance);
+        var sync = new FederationReplicaSync(null!, null!, signer, null!, null!, TimeProvider.System,
+            NullLogger<FederationReplicaSync>.Instance);
+        var recipient = Guid.NewGuid();
+        var publicKey = Curve25519.Create().PublicKey;
+        var endpoint = new ServerConfig { Id = 1, Name = "vpn", Host = "vpn.example.test", PublicKey = publicKey, ListenPort = 443 };
+        var client = ClientDefaults.Fresh(endpoint.Id, "first") with { Address = ["10.0.0.2/32"] };
+        var body = new ClientFeed([ClientLink.Link(endpoint, client)], 0, 0, 0).Body;
+        var configHash = Base64Url.EncodeToString(RefreshTokenStore.Fingerprint("configuration"));
+        var subscriptionHash = Base64Url.EncodeToString(RefreshTokenStore.Fingerprint("subscription"));
+        var config = new FederationReplicaDocument(configHash, body, [12L], "configs");
+        var subscription = new FederationReplicaDocument(subscriptionHash, body);
+        var message = new FederationReplicaMessage(2, identity.ServerId, recipient, credentials.LinkId, 17,
+            now, FederationSignatures.NewNonce(), null, [subscription, config]);
+        var signed = FederationSignatures.SignDocument(identity, message);
+        var peer = Peer("""[{"role":"subscriptions","direction":"receive"},{"role":"configs","direction":"both"}]""");
+
+        Assert.NotNull(sync.Verify(signed, peer, credentials, FederationReplicaSync.ExpandedVersion, recipient, null, now));
+        Assert.Null(sync.Verify(signed, peer, credentials, FederationReplicaSync.LegacyVersion, recipient, null, now));
+        Assert.Null(sync.Verify(signed, Peer("""[{"role":"subscriptions","direction":"receive"},{"role":"configs","direction":"send"}]"""),
+            credentials, FederationReplicaSync.ExpandedVersion, recipient, null, now));
+        Assert.Null(sync.Verify(signed, Peer("""[{"role":"configs","direction":"receive"}]"""),
+            credentials, FederationReplicaSync.ExpandedVersion, recipient, null, now));
+
+        FederationExchangeState Peer(string roles) =>
+            new(new FederationPeer(identity.ServerId, "https://peer.example.net/", roles, now), credentials, null, null, null, null);
     }
 
     [Fact]

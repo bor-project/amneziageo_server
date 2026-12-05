@@ -1,6 +1,6 @@
 # Linked servers
 
-The linked servers page lists saved VPN connections and panels paired by invitation. Routing rules and balancers
+The linked servers page lists saved VPN connections and services paired by invitation. Routing rules and balancers
 use saved VPN connections. A connection can use an AmneziaWG tunnel or carry it through a WebSocket proxy. The API retains the technical name `outbounds`.
 Each connection has its own mark and routing table; packets marked for it use that path.
 
@@ -9,17 +9,19 @@ that inherit it from this linked server. Use the configuration section to paste 
 configuration or choose a file. Import fills the endpoint, interface addresses, DNS, keys, MTU, Keepalive and
 supported AmneziaWG settings. Review or edit the populated fields before saving.
 
-## Exchange between linked panels
+## Exchange between linked servers
 
-In **Routing → Linked servers**, create an invitation on one panel and apply it on the other. Enter the HTTPS
-address of each panel, including its panel path when configured. Choose the roles and directions for the link.
-The direction is relative to the panel displaying it.
+In **Routing → Linked servers**, create an invitation on one server and apply it on the other. Use each
+server's HTTPS address, including the panel path when configured. Use the local federation CLI on servers
+installed without a panel. Choose the roles and directions for the link. Each direction is relative to the
+server where you set it.
 
 | Role | Shared data |
 |---|---|
 | AmneziaGeo | Active direct VPN endpoints with configured addresses and UDP ports |
 | Updates | Latest local published client installers by channel, platform and architecture, with version, size and digest |
-| Subscriptions | Availability of the subscription service and its separate HTTPS port when applicable |
+| Subscriptions | Service availability, HTTPS port when applicable, and explicitly shared subscription copies |
+| Configurations | Service availability, HTTPS port when applicable, and explicitly shared profile copies |
 
 The peer page shows the last attempt, the last successful exchange and incoming catalogs. **Check now** starts
 an exchange immediately. The panel also checks each link about every five minutes. A temporary outage leaves
@@ -27,8 +29,7 @@ the last received catalog visible for up to 24 hours. An explicit rejection clea
 standalone update and subscription components can advertise availability when their catalogs live outside the panel.
 
 New invitations exchange signing public keys. Each signed message identifies its sender, recipient, link and
-revision. The receiver enforces the paired directions and rejects stale revisions. The shared catalog contains
-only the local metadata listed above. Configure VPN routes and client subscriptions through their existing settings.
+revision. The receiver enforces the paired directions and rejects stale revisions. Catalogs carry service metadata. A separate signed exchange carries explicitly granted copies. Configure VPN routes and client subscriptions through their existing settings.
 
 Links created before signed exchange keep their existing roles. To enable exchange, apply a new invitation
 using the same panel addresses, roles and directions. Removing a peer revokes its right to exchange data
@@ -38,30 +39,36 @@ and pair them with a fresh invitation.
 Administrators need both `access:write` and `routing:write` to list links or start an exchange using
 `GET /api/federation/peers` and `POST /api/federation/peers/{serverId}/refresh`.
 
-## Replicate selected subscriptions
+## Replicate subscriptions and configurations
 
-On the issuing panel, open the linked server with **Subscriptions** set to **Send** or **Both**. Enable
-**Trusted server** under **Subscription replication**, select the specific configurations to share, and
-save. An administrator needs `access:write`, `routing:write` and `clients:write`. Saving a new grant over
-HTTPS displays a copyable mirror link once. Each link grants access to the full selected client configuration,
-including its private key and any credentials present in the ordinary client export. A mirror link is a
-credential. Omit these paths from reverse proxy access logs.
+On the issuing panel, open a linked server with **Subscriptions** or **Configurations** set to **Send**
+or **Both**. Enable **Trusted server** for that role. Select individual profiles or, in **Subscription
+replication**, select an existing subscription to share all its profiles through one mirror URL. The
+group follows changes to the original subscription, including profiles added later. Selecting an individual
+profile still creates an independent grant. Up to 16 grants can be configured per role. One shared subscription
+can contain up to 64 profiles, subject to the size limit of the exchange.
 
-Use **Check now** or wait for the next scheduled exchange to activate the links. The mirror serves the
-original VPN endpoint and keys over HTTPS while the issuer panel is unavailable. A deployment needs the
-subscription service enabled on both panels. Each link serves one selected configuration even when its
-original subscription groups several configurations. Removing and adding a grant creates a new mirror link.
-The receiving panel can only serve copies received directly from the issuer. The native subscription feed is
-available at the shown link. The corresponding `api/federation/configs/{token}` path serves the original
-`vpn://` link. Update and VPN-only links do not
-replicate subscriptions. Automatic selection of a backup URL in the client is tracked separately.
+An administrator needs `access:write`, `routing:write` and `clients:write`. Saving a new grant over
+HTTPS displays a copyable mirror link once. A grant includes the private keys and credentials in the
+original exports. Treat mirror links as credentials and omit the federation subscription and configuration
+paths from reverse proxy access logs.
 
-Replica updates use a signed snapshot bound to the peer and link. The recipient stores only hashes of the
-mirror credentials and encrypts the exports with the panel's local key ring in `federation-keys` beside its
-database. A mirror is served for up to 24 hours after the last accepted snapshot. Removing a grant or rotating
-the original subscription token removes the copy at the next successful exchange. Removing the link on the
-receiving panel stops local delivery immediately. A former recipient may retain a previously disclosed client
-key, so rotate that key if access to its VPN profile must be revoked.
+Use **Check now** or wait for the next scheduled exchange to activate the links. A subscription link serves the
+native bundle at `api/federation/subscriptions/{token}`. The related direct URL for a grouped member is
+`api/federation/configs/{token}/{memberId}`. A single-profile grant has the direct URL
+`api/federation/configs/{token}`. The **Configurations** role grants direct downloads only. Existing
+single-profile subscriptions continue to exchange with older peers. Upgrade both ends for whole subscriptions
+or the Configurations role.
+
+The receiver checks role and direction independently for each link and stores a complete valid snapshot.
+It can deliver the original VPN endpoint and keys over HTTPS while the issuer is unavailable. Copies remain
+available for up to 24 hours since the last accepted snapshot. Removing a grant or rotating the original
+subscription token removes the copy at the next successful exchange. Removing the link on the receiving side
+stops delivery there. A former recipient may retain a disclosed client key. Rotate that key to revoke its VPN access.
+
+Received copies cannot be granted onward. Update and VPN-only links do not exchange subscriptions or
+configuration exports. Manual import of a mirror link is available now. Automatic selection of a backup URL
+by the client is tracked separately.
 
 ## IPv4 and IPv6 transport
 

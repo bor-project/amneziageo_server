@@ -1,9 +1,5 @@
-using System.Buffers.Binary;
 using System.Buffers.Text;
-using System.IO.Compression;
 using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Awg.Config;
@@ -19,218 +15,144 @@ internal sealed class FederationReplicaFeeds(
     ConfigStore configs,
     SubscriptionState subscriptions,
     SubscriptionFeed feed,
-    TrafficLedger ledger)
+    TrafficLedger ledger) : IFederationReplicaSource
 {
-    private const int MaxLinkDocumentLength = 2 * 1024 * 1024;
-    private const string LinkScheme = "vpn://";
-
-    private static readonly HashSet<string> InterfaceFields = new(StringComparer.OrdinalIgnoreCase)
+    public async Task<FederationReplicaDocument[]> BuildAsync(FederationExchangeState state, int version, CancellationToken ct)
     {
-        "PrivateKey", "Address", "DNS", "MTU", "Jc", "Jmin", "Jmax", "S1", "S2", "S3", "S4", "H1", "H2", "H3", "H4",
-        "I1", "I2", "I3", "I4", "I5", "HeaderProtectionKey", "ContentPaddingAddition", "RekeyAfterTime", "RekeyTimeout",
-        "RejectAfterTime", "KeepaliveTimeout", "MaxHandshakeAttempts", "RandomTrailers", "DisableCookies",
-    };
-
-    private static readonly HashSet<string> PeerFields = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "PublicKey", "PresharedKey", "AllowedIPs", "Endpoint", "PersistentKeepalive",
-    };
-    private static readonly JsonDocumentOptions DocumentOptions = new() { AllowDuplicateProperties = false };
-
-    internal async Task<FederationReplicaDocument[]> BuildAsync(FederationExchangeState state, CancellationToken ct)
-    {
-        if (!subscriptions.Current.IsEnabled || state.Credentials is not { } link
-            || FederationReplicaSync.Direction(state) is not ("send" or "both"))
+        if (state.Credentials is not { } link)
         {
             return [];
         }
 
-        var grants = await store.GetReplicaGrantsAsync(state.Peer.Id, link.LinkId, ct).ConfigureAwait(false);
-        var replicas = new List<FederationReplicaDocument>(grants.Length);
-        foreach (var grant in grants)
+        var replicas = new List<FederationReplicaDocument>();
+        if (subscriptions.Current.IsEnabled && FederationReplicaSync.Direction(state) is ("send" or "both"))
         {
-            var member = await clients.FindAsync(grant.ClientId, ct).ConfigureAwait(false);
-            if (member is null || ledger.IsSpent(member)
-                || !CryptographicOperations.FixedTimeEquals(grant.SourceTokenHash, RefreshTokenStore.Fingerprint(member.SubscriptionId)))
+            await AddClientsAsync(replicas, state.Peer.Id, link.LinkId, "subscriptions", ct).ConfigureAwait(false);
+            if (version >= FederationReplicaSync.ExpandedVersion)
             {
-                continue;
+                await AddGroupsAsync(replicas, state.Peer.Id, link.LinkId, ct).ConfigureAwait(false);
             }
+        }
 
-            var endpoint = await configs.FindAsync(member.ConfigId, ct).ConfigureAwait(false);
-            if (endpoint is null || !Eligible(member, endpoint))
-            {
-                continue;
-            }
-
-            var body = (await feed.ReplicaAsync(endpoint, member, ct).ConfigureAwait(false)).Body;
-            if (!ValidBody(body))
-            {
-                throw new InvalidDataException("A federated subscription has an invalid or oversized configuration.");
-            }
-
-            replicas.Add(new FederationReplicaDocument(Base64Url.EncodeToString(grant.TokenHash), body));
+        if (version >= FederationReplicaSync.ExpandedVersion
+            && FederationReplicaSync.Direction(state, "configs") is ("send" or "both"))
+        {
+            await AddClientsAsync(replicas, state.Peer.Id, link.LinkId, "configs", ct).ConfigureAwait(false);
         }
 
         return [.. replicas];
     }
 
-    internal static bool Eligible(TunnelClient client, ServerConfig endpoint) =>
-        client.IsEnabled && endpoint.IsEnabled && client.ConfigId == endpoint.Id
-        && ClientRules.IsSubscription(client.SubscriptionId) && Curve25519.IsKey(client.PrivateKey)
-        && EligibleHost(endpoint.Host) && Curve25519.IsKey(endpoint.PublicKey) && endpoint.ListenPort is > 0 and <= 65535;
-
-    internal static bool EligibleHost(string host) =>
-        !string.IsNullOrWhiteSpace(host) && ConfigRules.CheckHost(host) is null;
-
-    internal static bool ValidBody(string? body)
+    private async Task AddClientsAsync(
+        List<FederationReplicaDocument> replicas, Guid peerId, string linkId, string role, CancellationToken ct)
     {
-        if (Link(body) is not { } link)
+        var grants = await store.GetReplicaGrantsAsync(peerId, linkId, ct, role).ConfigureAwait(false);
+        var outgoing = new List<FederationReplicaDocument>(grants.Length);
+        foreach (var grant in grants)
         {
-            return false;
+            var member = await clients.FindAsync(grant.ClientId, ct).ConfigureAwait(false);
+            if (member is null || !Matches(member, grant.SourceTokenHash) || ledger.IsSpent(member)
+                || await configs.FindAsync(member.ConfigId, ct).ConfigureAwait(false) is not { } endpoint
+                || !Eligible(member, endpoint, role))
+            {
+                continue;
+            }
+
+            var body = (await feed.ReplicaAsync(endpoint, member, ct).ConfigureAwait(false)).Body;
+            if (body.Length > FederationReplicaSync.MaxDocumentBytes)
+            {
+                throw new InvalidDataException("A federated configuration exceeds the export limit.");
+            }
+
+            outgoing.Add(new FederationReplicaDocument(Base64Url.EncodeToString(grant.TokenHash), body,
+                role == "configs" ? [member.Id] : null, role == "configs" ? role : null));
         }
 
-        try
+        var current = await store.GetReplicaGrantsAsync(peerId, linkId, ct, role).ConfigureAwait(false);
+        AddCurrent(replicas, outgoing, current.Select(item => item.TokenHash));
+    }
+
+    private async Task AddGroupsAsync(List<FederationReplicaDocument> replicas, Guid peerId, string linkId, CancellationToken ct)
+    {
+        var grants = await store.GetReplicaGroupGrantsAsync(peerId, linkId, ct).ConfigureAwait(false);
+        var outgoing = new List<FederationReplicaDocument>(grants.Length);
+        var endpoints = await configs.ListAsync(ct).ConfigureAwait(false);
+        foreach (var grant in grants)
         {
-            var packed = Base64Url.DecodeFromChars(link.AsSpan(LinkScheme.Length));
-            if (packed.Length <= sizeof(int))
+            var anchor = await clients.FindAsync(grant.AnchorClientId, ct).ConfigureAwait(false);
+            if (anchor is null || !Matches(anchor, grant.SourceTokenHash))
             {
-                return false;
-            }
-
-            var length = BinaryPrimitives.ReadInt32BigEndian(packed);
-            if (length is <= 0 or > MaxLinkDocumentLength)
-            {
-                return false;
-            }
-
-            using var input = new MemoryStream(packed, sizeof(int), packed.Length - sizeof(int), writable: false);
-            using var archive = new ZLibStream(input, CompressionMode.Decompress);
-            var text = new byte[length];
-            try
-            {
-                archive.ReadExactly(text);
-                if (archive.ReadByte() != -1)
+                var active = await store.GetReplicaGroupGrantsAsync(peerId, linkId, ct).ConfigureAwait(false);
+                if (active.Any(item => item.Id == grant.Id))
                 {
-                    return false;
+                    throw new InvalidDataException("A federated subscription changed during export.");
                 }
 
-                using var document = JsonDocument.Parse(text, DocumentOptions);
-                return ValidDocument(document.RootElement);
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(text);
-            }
-        }
-        catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException or JsonException)
-        {
-            return false;
-        }
-    }
-
-    internal static string? Link(string? body)
-    {
-        if (body is not { Length: > 0 and <= FederationReplicaSync.MaxDocumentBytes })
-        {
-            return null;
-        }
-
-        var buffer = new byte[body.Length / 4 * 3];
-        if (!Convert.TryFromBase64String(body, buffer, out var length)
-            || Convert.ToBase64String(buffer, 0, length) != body)
-        {
-            return null;
-        }
-
-        var link = Encoding.ASCII.GetString(buffer, 0, length);
-        return link.Length > LinkScheme.Length
-            && link.StartsWith(LinkScheme, StringComparison.Ordinal)
-            && !link.Any(char.IsWhiteSpace)
-            && Base64Url.IsValid(link.AsSpan(LinkScheme.Length))
-                ? link : null;
-    }
-
-    private static bool ValidDocument(JsonElement document)
-    {
-        var container = Text(document, "defaultContainer");
-        var protocol = container switch
-        {
-            "amnezia-awg" => "awg",
-            "amnezia-wireguard" => "wireguard",
-            _ => null,
-        };
-        if (protocol is null || !document.TryGetProperty("containers", out var containers)
-            || containers.ValueKind != JsonValueKind.Array || containers.GetArrayLength() != 1
-            || Text(containers[0], "container") != container
-            || !containers[0].TryGetProperty(protocol, out var settings)
-            || Text(settings, "last_config") is not { Length: > 0 } json)
-        {
-            return false;
-        }
-
-        using var last = JsonDocument.Parse(json, DocumentOptions);
-        var host = Text(last.RootElement, "hostName");
-        if (host is null || host != Text(document, "hostName") || !EligibleHost(host)
-            || !last.RootElement.TryGetProperty("port", out var port) || port.ValueKind != JsonValueKind.Number
-            || !port.TryGetInt32(out var number) || number is <= 0 or > 65535
-            || Text(last.RootElement, "config") is not { Length: > 0 } config || !ValidText(config))
-        {
-            return false;
-        }
-
-        var head = ConfigLines.Head(config);
-        var peers = ConfigLines.Blocks(config);
-        var key = ConfigLines.Value(head, "PrivateKey");
-        return Curve25519.IsKey(key) && key == Text(last.RootElement, "client_priv_key")
-            && peers.Count == 1 && Curve25519.IsKey(Text(last.RootElement, "server_pub_key"))
-            && ConfigLines.Value(peers[0].Values, "PublicKey") == Text(last.RootElement, "server_pub_key");
-    }
-
-    private static bool ValidText(string config)
-    {
-        if (config.Contains('\0'))
-        {
-            return false;
-        }
-
-        var fields = default(HashSet<string>);
-        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var raw in config.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (raw.StartsWith('#'))
-            {
                 continue;
             }
 
-            if (fields is null && raw.Equals("[Interface]", StringComparison.OrdinalIgnoreCase))
+            var members = await clients.SubscribedAsync(anchor.SubscriptionId, ct).ConfigureAwait(false);
+            if (members.Count > FederationStore.MaxReplicaMembers)
             {
-                fields = InterfaceFields;
-                continue;
+                throw new InvalidDataException("A federated subscription has too many configurations.");
             }
 
-            if (fields == InterfaceFields && raw.Equals("[Peer]", StringComparison.OrdinalIgnoreCase))
+            var ids = new List<long>(members.Count);
+            var links = new List<string>(members.Count);
+            var bytes = 0;
+            var copies =
+                from endpoint in endpoints
+                join member in members on endpoint.Id equals member.ConfigId
+                where Eligible(member, endpoint) && !ledger.IsSpent(member)
+                select (endpoint, member);
+            foreach (var (endpoint, member) in copies)
             {
-                fields = PeerFields;
-                continue;
+                var config = await feed.ReplicaAsync(endpoint, member, ct).ConfigureAwait(false);
+                var profile = config.Links.Single();
+                bytes += profile.Length + (links.Count > 0 ? 1 : 0);
+                if (bytes > FederationReplicaSync.MaxDocumentBytes / 4 * 3)
+                {
+                    throw new InvalidDataException("A federated subscription exceeds the export limit.");
+                }
+
+                ids.Add(member.Id);
+                links.Add(profile);
             }
 
-            var equals = raw.IndexOf('=');
-            if (fields is null || equals <= 0)
+            if (links.Count > 0)
             {
-                return false;
-            }
+                var confirm = await clients.SubscribedAsync(anchor.SubscriptionId, ct).ConfigureAwait(false);
+                if (!members.Select(item => (item.Id, item.UpdatedUtc)).SequenceEqual(confirm.Select(item => (item.Id, item.UpdatedUtc))))
+                {
+                    throw new InvalidDataException("A federated subscription changed during export.");
+                }
 
-            var key = raw[..equals].Trim();
-            if (!fields.Contains(key) || !keys.Add(key))
-            {
-                return false;
+                var body = new ClientFeed(links, 0, 0, 0).Body;
+                outgoing.Add(new FederationReplicaDocument(Base64Url.EncodeToString(grant.TokenHash), body, [.. ids]));
             }
         }
 
-        return fields == PeerFields;
+        var current = await store.GetReplicaGroupGrantsAsync(peerId, linkId, ct).ConfigureAwait(false);
+        AddCurrent(replicas, outgoing, current.Select(item => item.TokenHash));
     }
 
-    private static string? Text(JsonElement element, string property) =>
-        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var value)
-        && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    internal static bool Eligible(TunnelClient client, ServerConfig endpoint, string role = "subscriptions") =>
+        client.IsEnabled && endpoint.IsEnabled && client.ConfigId == endpoint.Id
+        && (role == "configs" || ClientRules.IsSubscription(client.SubscriptionId)) && Curve25519.IsKey(client.PrivateKey)
+        && EligibleHost(endpoint.Host) && Curve25519.IsKey(endpoint.PublicKey) && endpoint.ListenPort is > 0 and <= 65535;
+
+    internal static bool EligibleHost(string host) => FederationReplicaFormat.EligibleHost(host);
+
+    internal static bool ValidBody(string? body) => FederationReplicaFormat.ValidBody(body);
+
+    internal static string? Link(string? body) => FederationReplicaFormat.Link(body);
+
+    private static bool Matches(TunnelClient item, byte[] fingerprint) =>
+        CryptographicOperations.FixedTimeEquals(fingerprint, RefreshTokenStore.Fingerprint(item.SubscriptionId));
+
+    private static void AddCurrent(List<FederationReplicaDocument> destination, IEnumerable<FederationReplicaDocument> outgoing, IEnumerable<byte[]> hashes)
+    {
+        var allowed = hashes.Select(hash => Base64Url.EncodeToString(hash)).ToHashSet(StringComparer.Ordinal);
+        destination.AddRange(outgoing.Where(item => allowed.Contains(item.TokenHash)));
+    }
 }

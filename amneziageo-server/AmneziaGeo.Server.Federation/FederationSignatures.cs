@@ -70,7 +70,7 @@ internal sealed class FederationSignatures(ILogger<FederationSignatures> logger)
             && message.RecipientId == recipientId && message.LinkId == peer.Credentials!.LinkId
             && Fresh(message.SentAt, now)
             && ValidNonce(message.Nonce) && (message.ReplyTo is null || ValidNonce(message.ReplyTo))
-            && FederationCatalogs.Valid(message.Catalogs) ? message : null;
+            && FederationCatalogContract.Valid(message.Catalogs) ? message : null;
     }
 
     internal static FederationSignedMessage SignDocument<T>(FederationSigningIdentity identity, T message) =>

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using AmneziaGeo.Server.Configs.Host;
+using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Core.Tls;
 using AmneziaGeo.Server.Subscriptions;
@@ -11,8 +12,9 @@ var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
     ContentRootPath = AppContext.BaseDirectory,
 });
 var options = builder.Configuration.GetSection("Configs");
-var publications = SubscriptionPublications.ForConfigs(options["Directory"] ?? "/var/lib/amneziageo-configs");
-if (args.Length != 0)
+var directory = options["Directory"] ?? "/var/lib/amneziageo-configs";
+var publications = SubscriptionPublications.ForConfigs(directory);
+if (args.Length != 0 && args[0] != "federation")
 {
     return await PublicationCommands.RunAsync(publications, args).ConfigureAwait(false);
 }
@@ -28,6 +30,16 @@ var settings = new SubscriptionSettings
     Certificate = options["Certificate"] ?? string.Empty,
     CertificateKey = options["CertificateKey"] ?? string.Empty,
 };
+if (args.Length > 0)
+{
+    builder.AddStandaloneFederation(directory, "configs", settings, publications);
+    var commands = builder.Build();
+    await using (commands.ConfigureAwait(false))
+    {
+        return await StandaloneFederationCommands.RunAsync(commands, args, CancellationToken.None).ConfigureAwait(false);
+    }
+}
+
 if (settings.Certificate.Length == 0 || settings.CertificateKey.Length == 0)
 {
     Console.Error.WriteLine("Set Configs__Certificate and Configs__CertificateKey to PEM files.");
@@ -54,6 +66,7 @@ var chain = new X509Certificate2Collection(certificates.OfType<X509Certificate2>
 
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.None);
 builder.Services.AddSingleton<ISubscriptionSource>(publications);
+builder.AddStandaloneFederation(directory, "configs", settings, publications);
 builder.WebHost.ConfigureKestrel(kestrel =>
 {
     kestrel.AddServerHeader = false;
@@ -69,8 +82,10 @@ builder.WebHost.ConfigureKestrel(kestrel =>
 });
 
 var app = builder.Build();
+await app.PrepareStandaloneFederationAsync(CancellationToken.None).ConfigureAwait(false);
+app.MapStandaloneFederation();
 var scopes = app.Services.GetRequiredService<IServiceScopeFactory>();
-app.Run(context =>
+app.MapFallback("{**path}", context =>
 {
     if (context.Request.IsHttps && context.Request.Path == "/health" && HttpMethods.IsGet(context.Request.Method))
     {

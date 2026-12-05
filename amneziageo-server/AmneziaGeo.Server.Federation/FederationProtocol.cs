@@ -90,8 +90,8 @@ internal static class FederationProtocol
 
     internal static FederationRole[]? Normalize(FederationRole[]? roles)
     {
-        if (roles is not { Length: > 0 and <= 3 }
-            || roles.Any(one => one is null || one.Role is not ("amnezia" or "updates" or "subscriptions")
+        if (roles is not { Length: > 0 and <= 4 }
+            || roles.Any(one => one is null || one.Role is not ("amnezia" or "updates" or "subscriptions" or "configs")
                 || one.Direction is not ("send" or "receive" or "both"))
             || roles.Select(one => one.Role).Distinct(StringComparer.Ordinal).Count() != roles.Length)
         {

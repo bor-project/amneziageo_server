@@ -15,6 +15,12 @@
 !amneziageo-server/AmneziaGeo.Server.Subscriptions/**
 !amneziageo-server/AmneziaGeo.Server.Subscriptions.Host/**
 !amneziageo-server/AmneziaGeo.Server.Configs.Host/**
+!amneziageo-server/AmneziaGeo.Server.Auth/**
+!amneziageo-server/AmneziaGeo.Server.Geo/**
+!amneziageo-server/AmneziaGeo.Server.Routing/**
+!amneziageo-server/AmneziaGeo.Server.Dal/**
+!amneziageo-server/AmneziaGeo.Server.Updates/**
+!amneziageo-server/AmneziaGeo.Server.Federation/**
 !deploy
 !deploy/docker
 !deploy/docker/components-health.sh

@@ -84,9 +84,9 @@ export function FederationPeerPage() {
       </section>
     </div>
     <FederationExchangeCard key={peer.serverId} peer={peer} />
-    {canShare && peer.exchange?.enabled &&
-      peer.roles.some((one) => one.role === "subscriptions" && one.direction !== "receive") &&
-      <FederationReplicationCard key={"replicas-" + peer.serverId} serverId={peer.serverId} address={peer.address} />}
+    {canShare && peer.exchange?.enabled && peer.roles.map(({ role, direction }) =>
+      (role === "subscriptions" || role === "configs") && direction !== "receive" &&
+        <FederationReplicationCard key={peer.serverId + role} serverId={peer.serverId} address={peer.address} role={role} />)}
     <div className={`max-sm:static ${footer}`}>
       <button type="button" className={`mr-auto ${toolRisky}`}
         onClick={() => {

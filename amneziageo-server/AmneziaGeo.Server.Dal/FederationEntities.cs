@@ -64,6 +64,23 @@ internal sealed class FederationReplicaGrantEntity
     public required byte[] TokenHash { get; set; }
 }
 
+internal sealed class FederationReplicaSelectionEntity
+{
+    public Guid Id { get; set; }
+
+    public Guid PeerId { get; set; }
+
+    public required string LinkId { get; set; }
+
+    public required string Role { get; set; }
+
+    public long AnchorClientId { get; set; }
+
+    public required byte[] SourceTokenHash { get; set; }
+
+    public required byte[] TokenHash { get; set; }
+}
+
 internal sealed class FederationReplicaEntity
 {
     public Guid PeerId { get; set; }
@@ -73,6 +90,10 @@ internal sealed class FederationReplicaEntity
     public required byte[] TokenHash { get; set; }
 
     public required string Body { get; set; }
+
+    public string Role { get; set; } = "subscriptions";
+
+    public bool Extended { get; set; }
 
     public DateTime ReceivedUtc { get; set; }
 }
