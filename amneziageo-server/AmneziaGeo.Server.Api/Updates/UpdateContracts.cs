@@ -44,7 +44,7 @@ public sealed record UpdateLatestResponse(string Version, DateTimeOffset? Publis
 /// <param name="Started">When it started.</param>
 /// <param name="Log">The last lines of its log.</param>
 /// <param name="Seen">Whether how it ended was seen.</param>
-public sealed record UpdateRunResponse(string From, string To, string State, DateTimeOffset Started, IReadOnlyList<string> Log, bool Seen);
+public sealed record UpdateRunResponse(string From, string To, string State, DateTimeOffset Started, IReadOnlyList<string> Log, bool Seen, bool Rollback = false);
 
 /// <summary>
 /// The release the panel is told to move to.
@@ -53,3 +53,13 @@ public sealed record UpdateRunResponse(string From, string To, string State, Dat
 public sealed record UpdateApplyRequest(string? Version);
 
 public sealed record UpdateChannelRequest(string? Channel);
+
+internal sealed record UpdateBackupsResponse(IReadOnlyList<UpdateBackupResponse> Items, bool Busy);
+
+internal sealed record UpdateBackupResponse(
+    string Id,
+    DateTimeOffset InstalledAt,
+    string? From,
+    string? To,
+    long Bytes,
+    bool CanRollback);

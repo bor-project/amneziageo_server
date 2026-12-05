@@ -3536,8 +3536,8 @@ docker_rollback_failed() {
 }
 
 # Item 4: goes back to the release before the current one.
-rollback_panel() {
-  local current previous current_build previous_build dir saved target
+rollback_panel() (
+  local current previous current_build previous_build dir saved target lock
   need_panel || return 1
   host_only "going back to an older image" || return 1
   if [ "$(kind)" = package ]; then
@@ -3565,10 +3565,18 @@ rollback_panel() {
 
   confirm "Restore $previous and its pre-upgrade database? The current database will be saved in $(data_dir)/backup." || return 0
   load_database_handover || { bad 'database handover tools are unavailable; the running image was kept'; return 1; }
+  dir=$(data_dir)
+  if ! { exec {lock}>> "$dir/.update-operation.lock" && flock -n "$lock"; }; then
+    bad 'another panel update operation is running'
+    return 1
+  fi
+  if [ "$(image_tag)" != "$current" ]; then
+    bad 'the running image changed while waiting for confirmation'
+    return 1
+  fi
   current_build=$(docker inspect -f '{{.Image}}' "$(container_id)") || return 1
   previous_build=$(docker image inspect -f '{{.Id}}' "$(panel_repository):$previous") || return 1
   [ -n "$current_build" ] && [ -n "$previous_build" ] || return 1
-  dir=$(data_dir)
   target=$(db_find "$dir" "docker:$previous_build") || {
     bad 'the matching database backup for the preceding image is missing; the running image was kept'
     return 1
@@ -3593,7 +3601,7 @@ rollback_panel() {
   fi
   db_prune "$dir" docker "docker:$current_build" "docker:$previous_build"
   good 'restored the matching database; the database before rollback remains in backup'
-}
+)
 
 # Lists the releases the host keeps.
 list_releases() {

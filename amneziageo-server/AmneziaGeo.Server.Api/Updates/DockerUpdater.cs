@@ -23,7 +23,10 @@ public sealed record DockerPlace(
     IReadOnlyList<string> Files,
     string Service,
     string Data,
-    string Socket);
+    string Socket)
+{
+    internal string Build { get; init; } = string.Empty;
+}
 
 /// <summary>
 /// What the tool that moves the panel onto a release is told.
@@ -33,7 +36,20 @@ public sealed record DockerPlace(
 /// <param name="To">The version the panel moves to.</param>
 /// <param name="Data">The directory the data of the panel lies in, inside the container.</param>
 /// <param name="Work">The directory the log and the exit code of the update are written to.</param>
-public sealed record DockerHandover(string Image, string From, string To, string Data, string Work);
+/// <param name="BackupId">The snapshot to restore.</param>
+/// <param name="BackupIdentity">The image identity associated with the snapshot.</param>
+/// <param name="HelperImage">The image that runs the handover.</param>
+/// <param name="ComposeTag">The image tag to write into the compose environment.</param>
+public sealed record DockerHandover(
+    string Image,
+    string From,
+    string To,
+    string Data,
+    string Work,
+    string? BackupId = null,
+    string? BackupIdentity = null,
+    string? HelperImage = null,
+    string? ComposeTag = null);
 
 /// <summary>
 /// Moves a panel that runs in a compose project onto the image of a release.
@@ -141,7 +157,10 @@ public static partial class DockerUpdater
             files,
             service,
             held,
-            bus);
+            bus)
+        {
+            Build = DockerEngine.Text(inspect["Image"]),
+        };
 
         return (place, string.Empty);
     }
@@ -170,7 +189,7 @@ public static partial class DockerUpdater
 
         return new JsonObject
         {
-            ["Image"] = handover.Image,
+            ["Image"] = handover.HelperImage ?? handover.Image,
             ["Entrypoint"] = new JsonArray(Tool),
             ["Cmd"] = new JsonArray(),
             ["Env"] = new JsonArray(
@@ -183,7 +202,10 @@ public static partial class DockerUpdater
                 "AMNEZIAGEO_UPDATE_FROM=" + handover.From,
                 "AMNEZIAGEO_UPDATE_TAG=" + handover.To,
                 "AMNEZIAGEO_UPDATE_DATA=" + handover.Data,
-                "AMNEZIAGEO_UPDATE_WORK=" + handover.Work),
+                "AMNEZIAGEO_UPDATE_WORK=" + handover.Work,
+                "AMNEZIAGEO_UPDATE_BACKUP_ID=" + handover.BackupId,
+                "AMNEZIAGEO_UPDATE_BACKUP_IDENTITY=" + handover.BackupIdentity,
+                "AMNEZIAGEO_UPDATE_COMPOSE_TAG=" + handover.ComposeTag),
             ["Labels"] = new JsonObject { [Mark] = handover.To },
             ["Healthcheck"] = new JsonObject { ["Test"] = new JsonArray("NONE") },
             ["HostConfig"] = new JsonObject

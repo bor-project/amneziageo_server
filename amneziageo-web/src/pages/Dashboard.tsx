@@ -14,6 +14,7 @@ import type { Trace } from "@/components/Chart"
 import { Dialog } from "@/components/Dialog"
 import { PanelCertificateCard } from "@/components/PanelCertificateCard"
 import { ServiceStatus } from "@/components/ServiceStatus"
+import { UpdateBackupCard } from "@/components/UpdateBackupCard"
 import { useCrumbs } from "@/components/crumbs"
 import { Help } from "@/components/fields"
 import { card, danger, quiet, secondary, tool, toolRisky } from "@/components/styles"
@@ -35,6 +36,8 @@ export function Dashboard() {
   const failed = useFailure(overview)
   const managesAccess = holds(user, scopes.manageAccess)
   const keeps = holds(user, scopes.readBackup) || managesAccess
+  const managesUpdates = holds(user, scopes.manageUpdates)
+  const listsUpdateBackups = keeps || managesUpdates
 
   useCrumbs([{ label: t("nav.overview") }])
 
@@ -49,6 +52,7 @@ export function Dashboard() {
         )}
         <ServiceStatus issuesOnly />
         {managesAccess && <PanelCertificateCard />}
+        {listsUpdateBackups && <UpdateBackupCard manage={managesUpdates} />}
       </div>
     )
   }
@@ -186,6 +190,8 @@ export function Dashboard() {
 
         {keeps && <Backup />}
       </div>
+
+      {listsUpdateBackups && <UpdateBackupCard manage={managesUpdates} />}
     </div>
   )
 }
@@ -318,9 +324,10 @@ function told(error: unknown): string {
 function Head({ data, version }: { data: Overview; version?: string }) {
   const t = useText()
   const seen = useRef<string | undefined>(undefined)
+  const watchingRollback = useAppSelector((s) => s.ui.updateWatch?.rollback === true)
 
   useEffect(() => {
-    if (!version || seen.current === version) {
+    if (!version || seen.current === version || watchingRollback) {
       return
     }
 
@@ -332,7 +339,7 @@ function Head({ data, version }: { data: Overview; version?: string }) {
     const timer = window.setTimeout(() => window.location.reload(), 2000)
 
     return () => window.clearTimeout(timer)
-  }, [version])
+  }, [version, watchingRollback])
 
   return (
     <div className={`px-4 py-3 ${card}`}>
@@ -443,7 +450,7 @@ function Update() {
     return (
       <span className="flex items-center gap-2 text-ink">
         <span className="size-2 animate-pulse rounded-full bg-brand" />
-        {t("update.running", { version: state.run?.to ?? state.latest?.version ?? "" })}
+        {t(state.run?.rollback ? "update.rollbackRunning" : "update.running", { version: state.run?.to ?? state.latest?.version ?? "" })}
       </span>
     )
   }
@@ -526,7 +533,7 @@ function Failed() {
   return (
     <div className="mt-3 flex items-start gap-2 border-t border-line pt-3 text-sm">
       <details className="min-w-0 flex-1">
-        <summary className="cursor-pointer text-alarm">{t("update.failed", { version: run.to })}</summary>
+        <summary className="cursor-pointer text-alarm">{t(run.rollback ? "update.rollbackFailed" : "update.failed", { version: run.to })}</summary>
         <pre className="mt-2 max-h-64 overflow-auto text-xs whitespace-pre-wrap text-muted">{run.log.join("\n")}</pre>
       </details>
 
