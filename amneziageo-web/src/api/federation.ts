@@ -90,3 +90,49 @@ export async function refreshFederationPeer(serverId: string) {
 export async function removeFederationPeer(serverId: string) {
   await client.delete(`/federation/peers/${encodeURIComponent(serverId)}`)
 }
+
+export interface FederationReplicaChoice {
+  clientId: number
+  name: string
+  interfaceName: string
+  available: boolean
+}
+
+export interface FederationReplication {
+  clientIds: number[]
+  choices: FederationReplicaChoice[]
+  limit: number
+  linkVersion: string
+}
+
+export interface FederationReplicaLink {
+  clientId: number
+  url: string
+}
+
+interface FederationReplicationSaved {
+  clientIds: number[]
+  links: FederationReplicaLink[]
+}
+
+export function replicationKey(serverId: string) {
+  return ["federation", "replication", serverId]
+}
+
+export function useFederationReplication(serverId: string) {
+  return useQuery({
+    queryKey: replicationKey(serverId),
+    queryFn: async ({ signal }) =>
+      (await client.get<FederationReplication>(replicationPath(serverId), { signal })).data,
+  })
+}
+
+export async function saveFederationReplication(
+  serverId: string, clientIds: number[], expectedClientIds: number[], expectedLinkVersion: string,
+) {
+  return (await client.put<FederationReplicationSaved>(replicationPath(serverId), { clientIds, expectedClientIds, expectedLinkVersion })).data
+}
+
+function replicationPath(serverId: string) {
+  return `/federation/peers/${encodeURIComponent(serverId)}/replication`
+}

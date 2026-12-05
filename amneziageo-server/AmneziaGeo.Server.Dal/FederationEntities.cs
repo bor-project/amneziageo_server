@@ -38,6 +38,10 @@ internal sealed class FederationPeerEntity
 
     public long ReceiveRevision { get; set; }
 
+    public long ReplicaSendRevision { get; set; }
+
+    public long ReplicaReceiveRevision { get; set; }
+
     public string? ReceivedJson { get; set; }
 
     public DateTime? LastAttemptUtc { get; set; }
@@ -45,4 +49,30 @@ internal sealed class FederationPeerEntity
     public DateTime? LastSuccessUtc { get; set; }
 
     public string? ExchangeError { get; set; }
+}
+
+internal sealed class FederationReplicaGrantEntity
+{
+    public Guid PeerId { get; set; }
+
+    public required string LinkId { get; set; }
+
+    public long ClientId { get; set; }
+
+    public required byte[] SourceTokenHash { get; set; }
+
+    public required byte[] TokenHash { get; set; }
+}
+
+internal sealed class FederationReplicaEntity
+{
+    public Guid PeerId { get; set; }
+
+    public required string LinkId { get; set; }
+
+    public required byte[] TokenHash { get; set; }
+
+    public required string Body { get; set; }
+
+    public DateTime ReceivedUtc { get; set; }
 }

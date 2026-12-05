@@ -4,17 +4,22 @@ import { useQueryClient } from "@tanstack/react-query"
 import { complaint } from "@/api/auth"
 import { peerKey, removeFederationPeer, useFederationPeers } from "@/api/federation"
 import type { FederationPeer } from "@/api/federation"
+import { scopes } from "@/api/scopes"
 import { useTail } from "@/components/crumbs"
 import { Dialog } from "@/components/Dialog"
 import { FederationExchangeCard } from "@/components/FederationExchangeCard"
+import { FederationReplicationCard } from "@/components/FederationReplicationCard"
 import { federationDirections, federationRoles } from "@/components/federationWords"
 import { card, danger, footer, label, secondary, toolRisky } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
+import { holds } from "@/store/authSlice"
+import { useAppSelector } from "@/store/hooks"
 import { useSpot } from "@/store/spots"
 
 export function FederationPeerPage() {
   const t = useText()
   const language = useLanguage()
+  const canShare = holds(useAppSelector((state) => state.auth.user), scopes.manageClients)
   const back = useSpot("/routing/channels")
   const { serverId } = useParams()
   const navigate = useNavigate()
@@ -79,6 +84,9 @@ export function FederationPeerPage() {
       </section>
     </div>
     <FederationExchangeCard key={peer.serverId} peer={peer} />
+    {canShare && peer.exchange?.enabled &&
+      peer.roles.some((one) => one.role === "subscriptions" && one.direction !== "receive") &&
+      <FederationReplicationCard key={"replicas-" + peer.serverId} serverId={peer.serverId} address={peer.address} />}
     <div className={`max-sm:static ${footer}`}>
       <button type="button" className={`mr-auto ${toolRisky}`}
         onClick={() => {

@@ -38,6 +38,31 @@ and pair them with a fresh invitation.
 Administrators need both `access:write` and `routing:write` to list links or start an exchange using
 `GET /api/federation/peers` and `POST /api/federation/peers/{serverId}/refresh`.
 
+## Replicate selected subscriptions
+
+On the issuing panel, open the linked server with **Subscriptions** set to **Send** or **Both**. Enable
+**Trusted server** under **Subscription replication**, select the specific configurations to share, and
+save. An administrator needs `access:write`, `routing:write` and `clients:write`. Saving a new grant over
+HTTPS displays a copyable mirror link once. Each link grants access to the full selected client configuration,
+including its private key and any credentials present in the ordinary client export. A mirror link is a
+credential. Omit these paths from reverse proxy access logs.
+
+Use **Check now** or wait for the next scheduled exchange to activate the links. The mirror serves the
+original VPN endpoint and keys over HTTPS while the issuer panel is unavailable. A deployment needs the
+subscription service enabled on both panels. Each link serves one selected configuration even when its
+original subscription groups several configurations. Removing and adding a grant creates a new mirror link.
+The receiving panel can only serve copies received directly from the issuer. The native subscription feed is
+available at the shown link. The corresponding `api/federation/configs/{token}` path serves the original
+`vpn://` link. Update and VPN-only links do not
+replicate subscriptions. Automatic selection of a backup URL in the client is tracked separately.
+
+Replica updates use a signed snapshot bound to the peer and link. The recipient stores only hashes of the
+mirror credentials and encrypts the exports with the panel's local key ring in `federation-keys` beside its
+database. A mirror is served for up to 24 hours after the last accepted snapshot. Removing a grant or rotating
+the original subscription token removes the copy at the next successful exchange. Removing the link on the
+receiving panel stops local delivery immediately. A former recipient may retain a previously disclosed client
+key, so rotate that key if access to its VPN profile must be revoked.
+
 ## IPv4 and IPv6 transport
 
 For a direct tunnel to a linked server, enter a DNS name under **Address** and expose the same UDP **Port** on
