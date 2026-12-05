@@ -1,0 +1,135 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Text.Json;
+
+namespace AmneziaGeo.Server.Api.Federation;
+
+internal sealed record FederationReply<T>(HttpStatusCode Status, T? Data);
+
+internal sealed class FederationTransport(IConfiguration configuration, ILogger<FederationTransport> logger)
+{
+    private static readonly IPAddress AzureService = IPAddress.Parse("168.63.129.16");
+    private static readonly IPAddress Ipv6Metadata = IPAddress.Parse("fd00:ec2::254");
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(6);
+
+    internal async Task<FederationReply<T>?> CallAsync<T>(
+        Uri panel, string action, string token, object? body, CancellationToken ct)
+    {
+        try
+        {
+            using var handler = new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                UseCookies = false,
+                UseProxy = false,
+                ConnectTimeout = Deadline,
+                ConnectCallback = ConnectAsync,
+            };
+            using var client = new HttpClient(handler)
+            {
+                Timeout = Deadline,
+                MaxResponseContentBufferSize = FederationProtocol.MaxBodyBytes,
+            };
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(panel, "api/federation/exchange/" + action))
+            {
+                Content = JsonContent.Create(body ?? new { }, options: FederationProtocol.Json),
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var reply = await client.SendAsync(request, ct).ConfigureAwait(false);
+            if (!reply.IsSuccessStatusCode)
+            {
+                return new FederationReply<T>(reply.StatusCode, default);
+            }
+
+            var data = await reply.Content.ReadFromJsonAsync<T>(FederationProtocol.Json, ct).ConfigureAwait(false);
+            return new FederationReply<T>(reply.StatusCode, data);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested
+            && ex is HttpRequestException or SocketException or JsonException or OperationCanceledException or NotSupportedException)
+        {
+            logger.LogDebug(ex, "Federation request failed for {Host}:{Port}", panel.IdnHost, panel.Port);
+            return null;
+        }
+    }
+
+    private async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken ct)
+    {
+        var endpoint = context.DnsEndPoint;
+        var addresses = IPAddress.TryParse(endpoint.Host, out var literal)
+            ? [literal]
+            : await System.Net.Dns.GetHostAddressesAsync(endpoint.Host, ct).ConfigureAwait(false);
+        var allowed = configuration.GetSection("Federation:AllowedPrivateAddresses").GetChildren()
+            .Select(one => IPAddress.TryParse(one.Value, out var address) ? Normalize(address) : null)
+            .OfType<IPAddress>()
+            .ToHashSet();
+        var lastFailure = default(SocketException);
+        foreach (var address in addresses.Select(Normalize).Distinct())
+        {
+            if (!CanConnect(address, allowed))
+            {
+                continue;
+            }
+
+            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+            var connected = false;
+            try
+            {
+                await socket.ConnectAsync(new IPEndPoint(address, endpoint.Port), ct).ConfigureAwait(false);
+                var stream = new NetworkStream(socket, ownsSocket: true);
+                connected = true;
+                return stream;
+            }
+            catch (SocketException ex)
+            {
+                lastFailure = ex;
+            }
+            finally
+            {
+                if (!connected)
+                {
+                    socket.Dispose();
+                }
+            }
+        }
+
+        throw new HttpRequestException("No allowed federation address could be reached", lastFailure);
+    }
+
+    internal static bool CanConnect(IPAddress input, IReadOnlySet<IPAddress> explicitlyAllowed)
+    {
+        var address = Normalize(input);
+        var bytes = address.GetAddressBytes();
+        if (bytes.Length == 4)
+        {
+            if (bytes[0] is 0 or >= 224 || bytes[0] == 169 && bytes[1] == 254
+                || address.Equals(AzureService))
+            {
+                return false;
+            }
+
+            var restricted = bytes[0] is 10 or 127
+                || bytes[0] == 100 && bytes[1] is >= 64 and <= 127
+                || bytes[0] == 172 && bytes[1] is >= 16 and <= 31
+                || bytes[0] == 192 && (bytes[1] == 168 || bytes[1] == 0 && bytes[2] is 0 or 2)
+                || bytes[0] == 198 && (bytes[1] is 18 or 19 || bytes[1] == 51 && bytes[2] == 100)
+                || bytes[0] == 203 && bytes[1] == 0 && bytes[2] == 113;
+
+            return !restricted || explicitlyAllowed.Contains(address);
+        }
+
+        if (IPAddress.IPv6Any.Equals(address) || address.IsIPv6LinkLocal || address.IsIPv6Multicast || address.IsIPv6SiteLocal
+            || address.Equals(Ipv6Metadata))
+        {
+            return false;
+        }
+
+        var global = (bytes[0] & 0xe0) == 0x20
+            && !(bytes[0] == 0x20 && bytes[1] == 0x01 && (bytes[2] == 0 && bytes[3] == 0 || bytes[2] == 0x0d && bytes[3] == 0xb8))
+            && !(bytes[0] == 0x20 && bytes[1] == 0x02);
+        return global || explicitlyAllowed.Contains(address);
+    }
+
+    private static IPAddress Normalize(IPAddress address) => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+}

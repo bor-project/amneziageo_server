@@ -844,6 +844,64 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.ToTable("Standings");
                 });
 
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationIdentityEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("ServerId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("FederationIdentity", (string)null);
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationInvitationEntity", b =>
+                {
+                    b.Property<byte[]>("TokenHash")
+                        .HasColumnType("BLOB");
+
+                    b.Property<Guid?>("AcceptedPeerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("ExpiresUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RoleScopeJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("TokenHash");
+
+                    b.HasIndex("AcceptedPeerId");
+
+                    b.HasIndex("ExpiresUtc");
+
+                    b.ToTable("FederationInvitations", (string)null);
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationPeerEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("HttpsAddress")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("PairedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RolesJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("FederationPeers", (string)null);
+                });
+
             modelBuilder.Entity("AmneziaGeo.Server.Dal.GeoSourceEntity", b =>
                 {
                     b.Property<long>("Id")

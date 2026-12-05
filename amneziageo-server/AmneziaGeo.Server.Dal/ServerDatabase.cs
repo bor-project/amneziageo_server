@@ -69,6 +69,7 @@ public static class ServerDatabase
         services.AddScoped<TrafficPeriodStore>();
         services.AddScoped<GeoStore>();
         services.AddScoped<OutboundStore>();
+        services.AddScoped<FederationStore>();
         services.AddScoped<RouteStore>();
         services.AddScoped<TrafficRuleStore>();
         services.AddScoped<BalanceStore>();

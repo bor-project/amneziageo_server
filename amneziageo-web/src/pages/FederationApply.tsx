@@ -1,0 +1,93 @@
+import { useState } from "react"
+import type { FormEvent } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { Link, useNavigate } from "react-router-dom"
+import { complaint } from "@/api/auth"
+import { applyInvitation, inspectInvitation, peerKey, useFederationRoles } from "@/api/federation"
+import type { FederationPeer, InvitationPreview, RoleDirection } from "@/api/federation"
+import { useTail } from "@/components/crumbs"
+import { federationPeerPath } from "@/components/federationWords"
+import { FederationRoleFields, LocalServerAddress } from "@/components/FederationRoleFields"
+import { card, field, footer, label, primary, secondary } from "@/components/styles"
+import { useLanguage, useText } from "@/i18n"
+import { useSpot } from "@/store/spots"
+
+export function FederationApply() {
+  const t = useText()
+  const language = useLanguage()
+  const back = useSpot("/routing/channels")
+  const navigate = useNavigate()
+  const cache = useQueryClient()
+  const available = useFederationRoles()
+  const [invitation, setInvitation] = useState("")
+  const [address, setAddress] = useState(document.baseURI)
+  const [roles, setRoles] = useState<RoleDirection[]>([])
+  const [preview, setPreview] = useState<InvitationPreview | null>(null)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  const selected = roles.filter((one) => available.data?.includes(one.role))
+  useTail([{ label: t("federation.applyInvitation") }])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (pending || invitation.trim() === "" || (preview !== null && selected.length === 0)) { return }
+    setPending(true)
+    setError(null)
+    try {
+      if (preview === null) {
+        setPreview(await inspectInvitation(invitation.trim()))
+      } else {
+        const peer = await applyInvitation(invitation.trim(), address.trim(), selected)
+        await cache.cancelQueries({ queryKey: peerKey })
+        cache.setQueryData<FederationPeer[]>(peerKey, (previous) =>
+          [...(previous ?? []).filter((item) => item.serverId !== peer.serverId), peer])
+        void cache.invalidateQueries({ queryKey: peerKey })
+        navigate(federationPeerPath(peer.serverId), { replace: true })
+      }
+    } catch (failure) {
+      setError(failure)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return <form className="mt-4 flex max-w-3xl flex-col gap-4" onSubmit={(event) => void submit(event)} aria-busy={pending}>
+    {preview === null ? (
+      <div className={`space-y-2 p-4 ${card}`}>
+        <label htmlFor="federation-invitation" className={label}>{t("federation.invitation")}</label>
+        <textarea id="federation-invitation" required rows={4} maxLength={8192} disabled={pending}
+          value={invitation} onChange={(event) => setInvitation(event.target.value)} className={`font-mono ${field}`}
+          spellCheck={false} autoComplete="off" autoCapitalize="none" />
+      </div>
+    ) : (
+      <div className={`space-y-4 p-4 ${card}`}>
+        <dl aria-live="polite">
+          <dt className={label}>{t("federation.remoteAddress")}</dt>
+          <dd className="mt-1 break-all text-sm font-semibold text-ink">{preview.address}</dd>
+          <dd className="mt-1 text-xs text-muted">
+            {t("federation.expires", { at: new Date(preview.expiresAt).toLocaleString(language) })}
+          </dd>
+        </dl>
+        <LocalServerAddress value={address} onChange={setAddress} disabled={pending} />
+        {available.isPending && <div role="status" className="text-sm text-muted">{t("apiTokens.loading")}</div>}
+        {available.error && <div role="alert" className="text-sm text-alarm">{t(complaint(available.error))}</div>}
+        {available.data && <FederationRoleFields disabled={pending} offered={preview.roles} roles={roles} onChange={setRoles}
+          unavailable={preview.roles.filter((one) => !available.data.includes(one.role)).map((one) => one.role)} />}
+      </div>
+    )}
+    {error !== null && <div role="alert" className="text-sm text-alarm">{t(complaint(error))}</div>}
+    <div className={footer}>
+      {preview === null ? <Link to={back} className={secondary}>{t("apiTokens.cancel")}</Link> :
+        <button type="button" className={secondary} disabled={pending} onClick={() => {
+          setPreview(null)
+          setRoles([])
+          setError(null)
+        }}>{t("federation.back")}</button>}
+      <button type="submit" className={primary}
+        disabled={pending || invitation.trim() === "" || (preview !== null && selected.length === 0)}>
+        {t(preview === null ? pending ? "federation.inspecting" : "federation.inspect" :
+          pending ? "federation.linking" : "federation.link")}
+      </button>
+    </div>
+  </form>
+}

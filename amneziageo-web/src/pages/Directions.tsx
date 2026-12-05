@@ -5,9 +5,11 @@ import { useFailure } from "@/api/failure"
 import { useMoveOutbound, useOutbounds } from "@/api/outbounds"
 import { useRoutingEntries } from "@/api/routingEntries"
 import { scopes } from "@/api/scopes"
+import { FederationPeers } from "@/components/FederationPeers"
 import { Find } from "@/components/fields"
 import { Move } from "@/components/Move"
 import { RoutingSettings, RoutingToolbar } from "@/components/RoutingEditor"
+import { RowActions } from "@/components/RowActions"
 import { Rows } from "@/components/Rows"
 import { alarmLine, card } from "@/components/styles"
 import { bytes } from "@/format"
@@ -29,6 +31,7 @@ export function Directions() {
   const registered = outbounds.data ?? []
   const all = registered.filter((one) => one.kind !== "local" && one.parentId == null)
   const may = holds(user, scopes.manageRouting)
+  const mayPair = may && holds(user, scopes.manageAccess)
   const find = params.get("find") ?? ""
   const shown = all.filter((one) => (one.name + " " + one.host).toLowerCase().includes(find.trim().toLowerCase()))
 
@@ -45,9 +48,23 @@ export function Directions() {
 
   return (
     <>
-      <RoutingToolbar onAdd={may && outbounds.isSuccess ? () => navigate("/routing/channels/new") : undefined}>
+      <RoutingToolbar onAdd={may && !mayPair && outbounds.isSuccess ? () => navigate("/routing/channels/new") : undefined}
+        actions={mayPair && <div className="ml-auto shrink-0">
+          <RowActions title={t("action.add")}
+            trigger={<span className="inline-flex items-center gap-2">{t("action.add")}
+              <svg viewBox="0 0 16 16" aria-hidden="true" className="size-3" fill="none" stroke="currentColor">
+                <path d="m4 6 4 4 4-4" />
+              </svg>
+            </span>}
+            actions={[
+              { label: t("federation.importConfig"), onPick: () => navigate("/routing/channels/new") },
+              { label: t("federation.applyInvitation"), onPick: () => navigate("/routing/channels/invitations/apply") },
+              { label: t("federation.createInvitation"), onPick: () => navigate("/routing/channels/invitations/new") },
+            ]} />
+        </div>}>
         <Find value={find} onChange={filter} className="min-w-0 flex-[1_1_12rem] sm:max-w-72" />
       </RoutingToolbar>
+      {mayPair && <FederationPeers find={find} />}
       <div className={card}>
         {failed !== null && <div className={alarmLine}>{t(complaint(failed))}</div>}
         {outbounds.isPending && <div className="p-4 text-muted">{t("outbounds.loading")}</div>}

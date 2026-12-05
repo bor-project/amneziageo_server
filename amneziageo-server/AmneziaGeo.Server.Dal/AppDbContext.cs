@@ -357,6 +357,26 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
             entity.HasIndex(proxy => proxy.LegacyConfigId).IsUnique();
         });
 
+        builder.Entity<FederationIdentityEntity>(entity =>
+        {
+            entity.ToTable("FederationIdentity");
+            entity.Property(identity => identity.Id).ValueGeneratedNever();
+        });
+
+        builder.Entity<FederationInvitationEntity>(entity =>
+        {
+            entity.ToTable("FederationInvitations");
+            entity.HasKey(invite => invite.TokenHash);
+            entity.HasIndex(invite => invite.ExpiresUtc);
+            entity.HasIndex(invite => invite.AcceptedPeerId);
+        });
+
+        builder.Entity<FederationPeerEntity>(entity =>
+        {
+            entity.ToTable("FederationPeers");
+            entity.Property(peer => peer.Id).ValueGeneratedNever();
+        });
+
         builder.Entity<SeedEntity>(entity =>
         {
             entity.HasKey(seed => seed.Name);
