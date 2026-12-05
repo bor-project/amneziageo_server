@@ -27,7 +27,7 @@ internal static class PublicationCommands
                     await ExportAsync(publications, idFile, outputFile).ConfigureAwait(false);
                     return 0;
                 default:
-                    Console.Error.WriteLine("Usage: AmneziaGeo.Server.Configs.Host [publish <file> | export <id-file> <output-file>]");
+                    Console.Error.WriteLine("Usage: AmneziaGeo.Server.Configs.Host [publish <file> | export <id-file> <output-file> | federation ...]");
                     return 2;
             }
         }

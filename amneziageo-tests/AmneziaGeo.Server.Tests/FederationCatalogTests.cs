@@ -28,11 +28,14 @@ public sealed class FederationCatalogTests : IDisposable
     {
         var vpn = new FederationCatalog("amnezia", true, [new FederationCatalogItem("42", "vpn.example.net", 443)]);
         var subscriptions = new FederationCatalog("subscriptions", true, [new FederationCatalogItem("service", Port: 2096)]);
+        var configs = subscriptions with { Role = "configs" };
         var installer = new FederationCatalogItem("v2.0.2.0:AmneziaGeo-2.0.2.0-win-x64.exe",
             Version: "2.0.2.0", Channel: "stable", Platform: "windows", Architecture: "x64", Sha256: new string('b', 64), Bytes: 5);
         var updates = new FederationCatalog("updates", true, [installer]);
 
-        Assert.True(FederationCatalogs.Valid([vpn, subscriptions, updates]));
+        Assert.True(FederationCatalogs.Valid([vpn, subscriptions, updates, configs]));
+        Assert.False(FederationCatalogs.Valid([configs with { Items = [new FederationCatalogItem("publication-secret")] }]));
+        Assert.False(FederationCatalogs.Valid([configs with { Items = [configs.Items[0] with { Address = "vpn.example.net" }] }]));
         Assert.False(FederationCatalogs.Valid([vpn, vpn]));
         Assert.False(FederationCatalogs.Valid([vpn with { Available = false }]));
         Assert.False(FederationCatalogs.Valid([vpn with { Items = [vpn.Items[0] with { Address = "vpn.example.net/secret", Port = 0 }] }]));
@@ -93,7 +96,7 @@ public sealed class FederationCatalogTests : IDisposable
         var source = new FederationCatalogs(db, runtime, network, updates, subscriptions,
             new ComponentRuntime(new UpdateOptions(), local), NullLogger<FederationCatalogs>.Instance);
 
-        var catalog = await source.ReadAsync(["subscriptions", "amnezia"], CancellationToken.None).ConfigureAwait(false);
+        var catalog = await source.ReadAsync(["subscriptions", "amnezia", "configs"], CancellationToken.None).ConfigureAwait(false);
 
         Assert.Collection(catalog,
             item =>
@@ -101,6 +104,12 @@ public sealed class FederationCatalogTests : IDisposable
                 Assert.Equal("amnezia", item.Role);
                 Assert.True(item.Available);
                 Assert.Equal(new FederationCatalogItem("1", ready.Host, 443), Assert.Single(item.Items));
+            },
+            item =>
+            {
+                Assert.Equal("configs", item.Role);
+                Assert.True(item.Available);
+                Assert.Equal(new FederationCatalogItem("service", Port: 2096), Assert.Single(item.Items));
             },
             item =>
             {

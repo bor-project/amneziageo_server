@@ -10,7 +10,7 @@ internal sealed record FederationExchangeAnswer(
 internal sealed record FederationSyncReply(int Status, FederationSignedMessage? Data = null);
 
 internal sealed class FederationSync(
-    FederationStore store, FederationTransport transport, FederationSignatures signatures, FederationCatalogs catalogs,
+    FederationStore store, FederationTransport transport, FederationSignatures signatures, IFederationCatalogSource catalogs,
     TimeProvider time, ILogger<FederationSync> logger, FederationReplicaSync replicas)
 {
     internal static readonly TimeSpan CacheLifetime = TimeSpan.FromHours(24);
@@ -129,7 +129,7 @@ internal sealed class FederationSync(
         try
         {
             var stored = JsonSerializer.Deserialize<FederationCatalog[]>(json, FederationProtocol.Json);
-            return FederationCatalogs.Valid(stored) ? stored! : [];
+            return FederationCatalogContract.Valid(stored) ? stored! : [];
         }
         catch (JsonException ex)
         {

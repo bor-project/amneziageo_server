@@ -26,10 +26,10 @@ internal sealed class FederationReplicaProtection(IDataProtectionProvider provid
 
 internal static class FederationReplicaServices
 {
-    internal static void AddFederationReplicas(this WebApplicationBuilder builder)
+    internal static void AddFederationReplicas(this WebApplicationBuilder builder, string? stateDirectory = null)
     {
         var database = builder.Configuration["Database:Path"] is { Length: > 0 } path ? path : ServerDatabase.DefaultPath();
-        var directory = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(database))!, "federation-keys");
+        var directory = Path.Combine(stateDirectory ?? Path.GetDirectoryName(Path.GetFullPath(database))!, "federation-keys");
         if (OperatingSystem.IsWindows())
         {
             Directory.CreateDirectory(directory);
