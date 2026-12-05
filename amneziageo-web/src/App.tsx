@@ -19,6 +19,9 @@ import { RoutingSection } from "@/components/RoutingEditor"
 import { ServiceStatus } from "@/components/ServiceStatus"
 import { Balancers } from "@/pages/Balancers"
 import { Directions } from "@/pages/Directions"
+import { FederationApply } from "@/pages/FederationApply"
+import { FederationInvite } from "@/pages/FederationInvite"
+import { FederationPeerPage } from "@/pages/FederationPeerPage"
 import { About } from "@/pages/About"
 import { AboutText } from "@/pages/AboutText"
 import { Accounts } from "@/pages/Accounts"
@@ -169,6 +172,11 @@ const router = createBrowserRouter(
               <Route path="table/:entryId/:operation" element={<RoutingAlias />} />
               <Route element={<RequireScope scope={scopes.manageRouting} />}>
                 <Route path="channels/new" element={<OutboundPage />} />
+                <Route element={<RequireScope scope={scopes.manageAccess} />}>
+                  <Route path="channels/peers/:serverId" element={<FederationPeerPage />} />
+                  <Route path="channels/invitations/new" element={<FederationInvite />} />
+                  <Route path="channels/invitations/apply" element={<FederationApply />} />
+                </Route>
                 <Route path="channels/groups/new" element={<Navigate to="/routing/balancers/new" replace />} />
                 <Route path="channels/groups/:balancerId/edit" element={<BalancerLegacy />} />
                 <Route path="channels/groups/:balancerId/delete" element={<BalancerLegacy remove />} />

@@ -22,6 +22,14 @@ export interface Session {
 }
 
 const complaints: Record<string, TextKey> = {
+  "federation-invalid": "federation.badRequest",
+  "federation-invitation": "federation.badInvitation",
+  "federation-direction": "federation.badDirection",
+  "federation-busy": "federation.busy",
+  "federation-exists": "federation.alreadyLinked",
+  "federation-peer-conflict": "federation.peerConflict",
+  "federation-role-unavailable": "federation.missingRole",
+  "federation-unreachable": "federation.unreachable",
   "awg-state-failed": "overview.awg.failed",
   "certificate-renewing": "certificate.renewing",
   "certificate-renewal-unavailable": "certificate.renewUnavailable",
