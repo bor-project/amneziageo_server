@@ -1,3 +1,4 @@
+using System.Reflection;
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Dal;
 
@@ -12,6 +13,8 @@ public sealed class UpdateCenter
     /// The name of the HTTP client releases are read with.
     /// </summary>
     public const string Client = "updates";
+
+    public const string TestClient = "test-updates";
 
     /// <summary>
     /// Nothing runs.
@@ -55,6 +58,10 @@ public sealed class UpdateCenter
 
     private readonly UpdateJournal _journal;
 
+    private readonly TestUpdateChannel _testChannel;
+
+    private readonly bool _builtForTest;
+
     private readonly SemaphoreSlim _checking = new(1, 1);
 
     private readonly Lock _gate = new();
@@ -73,7 +80,9 @@ public sealed class UpdateCenter
 
     private string _blocker = string.Empty;
 
-    private bool _tests;
+    private string _channel;
+
+    private bool _testAvailable;
 
     private DockerPlace? _place;
 
@@ -92,9 +101,14 @@ public sealed class UpdateCenter
         _time = time;
         _logger = logger;
         _scopes = scopes;
-        _tests = options.TakesTests;
         _data = Path.GetDirectoryName(ServerDatabase.DefaultPath()) is { Length: > 0 } data ? data : "/var/lib/amneziageo-server";
         _journal = new UpdateJournal(options.Directory.Length > 0 ? options.Directory : Path.Combine(_data, "update"));
+        _testChannel = new TestUpdateChannel(_journal.Folder);
+        _builtForTest = options.TakesTests || typeof(UpdateCenter).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Any(attribute => attribute.Key == "ReleaseChannel" && attribute.Value == UpdateOptions.Test);
+        var selected = ReadTestChannel();
+        _testAvailable = _builtForTest || selected is not null;
+        _channel = selected ?? (_builtForTest ? UpdateOptions.Test : InitialChannel());
         _mode = UpdateModes.Detect(
             AppContext.BaseDirectory,
             File.Exists,
@@ -116,7 +130,8 @@ public sealed class UpdateCenter
         {
             return new UpdateResponse(
                 Current.ToString(),
-                _tests ? UpdateOptions.Test : UpdateOptions.Stable,
+                _channel,
+                _testAvailable,
                 _mode,
                 _blocker,
                 _checked,
@@ -141,20 +156,20 @@ public sealed class UpdateCenter
         {
             Move(Checking, Idle);
             Tidy();
-            var tests = await TestsAsync(ct).ConfigureAwait(false);
+            var channel = await ChannelAsync(ct).ConfigureAwait(false);
             var blocker = await BlockerAsync(ct).ConfigureAwait(false);
-            var (offer, fault) = await LookAsync(tests, ct).ConfigureAwait(false);
+            var (offer, fault) = await LookAsync(channel, ct).ConfigureAwait(false);
             lock (_gate)
             {
                 _blocker = blocker;
                 _checked = _time.GetUtcNow();
                 _fault = fault;
-                if (fault is null || tests != _tests)
+                if (fault is null || channel != _channel)
                 {
                     _offer = offer is not null && offer.Manifest.Version > Current ? offer : null;
                 }
 
-                _tests = tests;
+                _channel = channel;
             }
         }
         finally
@@ -297,7 +312,7 @@ public sealed class UpdateCenter
     {
         var arch = UpdateModes.Arch();
         _journal.Note(to, Stamp($"downloading the package of {to} for {arch}"));
-        var installer = await new PackageUpdater(_clients.CreateClient(Client))
+        var installer = await new PackageUpdater(ClientFor(offer.Manifest.Channel))
             .StageAsync(offer, arch, Held(), _journal.Folder, line => Quietly(() => _journal.Note(to, Stamp(line))), CancellationToken.None)
             .ConfigureAwait(false);
 
@@ -310,9 +325,12 @@ public sealed class UpdateCenter
 
     private async Task DockerAsync(UpdateOffer offer, DockerPlace place, string from, string to)
     {
-        _journal.Note(to, Stamp($"pulling {offer.Manifest.Image}"));
-        var image = await DockerUpdater.PullAsync(_options.Docker, place, offer.Manifest, CancellationToken.None)
-            .ConfigureAwait(false);
+        var test = offer.Manifest.Channel == UpdateOptions.Test;
+        _journal.Note(to, Stamp(test ? $"downloading the Docker archive of {to}" : $"pulling {offer.Manifest.Image}"));
+        var image = test
+            ? await DockerUpdater.LoadAsync(_options.Docker, place, offer, ClientFor(offer.Manifest.Channel), _journal.Folder, CancellationToken.None)
+                .ConfigureAwait(false)
+            : await DockerUpdater.PullAsync(_options.Docker, place, offer.Manifest, CancellationToken.None).ConfigureAwait(false);
 
         Move(Starting, null);
         _journal.Note(to, Stamp($"handing {place.Service} of {place.Project} over to {image}"));
@@ -370,11 +388,108 @@ public sealed class UpdateCenter
         }
     }
 
-    private async Task<bool> TestsAsync(CancellationToken ct)
+    public async Task<Failure?> SelectAsync(string? channel, CancellationToken ct)
     {
-        if (_options.TakesTests)
+        if (channel is not (UpdateOptions.Stable or UpdateOptions.Beta or UpdateOptions.Test))
         {
-            return true;
+            return new Failure("bad-release-channel", "choose the stable, beta or test channel");
+        }
+
+        await _checking.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            lock (_gate)
+            {
+                if (_stage != Idle || _journal.Read(Current, _time.GetUtcNow())?.State == UpdateJournal.Running)
+                {
+                    return new Failure("update-busy", "the panel is busy with an update");
+                }
+
+                if (channel == UpdateOptions.Test && !_testAvailable)
+                {
+                    return new Failure("test-channel-unavailable", "install a test build to enable the test channel");
+                }
+
+                _stage = Checking;
+            }
+
+            try
+            {
+                if (_testAvailable)
+                {
+                    _testChannel.Select(channel);
+                }
+                else
+                {
+                    using var scope = _scopes.CreateScope();
+                    await scope.ServiceProvider.GetRequiredService<PanelStore>()
+                        .SetPrereleasesAsync(channel == UpdateOptions.Beta, ct).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "the release channel could not be saved");
+
+                return new Failure("update-channel-save-failed", "the release channel could not be saved");
+            }
+
+            lock (_gate)
+            {
+                _channel = channel;
+                _offer = null;
+                _checked = null;
+                _fault = null;
+            }
+        }
+        finally
+        {
+            Move(Idle, Checking);
+            _checking.Release();
+        }
+
+        Recheck();
+
+        return null;
+    }
+
+    private string InitialChannel() => string.Equals(_options.Channel, UpdateOptions.Beta, StringComparison.OrdinalIgnoreCase)
+        ? UpdateOptions.Beta
+        : UpdateOptions.Stable;
+
+    private string? ReadTestChannel()
+    {
+        try
+        {
+            if (_builtForTest)
+            {
+                _testChannel.Enable();
+            }
+
+            return _testChannel.Read();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "the installation's test channel could not be read");
+
+            return null;
+        }
+    }
+
+    private async Task<string> ChannelAsync(CancellationToken ct)
+    {
+        if (ReadTestChannel() is { } selected)
+        {
+            lock (_gate)
+            {
+                _testAvailable = true;
+            }
+
+            return selected;
+        }
+
+        if (_builtForTest)
+        {
+            return UpdateOptions.Test;
         }
 
         try
@@ -382,29 +497,29 @@ public sealed class UpdateCenter
             using var scope = _scopes.CreateScope();
             var settings = await scope.ServiceProvider.GetRequiredService<PanelStore>().ReadAsync(ct).ConfigureAwait(false);
 
-            return settings.Prereleases;
+            return settings.Prereleases ? UpdateOptions.Beta : InitialChannel();
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "the settings of the panel were not read");
             lock (_gate)
             {
-                return _tests;
+                return _channel;
             }
         }
     }
 
-    private async Task<(UpdateOffer? Offer, Failure? Fault)> LookAsync(bool tests, CancellationToken ct)
+    private async Task<(UpdateOffer? Offer, Failure? Fault)> LookAsync(string channel, CancellationToken ct)
     {
         try
         {
-            var key = UpdateSignature.Key(_options);
+            var key = channel == UpdateOptions.Test ? UpdateSignature.TestPublic : UpdateSignature.Key(_options);
             if (key.Length == 0)
             {
                 return (null, new Failure("update-no-key", "the panel carries no key to check releases against"));
             }
 
-            var feed = new UpdateFeed(_clients.CreateClient(Client), _options, tests);
+            var feed = new UpdateFeed(ClientFor(channel), _options, channel);
 
             return (await feed.NewestAsync(key, ct).ConfigureAwait(false), null);
         }
@@ -415,6 +530,8 @@ public sealed class UpdateCenter
             return (null, new Failure("update-check-failed", ex.Message));
         }
     }
+
+    private HttpClient ClientFor(string channel) => _clients.CreateClient(channel == UpdateOptions.Test ? TestClient : Client);
 
     private void Tidy()
     {

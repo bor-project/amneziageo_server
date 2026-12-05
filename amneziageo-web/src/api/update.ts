@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
 
+export type UpdateChannel = "stable" | "beta" | "test"
+
 export interface UpdateLatest {
   version: string
   published: string | null
@@ -18,7 +20,8 @@ export interface UpdateRun {
 
 export interface UpdateState {
   current: string
-  channel: string
+  channel: UpdateChannel
+  testAvailable: boolean
   mode: string
   blocker: string
   checked: string | null
@@ -71,6 +74,16 @@ export function useApplyUpdate() {
 
   return useMutation({
     mutationFn: async (version: string) => (await client.post<UpdateState>("/update/apply", { version })).data,
+    onSuccess: (state) => {
+      queryClient.setQueryData(["update"], state)
+    },
+  })
+}
+
+export function useSelectUpdateChannel() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (channel: UpdateChannel) => (await client.put<UpdateState>("/update/channel", { channel })).data,
     onSuccess: (state) => {
       queryClient.setQueryData(["update"], state)
     },

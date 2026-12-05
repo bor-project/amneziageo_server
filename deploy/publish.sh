@@ -5,6 +5,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 version=${VERSION:-}
 runtime=${RUNTIME:-linux-x64}
+channel=${RELEASE_CHANNEL:-}
 kind=whole
 case ${1:-} in
   --ui)
@@ -61,9 +62,14 @@ pack() {
   rm -f "$piece"
 }
 
-commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo local)
-if [ -n "$(git -C "$root" status --porcelain 2>/dev/null || true)" ]; then
-  commit=$commit-dirty
+if [ -n "${SOURCE_COMMIT:-}" ]; then
+  [[ $SOURCE_COMMIT =~ ^[0-9a-f]{40}$ ]]
+  commit=${SOURCE_COMMIT:0:7}
+else
+  commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo local)
+  if [ -n "$(git -C "$root" status --porcelain 2>/dev/null || true)" ]; then
+    commit=$commit-dirty
+  fi
 fi
 
 # Fingerprints the sources of the server, so a web interface knows the server it was built for.
@@ -92,7 +98,7 @@ if [ "$kind" = updates ]; then
     --runtime "$runtime" \
     --self-contained true \
     --nologo \
-    ${version:+-p:Version=$version} \
+    ${version:+-p:Version=$version} -p:ReleaseChannel="$channel" \
     --output "$out"
   printf '%s\n' "${version:-$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$root/Directory.Build.props")}" > "$out/version"
   install -m 755 "$root/deploy/updates-install.sh" "$out/install.sh"
@@ -109,7 +115,7 @@ if [ "$kind" = subscriptions ] || [ "$kind" = configs ]; then
     --runtime "$runtime" \
     --self-contained true \
     --nologo \
-    ${version:+-p:Version=$version} \
+    ${version:+-p:Version=$version} -p:ReleaseChannel="$channel" \
     --output "$out"
   if [ "$kind" = subscriptions ]; then
     npm --prefix "$root/amneziageo-web" run build:subscriptions -- --outDir "$(cd "$out" && pwd)/wwwroot"
@@ -124,7 +130,7 @@ fi
 
 if [ "$kind" = proxy ]; then
   dotnet publish "$root/amneziageo-server/AmneziaGeo.Server.Proxy.Host" --configuration Release --runtime "$runtime" \
-    --self-contained true --nologo -p:StaticWebAssetsEnabled=false ${version:+-p:Version=$version} --output "$out"
+    --self-contained true --nologo -p:StaticWebAssetsEnabled=false ${version:+-p:Version=$version} -p:ReleaseChannel="$channel" --output "$out"
   bash "$root/deploy/build-proxy-tools.sh" "$runtime" "$out"
   install -m 755 "$root/deploy/proxy-install.sh" "$out/install.sh"
   install -m 755 "$root/deploy/proxy-install.sh" "$out/proxy-install.sh"
@@ -151,7 +157,7 @@ else
       --runtime "$runtime" \
       --self-contained true \
       --nologo \
-      ${version:+-p:Version=$version} \
+      ${version:+-p:Version=$version} -p:ReleaseChannel="$channel" \
       --output "$out/publish"
   done
 

@@ -1,44 +1,43 @@
 # Updates from the panel
 
-The panel looks for its releases on GitHub and puts a newer one on by itself, whether it runs from the package
-or in a container.
+The panel updates its native package or Docker installation from the selected release channel.
 
-## Where the releases come from
+## Release sources
 
-Releases use the corresponding branch of `bor-project/amneziageo_server`: `master` for stable, `beta` for beta,
-and `test` for test builds. Tags are `vX.Y.Z.0`, `vX.Y.Z.W-beta.N`, and `vX.Y.Z.W-test.N` respectively, and name
-the current commit of that branch. A push alone does not publish a release. The workflow
-`.github/workflows/release.yml` runs for an explicit release tag or manual dispatch and builds it: the packages for x64 and arm64,
-beside each package its files packed one by one (`.pack`) and their list (`.files`), the image
-`ghcr.io/bor-project/amneziageo-server` for both, and `update.json`, which names the version, the image pinned to
-its digest, the digest of every package and of its list.
-`update.json.sig` signs the manifest with the key of the releases. A tag whose fourth number is above zero, or
-that carries a suffix, makes a prerelease.
+GitHub serves stable and beta releases. Stable reads the latest stable release. Beta looks through the five
+newest entries for a stable or beta release with a signed manifest. Test reads
+`https://aleksej.ddns.net/amneziageo/test/server/index.json` and verifies the selected release's
+`update.json` and `update.json.sig` using the pinned test signing key. Each manifest includes the version
+and the SHA-256 digests of the packages. Docker test manifests include the archive for each published
+architecture. See [release channels](release-channels.md) for builds and publication.
 
-A minute after it starts and every 12 hours after that, the panel asks GitHub for the latest release, or for the
-newest five when it takes the prereleases as well, takes the newest one of its channel that carries `update.json`
-and `update.json.sig`, checks the signature against the key it carries, and offers the release when it is newer
-than itself. A manifest that does not check out is not offered, and the panel names why.
-
-A request that brings no answer in 12 seconds is sent again, five times at most and for a minute in all. After
-that the look fails and `fault` in the answer of `GET /api/update` says who did not answer, for how long and after
-how many requests; the next look starts over. The console menu asks GitHub the same way when it installs the panel.
+The panel normally checks for a newer release a minute after startup and every 12 hours. Each request can
+wait up to 12 seconds and be retried within a total of 60 seconds. A failed check is reported by
+`GET /api/update` in `fault`.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `Update__Channel` | `stable` | `test` takes the prereleases as well |
-| `Update__CheckHours` | `12` | how often the releases are looked over; `0` leaves it to the panel |
-| `Update__Repository` | `bor-project/amneziageo_server` | whose releases are read |
-| `Update__Manifest` | | the address of an `update.json` read in place of the releases, its signature beside it with `.sig` |
-| `Update__Key` | | a file with the public key in PEM, in place of the one the panel carries |
-| `Update__Directory` | `update` beside the database | the downloads, the logs and the record of the last update |
-| `Update__Docker` | `/var/run/docker.sock` | the socket of the Docker daemon |
+| `Update__Channel` | `stable` | Default source. `test` enables test updates for an existing installation. |
+| `Update__TestBaseUrl` | `https://aleksej.ddns.net/amneziageo/test` | HTTPS root for test updates. The panel and installer append `/server`. |
+| `Update__CheckHours` | `12` | Hours between checks. With `0`, check from the panel. |
+| `Update__Repository` | `bor-project/amneziageo_server` | GitHub repository for stable and beta. |
+| `Update__Manifest` | | Overrides the GitHub feed with a manifest URL and its adjacent `.sig` file. |
+| `Update__Key` | | A PEM file overriding the stable and beta public key. |
+| `Update__Directory` | `update` beside the database | Update files, logs and channel selection. |
+| `Update__Docker` | `/var/run/docker.sock` | Docker daemon socket. |
 
-The settings go into `server.env` like any other.
+Set these values in `server.env`. The console installer also accepts `AMNEZIAGEO_TEST_UPDATE_URL` as a
+test base URL. Set `AMNEZIAGEO_TEST_UPDATE_TAG` before an installation and choose Test to install a
+specific tag listed in the feed.
 
-**Receive prerelease versions** on the **Server** tab of **Settings** takes the prereleases as well, without a
-restart: the panel looks the releases over again once the tab is saved. `Update__Channel=test` takes them whatever
-the tab says. `GET /api/update` names the channel in `channel`.
+A test build enables Test under **Settings → Server → Update channel** the first time it starts.
+The panel keeps eligibility and the selected channel in `update/test-channel`. An installation that
+switches to a stable build supporting this feature can still select Test. A server installed from stable
+offers the **Receive beta updates** switch until test is enabled.
+
+The command `amneziageo-server update channel` shows the selected channel.
+Add `stable`, `beta` or `test` to change it. The API reports it in `channel` and reports test
+eligibility in `testAvailable`.
 
 ## The routes
 
@@ -46,6 +45,7 @@ the tab says. `GET /api/update` names the channel in `channel`.
 |---|---|---|
 | `GET /api/update` | `state:read` | the version that runs, the release newer than it, whether the panel can put it on by itself, how the last update went |
 | `POST /api/update/check` | `updates:write` | looks the releases over now |
+| `PUT /api/update/channel` | `updates:write` | selects `stable`, `beta` or `test` using `{"channel":"test"}` |
 | `POST /api/update/apply` | `updates:write` | `{"version": "<version>"}` moves the panel to the newest release, that one or a newer one; a look older than ten minutes is taken again first, waiting for it at most ten seconds |
 | `POST /api/update/seen` | `updates:write` | marks how the last update ended as seen, so the head of `Overview` no longer shows its failure; `409` while an update runs |
 
@@ -110,9 +110,9 @@ the registry as `buildcache-amd64` and `buildcache-arm64`, so a layer whose sour
 layer, and the daemon pulls only the top ones, a megabyte or two. A new base image or new packages of the system
 change every layer above them once.
 
-The panel pulls the image of the release by its digest, names it the way the project names the image of the
-panel, with the version as the tag, and starts a container of the new image, `amneziageo-server-update-<version>`,
-that moves the panel. It stops the panel, captures the stopped database into `backup` of the data directory,
+For stable and beta the panel pulls the image by digest. For test it downloads the archive from the test feed,
+verifies its SHA-256 digest and loads it through Docker. It tags the image for the Compose project and starts
+`amneziageo-server-update-<version>` to move the panel. It stops the panel, captures the stopped database into `backup` of the data directory,
 binds that copy to the immutable image ID, and writes `AMNEZIAGEO_TAG=<version>` into `.env` of the project.
 It then makes the container over onto the new image through the daemon:
 the new one is created with the settings of the one that ran, and the image is all that changes. The old container
@@ -160,7 +160,7 @@ five updates; older ones go at the next look at the releases.
 
 ## The key of the releases
 
-The key is an EC key on the curve P-256, made once:
+The stable and beta key is an EC key on the curve P-256, made once:
 
 ```
 openssl ecparam -name prime256v1 -genkey -noout -out update-signing.pem

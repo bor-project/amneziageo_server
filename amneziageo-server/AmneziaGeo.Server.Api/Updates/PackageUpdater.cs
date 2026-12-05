@@ -188,7 +188,7 @@ public sealed class PackageUpdater
         }
     }
 
-    private static void Room(string folder, long size)
+    internal static void Room(string folder, long size)
     {
         var wanted = Math.Max(size, 64L * 1024 * 1024) * 5;
         var free = FreeSpace(folder);
@@ -210,7 +210,7 @@ public sealed class PackageUpdater
         }
     }
 
-    private async Task DownloadAsync(Uri address, string path, UpdatePackage package, CancellationToken ct)
+    internal async Task DownloadAsync(Uri address, string path, UpdatePackage package, CancellationToken ct, long maxSize = MaxSize)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(StallLimit);
@@ -222,7 +222,7 @@ public sealed class PackageUpdater
             throw new HttpRequestException($"{address} answered {(int)response.StatusCode}");
         }
 
-        var ceiling = package.Size > 0 ? Math.Min(package.Size, MaxSize) : MaxSize;
+        var ceiling = package.Size > 0 ? Math.Min(package.Size, maxSize) : maxSize;
         if (response.Content.Headers.ContentLength > ceiling)
         {
             throw new InvalidDataException($"{address} is larger than the manifest says");

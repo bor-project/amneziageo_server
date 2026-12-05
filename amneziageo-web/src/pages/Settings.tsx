@@ -9,6 +9,8 @@ import type { Holding } from "@/api/firewall"
 import { draftOf, useNameSample, usePanel, useProxyNameSample, useSavePanel } from "@/api/panel"
 import type { Panel, PanelDraft } from "@/api/panel"
 import { scopes } from "@/api/scopes"
+import { busy, useSelectUpdateChannel, useUpdate } from "@/api/update"
+import type { UpdateChannel } from "@/api/update"
 import { CertificateCatalog } from "@/components/CertificateCatalog"
 import { KeepQuestion, PortNote } from "@/components/PortNote"
 import { PanelCertificateInfo } from "@/components/PanelCertificateInfo"
@@ -45,6 +47,7 @@ function Settings({ part }: { part: Side }) {
   const panel = usePanel()
   const failed = useFailure(panel)
   const may = holds(user, scopes.manageAccess)
+  const managesUpdates = holds(user, scopes.manageUpdates)
 
   if (panel.data === undefined) {
     return failed !== null ? (
@@ -54,16 +57,19 @@ function Settings({ part }: { part: Side }) {
     )
   }
 
-  return <Editor settings={panel.data} may={may} part={part} />
+  return <Editor settings={panel.data} may={may} managesUpdates={managesUpdates} part={part} />
 }
 
-function Editor({ settings, may, part }: { settings: Panel; may: boolean; part: Side }) {
+function Editor({ settings, may, managesUpdates, part }: { settings: Panel; may: boolean; managesUpdates: boolean; part: Side }) {
   const t = useText()
   const dispatch = useAppDispatch()
   const navigate = useNavigate()
   const kept = useAppSelector((s) => s.drafts.panel)
   const [fault, setFault] = useState<TextKey | null>(null)
   const save = useSavePanel()
+  const update = useUpdate(part === "server")
+  const selectChannel = useSelectUpdateChannel()
+  const updateFault = useFailure(selectChannel)
   const names = useNameSample(part === "names")
   const proxyNames = useProxyNameSample(part === "names")
   const saved = draftOf(settings)
@@ -221,14 +227,29 @@ function Editor({ settings, may, part }: { settings: Panel; may: boolean; part: 
             <option value="ru">{languageNames.ru}</option>
           </Pick>
 
-          <div className="sm:col-span-2">
-            <Flag
-              id="panel-prereleases"
-              caption={t("settings.prereleases")}
-              value={draft.prereleases}
-              onChange={(prereleases) => set({ prereleases })}
-            />
-          </div>
+          {update.data?.testAvailable ? (
+            <Pick
+              id="panel-update-channel"
+              caption={t("settings.updateChannel")}
+              value={update.data.channel}
+              disabled={!managesUpdates || selectChannel.isPending || busy(update.data)}
+              onChange={(channel) => selectChannel.mutate(channel as UpdateChannel)}
+              note={updateFault !== null && <span className="text-alarm">{t(complaint(updateFault))}</span>}
+            >
+              <option value="stable">{t("channel.stable")}</option>
+              <option value="beta">{t("channel.beta")}</option>
+              <option value="test">{t("channel.test")}</option>
+            </Pick>
+          ) : (
+            <div className="sm:col-span-2">
+              <Flag
+                id="panel-prereleases"
+                caption={t("settings.prereleases")}
+                value={draft.prereleases}
+                onChange={(prereleases) => set({ prereleases })}
+              />
+            </div>
+          )}
         </Part>
       ) : part === "names" ? (
         <Part title={t("tab.nameTemplates")}>
