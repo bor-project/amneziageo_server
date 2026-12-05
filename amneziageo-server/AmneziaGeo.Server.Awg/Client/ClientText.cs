@@ -24,7 +24,8 @@ public static class ClientText
         IReadOnlyList<string>? panel = null,
         DnsFiles? files = null,
         ServiceTlsIdentity? services = null,
-        string? proxyList = null)
+        string? proxyList = null,
+        string? updateSources = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(client);
@@ -63,6 +64,7 @@ public static class ClientText
         }
 
         Line(text, "# AmneziaGeo Proxy List", proxyList);
+        Line(text, "# AmneziaGeo Update Sources", updateSources);
 
         text.Append("\n[Peer]\n");
         Line(text, "PublicKey", config.PublicKey);

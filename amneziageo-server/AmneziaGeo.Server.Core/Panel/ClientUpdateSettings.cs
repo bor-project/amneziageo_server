@@ -1,6 +1,11 @@
 namespace AmneziaGeo.Server.Core.Panel;
 
 /// <summary>
+/// A release source advertised to clients.
+/// </summary>
+public sealed record ClientUpdateSource(string Url, string Pin);
+
+/// <summary>
 /// Where the releases of the client are served from and how the clients learn of them.
 /// </summary>
 public sealed record ClientUpdateSettings
@@ -45,6 +50,11 @@ public sealed record ClientUpdateSettings
     /// Whether a client takes this server for its updates before it picks one itself.
     /// </summary>
     public bool Default { get; init; } = true;
+
+    /// <summary>
+    /// Release sources advertised after the primary source.
+    /// </summary>
+    public IReadOnlyList<ClientUpdateSource> AdditionalSources { get; init; } = [];
 
     /// <summary>
     /// Tells whether the releases come from a store of the panel.

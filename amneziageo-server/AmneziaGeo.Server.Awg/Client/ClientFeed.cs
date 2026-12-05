@@ -55,7 +55,8 @@ public sealed record ClientFeed(IReadOnlyList<string> Links, ulong Upload, ulong
         DnsFiles? files = null,
         Func<ServerConfig, ServiceTlsIdentity?>? services = null,
         Func<TunnelClient, (ClientUsage Used, long Limit)>? accounting = null,
-        IReadOnlyDictionary<long, string>? proxyLists = null)
+        IReadOnlyDictionary<long, string>? proxyLists = null,
+        string? updateSources = null)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentNullException.ThrowIfNull(members);
@@ -75,14 +76,14 @@ public sealed record ClientFeed(IReadOnlyList<string> Links, ulong Upload, ulong
                 var name = title?.Invoke(endpoint, member) ?? ClientText.Title(endpoint, member);
                 var identity = services?.Invoke(endpoint);
                 var proxyList = proxyLists?.GetValueOrDefault(member.Id);
-                var link = ClientLink.Link(endpoint, member, template, names, name, picked, files, identity, proxyList);
+                var link = ClientLink.Link(endpoint, member, template, names, name, picked, files, identity, proxyList, updateSources);
                 links.Add(link);
                 sheets.Add(new ClientSheet(
                     name,
                     endpoint.Name,
                     ClientText.Endpoint(endpoint),
                     $"{ConfigName.File(name)}.conf",
-                    ClientText.Text(endpoint, member, template, names, picked, files, identity, proxyList),
+                    ClientText.Text(endpoint, member, template, names, picked, files, identity, proxyList, updateSources),
                     link,
                     member.Id,
                     endpoint.Id,

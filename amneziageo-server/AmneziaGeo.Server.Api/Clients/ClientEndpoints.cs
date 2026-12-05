@@ -289,10 +289,11 @@ public static partial class ClientEndpoints
 
         var proxyList = await AmneziaGeo.Server.Api.Services.ProxyOffer.ConfigAsync(
             context.RequestServices, endpoint, client, template, host, ct).ConfigureAwait(false);
+        var updateSources = AmneziaGeo.Server.Api.Services.UpdatesOffer.Config(context.RequestServices, panel, host);
         return Results.Ok(new ClientConfigResponse(
             ClientText.FileName(endpoint, client, naming, host),
-            ClientText.Text(endpoint, client, template, names, picked, held.Files, servicesTls, proxyList),
-            ClientLink.Link(endpoint, client, template, names, ClientText.Title(endpoint, client, naming, host), picked, held.Files, servicesTls, proxyList),
+            ClientText.Text(endpoint, client, template, names, picked, held.Files, servicesTls, proxyList, updateSources),
+            ClientLink.Link(endpoint, client, template, names, ClientText.Title(endpoint, client, naming, host), picked, held.Files, servicesTls, proxyList, updateSources),
             address,
             Miss(subscriptions.Current, client),
             carried.Fault,

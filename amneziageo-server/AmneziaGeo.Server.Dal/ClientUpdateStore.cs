@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AmneziaGeo.Server.Core.Panel;
 using Microsoft.EntityFrameworkCore;
 
@@ -64,6 +65,7 @@ public sealed class ClientUpdateStore
         Port = row.Port,
         Path = row.Path,
         Default = row.IsDefault,
+        AdditionalSources = JsonSerializer.Deserialize<ClientUpdateSource[]>(row.AdditionalSourcesJson) is { Length: > 0 } sources ? sources : [],
     };
 
     private static void Write(ClientUpdateEntity row, ClientUpdateSettings settings)
@@ -76,5 +78,6 @@ public sealed class ClientUpdateStore
         row.Port = settings.Port;
         row.Path = settings.Path;
         row.IsDefault = settings.Default;
+        row.AdditionalSourcesJson = JsonSerializer.Serialize(settings.AdditionalSources);
     }
 }

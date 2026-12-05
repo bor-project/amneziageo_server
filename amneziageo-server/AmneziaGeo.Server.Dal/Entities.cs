@@ -944,5 +944,7 @@ public sealed class ClientUpdateEntity
 
     public bool IsDefault { get; set; }
 
+    public string AdditionalSourcesJson { get; set; } = "[]";
+
     public DateTimeOffset UpdatedUtc { get; set; }
 }

@@ -56,12 +56,13 @@ public static class ClientLink
         IReadOnlyList<string>? panel = null,
         DnsFiles? files = null,
         ServiceTlsIdentity? services = null,
-        string? proxyList = null)
+        string? proxyList = null,
+        string? updateSources = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(client);
 
-        var text = ClientText.Text(config, client, template, resolver, panel, files, services, proxyList);
+        var text = ClientText.Text(config, client, template, resolver, panel, files, services, proxyList, updateSources);
         var head = ConfigLines.Head(text);
         var peer = Peer(text);
         var obfuscated = AwgKeys.Any(head.ContainsKey);
