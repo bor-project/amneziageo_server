@@ -1,27 +1,28 @@
 using System.Text.Json;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Awg.Client;
+using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Subscriptions;
 
 namespace AmneziaGeo.Server.Api.Federation;
 
 internal sealed class StandaloneFederationSource(
-    StandaloneFederationOptions options, SubscriptionPublications publications, StandaloneFederationGrants grants)
+    StandaloneFederationOptions options, SubscriptionSettings listener, SubscriptionPublications publications, StandaloneFederationGrants grants)
     : IFederationCatalogSource, IFederationAvailability, IFederationReplicaSource
 {
     Task<string[]> IFederationAvailability.ReadAsync(CancellationToken ct) =>
-        Task.FromResult<string[]>(options.Listener.IsEnabled ? [options.Role] : []);
+        Task.FromResult<string[]>(options.IsEnabled ? [options.Role] : []);
 
     Task<FederationCatalog[]> IFederationCatalogSource.ReadAsync(IEnumerable<string> roles, CancellationToken ct) =>
-        Task.FromResult(roles.Select(role => role == options.Role && options.Listener.IsEnabled
-            ? new FederationCatalog(role, true, [new FederationCatalogItem("service", Port: options.Listener.Port)])
+        Task.FromResult(roles.Select(role => role == options.Role && options.IsEnabled
+            ? new FederationCatalog(role, true, [new FederationCatalogItem("service", Port: listener.Port)])
             : new FederationCatalog(role, false, [])).ToArray());
 
     public async Task<FederationReplicaDocument[]> BuildAsync(FederationExchangeState state, int version, CancellationToken ct)
     {
         if (!CanSend(state, options.Role) || state.Credentials is not { } link
-            || !options.Listener.IsEnabled || version == 1 && options.Role == "configs")
+            || !options.IsEnabled || version == 1 && options.Role == "configs")
         {
             return [];
         }

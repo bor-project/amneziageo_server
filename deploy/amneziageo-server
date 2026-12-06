@@ -4903,8 +4903,9 @@ fresh_path() {
 # Writes the settings of the client updates server, its port and the certificate it answers under, and gives it a token
 # and a path of the web interface where it has none.
 settle_updates() {
-  local port=$1 name=${2:-} catalog
+  local port=$1 name=${2:-} catalog federation
   catalog=$(sed -n '/^Updates__CertificateCatalog=/p' "$updates_env" 2> /dev/null | tail -1 || true)
+  federation=$(sed -nE '/^[[:space:]]*Federation__[[:alnum:]_]+[[:space:]]*=/Ip' "$updates_env" 2> /dev/null || true)
   mkdir -p "$updates_data" "$updates_etc"
   chmod 700 "$updates_etc"
   (
@@ -4925,6 +4926,9 @@ settle_updates() {
       fi
       if [ -n "$catalog" ]; then
         printf '%s\n' "$catalog"
+      fi
+      if [ -n "$federation" ]; then
+        printf '%s\n' "$federation"
       fi
     } > "$updates_env"
   )

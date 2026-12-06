@@ -331,6 +331,9 @@ On either a panel or a standalone host, `amneziageo-server updates status --json
 `install.sh` in it puts the package on as above, `--rollback` goes back a release. The guide of the site is at
 <https://bor-project.github.io/amneziageo_server/service/recipes/updates-service.html>.
 
+The update server can [exchange release catalogs with linked servers](outbounds.md#exchange-catalogs-from-standalone-update-servers)
+through its own HTTPS listener. Use its local federation CLI to pair it and compare releases.
+
 ### Certificates for the standalone updates server
 
 Set `Updates__CertificateCatalog` in `updates.env` to the path of a TLS manifest. Restart the package service or

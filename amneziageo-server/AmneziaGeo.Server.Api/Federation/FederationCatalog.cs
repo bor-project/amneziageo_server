@@ -1,12 +1,10 @@
 using System.Globalization;
-using System.Text;
 using System.Text.Json;
 using AmneziaGeo.Server.Api.ClientUpdates;
 using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Host;
-using AmneziaGeo.Server.Updates;
 using Microsoft.EntityFrameworkCore;
 
 namespace AmneziaGeo.Server.Api.Federation;
@@ -21,8 +19,6 @@ internal sealed class FederationCatalogs(
     ILogger<FederationCatalogs> logger) : IFederationCatalogSource
 {
     internal const int MaxItems = FederationCatalogContract.MaxItems;
-    private const int ReleasesPerChannel = 8;
-    private const int ArtifactsPerChannel = MaxItems / 3;
 
     public async Task<FederationCatalog[]> ReadAsync(IEnumerable<string> roles, CancellationToken ct)
     {
@@ -81,7 +77,7 @@ internal sealed class FederationCatalogs(
         {
             try
             {
-                return new FederationCatalog("updates", true, ReadReleases(store, ct));
+                return new FederationCatalog("updates", true, FederationUpdateCatalog.ReadReleases(store, ct));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -90,80 +86,6 @@ internal sealed class FederationCatalogs(
         }
 
         return new FederationCatalog("updates", RunningStandalone(standalone), []);
-    }
-
-    internal static FederationCatalogItem[] ReadReleases(ReleaseStore store, CancellationToken ct)
-    {
-        var directory = Path.Combine(store.Directory, ReleaseStore.Folder);
-        if (!Directory.Exists(directory))
-        {
-            return [];
-        }
-
-        var tags = Directory.EnumerateDirectories(directory)
-            .Select(path => ReleaseTag.TryParse(Path.GetFileName(path), out var tag) ? tag : null)
-            .OfType<ReleaseTag>()
-            .Distinct()
-            .OrderDescending()
-            .ToArray();
-        return
-        [
-            .. ReleaseChannel.All.SelectMany(channel => ReadChannel(
-                store, tags.Where(tag => tag.Channel == channel).Take(ReleasesPerChannel), ct)),
-        ];
-    }
-
-    private static FederationCatalogItem[] ReadChannel(ReleaseStore store, IEnumerable<ReleaseTag> tags, CancellationToken ct)
-    {
-        var result = new List<FederationCatalogItem>(ArtifactsPerChannel);
-        var platforms = new HashSet<(string Platform, string Architecture)>();
-        foreach (var tag in tags)
-        {
-            ct.ThrowIfCancellationRequested();
-            var name = tag.ToString();
-            if (store.ResolveIn(name, ReleaseManifest.FileName) is not { } path || ReadManifest(path) is not { } manifest
-                || manifest.Channel != tag.Channel || manifest.Version != tag.Version.ToString())
-            {
-                continue;
-            }
-
-            var directory = Path.GetDirectoryName(path)!;
-            foreach (var installer in manifest.Installers)
-            {
-                if (installer is null || ReleaseSlots.Find(tag.Version, installer.Name) is not { IsPatch: false } slot
-                    || slot.Platform != installer.Platform || slot.Arch != installer.Arch || slot.Variant != installer.Variant
-                    || !FederationCatalogContract.FileDigest(installer.Sha256) || !FederationCatalogContract.FileBytes(installer.Size))
-                {
-                    continue;
-                }
-
-                var artifact = new FileInfo(Path.Combine(directory, slot.Name));
-                if (artifact.Exists && artifact.Length == installer.Size && platforms.Add((slot.Platform, slot.Arch)))
-                {
-                    result.Add(new FederationCatalogItem(name + ":" + slot.Name, Version: manifest.Version, Channel: tag.Channel,
-                        Platform: slot.Platform, Architecture: slot.Arch, Sha256: installer.Sha256, Bytes: installer.Size));
-                    if (result.Count == ArtifactsPerChannel)
-                    {
-                        return [.. result];
-                    }
-                }
-            }
-        }
-
-        return [.. result];
-    }
-
-    private static ReleaseManifest? ReadManifest(string path)
-    {
-        using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-        if (file.Length is <= 0 or > ReleaseManifest.MaxSize)
-        {
-            return null;
-        }
-
-        var bytes = new byte[(int)file.Length];
-        file.ReadExactly(bytes);
-        return ReleaseManifest.Parse(Encoding.UTF8.GetString(bytes));
     }
 
     private FederationCatalog ReadSubscriptionService(string role, ComponentStatus standalone)

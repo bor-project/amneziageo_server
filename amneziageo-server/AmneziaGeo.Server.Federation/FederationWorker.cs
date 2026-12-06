@@ -30,8 +30,11 @@ internal sealed class FederationWorker(IServiceScopeFactory scopes, FederationOp
         {
             var store = scope.ServiceProvider.GetRequiredService<FederationStore>();
             var sync = scope.ServiceProvider.GetRequiredService<FederationSync>();
-            var replicas = scope.ServiceProvider.GetRequiredService<FederationReplicaSync>();
-            await replicas.PruneAsync(ct).ConfigureAwait(false);
+            if (scope.ServiceProvider.GetService<FederationReplicaSync>() is { } replicas)
+            {
+                await replicas.PruneAsync(ct).ConfigureAwait(false);
+            }
+
             var due = await store.DueExchangesAsync(time.GetUtcNow() - Interval, 16, ct).ConfigureAwait(false);
             foreach (var id in due)
             {

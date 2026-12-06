@@ -2,12 +2,13 @@ using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Subscriptions;
+using AmneziaGeo.Server.Updates;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace AmneziaGeo.Server.Api.Federation;
 
-internal sealed record StandaloneFederationOptions(string Role, SubscriptionSettings Listener, string Database)
+internal sealed record StandaloneFederationOptions(string Role, bool IsEnabled, string Database)
 {
     internal string ConnectionString => new SqliteConnectionStringBuilder
     {
@@ -25,12 +26,47 @@ internal static class StandaloneFederation
     internal static void AddStandaloneFederation(this WebApplicationBuilder builder, string directory,
         string role, SubscriptionSettings settings, SubscriptionPublications publications)
     {
+        var options = OpenStandaloneExchange(directory, role, settings.IsEnabled);
+        builder.AddStandaloneExchange(options);
+        builder.Services.AddSingleton(settings);
+        builder.Services.AddSingleton(publications);
+        builder.Services.AddSingleton<StandaloneFederationGrants>();
+        builder.Services.AddSingleton<StandaloneFederationSource>();
+        builder.Services.AddSingleton<IFederationAvailability>(services => services.GetRequiredService<StandaloneFederationSource>());
+        builder.Services.AddSingleton<IFederationCatalogSource>(services => services.GetRequiredService<StandaloneFederationSource>());
+        builder.Services.AddSingleton<IFederationReplicaSource>(services => services.GetRequiredService<StandaloneFederationSource>());
+        builder.AddFederationReplicas(Path.GetDirectoryName(options.Database)!);
+    }
+
+    internal static async Task AddStandaloneUpdateFederationAsync(this WebApplicationBuilder builder, ReleaseStore releases,
+        CancellationToken ct)
+    {
+        var directory = builder.Configuration["Federation:StateDirectory"];
+        var options = OpenStandaloneExchange(string.IsNullOrWhiteSpace(directory) ? releases.Directory : directory, "updates", enabled: true);
+        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(options.ConnectionString).Options);
+        await using (db.ConfigureAwait(false))
+        {
+            await db.Database.MigrateAsync(ct).ConfigureAwait(false);
+        }
+
+        builder.AddStandaloneExchange(options);
+        builder.Services.AddSingleton(releases);
+        builder.Services.AddSingleton<StandaloneUpdateCatalog>();
+        builder.Services.AddSingleton<IFederationAvailability>(services => services.GetRequiredService<StandaloneUpdateCatalog>());
+        builder.Services.AddSingleton<IFederationCatalogSource>(services => services.GetRequiredService<StandaloneUpdateCatalog>());
+    }
+
+    private static StandaloneFederationOptions OpenStandaloneExchange(string directory, string role, bool enabled)
+    {
         var state = Path.Combine(Path.GetFullPath(directory), "federation");
         var database = Path.Combine(state, "exchange.db");
         PrepareFiles(state, database);
-        var options = new StandaloneFederationOptions(role, settings, database);
+        return new StandaloneFederationOptions(role, enabled, database);
+    }
+
+    private static void AddStandaloneExchange(this WebApplicationBuilder builder, StandaloneFederationOptions options)
+    {
         builder.Services.AddSingleton(options);
-        builder.Services.AddSingleton(publications);
         builder.Services.AddDbContext<AppDbContext>(db => db.UseSqlite(options.ConnectionString));
         builder.Services.AddScoped<FederationStore>();
         builder.Services.AddScoped<FederationPairing>();
@@ -39,14 +75,8 @@ internal static class StandaloneFederation
         builder.Services.AddSingleton<FederationTransport>();
         builder.Services.AddSingleton<FederationOperations>();
         builder.Services.AddSingleton<FederationSignatures>();
-        builder.Services.AddSingleton<StandaloneFederationGrants>();
-        builder.Services.AddSingleton<StandaloneFederationSource>();
-        builder.Services.AddSingleton<IFederationAvailability>(services => services.GetRequiredService<StandaloneFederationSource>());
-        builder.Services.AddSingleton<IFederationCatalogSource>(services => services.GetRequiredService<StandaloneFederationSource>());
-        builder.Services.AddSingleton<IFederationReplicaSource>(services => services.GetRequiredService<StandaloneFederationSource>());
         builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning);
-        builder.AddFederationReplicas(state);
-        if (settings.IsEnabled)
+        if (options.IsEnabled)
         {
             builder.Services.AddHostedService<FederationWorker>();
         }
@@ -58,14 +88,17 @@ internal static class StandaloneFederation
         await using (scope.ConfigureAwait(false))
         {
             await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync(ct).ConfigureAwait(false);
-            await scope.ServiceProvider.GetRequiredService<StandaloneFederationGrants>().PrepareAsync(ct).ConfigureAwait(false);
+            if (scope.ServiceProvider.GetService<StandaloneFederationGrants>() is { } grants)
+            {
+                await grants.PrepareAsync(ct).ConfigureAwait(false);
+            }
         }
     }
 
     internal static void MapStandaloneFederation(this WebApplication app)
     {
         var options = app.Services.GetRequiredService<StandaloneFederationOptions>();
-        var settings = options.Listener;
+        var settings = app.Services.GetRequiredService<SubscriptionSettings>();
         if (!settings.IsEnabled)
         {
             return;
