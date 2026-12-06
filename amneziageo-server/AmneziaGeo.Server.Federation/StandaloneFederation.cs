@@ -125,6 +125,16 @@ internal static class StandaloneFederation
         });
         app.MapFederationExchange(requireSigning: true);
         app.MapFederationReplicas();
+        app.MapGet($"/api/federation/public/{options.Role}/{{token}}", (HttpContext http, string token, FederationStore store,
+            FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
+            FederationReplicaDelivery.WritePublicAsync(http, token, store, protection, settings, time, options.Role, ct));
+        if (options.Role == "configs")
+        {
+            app.MapGet("/api/federation/public/configs/{token}/{memberId:long}", (HttpContext http, string token, long memberId,
+                FederationStore store, FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
+                FederationReplicaDelivery.WritePublicAsync(http, token, store, protection, settings, time, options.Role, ct, memberId));
+        }
+
         if (options.Role == "subscriptions")
         {
             app.MapGet("/api/federation/subscriptions/{token}", (HttpContext http, string token, FederationStore store,

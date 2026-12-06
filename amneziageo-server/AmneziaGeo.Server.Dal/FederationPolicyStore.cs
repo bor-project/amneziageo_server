@@ -31,6 +31,7 @@ public sealed partial class FederationStore
 
                 var incoming = requested.Roles.Where(role => role.ReceiveReplicas).Select(role => role.Role).ToArray();
                 await ReplicaRows(peerId, linkId).Where(row => !incoming.Contains(row.Role)).ExecuteDeleteAsync(ct).ConfigureAwait(false);
+                await PublicReplicaRows(peerId, linkId).Where(row => !incoming.Contains(row.Role)).ExecuteDeleteAsync(ct).ConfigureAwait(false);
                 await RetireGrantsAsync(peerId, linkId, original, requested, ct).ConfigureAwait(false);
                 return true;
             },
@@ -80,7 +81,8 @@ public sealed partial class FederationStore
         }
 
         await _db.Set<FederationReplicaSelectionEntity>()
-            .Where(item => item.PeerId == peerId && item.LinkId == linkId && !trusted.Contains(item.Role))
+            .Where(item => item.PeerId == peerId && item.LinkId == linkId
+                && (item.Role == "configs" || item.Role == "subscriptions") && !trusted.Contains(item.Role))
             .ExecuteDeleteAsync(ct).ConfigureAwait(false);
 
         if (trusted.Length == 0 && original.Roles.Any(role => role.Trusted)

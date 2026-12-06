@@ -87,10 +87,17 @@ export function FederationPeerPage() {
     {peer.exchange?.enabled && peer.policy && <FederationPolicyCard key={peer.serverId + peer.pairedAt}
       peer={peer} policy={peer.policy} canShare={canShare} />}
     <FederationExchangeCard key={peer.serverId + peer.pairedAt} peer={peer} />
-    {canShare && peer.exchange?.enabled && peer.roles.map(({ role, direction }) =>
-      (role === "subscriptions" || role === "configs") && direction !== "receive" &&
-      peer.policy?.roles.some((one) => one.role === role && one.trusted) &&
-        <FederationReplicationCard key={peer.serverId + peer.pairedAt + role} serverId={peer.serverId} address={peer.address} role={role} />)}
+    {canShare && peer.exchange?.enabled && peer.roles.flatMap(({ role, direction }) => {
+      if ((role !== "subscriptions" && role !== "configs") || (direction !== "send" && direction !== "both")) { return [] }
+      const key = peer.serverId + peer.pairedAt + role
+      const trusted = peer.policy?.roles.some((one) => one.role === role && one.trusted)
+      return [
+        <FederationReplicationCard key={key + "public"} serverId={peer.serverId} address={peer.address} role={role} view="public" />,
+        ...(trusted ? [
+          <FederationReplicationCard key={key + "full"} serverId={peer.serverId} address={peer.address} role={role} view="full" />,
+        ] : []),
+      ]
+    })}
     <div className={`max-sm:static ${footer}`}>
       <button type="button" className={`mr-auto ${toolRisky}`}
         onClick={() => {

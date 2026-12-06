@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { client } from "./client"
 
 export type FederationReplicationRole = "subscriptions" | "configs"
+export type FederationReplicationView = "public" | "full"
 export type FederationRole = "amnezia" | "updates" | FederationReplicationRole
 export type FederationDirection = "send" | "receive" | "both"
 
@@ -153,24 +154,26 @@ interface FederationReplicationSaved {
   links: FederationReplicaLink[]
 }
 
-export function replicationKey(serverId: string, role: FederationReplicationRole) {
-  return ["federation", "replication", serverId, role]
+export function replicationKey(serverId: string, role: FederationReplicationRole, view?: FederationReplicationView) {
+  const roleKey = ["federation", "replication", serverId, role]
+  return view === undefined ? roleKey : [...roleKey, view]
 }
 
-export function useFederationReplication(serverId: string, role: FederationReplicationRole) {
+export function useFederationReplication(serverId: string, role: FederationReplicationRole, view: FederationReplicationView) {
   return useQuery({
-    queryKey: replicationKey(serverId, role),
+    queryKey: replicationKey(serverId, role, view),
     queryFn: async ({ signal }) =>
-      (await client.get<FederationReplication>(replicationPath(serverId), { signal, params: { role } })).data,
+      (await client.get<FederationReplication>(replicationPath(serverId), { signal, params: { role, view } })).data,
   })
 }
 
 export async function saveFederationReplication(
-  serverId: string, role: FederationReplicationRole, clientIds: number[], expectedClientIds: number[], expectedLinkVersion: string,
+  serverId: string, role: FederationReplicationRole, view: FederationReplicationView,
+  clientIds: number[], expectedClientIds: number[], expectedLinkVersion: string,
   groups: FederationReplicaGroupSelection[], expectedGroupIds: string[],
 ) {
   return (await client.put<FederationReplicationSaved>(replicationPath(serverId),
-    { clientIds, expectedClientIds, expectedLinkVersion, groups, expectedGroupIds }, { params: { role } })).data
+    { clientIds, expectedClientIds, expectedLinkVersion, groups, expectedGroupIds }, { params: { role, view } })).data
 }
 
 function replicationPath(serverId: string) {

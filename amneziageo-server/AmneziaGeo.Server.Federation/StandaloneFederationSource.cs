@@ -20,25 +20,27 @@ internal sealed class StandaloneFederationSource(
 
     public async Task<FederationReplicaDocument[]> BuildAsync(FederationExchangeState state, int version, CancellationToken ct)
     {
-        if (!CanSend(state, options.Role) || state.Credentials is not { } link
-            || !options.IsEnabled || version == 1 && options.Role == "configs")
+        if (state.Credentials is not { } link || !options.IsEnabled
+            || version == FederationReplicaSync.LegacyVersion && options.Role == "configs")
         {
             return [];
         }
 
-        var rows = await grants.ReadAsync(state.Peer.Id, link.LinkId, ct).ConfigureAwait(false);
+        var full = FederationReplicaSync.CanSendOriginals(state, options.Role);
+        var publicOnly = version == FederationReplicaSync.PublicVersion && FederationReplicaSync.CanSendPublic(state, options.Role);
+        var rows = await ReadGrantsAsync(state.Peer.Id, link.LinkId, full, publicOnly, ct).ConfigureAwait(false);
         var documents = new List<FederationReplicaDocument>(rows.Length);
         foreach (var grant in rows)
         {
             var publication = await publications.ReadPublicationAsync(grant.PublicationId, ct).ConfigureAwait(false);
             if (publication is not { IsEnabled: true, Configs.Count: > 0 }
-                || version == 1 && publication.Configs.Count != 1)
+                || version == FederationReplicaSync.LegacyVersion && publication.Configs.Count != 1)
             {
                 continue;
             }
 
-            var document = Document(grant.TokenHash, publication, version, options.Role);
-            if (FederationReplicaFormat.Links(document.Body, document.MemberIds) is null)
+            var document = Document(grant.TokenHash, publication, version, options.Role, grant.PublicOnly);
+            if (document is null)
             {
                 throw new InvalidDataException("A federated publication contains an invalid or oversized configuration.");
             }
@@ -51,19 +53,48 @@ internal sealed class StandaloneFederationSource(
             return [];
         }
 
-        var current = await grants.ReadAsync(state.Peer.Id, link.LinkId, ct).ConfigureAwait(false);
+        var current = await ReadGrantsAsync(state.Peer.Id, link.LinkId, full, publicOnly, ct).ConfigureAwait(false);
         var allowed = current.Select(item => item.TokenHash).ToHashSet(StringComparer.Ordinal);
         return [.. documents.Where(item => allowed.Contains(item.TokenHash))];
     }
 
-    internal static FederationReplicaDocument Document(string tokenHash, SubscriptionPublication publication, int version, string role)
+    private async Task<StandaloneFederationGrant[]> ReadGrantsAsync(
+        Guid peerId, string linkId, bool full, bool publicOnly, CancellationToken ct)
     {
-        var feed = new ClientFeed(publication.Configs.Select(item => item.Link).ToArray(), 0, 0, 0);
-        return new FederationReplicaDocument(tokenHash, feed.Body,
-            version > 1 ? publication.Configs.Select(item => item.MemberId).ToArray() : null,
-            role == "configs" ? role : null);
+        var originals = full ? await grants.ReadAsync(peerId, linkId, ct).ConfigureAwait(false) : [];
+        var views = publicOnly ? await grants.ReadAsync(peerId, linkId, ct, publicOnly: true).ConfigureAwait(false) : [];
+        return [.. originals, .. views];
     }
 
-    internal static bool CanSend(FederationExchangeState state, string role) =>
-        FederationReplicaSync.CanSendOriginals(state, role);
+    internal static FederationReplicaDocument? Document(
+        string tokenHash, SubscriptionPublication publication, int version, string role, bool publicOnly = false)
+    {
+        var deliveryRole = role == "configs" ? role : null;
+        if (publicOnly)
+        {
+            if (version != FederationReplicaSync.PublicVersion || publication.Configs.Count is < 1 or > FederationStore.MaxReplicaMembers)
+            {
+                return null;
+            }
+
+            var profiles = new List<FederationPublicProfile>(publication.Configs.Count);
+            foreach (var item in publication.Configs)
+            {
+                if (FederationPublicProfile.FromLink(item.MemberId, item.Link) is not { } profile)
+                {
+                    return null;
+                }
+
+                profiles.Add(profile);
+            }
+
+            var document = new FederationReplicaDocument(tokenHash, null, Role: deliveryRole, PublicProfiles: [.. profiles]);
+            return FederationReplicaSync.ValidPublicDocument(document) ? document : null;
+        }
+
+        var feed = new ClientFeed(publication.Configs.Select(item => item.Link).ToArray(), 0, 0, 0);
+        var members = version == FederationReplicaSync.LegacyVersion ? null : publication.Configs.Select(item => item.MemberId).ToArray();
+        return FederationReplicaFormat.Links(feed.Body, members) is null ? null
+            : new FederationReplicaDocument(tokenHash, feed.Body, members, deliveryRole);
+    }
 }

@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.Json;
-using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Subscriptions;
@@ -57,10 +56,12 @@ internal static class StandaloneFederationCommands
                 return await RefreshAsync(services, peerId, ct).ConfigureAwait(false);
             case ["federation", "policy", var id, .. var changes] when Guid.TryParse(id, out var peerId):
                 return await PolicyAsync(services, peerId, changes, ct).ConfigureAwait(false);
-            case ["federation", "grant", var id, var file] when options.Role != "updates" && Guid.TryParse(id, out var peerId):
-                return await GrantAsync(services, options, peerId, file, ct).ConfigureAwait(false);
-            case ["federation", "revoke", var id, var file] when options.Role != "updates" && Guid.TryParse(id, out var peerId):
-                return await RevokeAsync(services, options.Role, peerId, file, ct).ConfigureAwait(false);
+            case ["federation", ("grant" or "grant-public") and var command, var id, var file]
+                when options.Role is ("subscriptions" or "configs") && Guid.TryParse(id, out var peerId):
+                return await GrantAsync(services, options, peerId, file, ct, command == "grant-public").ConfigureAwait(false);
+            case ["federation", ("revoke" or "revoke-public") and var command, var id, var file]
+                when options.Role is ("subscriptions" or "configs") && Guid.TryParse(id, out var peerId):
+                return await RevokeAsync(services, options.Role, peerId, file, ct, command == "revoke-public").ConfigureAwait(false);
             default:
                 var usage = """
                     federation invite <https-address> <send|receive|both>
@@ -71,7 +72,7 @@ internal static class StandaloneFederationCommands
                     federation policy <peer-id> <role> <send-catalog|receive-catalog|trusted|receive-replicas|serve-replicas> <on|off>
                     """;
                 return Refuse(options.Role == "updates" ? usage
-                    : usage + "\nfederation grant <peer-id> <publication-id-file> | revoke <peer-id> <publication-id-file>");
+                    : usage + "\nfederation grant|grant-public|revoke|revoke-public <peer-id> <publication-id-file>");
         }
     }
 
@@ -160,15 +161,18 @@ internal static class StandaloneFederationCommands
         services.GetService<StandaloneUpdateCatalog>() is { } updates ? updates.Compare(peers, ct) : peers;
 
     private static async Task<int> GrantAsync(IServiceProvider services, StandaloneFederationOptions options, Guid peerId,
-        string file, CancellationToken ct)
+        string file, CancellationToken ct, bool publicOnly)
     {
         var store = services.GetRequiredService<FederationStore>();
         if (!options.IsEnabled
             || await store.FindExchangeAsync(peerId, ct).ConfigureAwait(false) is not { Credentials: { } link } state
-            || !StandaloneFederationSource.CanSend(state, options.Role)
+            || !FederationReplicaSync.CanSendPublic(state, options.Role)
+            || !publicOnly && !FederationReplicaSync.CanSendOriginals(state, options.Role)
             || FederationProtocol.Address(state.Peer.HttpsAddress) is not { } address)
         {
-            return Refuse("The signed link does not allow sending publications. Check the role direction and trusted setting.");
+            return Refuse(publicOnly
+                ? "The signed link does not allow sending publications in this direction."
+                : "The signed link does not allow sending originals. Check the role direction and trusted setting.");
         }
 
         var id = await ReadFileAsync(file, ct).ConfigureAwait(false);
@@ -179,20 +183,24 @@ internal static class StandaloneFederationCommands
             return Refuse("The enabled local publication was not found.");
         }
 
-        var document = StandaloneFederationSource.Document(string.Empty, publication, 2, options.Role);
-        if (FederationReplicaFormat.Links(document.Body, document.MemberIds) is null)
+        var version = publicOnly ? FederationReplicaSync.PublicVersion : FederationReplicaSync.ExpandedVersion;
+        if (StandaloneFederationSource.Document(string.Empty, publication, version, options.Role, publicOnly) is null)
         {
             return Refuse("The publication contains an invalid or oversized configuration.");
         }
 
         var grants = services.GetRequiredService<StandaloneFederationGrants>();
-        var token = await grants.MintAsync(peerId, link.LinkId, id, ct).ConfigureAwait(false);
+        var token = await grants.MintAsync(peerId, link.LinkId, id, ct, publicOnly).ConfigureAwait(false);
         if (token is null)
         {
             return Refuse("The grant already exists or could not be added.");
         }
 
-        if (options.Role == "subscriptions")
+        if (publicOnly)
+        {
+            Console.WriteLine(new Uri(address, $"api/federation/public/{options.Role}/{token}").AbsoluteUri);
+        }
+        else if (options.Role == "subscriptions")
         {
             Console.WriteLine(new Uri(address, $"api/federation/subscriptions/{token}").AbsoluteUri);
         }
@@ -208,18 +216,18 @@ internal static class StandaloneFederationCommands
         return 0;
     }
 
-    private static async Task<int> RevokeAsync(IServiceProvider services, string role, Guid peerId, string file, CancellationToken ct)
+    private static async Task<int> RevokeAsync(IServiceProvider services, string role, Guid peerId, string file, CancellationToken ct, bool publicOnly)
     {
         var store = services.GetRequiredService<FederationStore>();
         if (await store.FindExchangeAsync(peerId, ct).ConfigureAwait(false) is not { Credentials: { } link } state
-            || FederationReplicaSync.Direction(state, role) is not ("send" or "both"))
+            || !FederationReplicaSync.CanSendPublic(state, role))
         {
             return Refuse("The signed link does not allow sending publications.");
         }
 
         var id = await ReadFileAsync(file, ct).ConfigureAwait(false);
         var grants = services.GetRequiredService<StandaloneFederationGrants>();
-        return ClientRules.IsSubscription(id) && await grants.RevokeAsync(peerId, link.LinkId, id, ct).ConfigureAwait(false)
+        return ClientRules.IsSubscription(id) && await grants.RevokeAsync(peerId, link.LinkId, id, ct, publicOnly).ConfigureAwait(false)
             ? 0
             : Refuse("The publication grant was not found.");
     }

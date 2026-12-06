@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Subscriptions;
 using AmneziaGeo.Server.Core.Tls;
 using AmneziaGeo.Server.Api.Proxies;
@@ -98,6 +99,21 @@ public sealed class SubscriptionFeed : ISubscriptionSource
 
     internal Task<ClientFeed> ReplicaAsync(ServerConfig endpoint, TunnelClient member, CancellationToken ct) =>
         BuildAsync([endpoint], [member], endpoint.Host.Trim('[', ']'), keep: false, ct);
+
+    internal async Task<FederationPublicProfile?> PublicReplicaAsync(ServerConfig endpoint, TunnelClient member, CancellationToken ct)
+    {
+        var templates = await _templates.EffectiveListAsync(ct).ConfigureAwait(false);
+        var template = templates.FirstOrDefault(item => item.Id == member.TemplateId);
+        var held = await _dns.ReadAsync(ct).ConfigureAwait(false);
+        var handing = _resolver.Handing ?? held with { IsEnabled = false };
+        var offering = _resolver.Chosen ?? held;
+        var keptOut = _resolver.KeptOut;
+        var dns = ClientText.Dns(endpoint, member, template, DnsHandout.For(endpoint, handing, keptOut),
+            DnsHandout.For(endpoint, offering, keptOut), held.Files);
+        return FederationPublicProfile.Create(member.Id, member.PublicKey, endpoint.PublicKey, endpoint.Host,
+            endpoint.ListenPort, member.Address, ClientText.Routed(endpoint, member, template, dns),
+            dns.Servers, template?.Mtu ?? endpoint.Mtu, template?.Keepalive ?? endpoint.Keepalive);
+    }
 
     private async Task<ClientFeed> BuildAsync(
         IReadOnlyList<ServerConfig> endpoints,

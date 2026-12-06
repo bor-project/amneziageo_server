@@ -4,23 +4,31 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AmneziaGeo.Server.Dal;
 
-public sealed record FederationReplicaGrant(long ClientId, byte[] TokenHash, byte[] SourceTokenHash);
+public sealed record FederationReplicaGrant(long ClientId, byte[] TokenHash, byte[] SourceTokenHash, bool PublicOnly = false);
 
 public sealed record FederationReplicaMintedGrant(long ClientId, string Token);
 
-public sealed record FederationReplica(byte[] TokenHash, string Body, string Role = "subscriptions", bool Extended = false);
+public sealed record FederationReplica(
+    byte[] TokenHash, string Body, string Role = "subscriptions", bool Extended = false, bool PublicOnly = false);
 
 public sealed partial class FederationStore
 {
     public const int MaxReplicaGrants = 16;
 
     public async Task<FederationReplicaGrant[]> GetReplicaGrantsAsync(
-        Guid peerId, string linkId, CancellationToken ct, string role = "subscriptions")
+        Guid peerId, string linkId, CancellationToken ct, string role = "subscriptions", bool publicOnly = false)
     {
-        if (role == "configs")
+        if (role == "configs" || (role == "subscriptions" && publicOnly))
         {
-            var selections = await GetReplicaSelectionsAsync(peerId, linkId, role, ct).ConfigureAwait(false);
-            return [.. selections.Select(item => new FederationReplicaGrant(item.AnchorClientId, item.TokenHash, item.SourceTokenHash))];
+            var selectionRole = role == "configs" ? role : SubscriptionClientsRole;
+            var selections = await GetReplicaSelectionsAsync(peerId, linkId, selectionRole, ct, publicOnly).ConfigureAwait(false);
+            return [.. selections.Select(item => new FederationReplicaGrant(
+                item.AnchorClientId, item.TokenHash, item.SourceTokenHash, item.PublicOnly))];
+        }
+
+        if (role != "subscriptions")
+        {
+            return [];
         }
 
         var grants = await ReplicaGrants(peerId, linkId).AsNoTracking()
@@ -31,64 +39,80 @@ public sealed partial class FederationStore
             .OrderBy(item => item.Grant.ClientId)
             .ToArrayAsync(ct).ConfigureAwait(false);
         return [.. grants
-            .Where(item => CanGrantReplicas(item.RolesJson, item.PolicyJson, "subscriptions") && MatchesSource(item.Grant, item.SubscriptionId))
+            .Where(item => CanGrantReplicas(item.RolesJson, item.PolicyJson, "subscriptions", publicOnly: false) && MatchesSource(item.Grant, item.SubscriptionId))
             .Select(item => new FederationReplicaGrant(item.Grant.ClientId, item.Grant.TokenHash, item.Grant.SourceTokenHash))];
     }
 
     public Task<FederationReplicaMintedGrant[]?> SetReplicaGrantsAsync(
         Guid peerId, string linkId, IReadOnlyCollection<long> clientIds, IReadOnlyCollection<long> expectedClientIds,
-        CancellationToken ct) =>
-        _db.AloneAsync<FederationReplicaMintedGrant[]?>(
+        CancellationToken ct, bool publicOnly = false) =>
+        _db.AloneAsync(
             async () =>
             {
                 if (clientIds.Count > MaxReplicaGrants || clientIds.Distinct().Count() != clientIds.Count
-                    || !await CanGrantReplicasAsync(peerId, linkId, "subscriptions", ct).ConfigureAwait(false))
+                    || !await CanGrantReplicasAsync(peerId, linkId, "subscriptions", ct, publicOnly).ConfigureAwait(false))
                 {
                     return null;
                 }
 
-                var current = await GetReplicaGrantsAsync(peerId, linkId, ct).ConfigureAwait(false);
-                var existing = current.Select(grant => grant.ClientId).ToHashSet();
-                if (existing.Count != expectedClientIds.Count || !existing.SetEquals(expectedClientIds))
-                {
-                    return null;
-                }
-
-                var sources = await _db.Clients.AsNoTracking()
-                    .Where(client => clientIds.Contains(client.Id) && client.SubscriptionId != "")
-                    .Select(client => new { client.Id, client.SubscriptionId })
-                    .OrderBy(client => client.Id)
-                    .ToArrayAsync(ct).ConfigureAwait(false);
-                if (sources.Length != clientIds.Count)
-                {
-                    return null;
-                }
-
-                var grants = ReplicaGrants(peerId, linkId);
-                var kept = clientIds.Where(existing.Contains).ToArray();
-                await grants.Where(grant => !kept.Contains(grant.ClientId))
-                    .ExecuteDeleteAsync(ct).ConfigureAwait(false);
-
-                var minted = new List<FederationReplicaMintedGrant>();
-                var added = new List<FederationReplicaGrantEntity>();
-                foreach (var source in sources.Where(source => !kept.Contains(source.Id)))
-                {
-                    var token = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(TokenBytes));
-                    minted.Add(new FederationReplicaMintedGrant(source.Id, token));
-                    added.Add(new FederationReplicaGrantEntity
-                    {
-                        PeerId = peerId,
-                        LinkId = linkId,
-                        ClientId = source.Id,
-                        SourceTokenHash = RefreshTokenStore.Fingerprint(source.SubscriptionId),
-                        TokenHash = RefreshTokenStore.Fingerprint(token),
-                    });
-                }
-
-                await AddReplicaRowsAsync(added, ct).ConfigureAwait(false);
-                return [.. minted];
+                var groups = await GetReplicaGroupGrantsAsync(peerId, linkId, ct, publicOnly).ConfigureAwait(false);
+                var opposite = await CountReplicaSelectionsAsync(peerId, linkId, "subscriptions", ct, !publicOnly).ConfigureAwait(false);
+                return clientIds.Count + groups.Length + opposite > MaxReplicaGrants ? null
+                    : await SaveSubscriptionClientsAsync(peerId, linkId, clientIds, expectedClientIds, ct, publicOnly).ConfigureAwait(false);
             },
             ct);
+
+    private Task<FederationReplicaMintedGrant[]?> SaveSubscriptionClientsAsync(
+        Guid peerId, string linkId, IReadOnlyCollection<long> clientIds, IReadOnlyCollection<long> expectedClientIds,
+        CancellationToken ct, bool publicOnly) =>
+        publicOnly
+            ? SaveClientSelectionsAsync(peerId, linkId, SubscriptionClientsRole, clientIds, expectedClientIds, ct, publicOnly)
+            : SaveLegacyGrantsAsync(peerId, linkId, clientIds, expectedClientIds, ct);
+
+    private async Task<FederationReplicaMintedGrant[]?> SaveLegacyGrantsAsync(
+        Guid peerId, string linkId, IReadOnlyCollection<long> clientIds, IReadOnlyCollection<long> expectedClientIds, CancellationToken ct)
+    {
+        var current = await GetReplicaGrantsAsync(peerId, linkId, ct).ConfigureAwait(false);
+        var existing = current.Select(grant => grant.ClientId).ToHashSet();
+        if (existing.Count != expectedClientIds.Count || !existing.SetEquals(expectedClientIds))
+        {
+            return null;
+        }
+
+        var sources = await _db.Clients.AsNoTracking()
+            .Where(client => clientIds.Contains(client.Id) && client.SubscriptionId != "")
+            .Select(client => new { client.Id, client.SubscriptionId })
+            .OrderBy(client => client.Id)
+            .ToArrayAsync(ct).ConfigureAwait(false);
+        if (sources.Length != clientIds.Count)
+        {
+            return null;
+        }
+
+        var grants = ReplicaGrants(peerId, linkId);
+        var kept = clientIds.Where(existing.Contains).ToArray();
+        await grants.Where(grant => !kept.Contains(grant.ClientId))
+            .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+
+        var minted = new List<FederationReplicaMintedGrant>();
+        var added = new List<FederationReplicaGrantEntity>();
+        foreach (var source in sources.Where(source => !kept.Contains(source.Id)))
+        {
+            var token = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(TokenBytes));
+            minted.Add(new FederationReplicaMintedGrant(source.Id, token));
+            added.Add(new FederationReplicaGrantEntity
+            {
+                PeerId = peerId,
+                LinkId = linkId,
+                ClientId = source.Id,
+                SourceTokenHash = RefreshTokenStore.Fingerprint(source.SubscriptionId),
+                TokenHash = RefreshTokenStore.Fingerprint(token),
+            });
+        }
+
+        await AddReplicaRowsAsync(added, ct).ConfigureAwait(false);
+        return [.. minted];
+    }
 
     public Task<long> ReserveReplicaRevisionAsync(Guid peerId, string linkId, CancellationToken ct, long? policyRevision = null) =>
         _db.AloneAsync(
@@ -103,7 +127,8 @@ public sealed partial class FederationStore
             ct);
 
     public Task<bool> ReceiveReplicasAsync(Guid peerId, string linkId, long revision, DateTimeOffset now,
-        IReadOnlyList<FederationReplica>? replicas, CancellationToken ct, bool extended = false, long? policyRevision = null) =>
+        IReadOnlyList<FederationReplica>? replicas, CancellationToken ct, bool extended = false,
+        long? policyRevision = null, bool publicVersion = false) =>
         _db.AloneAsync(
             async () =>
             {
@@ -116,7 +141,8 @@ public sealed partial class FederationStore
 
                 var negotiated = ReadRolePolicies(peer.RolesJson, null);
                 if (replicas is { Count: > 0 } && (!ValidReplicaSet(replicas)
-                    || (!extended && replicas.Any(replica => replica.Extended))
+                    || (!publicVersion && replicas.Any(replica => replica.PublicOnly))
+                    || (!extended && !publicVersion && replicas.Any(replica => replica.Extended))
                     || replicas.Any(replica => !negotiated.Any(role => role.Role == replica.Role && role.ReceiveReplicas))))
                 {
                     return false;
@@ -125,9 +151,11 @@ public sealed partial class FederationStore
                 var incoming = ReadPolicy(peer).Roles.Where(role => role.ReceiveReplicas).Select(role => role.Role)
                     .ToHashSet(StringComparer.Ordinal);
                 var rows = ReplicaRows(peerId, linkId);
-                var preserve = extended ? [] : await rows.Where(row => row.Extended).Select(row => row.TokenHash)
+                var publicRows = PublicReplicaRows(peerId, linkId);
+                var preserve = extended || publicVersion ? [] : await rows.Where(row => row.Extended).Select(row => row.TokenHash)
                     .ToArrayAsync(ct).ConfigureAwait(false);
-                var protectedHashes = preserve.Select(Convert.ToHexString).ToHashSet(StringComparer.Ordinal);
+                var preservedPublic = publicVersion ? [] : await publicRows.Select(row => row.TokenHash).ToArrayAsync(ct).ConfigureAwait(false);
+                var protectedHashes = preserve.Concat(preservedPublic).Select(Convert.ToHexString).ToHashSet(StringComparer.Ordinal);
 
                 var changed = await link.ExecuteUpdateAsync(setters => setters.SetProperty(row => row.ReplicaReceiveRevision, revision), ct)
                     .ConfigureAwait(false);
@@ -136,10 +164,11 @@ public sealed partial class FederationStore
                     return false;
                 }
 
-                await rows.Where(row => extended || !row.Extended).ExecuteDeleteAsync(ct).ConfigureAwait(false);
-                await AddReplicaRowsAsync((replicas ?? [])
+                var accepted = (replicas ?? [])
                     .Where(replica => incoming.Contains(replica.Role) && !protectedHashes.Contains(Convert.ToHexString(replica.TokenHash)))
-                    .Select(replica => new FederationReplicaEntity
+                    .ToArray();
+                await rows.Where(row => extended || publicVersion || !row.Extended).ExecuteDeleteAsync(ct).ConfigureAwait(false);
+                await AddReplicaRowsAsync(accepted.Where(replica => !replica.PublicOnly).Select(replica => new FederationReplicaEntity
                 {
                     PeerId = peerId,
                     LinkId = linkId,
@@ -149,31 +178,72 @@ public sealed partial class FederationStore
                     Extended = replica.Extended,
                     ReceivedUtc = now.UtcDateTime,
                 }).ToArray(), ct).ConfigureAwait(false);
+
+                if (publicVersion)
+                {
+                    await publicRows.ExecuteDeleteAsync(ct).ConfigureAwait(false);
+                    await AddReplicaRowsAsync(accepted.Where(replica => replica.PublicOnly).Select(replica => new FederationPublicReplicaEntity
+                    {
+                        PeerId = peerId,
+                        LinkId = linkId,
+                        TokenHash = replica.TokenHash,
+                        Body = replica.Body,
+                        Role = replica.Role,
+                        ReceivedUtc = now.UtcDateTime,
+                    }).ToArray(), ct).ConfigureAwait(false);
+                }
+
                 return true;
             },
             ct);
 
     public Task ClearReplicasAsync(Guid peerId, string linkId, DateTimeOffset started, CancellationToken ct, long? policyRevision = null) =>
-        ReplicaRows(peerId, linkId).Where(row => row.ReceivedUtc <= started.UtcDateTime && Link(peerId, linkId, policyRevision).Any())
-            .ExecuteDeleteAsync(ct);
+        _db.AloneAsync(
+            async () =>
+            {
+                var current = Link(peerId, linkId, policyRevision);
+                var cutoff = started.UtcDateTime;
+                await ReplicaRows(peerId, linkId).Where(row => row.ReceivedUtc <= cutoff && current.Any())
+                    .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+                await PublicReplicaRows(peerId, linkId).Where(row => row.ReceivedUtc <= cutoff && current.Any())
+                    .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+            },
+            ct);
 
-    public Task PruneReplicasAsync(DateTimeOffset cutoff, CancellationToken ct) =>
-        _db.Set<FederationReplicaEntity>().Where(row => row.ReceivedUtc < cutoff.UtcDateTime).ExecuteDeleteAsync(ct);
+    public async Task PruneReplicasAsync(DateTimeOffset cutoff, CancellationToken ct)
+    {
+        await _db.Set<FederationReplicaEntity>().Where(row => row.ReceivedUtc < cutoff.UtcDateTime)
+            .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+        await _db.Set<FederationPublicReplicaEntity>().Where(row => row.ReceivedUtc < cutoff.UtcDateTime)
+            .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+    }
 
     public async Task<FederationReplica?> FindReplicaAsync(
-        byte[] tokenHash, DateTimeOffset cutoff, CancellationToken ct, string? role = null)
+        byte[] tokenHash, DateTimeOffset cutoff, CancellationToken ct, string? role = null, bool publicOnly = false)
     {
-        var rows = await _db.Set<FederationReplicaEntity>().AsNoTracking()
-            .Where(row => row.TokenHash == tokenHash && row.ReceivedUtc >= cutoff.UtcDateTime)
-            .Join(_db.Set<FederationPeerEntity>().Where(peer => peer.LinkId != null && peer.PeerKey != null),
-                row => new { Id = row.PeerId, LinkId = (string?)row.LinkId }, peer => new { peer.Id, peer.LinkId },
-                (row, peer) => new { row.Body, row.Role, row.Extended, peer.RolesJson, peer.PolicyJson })
-            .ToArrayAsync(ct).ConfigureAwait(false);
+        var peers = _db.Set<FederationPeerEntity>().Where(peer => peer.LinkId != null && peer.PeerKey != null);
+        var rows = publicOnly
+            ? await _db.Set<FederationPublicReplicaEntity>().AsNoTracking()
+                .Where(row => row.TokenHash == tokenHash && row.ReceivedUtc >= cutoff.UtcDateTime)
+                .Join(peers, row => new { Id = row.PeerId, LinkId = (string?)row.LinkId }, peer => new { peer.Id, peer.LinkId },
+                    (row, peer) => new ReplicaCacheMatch(row.Body, row.Role, true, peer.RolesJson, peer.PolicyJson))
+                .ToArrayAsync(ct).ConfigureAwait(false)
+            : await _db.Set<FederationReplicaEntity>().AsNoTracking()
+                .Where(row => row.TokenHash == tokenHash && row.ReceivedUtc >= cutoff.UtcDateTime)
+                .Join(peers, row => new { Id = row.PeerId, LinkId = (string?)row.LinkId }, peer => new { peer.Id, peer.LinkId },
+                    (row, peer) => new ReplicaCacheMatch(row.Body, row.Role, row.Extended, peer.RolesJson, peer.PolicyJson))
+                .ToArrayAsync(ct).ConfigureAwait(false);
+
         var allowed = rows.Where(row => ReadRolePolicies(row.RolesJson, row.PolicyJson)
             .Any(policy => policy.Role == row.Role && policy is { ReceiveReplicas: true, ServeReplicas: true })).Take(2).ToArray();
         return allowed is [var match] && (role is null || match.Role == role)
-            ? new FederationReplica(tokenHash, match.Body, match.Role, match.Extended) : null;
+            ? new FederationReplica(tokenHash, match.Body, match.Role, match.Extended, publicOnly) : null;
     }
+
+    private sealed record ReplicaCacheMatch(string Body, string Role, bool Extended, string RolesJson, string? PolicyJson);
+
+    private IQueryable<FederationPublicReplicaEntity> PublicReplicaRows(Guid peerId, string linkId) =>
+        _db.Set<FederationPublicReplicaEntity>().Where(row => row.PeerId == peerId && row.LinkId == linkId);
 
     private IQueryable<FederationReplicaEntity> ReplicaRows(Guid peerId, string linkId) =>
         _db.Set<FederationReplicaEntity>().Where(row => row.PeerId == peerId && row.LinkId == linkId);
@@ -181,15 +251,17 @@ public sealed partial class FederationStore
     private IQueryable<FederationReplicaGrantEntity> ReplicaGrants(Guid peerId, string linkId) =>
         _db.Set<FederationReplicaGrantEntity>().Where(row => row.PeerId == peerId && row.LinkId == linkId);
 
-    private async Task<bool> CanGrantReplicasAsync(Guid peerId, string linkId, string role, CancellationToken ct)
+    private async Task<bool> CanGrantReplicasAsync(Guid peerId, string linkId, string role, CancellationToken ct, bool publicOnly)
     {
         var peer = await Link(peerId, linkId).Select(row => new { row.RolesJson, row.PolicyJson })
             .SingleOrDefaultAsync(ct).ConfigureAwait(false);
-        return peer is not null && CanGrantReplicas(peer.RolesJson, peer.PolicyJson, role);
+        return peer is not null && CanGrantReplicas(peer.RolesJson, peer.PolicyJson, role, publicOnly);
     }
 
-    private static bool CanGrantReplicas(string rolesJson, string? policyJson, string role) =>
-        ReadRolePolicies(rolesJson, policyJson).Any(policy => policy.Role == role && policy.Trusted);
+    private static bool CanGrantReplicas(string rolesJson, string? policyJson, string role, bool publicOnly) =>
+        role is ("subscriptions" or "configs") && (publicOnly
+            ? ReadRolePolicies(rolesJson, null).Any(policy => policy.Role == role && policy.SendCatalog)
+            : ReadRolePolicies(rolesJson, policyJson).Any(policy => policy.Role == role && policy.Trusted));
 
     private static FederationRolePolicy[] ReadRolePolicies(string rolesJson, string? policyJson) =>
         FederationPeerPolicy.Read(rolesJson, policyJson, 0, true).Roles;
@@ -200,6 +272,7 @@ public sealed partial class FederationStore
     private static bool ValidReplicaSet(IReadOnlyList<FederationReplica> replicas) =>
         replicas.Count <= MaxReplicaGrants * 2
         && replicas.All(replica => replica.TokenHash.Length == TokenBytes && replica.Body.Length > 0
+            && (!replica.PublicOnly || replica.Extended)
             && (replica.Role == "subscriptions" || replica is { Role: "configs", Extended: true }))
         && replicas.GroupBy(replica => replica.Role).All(role => role.Count() <= MaxReplicaGrants)
         && replicas.Select(replica => Convert.ToHexString(replica.TokenHash)).Distinct(StringComparer.Ordinal).Count() == replicas.Count;

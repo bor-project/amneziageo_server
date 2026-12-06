@@ -397,6 +397,15 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
             entity.HasIndex(row => row.TokenHash).IsUnique();
         });
 
+        builder.Entity<FederationPublicReplicaEntity>(entity =>
+        {
+            entity.ToTable("FederationPublicReplicas");
+            entity.HasKey(row => new { row.PeerId, row.TokenHash });
+            entity.HasOne<FederationPeerEntity>().WithMany().HasForeignKey(row => row.PeerId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(row => row.TokenHash);
+            entity.HasIndex(row => row.ReceivedUtc);
+        });
+
         builder.Entity<FederationReplicaEntity>(entity =>
         {
             entity.ToTable("FederationReplicas");
