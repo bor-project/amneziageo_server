@@ -55,16 +55,20 @@ internal static class StandaloneFederationCommands
                 return await store.RevokePeerAsync(peerId, ct).ConfigureAwait(false) ? 0 : Refuse("The linked server was not found.");
             case ["federation", "refresh", var id] when Guid.TryParse(id, out var peerId):
                 return await RefreshAsync(services, peerId, ct).ConfigureAwait(false);
+            case ["federation", "policy", var id, .. var changes] when Guid.TryParse(id, out var peerId):
+                return await PolicyAsync(services, peerId, changes, ct).ConfigureAwait(false);
             case ["federation", "grant", var id, var file] when options.Role != "updates" && Guid.TryParse(id, out var peerId):
                 return await GrantAsync(services, options, peerId, file, ct).ConfigureAwait(false);
             case ["federation", "revoke", var id, var file] when options.Role != "updates" && Guid.TryParse(id, out var peerId):
-                return await RevokeAsync(services, peerId, file, ct).ConfigureAwait(false);
+                return await RevokeAsync(services, options.Role, peerId, file, ct).ConfigureAwait(false);
             default:
                 var usage = """
                     federation invite <https-address> <send|receive|both>
                     federation inspect <invitation-file>
                     federation pair <https-address> <send|receive|both> <invitation-file>
                     federation list | refresh <peer-id> | remove <peer-id>
+                    federation policy <peer-id> [--auto|--manual]
+                    federation policy <peer-id> <role> <send-catalog|receive-catalog|trusted|receive-replicas|serve-replicas> <on|off>
                     """;
                 return Refuse(options.Role == "updates" ? usage
                     : usage + "\nfederation grant <peer-id> <publication-id-file> | revoke <peer-id> <publication-id-file>");
@@ -90,6 +94,68 @@ internal static class StandaloneFederationCommands
         return refreshed.Error is null ? 0 : 1;
     }
 
+    private static async Task<int> PolicyAsync(IServiceProvider services, Guid peerId, string[] changes, CancellationToken ct)
+    {
+        var store = services.GetRequiredService<FederationStore>();
+        if (await store.FindExchangeAsync(peerId, ct).ConfigureAwait(false) is not { } state)
+        {
+            return Refuse("The linked server was not found.");
+        }
+
+        if (changes.Length > 0)
+        {
+            if (state.Credentials is not { } link)
+            {
+                return Refuse("The signed link was not found.");
+            }
+
+            var policy = EditPolicy(state.Policy, changes);
+            if (policy is null || !policy.IsValidFor(state.Peer.RolesJson))
+            {
+                return Refuse("The setting is invalid for the linked role or direction.");
+            }
+
+            if (!await store.SetPeerPolicyAsync(peerId, link.LinkId, policy, ct).ConfigureAwait(false)
+                || await store.FindExchangeAsync(peerId, ct).ConfigureAwait(false) is not { } updated)
+            {
+                return Refuse("The link settings have changed. Read the policy and retry.");
+            }
+
+            state = updated;
+        }
+
+        Print(services.GetRequiredService<FederationSync>().Answer(state));
+        return 0;
+    }
+
+    private static FederationPeerPolicy? EditPolicy(FederationPeerPolicy current, string[] changes)
+    {
+        if (changes is ["--auto"] or ["--manual"])
+        {
+            return current with { AutomaticRefresh = changes[0] == "--auto" };
+        }
+
+        if (changes is not [var role, var setting, var value] || value is not ("on" or "off")
+            || current.Roles.SingleOrDefault(item => item.Role == role) is not { } selected)
+        {
+            return null;
+        }
+
+        var enabled = value == "on";
+        var edited = setting switch
+        {
+            "send-catalog" => selected with { SendCatalog = enabled },
+            "receive-catalog" => selected with { ReceiveCatalog = enabled },
+            "trusted" => selected with { Trusted = enabled },
+            "receive-replicas" => selected with { ReceiveReplicas = enabled, ServeReplicas = enabled && selected.ServeReplicas },
+            "serve-replicas" => selected with { ServeReplicas = enabled },
+            _ => null,
+        };
+        return edited is not null
+            ? current with { Roles = [.. current.Roles.Select(item => item.Role == role ? edited : item)] }
+            : null;
+    }
+
     private static FederationPeerAnswer[] Compare(IServiceProvider services, FederationPeerAnswer[] peers, CancellationToken ct) =>
         services.GetService<StandaloneUpdateCatalog>() is { } updates ? updates.Compare(peers, ct) : peers;
 
@@ -102,7 +168,7 @@ internal static class StandaloneFederationCommands
             || !StandaloneFederationSource.CanSend(state, options.Role)
             || FederationProtocol.Address(state.Peer.HttpsAddress) is not { } address)
         {
-            return Refuse("The signed link does not allow sending publications.");
+            return Refuse("The signed link does not allow sending publications. Check the role direction and trusted setting.");
         }
 
         var id = await ReadFileAsync(file, ct).ConfigureAwait(false);
@@ -142,12 +208,13 @@ internal static class StandaloneFederationCommands
         return 0;
     }
 
-    private static async Task<int> RevokeAsync(IServiceProvider services, Guid peerId, string file, CancellationToken ct)
+    private static async Task<int> RevokeAsync(IServiceProvider services, string role, Guid peerId, string file, CancellationToken ct)
     {
         var store = services.GetRequiredService<FederationStore>();
-        if (await store.FindExchangeAsync(peerId, ct).ConfigureAwait(false) is not { Credentials: { } link })
+        if (await store.FindExchangeAsync(peerId, ct).ConfigureAwait(false) is not { Credentials: { } link } state
+            || FederationReplicaSync.Direction(state, role) is not ("send" or "both"))
         {
-            return Refuse("The signed link was not found.");
+            return Refuse("The signed link does not allow sending publications.");
         }
 
         var id = await ReadFileAsync(file, ct).ConfigureAwait(false);

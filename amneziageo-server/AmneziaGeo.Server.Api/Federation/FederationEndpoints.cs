@@ -8,6 +8,36 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace AmneziaGeo.Server.Api.Federation;
 
+internal sealed record FederationPolicyRequest(
+    long? Revision, DateTimeOffset? PairedAt, bool? AutomaticRefresh, FederationRolePolicyRequest?[]? Roles)
+{
+    internal FederationPeerPolicy? Read()
+    {
+        if (Revision is not { } revision || AutomaticRefresh is not { } automatic
+            || Roles is not { Length: > 0 and <= 4 })
+        {
+            return null;
+        }
+
+        var roles = new List<FederationRolePolicy>(Roles.Length);
+        foreach (var role in Roles)
+        {
+            if (role is not { Role: { } name, SendCatalog: { } send, ReceiveCatalog: { } receive,
+                Trusted: { } trusted, ReceiveReplicas: { } receiveReplicas, ServeReplicas: { } serve })
+            {
+                return null;
+            }
+
+            roles.Add(new FederationRolePolicy(name, send, receive, trusted, receiveReplicas, serve));
+        }
+
+        return new FederationPeerPolicy(revision, automatic, [.. roles]);
+    }
+}
+
+internal sealed record FederationRolePolicyRequest(
+    string? Role, bool? SendCatalog, bool? ReceiveCatalog, bool? Trusted, bool? ReceiveReplicas, bool? ServeReplicas);
+
 internal static class FederationEndpoints
 {
     internal static void MapFederation(this IEndpointRouteBuilder routes)
@@ -18,6 +48,8 @@ internal static class FederationEndpoints
         admin.MapPost("/invitations", InviteAsync).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
         admin.MapPost("/inspect", InspectAsync).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
         admin.MapPost("/peers", PairAsync).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
+        admin.MapPut("/peers/{serverId:guid}/policy", UpdatePolicyAsync)
+            .WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
         admin.MapDelete("/peers/{serverId:guid}", RemoveAsync);
         admin.MapPost("/peers/{serverId:guid}/refresh", RefreshAsync);
 
@@ -50,6 +82,82 @@ internal static class FederationEndpoints
         http.Response.Headers.CacheControl = "no-store";
         return (await pairing.PairAsync(request, ct).ConfigureAwait(false)).Answer();
     }
+
+    private static async Task<IResult> UpdatePolicyAsync(
+        Guid serverId, FederationPolicyRequest request, HttpContext http, FederationStore store,
+        FederationOperations operations, FederationSync sync, IAuditLog audit, TimeProvider time, CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        if (http.Caller() is not { } caller)
+        {
+            return Results.Unauthorized();
+        }
+
+        if (request.Read() is not { } requested || request.PairedAt is null)
+        {
+            return InvalidPolicy();
+        }
+
+        using var hold = operations.TryHold(serverId);
+        if (hold is null)
+        {
+            return Busy();
+        }
+
+        if (await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false) is not { Credentials: { } link } state)
+        {
+            return Results.NotFound();
+        }
+
+        if (state.Peer.PairedUtc != request.PairedAt || state.Policy.Revision != requested.Revision)
+        {
+            return PolicyChanged();
+        }
+
+        if (!requested.IsValidFor(state.Peer.RolesJson))
+        {
+            return InvalidPolicy();
+        }
+
+        if (ReplicaPermissionsChanged(state.Policy, requested))
+        {
+            if (!caller.Holds(Scopes.ManageClients))
+            {
+                return Refuse(403, "forbidden", "the account does not hold " + Scopes.ManageClients);
+            }
+
+            if (!http.Request.IsHttps)
+            {
+                return Refuse(403, "federation-replica-https", "manage replication using HTTPS");
+            }
+        }
+
+        if (!await store.SetPeerPolicyAsync(serverId, link.LinkId, requested, ct).ConfigureAwait(false))
+        {
+            return PolicyChanged();
+        }
+
+        var detail = JsonSerializer.Serialize(requested with { Revision = requested.Revision + 1 }, FederationProtocol.Json);
+        await audit.WriteAsync(time.GetUtcNow(), caller.Id, caller.Scheme, "federation.policy", serverId.ToString(),
+            detail, http.Address(), ct).ConfigureAwait(false);
+
+        var updated = await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false);
+        return updated is null ? Results.NotFound() : Results.Ok(sync.Answer(updated));
+    }
+
+    private static bool ReplicaPermissionsChanged(FederationPeerPolicy current, FederationPeerPolicy requested) =>
+        requested.Roles.Any(role =>
+        {
+            var existing = current.Roles.SingleOrDefault(item => item.Role == role.Role);
+            return existing is null || existing.Trusted != role.Trusted || existing.ReceiveReplicas != role.ReceiveReplicas
+                || existing.ServeReplicas != role.ServeReplicas;
+        });
+
+    private static IResult InvalidPolicy() =>
+        Refuse(400, "federation-policy-invalid", "settings must match the paired roles and directions");
+
+    private static IResult PolicyChanged() =>
+        Refuse(409, "federation-policy-changed", "reload the server settings before applying changes");
 
     private static async Task<IResult> RemoveAsync(
         Guid serverId, FederationStore store, FederationOperations operations, CancellationToken ct)

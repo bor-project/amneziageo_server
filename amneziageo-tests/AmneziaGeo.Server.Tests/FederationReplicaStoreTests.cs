@@ -40,6 +40,8 @@ public sealed class FederationReplicaStoreTests
         Assert.Null(await store.SetReplicaGrantsAsync(receiver, "receive", [client.Id], [], ct).ConfigureAwait(false));
         Assert.Null(await store.SetReplicaGrantsAsync(sender, "wrong", [client.Id], [], ct).ConfigureAwait(false));
 
+        Assert.Null(await store.SetReplicaGrantsAsync(sender, "send", [client.Id], [], ct).ConfigureAwait(false));
+        await TrustAsync(store, sender, "send", "subscriptions", ct).ConfigureAwait(false);
         var created = Assert.Single((await store.SetReplicaGrantsAsync(sender, "send", [client.Id], [], ct).ConfigureAwait(false))!);
         var granted = Assert.Single(await store.GetReplicaGrantsAsync(sender, "send", ct).ConfigureAwait(false));
         Assert.Equal(client.Id, created.ClientId);
@@ -51,6 +53,7 @@ public sealed class FederationReplicaStoreTests
         Assert.Empty(await store.GetReplicaGrantsAsync(other, "both", ct).ConfigureAwait(false));
         Assert.Equal(granted.TokenHash, Assert.Single(await store.GetReplicaGrantsAsync(sender, "send", ct).ConfigureAwait(false)).TokenHash);
 
+        await TrustAsync(store, other, "both", "subscriptions", ct).ConfigureAwait(false);
         var distinct = Assert.Single((await store.SetReplicaGrantsAsync(other, "both", [client.Id], [], ct).ConfigureAwait(false))!);
         Assert.NotEqual(created.Token, distinct.Token);
         Assert.True(await store.RevokePeerAsync(other, ct).ConfigureAwait(false));
@@ -67,6 +70,14 @@ public sealed class FederationReplicaStoreTests
         Assert.Empty(await store.GetReplicaGrantsAsync(sender, "send", ct).ConfigureAwait(false));
         var renewed = Assert.Single((await store.SetReplicaGrantsAsync(sender, "send", [client.Id], [], ct).ConfigureAwait(false))!);
         Assert.NotEqual(created.Token, renewed.Token);
+
+        var trusted = (await store.FindExchangeAsync(sender, ct).ConfigureAwait(false))!.Policy;
+        var untrusted = trusted with { Roles = [trusted.Roles.Single() with { Trusted = false }] };
+        Assert.True(await store.SetPeerPolicyAsync(sender, "send", untrusted, ct).ConfigureAwait(false));
+        Assert.Empty(await store.GetReplicaGrantsAsync(sender, "send", ct).ConfigureAwait(false));
+        await TrustAsync(store, sender, "send", "subscriptions", ct).ConfigureAwait(false);
+        var regranted = Assert.Single((await store.SetReplicaGrantsAsync(sender, "send", [client.Id], [], ct).ConfigureAwait(false))!);
+        Assert.NotEqual(renewed.Token, regranted.Token);
 
         await db.Clients.Where(row => row.Id == client.Id).ExecuteDeleteAsync(ct).ConfigureAwait(false);
         Assert.Equal(0, await db.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM FederationReplicaGrants").SingleAsync(ct)
@@ -151,15 +162,27 @@ public sealed class FederationReplicaStoreTests
         const string previous = "20261205202217_FederationReplicas";
         await migrations.MigrateAsync(previous, ct).ConfigureAwait(false);
         var store = new FederationStore(db);
-        var peer = await AddPeerAsync(store, Both, "previous", ct).ConfigureAwait(false);
+        var peer = Guid.NewGuid();
+        var key = new byte[] { 1 };
+        const string paired = """[{"role":"subscriptions","direction":"both"},{"role":"configs","direction":"send"}]""";
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            INSERT INTO FederationPeers (Id, HttpsAddress, RolesJson, PairedUtc, LinkId, PeerKey)
+            VALUES ({peer}, {Address}, {paired}, {Now.UtcDateTime}, 'previous', {key})
+            """, ct).ConfigureAwait(false);
         var config = new ConfigEntity { Name = "vpn" };
         db.Configs.Add(config);
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
         var member = new ClientEntity { ConfigId = config.Id, Name = "previous", PublicKey = "public-key", SubscriptionId = Token };
         db.Clients.Add(member);
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
-        var grants = await store.SetReplicaGrantsAsync(peer, "previous", [member.Id], [], ct).ConfigureAwait(false);
-        var original = Assert.Single(grants!);
+        var original = RefreshTokenStore.Fingerprint("mirror-grant");
+        var source = RefreshTokenStore.Fingerprint(Token);
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            INSERT INTO FederationReplicaGrants (PeerId, LinkId, ClientId, SourceTokenHash, TokenHash)
+            VALUES ({peer}, 'previous', {member.Id}, {source}, {original})
+            """, ct).ConfigureAwait(false);
         var hash = RefreshTokenStore.Fingerprint("source-feed");
         await db.Database.ExecuteSqlInterpolatedAsync(
             $"""
@@ -170,7 +193,10 @@ public sealed class FederationReplicaStoreTests
         await migrations.MigrateAsync(cancellationToken: ct).ConfigureAwait(false);
         Assert.False(db.Database.HasPendingModelChanges());
         var retained = Assert.Single(await store.GetReplicaGrantsAsync(peer, "previous", ct).ConfigureAwait(false));
-        Assert.Equal(RefreshTokenStore.Fingerprint(original.Token), retained.TokenHash);
+        Assert.Equal(original, retained.TokenHash);
+        var policy = (await store.FindExchangeAsync(peer, ct).ConfigureAwait(false))!.Policy;
+        Assert.True(policy.Roles.Single(one => one.Role == "subscriptions").Trusted);
+        Assert.False(policy.Roles.Single(one => one.Role == "configs").Trusted);
         Assert.Equal(new FederationReplica(hash, "legacy-protected-feed"),
             await store.FindReplicaAsync(hash, Now, ct, "subscriptions").ConfigureAwait(false));
         Assert.Null(await store.FindReplicaAsync(hash, Now, ct, "configs").ConfigureAwait(false));
@@ -197,6 +223,7 @@ public sealed class FederationReplicaStoreTests
         db.Clients.AddRange(first, second, third, outside);
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
 
+        await TrustAsync(store, sender, "send-group", "subscriptions", ct).ConfigureAwait(false);
         var stale = new FederationReplicaGroupSelection(first.Id, null,
             FederationStore.ReplicaGroupVersion(Token, [first.Id, second.Id]));
         Assert.Null(await store.SetReplicaSelectionsAsync(sender, "send-group", [outside.Id], [], [stale], [], ct).ConfigureAwait(false));
@@ -260,6 +287,7 @@ public sealed class FederationReplicaStoreTests
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
 
         Assert.Null(await store.SetReplicaSelectionsAsync(sender, "send-config", [member.Id], [], [], [], ct).ConfigureAwait(false));
+        await TrustAsync(store, sender, "send-config", "configs", ct).ConfigureAwait(false);
         var made = await store.SetReplicaSelectionsAsync(sender, "send-config", [member.Id], [], [], [], ct, "configs").ConfigureAwait(false);
         Assert.NotNull(made);
         var token = Assert.Single(made.Clients).Token;
@@ -283,6 +311,14 @@ public sealed class FederationReplicaStoreTests
         Assert.True(await store.ReceiveReplicasAsync(receiver, "receive-mixed", 3, Now, [], ct, extended: true).ConfigureAwait(false));
         Assert.Null(await store.FindReplicaAsync(hash, Now, ct).ConfigureAwait(false));
         Assert.Null(await store.FindReplicaAsync(groupHash, Now, ct).ConfigureAwait(false));
+    }
+
+    private static async Task TrustAsync(FederationStore store, Guid peer, string linkId, string role, CancellationToken ct)
+    {
+        var state = await store.FindExchangeAsync(peer, ct).ConfigureAwait(false);
+        var policy = state!.Policy;
+        var trusted = policy with { Roles = [.. policy.Roles.Select(item => item.Role == role ? item with { Trusted = true } : item)] };
+        Assert.True(await store.SetPeerPolicyAsync(peer, linkId, trusted, ct).ConfigureAwait(false));
     }
 
     private static AppDbContext CreateContext(SqliteConnection connection) =>

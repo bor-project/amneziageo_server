@@ -29,7 +29,7 @@ public sealed partial class FederationStore
             {
                 if (clientIds.Count + groups.Count > MaxReplicaGrants
                     || clientIds.Distinct().Count() != clientIds.Count
-                    || !await HasReplicaRoleAsync(peerId, linkId, "send", ct, role).ConfigureAwait(false))
+                    || !await CanGrantReplicasAsync(peerId, linkId, role, ct).ConfigureAwait(false))
                 {
                     return null;
                 }
@@ -64,12 +64,12 @@ public sealed partial class FederationStore
             .Join(_db.Clients, grant => grant.AnchorClientId, client => client.Id,
                 (grant, client) => new { Grant = grant, client.SubscriptionId })
             .Join(Link(peerId, linkId), item => item.Grant.PeerId, peer => peer.Id,
-                (item, peer) => new { item.Grant, item.SubscriptionId, peer.RolesJson })
+                (item, peer) => new { item.Grant, item.SubscriptionId, peer.RolesJson, peer.PolicyJson })
             .OrderBy(item => item.Grant.AnchorClientId)
             .ToArrayAsync(ct).ConfigureAwait(false);
 
         return [.. grants
-            .Where(item => HasReplicaRole(item.RolesJson, "send", role) && (role == "configs" || item.SubscriptionId.Length > 0)
+            .Where(item => CanGrantReplicas(item.RolesJson, item.PolicyJson, role) && (role == "configs" || item.SubscriptionId.Length > 0)
                 && CryptographicOperations.FixedTimeEquals(item.Grant.SourceTokenHash, RefreshTokenStore.Fingerprint(item.SubscriptionId)))
             .Select(item => new FederationReplicaGroupGrant(
                 item.Grant.Id, item.Grant.AnchorClientId, item.Grant.TokenHash, item.Grant.SourceTokenHash))];

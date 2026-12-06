@@ -375,6 +375,8 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
         {
             entity.ToTable("FederationPeers");
             entity.Property(peer => peer.Id).ValueGeneratedNever();
+            entity.Property(peer => peer.PolicyRevision).HasDefaultValue(0L);
+            entity.Property(peer => peer.AutomaticRefresh).HasDefaultValue(true);
         });
 
         builder.Entity<FederationReplicaGrantEntity>(entity =>

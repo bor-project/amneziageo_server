@@ -5,13 +5,11 @@ import { replicationKey, saveFederationReplication, useFederationReplication } f
 import type { FederationReplicaChoice, FederationReplicaGroup, FederationReplicaGroupSelection, FederationReplicaLink,
   FederationReplication, FederationReplicationRole } from "@/api/federation"
 import { Dialog } from "@/components/Dialog"
-import { Switch } from "@/components/fields"
 import { Glyph } from "@/components/Glyph"
 import { card, field, label, primary, secondary, tool } from "@/components/styles"
 import { useText } from "@/i18n"
 
 interface ReplicationDraft {
-  trusted: boolean
   clientIds: number[]
   groups: FederationReplicaGroupSelection[]
   expectedClientIds: number[]
@@ -40,15 +38,13 @@ export function FederationReplicationCard({ serverId, address, role }: {
   const availableGroups = current?.groups ?? []
   const savedGroups = availableGroups.filter((one) => one.grantId !== null)
   const edit = draft ?? {
-    trusted: saved.length + savedGroups.length > 0,
     clientIds: saved,
     groups: savedGroups.map(selection),
     expectedClientIds: saved,
     expectedGroupIds: savedGroups.flatMap((one) => one.grantId ?? []),
     expectedLinkVersion: current?.linkVersion ?? "",
   }
-  const picked = edit.trusted ? edit.clientIds : []
-  const groups = edit.trusted ? edit.groups : []
+  const { clientIds: picked, groups } = edit
   const pickedSet = new Set(picked)
   const groupKeys = new Set(groups.map(groupKey))
   const original = edit.expectedClientIds
@@ -71,7 +67,7 @@ export function FederationReplicationCard({ serverId, address, role }: {
   }
 
   async function save() {
-    if (pending || current === undefined || !changed || (edit.trusted && count === 0)) { return }
+    if (pending || current === undefined || !changed) { return }
     setConfirm(false)
     setPending(true)
     setError(null)
@@ -113,9 +109,7 @@ export function FederationReplicationCard({ serverId, address, role }: {
       {t(query.error ? complaint(query.error) : "apiTokens.loading")}
     </p>}
     {current && <>
-      <Switch id={`${heading}-trust`} caption={t("federation.trustedServer")} value={edit.trusted} disabled={pending}
-        onChange={(trusted) => setDraft({ ...edit, trusted })} />
-      {edit.trusted && <fieldset className="min-w-0 space-y-2" disabled={pending}>
+      <fieldset className="min-w-0 space-y-2" disabled={pending}>
         <legend className={label}>{t("federation.replicaOptions", { count, limit: current.limit })}</legend>
         {current.choices.length + availableGroups.length > 8 && <input type="search" aria-label={t("action.search")} placeholder={t("action.search")}
           value={filter} onChange={(event) => setFilter(event.target.value)} className={field} />}
@@ -165,12 +159,12 @@ export function FederationReplicationCard({ serverId, address, role }: {
         </div>}
         {options.length === 0 && groupOptions.length === 0 &&
           <p className="text-sm text-muted">{t("federation.noReplicaConfigurations")}</p>}
-      </fieldset>}
+      </fieldset>
       {error !== null && <p role="alert" className="text-sm text-alarm">{t(complaint(error))}</p>}
       {(draft !== null || pending) && <div className="flex flex-wrap justify-end gap-2">
         <button type="button" className={secondary} disabled={pending} onClick={reset}>{t("apiTokens.cancel")}</button>
         <button type="button" className={`flex items-center gap-2 ${primary}`}
-          disabled={pending || !changed || (edit.trusted && count === 0)}
+          disabled={pending || !changed}
           onClick={() => adds ? setConfirm(true) : void save()}>
           {pending && <Glyph name="refresh" className="size-4 motion-safe:animate-spin" />}
           {t(pending ? "federation.savingReplicas" : "outbounds.save")}

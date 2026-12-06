@@ -39,7 +39,8 @@ internal sealed class FederationWorker(IServiceScopeFactory scopes, FederationOp
             foreach (var id in due)
             {
                 using var hold = operations.TryHold(id);
-                if (hold is null || await store.FindExchangeAsync(id, ct).ConfigureAwait(false) is not { } peer)
+                if (hold is null || await store.FindExchangeAsync(id, ct).ConfigureAwait(false)
+                    is not { Policy.AutomaticRefresh: true } peer)
                 {
                     continue;
                 }
@@ -53,7 +54,8 @@ internal sealed class FederationWorker(IServiceScopeFactory scopes, FederationOp
                     logger.LogWarning(ex, "Federation refresh failed for {ServerId}", id);
                     if (peer.Credentials is { } link)
                     {
-                        await store.RecordExchangeAttemptAsync(id, link.LinkId, time.GetUtcNow(), "unavailable", ct).ConfigureAwait(false);
+                        await store.RecordExchangeAttemptAsync(id, link.LinkId, time.GetUtcNow(), "unavailable",
+                            ct, peer.Policy.Revision).ConfigureAwait(false);
                     }
                 }
             }

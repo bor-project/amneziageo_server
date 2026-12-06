@@ -13,7 +13,8 @@ export function FederationExchangeCard({ peer }: { peer: FederationPeer }) {
   const language = useLanguage()
   const cache = useQueryClient()
   const exchange = peer.exchange
-  const allowed = peer.roles.filter((one) => one.direction !== "send")
+  const allowed = peer.roles.filter(({ role, direction }) =>
+    direction !== "send" && (peer.policy?.roles.some((one) => one.role === role && one.receiveCatalog) ?? true))
   const received = exchange?.catalogs.filter((one) => allowed.some((role) => role.role === one.role)) ?? []
   const refresh = useMutation({
     mutationFn: () => refreshFederationPeer(peer.serverId),

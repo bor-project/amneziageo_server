@@ -889,6 +889,11 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("AutomaticRefresh")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(true);
+
                     b.Property<string>("ExchangeError")
                         .HasColumnType("TEXT");
 
@@ -910,6 +915,14 @@ namespace AmneziaGeo.Server.Dal.Migrations
 
                     b.Property<byte[]>("PeerKey")
                         .HasColumnType("BLOB");
+
+                    b.Property<string>("PolicyJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("PolicyRevision")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0L);
 
                     b.Property<long>("ReceiveRevision")
                         .HasColumnType("INTEGER");

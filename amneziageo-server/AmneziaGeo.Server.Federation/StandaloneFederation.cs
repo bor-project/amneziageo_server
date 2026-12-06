@@ -91,6 +91,9 @@ internal static class StandaloneFederation
             if (scope.ServiceProvider.GetService<StandaloneFederationGrants>() is { } grants)
             {
                 await grants.PrepareAsync(ct).ConfigureAwait(false);
+                var options = scope.ServiceProvider.GetRequiredService<StandaloneFederationOptions>();
+                await scope.ServiceProvider.GetRequiredService<FederationStore>()
+                    .PreserveStandaloneTrustAsync(options.Role, ct).ConfigureAwait(false);
             }
         }
     }

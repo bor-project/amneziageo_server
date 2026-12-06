@@ -1,4 +1,3 @@
-using System.Text.Json;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Core.Panel;
@@ -66,6 +65,5 @@ internal sealed class StandaloneFederationSource(
     }
 
     internal static bool CanSend(FederationExchangeState state, string role) =>
-        (JsonSerializer.Deserialize<FederationRole[]>(state.Peer.RolesJson, FederationProtocol.Json) ?? [])
-        .Any(item => item.Role == role && item.Direction is "send" or "both");
+        FederationReplicaSync.CanSendOriginals(state, role);
 }
