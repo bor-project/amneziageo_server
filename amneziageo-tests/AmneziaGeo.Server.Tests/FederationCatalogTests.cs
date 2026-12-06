@@ -144,7 +144,7 @@ public sealed class FederationCatalogTests : IDisposable
         Write(old, present: true, exactLength: true);
         Write(new ReleaseTag(new Version(2, 0, 3, 0), ReleaseChannel.Stable, 0), present: false, exactLength: true);
 
-        var items = FederationCatalogs.ReadReleases(store, CancellationToken.None);
+        var items = FederationUpdateCatalog.ReadReleases(store, CancellationToken.None);
 
         Assert.Collection(items,
             item => Assert.Equal("v2.0.2.0:AmneziaGeo-2.0.2.0-win-x64.exe", item.Id),
@@ -166,6 +166,89 @@ public sealed class FederationCatalogTests : IDisposable
 
             var manifest = ReleaseManifest.Build(tag, "private release notes", [artifact]);
             File.WriteAllText(Path.Combine(directory.FullName, ReleaseManifest.FileName), manifest.Serialize());
+        }
+    }
+
+    [Fact]
+    public void OffersDistinctInstallerVariantsWithinTheExistingCatalogLimit()
+    {
+        var store = new ReleaseStore(_folder.FullName);
+        var version = new Version(2, 0, 3, 0);
+        var releases = ReleaseChannel.All.Select(channel => new ReleaseTag(version, channel, channel == ReleaseChannel.Stable ? 0 : 1)).ToArray();
+        var installers = ReleaseSlots.Of(version, includeLegacy: true).Where(slot => !slot.IsPatch).ToArray();
+        var bytes = new byte[] { 1, 2, 3, 4 };
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        var files = installers.Select(slot => new ReleaseFileInfo(slot.Name, bytes.Length, sha256, string.Empty)).ToArray();
+        foreach (var tag in releases)
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(_folder.FullName, ReleaseStore.Folder, tag.ToString()));
+            foreach (var file in files)
+            {
+                File.WriteAllBytes(Path.Combine(directory.FullName, file.Name), bytes);
+            }
+
+            var manifest = ReleaseManifest.Build(tag, string.Empty, files);
+            File.WriteAllText(Path.Combine(directory.FullName, ReleaseManifest.FileName), manifest.Serialize());
+        }
+
+        var local = FederationUpdateCatalog.ReadReleases(store, CancellationToken.None, forExchange: false);
+        var catalog = FederationUpdateCatalog.ReadReleases(store, CancellationToken.None);
+
+        Assert.Equal(installers.Length * releases.Length, local.Length);
+        Assert.Equal(FederationCatalogContract.MaxItems, catalog.Length);
+        Assert.True(FederationCatalogContract.Valid([new FederationCatalog("updates", true, catalog)]));
+        foreach (var channel in ReleaseChannel.All)
+        {
+            Assert.Equal(8, catalog.Count(item => item.Channel == channel));
+            Assert.Contains(catalog, item => item.Channel == channel && item.Platform == "android" && item.Architecture == "arm64");
+        }
+
+        Directory.Delete(Path.Combine(_folder.FullName, ReleaseStore.Folder, releases.Single(tag => tag.Channel == ReleaseChannel.Test).ToString()), true);
+        catalog = FederationUpdateCatalog.ReadReleases(store, CancellationToken.None);
+        Assert.Equal(2 * installers.Length, catalog.Length);
+        Assert.All(catalog.Where(item => item.Platform == "windows" && item.Architecture == "x64").GroupBy(item => item.Channel),
+            group => Assert.Equal(2, group.Count()));
+    }
+
+    [Fact]
+    public void ComparesOnlyMatchingChannelsAndInstallerSlots()
+    {
+        var local = new[]
+        {
+            Installer("v2.0.10.0", "win-x64.exe"),
+            Installer("v2.0.2.0", "win-x64-fdd.exe"),
+            Installer("v2.0.11.0", "win-arm64.exe"),
+            Installer("v2.0.3.8-beta.9", "win-x64.exe"),
+            Installer("v2.0.3.8-test.12", "win-x64.exe"),
+        };
+        var remote = new[]
+        {
+            Installer("v2.0.9.0", "win-x64.exe"),
+            Installer("v2.0.2.0", "win-x64-fdd.exe", sha: 'b'),
+            Installer("v2.0.11.0", "win-arm64.exe", bytes: 6),
+            Installer("v2.0.3.8-beta.10", "win-x64.exe"),
+            Installer("v2.0.3.8-test.12", "win-x64.exe", sha: 'A'),
+            Installer("v2.0.3.0", "win-arm64-fdd.exe"),
+            Installer("v3.0.0.0", "android-arm64.apk"),
+        };
+
+        var comparison = FederationUpdateCatalog.Compare(local, remote);
+
+        Assert.Collection(comparison,
+            item => Assert.Equal(("older", "v2.0.10.0"), (item.Status, item.LocalTag)),
+            item => Assert.Equal(("conflict", "fdd"), (item.Status, item.Variant)),
+            item => Assert.Equal(("conflict", "arm64"), (item.Status, item.Architecture)),
+            item => Assert.Equal(("newer", "v2.0.3.8-beta.9", "v2.0.3.8-beta.10"), (item.Status, item.LocalTag, item.RemoteTag)),
+            item => Assert.Equal(("same", "test"), (item.Status, item.Channel)),
+            item => Assert.Equal(("missing", null, "fdd"), (item.Status, item.LocalTag, item.Variant)),
+            item => Assert.Equal(("missing", null, "android"), (item.Status, item.LocalTag, item.Platform)));
+
+        static FederationCatalogItem Installer(string tag, string suffix, char sha = 'a', long bytes = 5)
+        {
+            Assert.True(ReleaseTag.TryParse(tag, out var release));
+            var artifact = ReleaseSlots.Find(release.Version, $"AmneziaGeo-{release.Version}-{suffix}")!;
+            return new FederationCatalogItem(tag + ":" + artifact.Name, Version: release.Version.ToString(), Channel: release.Channel,
+                Platform: artifact.Platform, Architecture: artifact.Arch, Sha256: new string(sha, 64), Bytes: bytes);
         }
     }
 }

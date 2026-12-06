@@ -18,6 +18,7 @@
     <InternalsVisibleTo Include="AmneziaGeo.Server.Api" />
     <InternalsVisibleTo Include="AmneziaGeo.Server.Configs.Host" />
     <InternalsVisibleTo Include="AmneziaGeo.Server.Subscriptions.Host" />
+    <InternalsVisibleTo Include="AmneziaGeo.Server.Updates.Host" />
     <InternalsVisibleTo Include="AmneziaGeo.Server.Tests" />
   </ItemGroup>
 

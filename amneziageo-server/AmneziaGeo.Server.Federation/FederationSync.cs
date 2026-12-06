@@ -11,7 +11,7 @@ internal sealed record FederationSyncReply(int Status, FederationSignedMessage? 
 
 internal sealed class FederationSync(
     FederationStore store, FederationTransport transport, FederationSignatures signatures, IFederationCatalogSource catalogs,
-    TimeProvider time, ILogger<FederationSync> logger, FederationReplicaSync replicas)
+    TimeProvider time, ILogger<FederationSync> logger, FederationReplicaSync? replicas = null)
 {
     internal static readonly TimeSpan CacheLifetime = TimeSpan.FromHours(24);
 
@@ -36,13 +36,16 @@ internal sealed class FederationSync(
         var started = time.GetUtcNow();
         var error = await ExchangeAsync(state, link, ct).ConfigureAwait(false);
         await store.RecordExchangeAttemptAsync(state.Peer.Id, link.LinkId, started, error, ct).ConfigureAwait(false);
-        if (error == "unauthorized")
+        if (replicas is not null)
         {
-            await replicas.ClearAsync(state.Peer.Id, link.LinkId, started, ct).ConfigureAwait(false);
-        }
-        else
-        {
-            await replicas.RefreshAsync(state, ct).ConfigureAwait(false);
+            if (error == "unauthorized")
+            {
+                await replicas.ClearAsync(state.Peer.Id, link.LinkId, started, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await replicas.RefreshAsync(state, ct).ConfigureAwait(false);
+            }
         }
 
         return await store.FindExchangeAsync(state.Peer.Id, ct).ConfigureAwait(false);

@@ -49,24 +49,25 @@ internal static class StandaloneFederationCommands
             case ["federation", "list"]:
                 var sync = services.GetRequiredService<FederationSync>();
                 var peers = await store.ListExchangeAsync(ct).ConfigureAwait(false);
-                Print(peers.Select(sync.Answer).ToArray());
+                Print(Compare(services, [.. peers.Select(sync.Answer)], ct));
                 return 0;
             case ["federation", "remove", var id] when Guid.TryParse(id, out var peerId):
                 return await store.RevokePeerAsync(peerId, ct).ConfigureAwait(false) ? 0 : Refuse("The linked server was not found.");
             case ["federation", "refresh", var id] when Guid.TryParse(id, out var peerId):
                 return await RefreshAsync(services, peerId, ct).ConfigureAwait(false);
-            case ["federation", "grant", var id, var file] when Guid.TryParse(id, out var peerId):
+            case ["federation", "grant", var id, var file] when options.Role != "updates" && Guid.TryParse(id, out var peerId):
                 return await GrantAsync(services, options, peerId, file, ct).ConfigureAwait(false);
-            case ["federation", "revoke", var id, var file] when Guid.TryParse(id, out var peerId):
+            case ["federation", "revoke", var id, var file] when options.Role != "updates" && Guid.TryParse(id, out var peerId):
                 return await RevokeAsync(services, peerId, file, ct).ConfigureAwait(false);
             default:
-                return Refuse("""
+                var usage = """
                     federation invite <https-address> <send|receive|both>
                     federation inspect <invitation-file>
                     federation pair <https-address> <send|receive|both> <invitation-file>
                     federation list | refresh <peer-id> | remove <peer-id>
-                    federation grant <peer-id> <publication-id-file> | revoke <peer-id> <publication-id-file>
-                    """);
+                    """;
+                return Refuse(options.Role == "updates" ? usage
+                    : usage + "\nfederation grant <peer-id> <publication-id-file> | revoke <peer-id> <publication-id-file>");
         }
     }
 
@@ -85,15 +86,18 @@ internal static class StandaloneFederationCommands
             return Refuse("The signed link was not found.");
         }
 
-        Print(sync.Answer(refreshed));
+        Print(Compare(services, [sync.Answer(refreshed)], ct)[0]);
         return refreshed.Error is null ? 0 : 1;
     }
+
+    private static FederationPeerAnswer[] Compare(IServiceProvider services, FederationPeerAnswer[] peers, CancellationToken ct) =>
+        services.GetService<StandaloneUpdateCatalog>() is { } updates ? updates.Compare(peers, ct) : peers;
 
     private static async Task<int> GrantAsync(IServiceProvider services, StandaloneFederationOptions options, Guid peerId,
         string file, CancellationToken ct)
     {
         var store = services.GetRequiredService<FederationStore>();
-        if (!options.Listener.IsEnabled
+        if (!options.IsEnabled
             || await store.FindExchangeAsync(peerId, ct).ConfigureAwait(false) is not { Credentials: { } link } state
             || !StandaloneFederationSource.CanSend(state, options.Role)
             || FederationProtocol.Address(state.Peer.HttpsAddress) is not { } address)

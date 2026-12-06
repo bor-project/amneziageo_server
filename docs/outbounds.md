@@ -39,6 +39,75 @@ and pair them with a fresh invitation.
 Administrators need both `access:write` and `routing:write` to list links or start an exchange using
 `GET /api/federation/peers` and `POST /api/federation/peers/{serverId}/refresh`.
 
+## Exchange catalogs from standalone update servers
+
+An independently installed [client updates server](install.md#the-client-updates-server-alone) can pair
+with another updates server or a panel for the **Updates** role. Give each side the HTTPS root of its
+listener, for example `https://updates.example.net:8445/`. Use the panel path when addressing a panel
+with a configured path. The update server's catalog exchange uses the listener root regardless of its
+client download path. Each end must trust the CA that signed the other server's TLS certificate.
+The exchange also verifies signatures against the public keys saved when pairing.
+
+Define this shell function on a native installation to run the local CLI with the service settings.
+
+~~~bash
+federation() {
+  sudo systemd-run --quiet --wait --pipe --collect \
+    --property=EnvironmentFile=-/etc/amneziageo-updates/updates.env \
+    --working-directory=/opt/amneziageo-updates/current \
+    -- /opt/amneziageo-updates/current/AmneziaGeo.Server.Updates.Host federation "$@"
+}
+~~~
+
+For a Docker installation, run the CLI in the existing container.
+
+~~~bash
+federation() {
+  sudo docker exec amneziageo-updates \
+    /opt/amneziageo-updates/AmneziaGeo.Server.Updates.Host federation "$@"
+}
+~~~
+
+On the recipient, create an invitation for the **Receive** direction.
+
+~~~bash
+umask 077
+federation invite https://mirror.example.net:8445/ receive > invitation.txt
+~~~
+
+Transfer the invitation privately to the publisher within 15 minutes. The path passed to the CLI must
+be visible to its process. For Docker, use a private file in the mounted
+`/etc/amneziageo-updates` directory. On the publisher, inspect and apply the invitation with **Send**.
+
+~~~bash
+federation inspect /etc/amneziageo-updates/invitation.txt
+federation pair https://publisher.example.net:8445/ send /etc/amneziageo-updates/invitation.txt
+~~~
+
+Use `both` on both servers for bidirectional exchange. Start a check with
+`federation refresh <peer-id>`, using the `serverId` reported by `federation list` on that host.
+For a panel peer, use **Check now** in **Linked servers**. The update servers also check linked
+catalogs about every five minutes.
+
+On a receiving server, `federation list` and `federation refresh` report the incoming catalog and
+`updateComparison`. Each entry compares a release with its local counterpart in the same channel,
+platform, architecture and variant. The status shows whether the local release is missing, the remote
+release is newer, the versions and file metadata match, the remote release is older, or the same
+version has conflicting file metadata. Each catalog considers the eight newest local release tags per
+channel and advertises up to 24 installers total. An advertised installer is the latest candidate for
+its combination. Each server continues serving its own release files.
+A newer remote version is shown for review. The exchange transfers metadata only.
+
+Use `federation remove <peer-id>` to remove a link. The server retains its signing identity,
+peers and recently received catalogs in the private `federation` subdirectory of its data directory
+(`/var/lib/amneziageo-updates` by default). A read-only release store continues serving files if federation state is unavailable.
+To enable the exchange with a read-only release store, set
+`Federation__StateDirectory` to a separate writable directory inside the service's persistent storage.
+Include the federation subdirectory in backups that preserve the linkage.
+Define `Federation__AllowedPrivateAddresses__0` and subsequent entries in
+`/etc/amneziageo-updates/updates.env` for explicitly trusted private peer addresses. Apply the
+edited environment by restarting the package service or recreating its container.
+
 ## Replicate subscriptions and configurations
 
 On the issuing panel, open a linked server with **Subscriptions** or **Configurations** set to **Send**
