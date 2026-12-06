@@ -36,6 +36,7 @@ internal static class StandaloneFederation
         builder.Services.AddSingleton<IFederationCatalogSource>(services => services.GetRequiredService<StandaloneFederationSource>());
         builder.Services.AddSingleton<IFederationReplicaSource>(services => services.GetRequiredService<StandaloneFederationSource>());
         builder.AddFederationReplicas(Path.GetDirectoryName(options.Database)!);
+        builder.Services.AddScoped<FederationRecovery>();
     }
 
     internal static async Task AddStandaloneUpdateFederationAsync(this WebApplicationBuilder builder, ReleaseStore releases,
@@ -125,6 +126,7 @@ internal static class StandaloneFederation
         });
         app.MapFederationExchange(requireSigning: true);
         app.MapFederationReplicas();
+        app.MapFederationRecovery(_ => options.Role);
         app.MapGet($"/api/federation/public/{options.Role}/{{token}}", (HttpContext http, string token, FederationStore store,
             FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
             FederationReplicaDelivery.WritePublicAsync(http, token, store, protection, settings, time, options.Role, ct));

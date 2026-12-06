@@ -29,6 +29,7 @@ public sealed partial class FederationStore
                     return false;
                 }
 
+                await RecoveryTickets(peerId, linkId).ExecuteDeleteAsync(ct).ConfigureAwait(false);
                 var incoming = requested.Roles.Where(role => role.ReceiveReplicas).Select(role => role.Role).ToArray();
                 await ReplicaRows(peerId, linkId).Where(row => !incoming.Contains(row.Role)).ExecuteDeleteAsync(ct).ConfigureAwait(false);
                 await PublicReplicaRows(peerId, linkId).Where(row => !incoming.Contains(row.Role)).ExecuteDeleteAsync(ct).ConfigureAwait(false);

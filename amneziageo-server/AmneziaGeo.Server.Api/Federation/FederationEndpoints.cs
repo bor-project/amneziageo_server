@@ -11,7 +11,7 @@ namespace AmneziaGeo.Server.Api.Federation;
 internal sealed record FederationPolicyRequest(
     long? Revision, DateTimeOffset? PairedAt, bool? AutomaticRefresh, FederationRolePolicyRequest?[]? Roles)
 {
-    internal FederationPeerPolicy? Read()
+    internal FederationPeerPolicy? Read(FederationPeerPolicy current)
     {
         if (Revision is not { } revision || AutomaticRefresh is not { } automatic
             || Roles is not { Length: > 0 and <= 4 })
@@ -28,7 +28,9 @@ internal sealed record FederationPolicyRequest(
                 return null;
             }
 
-            roles.Add(new FederationRolePolicy(name, send, receive, trusted, receiveReplicas, serve));
+            var recovery = role.AllowRecovery ?? (receiveReplicas && serve
+                && current.Roles.Any(existing => existing.Role == name && existing.AllowRecovery));
+            roles.Add(new FederationRolePolicy(name, send, receive, trusted, receiveReplicas, serve, recovery));
         }
 
         return new FederationPeerPolicy(revision, automatic, [.. roles]);
@@ -36,7 +38,8 @@ internal sealed record FederationPolicyRequest(
 }
 
 internal sealed record FederationRolePolicyRequest(
-    string? Role, bool? SendCatalog, bool? ReceiveCatalog, bool? Trusted, bool? ReceiveReplicas, bool? ServeReplicas);
+    string? Role, bool? SendCatalog, bool? ReceiveCatalog, bool? Trusted, bool? ReceiveReplicas, bool? ServeReplicas,
+    bool? AllowRecovery = null);
 
 internal static class FederationEndpoints
 {
@@ -93,7 +96,7 @@ internal static class FederationEndpoints
             return Results.Unauthorized();
         }
 
-        if (request.Read() is not { } requested || request.PairedAt is null)
+        if (request.Revision is null || request.PairedAt is null)
         {
             return InvalidPolicy();
         }
@@ -109,12 +112,12 @@ internal static class FederationEndpoints
             return Results.NotFound();
         }
 
-        if (state.Peer.PairedUtc != request.PairedAt || state.Policy.Revision != requested.Revision)
+        if (state.Peer.PairedUtc != request.PairedAt || state.Policy.Revision != request.Revision)
         {
             return PolicyChanged();
         }
 
-        if (!requested.IsValidFor(state.Peer.RolesJson))
+        if (request.Read(state.Policy) is not { } requested || !requested.IsValidFor(state.Peer.RolesJson))
         {
             return InvalidPolicy();
         }
@@ -150,7 +153,7 @@ internal static class FederationEndpoints
         {
             var existing = current.Roles.SingleOrDefault(item => item.Role == role.Role);
             return existing is null || existing.Trusted != role.Trusted || existing.ReceiveReplicas != role.ReceiveReplicas
-                || existing.ServeReplicas != role.ServeReplicas;
+                || existing.ServeReplicas != role.ServeReplicas || existing.AllowRecovery != role.AllowRecovery;
         });
 
     private static IResult InvalidPolicy() =>

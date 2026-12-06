@@ -38,7 +38,8 @@ export function FederationPolicyCard({ peer, policy, canShare }: {
     edit.roles.some((one) => {
       const current = policy.roles.find((item) => item.role === one.role)
       return current === undefined || one.sendCatalog !== current.sendCatalog || one.receiveCatalog !== current.receiveCatalog ||
-        one.trusted !== current.trusted || one.receiveReplicas !== current.receiveReplicas || one.serveReplicas !== current.serveReplicas
+        one.trusted !== current.trusted || one.receiveReplicas !== current.receiveReplicas || one.serveReplicas !== current.serveReplicas ||
+        Boolean(one.allowRecovery) !== Boolean(current.allowRecovery)
     })
   const trustChanges = edit.roles.filter((one) => one.trusted !== (policy.roles.find((item) => item.role === one.role)?.trusted ?? false))
 
@@ -48,7 +49,10 @@ export function FederationPolicyCard({ peer, policy, canShare }: {
       roles: edit.roles.map((one) => {
         if (one.role !== role) { return one }
         if (permission === "receiveReplicas" && !value) {
-          return { ...one, receiveReplicas: false, serveReplicas: false }
+          return { ...one, receiveReplicas: false, serveReplicas: false, allowRecovery: false }
+        }
+        if (permission === "serveReplicas" && !value) {
+          return { ...one, serveReplicas: false, allowRecovery: false }
         }
         return { ...one, [permission]: value }
       }),
@@ -92,7 +96,7 @@ export function FederationPolicyCard({ peer, policy, canShare }: {
 
   function control(one: FederationRolePolicy, permission: Permission, text: TextKey, disabled = false) {
     const handlesCopies = permission !== "sendCatalog" && permission !== "receiveCatalog"
-    return <Switch id={`${id}-${one.role}-${permission}`} caption={t(text)} value={one[permission]}
+    return <Switch id={`${id}-${one.role}-${permission}`} caption={t(text)} value={Boolean(one[permission])}
       disabled={disabled || pending || stale || (handlesCopies && !canEditCopies)}
       title={handlesCopies && canShare && !https ? t("federation.replicaHttps") : undefined}
       onChange={(value) => change(one.role, permission, value)} />
@@ -127,6 +131,7 @@ export function FederationPolicyCard({ peer, policy, canShare }: {
             {receive && sharesProfiles(role) && <>
               {control(one, "receiveReplicas", "federation.receiveReplicas")}
               {control(one, "serveReplicas", "federation.serveReplicas", !one.receiveReplicas)}
+              {control(one, "allowRecovery", "federation.allowRecovery", !one.receiveReplicas || !one.serveReplicas)}
             </>}
           </div>
         </section>

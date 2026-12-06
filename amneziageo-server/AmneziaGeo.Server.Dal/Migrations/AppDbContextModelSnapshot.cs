@@ -980,6 +980,52 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.ToTable("FederationPublicReplicas", (string)null);
                 });
 
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationRecoveryTicketEntity", b =>
+                {
+                    b.Property<byte[]>("CodeHash")
+                        .HasColumnType("BLOB");
+
+                    b.Property<byte[]>("Challenge")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<byte[]>("Digest")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<DateTime>("ExpiresUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LinkId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("MemberId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("PeerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("PolicyRevision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("TokenHash")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.HasKey("CodeHash");
+
+                    b.HasIndex("ExpiresUtc");
+
+                    b.HasIndex("PeerId");
+
+                    b.ToTable("FederationRecoveryTickets", (string)null);
+                });
+
             modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationReplicaEntity", b =>
                 {
                     b.Property<Guid>("PeerId")
@@ -2268,6 +2314,15 @@ namespace AmneziaGeo.Server.Dal.Migrations
                 });
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationPublicReplicaEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.FederationPeerEntity", null)
+                        .WithMany()
+                        .HasForeignKey("PeerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationRecoveryTicketEntity", b =>
                 {
                     b.HasOne("AmneziaGeo.Server.Dal.FederationPeerEntity", null)
                         .WithMany()

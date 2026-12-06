@@ -8,6 +8,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Recovery/FederationRecoveryPage.html" LogicalName="FederationRecoveryPage.html" />
+    <EmbeddedResource Include="Recovery/FederationRecoveryPage.css" LogicalName="FederationRecoveryPage.css" />
+    <EmbeddedResource Include="Recovery/FederationRecoveryPage.js" LogicalName="FederationRecoveryPage.js" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="Microsoft.AspNetCore.Builder" />
     <Using Include="Microsoft.AspNetCore.Http" />
     <Using Include="Microsoft.AspNetCore.Routing" />

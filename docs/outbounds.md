@@ -48,6 +48,7 @@ the role and directions agreed at pairing.
 | Trusted server | Allows sending full copies for explicitly selected subscriptions or configurations. New links start with trust disabled. |
 | Receive copies | Accepts copies for this role. Disabling it discards cached copies and ignores incoming copies for the role. |
 | Serve copies to clients | Allows an authorized mirror URL to return a received copy. Turning it off leaves the cache available for later use until it expires. |
+| Allow recovery | Enables individual approvals for received full copies. Requires reception and serving for the paired role. Starts disabled. |
 
 Only the **Subscriptions** and **Configurations** roles can send or receive profile copies. Disabling
 trust retires the outgoing grants for the role. The old mirror links stop working after the peer
@@ -70,8 +71,8 @@ federation policy <peer-id> --auto
 
 Change one permission within the paired role and direction with
 `federation policy <peer-id> <role> <setting> <on|off>`. Role names are `updates`, `subscriptions` and
-`configs`. Settings are `send-catalog`, `receive-catalog`, `trusted`, `receive-replicas` and
-`serve-replicas`. Re-enable serving explicitly after disabling and re-enabling reception.
+`configs`. Settings are `send-catalog`, `receive-catalog`, `trusted`, `receive-replicas`,
+`serve-replicas` and `allow-recovery`. Re-enable serving and recovery explicitly after disabling reception.
 
 ## Exchange catalogs from standalone update servers
 
@@ -191,6 +192,41 @@ key to revoke its VPN access.
 Received copies cannot be granted onward. Update and VPN-only links do not exchange subscriptions or
 configuration exports. Manual import of a full mirror link is available now. Automatic selection of a backup
 URL by the client is tracked separately.
+
+## Recover a configuration on a replacement device
+
+A trusted server can restore a previously received full copy while the issuing server is unavailable.
+On the server holding the copy, open the linked server for the issuer. Enable **Allow recovery** for its
+incoming **Subscriptions** or **Configurations** role. **Receive copies** and **Serve copies to clients**
+must be enabled. An authorized administrator selects one cached member, including when the mirror holds
+a subscription with several configurations.
+
+1. Open the **Page to open on the new device** over HTTPS. Copy its device request and keep that tab open.
+2. On the trusted server, open **Recover a configuration**. Verify the owner's identity and confirm that
+   the request came from their replacement device. Select the profile and approve the device request.
+3. Give the owner the one-time code. The owner enters it in the tab that generated the request and
+   imports the returned `vpn://` configuration into the VPN application.
+
+Approval requires `access:write`, `routing:write` and `clients:write` on the receiving panel. The code
+expires after ten minutes, binds to the request and exact profile revision, and can be redeemed once.
+The receiving server also checks its current federation policy and the lifetime of the full copy,
+up to 24 hours since the last accepted snapshot. Changing the link policy, revoking the link, or
+replacing or withdrawing the selected revision invalidates the approval. Public copies are unavailable
+for recovery. Existing full-copy URLs continue working under their existing access rules.
+
+On a standalone subscription or configuration server, open `/api/federation/recovery` on the HTTPS
+listener root and use its local CLI. The approval takes the `replicaId`, `memberId` and
+`revision` from the listing. For an older singleton copy with an empty `memberId`, use `single`.
+
+~~~bash
+federation policy <peer-id> <subscriptions|configs> allow-recovery on
+federation recovery-list <peer-id>
+federation recovery-approve <peer-id> <replica-id> <member-id|single> <revision> <device-request>
+~~~
+
+Restoration returns the original endpoint and keys. The configured VPN endpoint must be reachable for
+the restored profile to connect. Retire the copy on the replaced device before using the same profile
+on its replacement. Register a separate profile for an additional device.
 
 ## IPv4 and IPv6 transport
 

@@ -43,6 +43,7 @@ export interface FederationRolePolicy {
   trusted: boolean
   receiveReplicas: boolean
   serveReplicas: boolean
+  allowRecovery?: boolean
 }
 
 export interface FederationPolicy {
@@ -178,4 +179,38 @@ export async function saveFederationReplication(
 
 function replicationPath(serverId: string) {
   return `/federation/peers/${encodeURIComponent(serverId)}/replication`
+}
+
+export interface FederationRecoveryOption {
+  replicaId: string
+  revision: string
+  memberId: number | null
+  role: FederationReplicationRole
+  host: string | null
+  clientPublicKey: string | null
+  receivedAt: string
+}
+
+interface FederationRecoveryIssued {
+  code: string
+  expiresAt: string
+  recoveryPath: string
+}
+
+export function useFederationRecoveryOptions(serverId: string) {
+  return useQuery({
+    queryKey: ["federation", "recovery", serverId],
+    queryFn: async ({ signal }) =>
+      (await client.get<FederationRecoveryOption[]>(recoveryPath(serverId) + "/options", { signal })).data,
+  })
+}
+
+export async function issueFederationRecovery(
+  serverId: string, { replicaId, memberId, revision }: FederationRecoveryOption, challenge: string,
+) {
+  return (await client.post<FederationRecoveryIssued>(recoveryPath(serverId), { replicaId, memberId, revision, challenge })).data
+}
+
+function recoveryPath(serverId: string) {
+  return `/federation/peers/${encodeURIComponent(serverId)}/recovery`
 }
