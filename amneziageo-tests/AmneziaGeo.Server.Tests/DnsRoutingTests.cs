@@ -430,6 +430,37 @@ public sealed class DnsRoutingTests
         Assert.Empty(selected.SourceAddresses);
     }
 
+    [Theory]
+    [InlineData("first")]
+    [InlineData("mix")]
+    public async Task SystemDnsUsesTheHostWhileTrafficKeepsItsLinkedPath(string outbound)
+    {
+        var link = First with { Kind = OutboundKind.Wg, Address = ["10.44.0.2/32"], Dns = ["10.44.0.1"] };
+        var balancer = new Balancer { Name = "mix", Members = [link.Name], Dns = ["1.1.1.1"] };
+        var criterion = Criterion(1, "") with { DnsMode = TrafficDnsMode.System, Dns = [] };
+        var rule = WithRules(Rule(outbound), criterion);
+        var plan = Plan([rule], [link], [balancer]) with { HostDns = ["127.0.0.53"] };
+        var selected = DnsRouting.Select(plan, "example.test");
+
+        Assert.Null(RouteRules.Check(criterion));
+        Assert.Equal(link.Mark, Assert.Single(plan.Legs).Mark);
+        Assert.Equal(DnsWay.Host, selected.Way);
+        Assert.Equal(plan.HostDns, selected.Servers);
+        Assert.Empty(selected.Device);
+        Assert.Empty(selected.SourceAddresses);
+        Assert.Equal(selected.Key, DnsRouting.Select(plan, "example.test", rule: rule.Id).Key);
+
+        using var routes = new DnsRoutes(() => plan, (_, _) => new ProbeBook(() => null));
+        await routes.CheckAppliedAsync(plan, CancellationToken.None).ConfigureAwait(false);
+        var failure = Assert.Single(routes.Failures);
+        Assert.Equal("system", failure.Source.Kind);
+        Assert.Null(failure.Outbound);
+
+        var missing = DnsRouting.Select(plan with { HostDns = [] }, "example.test");
+        Assert.Equal("no-default-dns", missing.Way.Fault?.Code);
+        Assert.Empty(missing.Servers);
+    }
+
     [Fact]
     public void ALocalBalancerMemberUsesHostDnsWithoutTunnelBinding()
     {

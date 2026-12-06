@@ -24,7 +24,7 @@ export interface RuleState {
 
 export interface EntryCriterion {
   targets: string[]
-  dnsMode: "default" | "custom" | "skip"
+  dnsMode: "default" | "system" | "custom" | "skip"
   dns: string[]
   dnsMembers: Record<string, string[]>
 }

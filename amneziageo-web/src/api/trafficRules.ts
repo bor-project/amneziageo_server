@@ -4,7 +4,7 @@ import { client } from "./client"
 export interface TrafficRuleDraft {
   name: string
   targets: string[]
-  dnsMode: "default" | "custom"
+  dnsMode: "default" | "system" | "custom"
   dns: string[]
   dnsMembers: Record<string, string[]>
 }
