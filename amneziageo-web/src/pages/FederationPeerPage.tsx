@@ -8,6 +8,7 @@ import { scopes } from "@/api/scopes"
 import { useTail } from "@/components/crumbs"
 import { Dialog } from "@/components/Dialog"
 import { FederationExchangeCard } from "@/components/FederationExchangeCard"
+import { FederationPolicyCard } from "@/components/FederationPolicyCard"
 import { FederationReplicationCard } from "@/components/FederationReplicationCard"
 import { federationDirections, federationRoles } from "@/components/federationWords"
 import { card, danger, footer, label, secondary, toolRisky } from "@/components/styles"
@@ -73,7 +74,7 @@ export function FederationPeerPage() {
           <dd className="mt-1 text-ink">{new Date(peer.pairedAt).toLocaleString(language)}</dd>
         </div>
       </dl>
-      <section>
+      {(!peer.exchange?.enabled || !peer.policy) && <section>
         <h2 className="mb-1 text-sm font-semibold text-ink">{t("federation.roles")}</h2>
         <ul className="divide-y divide-line">
           {peer.roles.map((one) => <li className="flex flex-wrap justify-between gap-2 py-2 text-sm" key={one.role}>
@@ -81,12 +82,15 @@ export function FederationPeerPage() {
             <span className="text-muted">{t(federationDirections[one.direction])}</span>
           </li>)}
         </ul>
-      </section>
+      </section>}
     </div>
-    <FederationExchangeCard key={peer.serverId} peer={peer} />
+    {peer.exchange?.enabled && peer.policy && <FederationPolicyCard key={peer.serverId + peer.pairedAt}
+      peer={peer} policy={peer.policy} canShare={canShare} />}
+    <FederationExchangeCard key={peer.serverId + peer.pairedAt} peer={peer} />
     {canShare && peer.exchange?.enabled && peer.roles.map(({ role, direction }) =>
       (role === "subscriptions" || role === "configs") && direction !== "receive" &&
-        <FederationReplicationCard key={peer.serverId + role} serverId={peer.serverId} address={peer.address} role={role} />)}
+      peer.policy?.roles.some((one) => one.role === role && one.trusted) &&
+        <FederationReplicationCard key={peer.serverId + peer.pairedAt + role} serverId={peer.serverId} address={peer.address} role={role} />)}
     <div className={`max-sm:static ${footer}`}>
       <button type="button" className={`mr-auto ${toolRisky}`}
         onClick={() => {

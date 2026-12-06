@@ -9,7 +9,16 @@ public sealed record FederationSigningIdentity(Guid ServerId, byte[] SigningKey)
 
 public sealed record FederationExchangeState(
     FederationPeer Peer, FederationCredentials? Credentials, DateTimeOffset? LastAttemptAt,
-    DateTimeOffset? LastSuccessAt, string? Error, string? ReceivedJson);
+    DateTimeOffset? LastSuccessAt, string? Error, string? ReceivedJson)
+{
+    private readonly FederationPeerPolicy? _policy;
+
+    public FederationPeerPolicy Policy
+    {
+        get => _policy ?? FederationPeerPolicy.Read(Peer.RolesJson, null, 0, true);
+        init => _policy = value;
+    }
+}
 
 public sealed partial class FederationStore
 {
@@ -55,15 +64,16 @@ public sealed partial class FederationStore
 
     public Task<Guid[]> DueExchangesAsync(DateTimeOffset cutoff, int limit, CancellationToken ct) =>
         _db.Set<FederationPeerEntity>()
-            .Where(row => row.LinkId != null && row.PeerKey != null && (row.LastAttemptUtc == null || row.LastAttemptUtc <= cutoff.UtcDateTime))
+            .Where(row => row.AutomaticRefresh && row.LinkId != null && row.PeerKey != null
+                && (row.LastAttemptUtc == null || row.LastAttemptUtc <= cutoff.UtcDateTime))
             .OrderBy(row => row.LastAttemptUtc).ThenBy(row => row.Id)
             .Select(row => row.Id).Take(limit).ToArrayAsync(ct);
 
-    public Task<long> ReserveExchangeRevisionAsync(Guid peerId, string linkId, CancellationToken ct) =>
+    public Task<long> ReserveExchangeRevisionAsync(Guid peerId, string linkId, CancellationToken ct, long? policyRevision = null) =>
         _db.AloneAsync(
             async () =>
             {
-                var link = Link(peerId, linkId).Where(row => row.SendRevision < long.MaxValue);
+                var link = Link(peerId, linkId, policyRevision).Where(row => row.SendRevision < long.MaxValue);
                 var changed = await link.ExecuteUpdateAsync(
                     setters => setters.SetProperty(row => row.SendRevision, row => row.SendRevision + 1), ct).ConfigureAwait(false);
                 return changed == 0 ? 0 : await link.Select(row => row.SendRevision).SingleAsync(ct).ConfigureAwait(false);
@@ -71,9 +81,9 @@ public sealed partial class FederationStore
             ct);
 
     public async Task<bool> ReceiveExchangeAsync(
-        Guid peerId, string linkId, long revision, string receivedJson, DateTimeOffset now, CancellationToken ct)
+        Guid peerId, string linkId, long revision, string receivedJson, DateTimeOffset now, CancellationToken ct, long? policyRevision = null)
     {
-        var changed = await Link(peerId, linkId).Where(row => row.ReceiveRevision < revision)
+        var changed = await Link(peerId, linkId, policyRevision).Where(row => row.ReceiveRevision < revision)
             .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.ReceiveRevision, revision)
                 .SetProperty(row => row.ReceivedJson, receivedJson)
                 .SetProperty(row => row.LastSuccessUtc, now.UtcDateTime)
@@ -82,8 +92,8 @@ public sealed partial class FederationStore
     }
 
     public Task RecordExchangeAttemptAsync(
-        Guid peerId, string linkId, DateTimeOffset attempt, string? error, CancellationToken ct) =>
-        Link(peerId, linkId).ExecuteUpdateAsync(setters => setters.SetProperty(row => row.LastAttemptUtc, attempt.UtcDateTime)
+        Guid peerId, string linkId, DateTimeOffset attempt, string? error, CancellationToken ct, long? policyRevision = null) =>
+        Link(peerId, linkId, policyRevision).ExecuteUpdateAsync(setters => setters.SetProperty(row => row.LastAttemptUtc, attempt.UtcDateTime)
             .SetProperty(row => row.ExchangeError, error)
             .SetProperty(row => row.ReceivedJson, row => error == "unauthorized" && row.LastSuccessUtc <= attempt.UtcDateTime
                 ? null : row.ReceivedJson), ct);
@@ -91,11 +101,15 @@ public sealed partial class FederationStore
     private Task<FederationIdentityEntity> SigningIdentityAsync(CancellationToken ct) =>
         _db.Set<FederationIdentityEntity>().AsNoTracking().SingleAsync(row => row.Id == IdentityRowId, ct);
 
-    private IQueryable<FederationPeerEntity> Link(Guid peerId, string linkId) =>
-        _db.Set<FederationPeerEntity>().Where(row => row.Id == peerId && row.LinkId == linkId && row.PeerKey != null);
+    private IQueryable<FederationPeerEntity> Link(Guid peerId, string linkId, long? policyRevision = null) =>
+        _db.Set<FederationPeerEntity>().Where(row => row.Id == peerId && row.LinkId == linkId && row.PeerKey != null
+            && (!policyRevision.HasValue || row.PolicyRevision == policyRevision));
 
     private static FederationExchangeState ExchangeView(FederationPeerEntity row) =>
         new(View(row), row.LinkId is { } id && row.PeerKey is { } key ? new FederationCredentials(id, key) : null,
             row.LastAttemptUtc is { } attempt ? Utc(attempt) : null, row.LastSuccessUtc is { } success ? Utc(success) : null,
-            row.ExchangeError, row.ReceivedJson);
+            row.ExchangeError, row.ReceivedJson)
+        {
+            Policy = ReadPolicy(row),
+        };
 }

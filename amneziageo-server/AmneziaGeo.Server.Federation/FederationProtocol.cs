@@ -1,6 +1,7 @@
 using System.Buffers.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AmneziaGeo.Server.Dal;
 
 namespace AmneziaGeo.Server.Api.Federation;
 
@@ -9,7 +10,7 @@ internal sealed record FederationRole(string Role, string Direction);
 internal sealed record FederationOffer(Guid ServerId, DateTimeOffset ExpiresAt, FederationRole[] Roles);
 
 internal sealed record FederationPeerAnswer(Guid ServerId, string Address, DateTimeOffset PairedAt, FederationRole[] Roles,
-    FederationExchangeAnswer Exchange)
+    FederationExchangeAnswer Exchange, FederationPeerPolicy Policy)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public FederationUpdateComparison[]? UpdateComparison { get; init; }

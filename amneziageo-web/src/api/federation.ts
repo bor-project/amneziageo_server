@@ -35,12 +35,28 @@ export interface FederationExchange {
   catalogs: FederationCatalog[]
 }
 
+export interface FederationRolePolicy {
+  role: FederationRole
+  sendCatalog: boolean
+  receiveCatalog: boolean
+  trusted: boolean
+  receiveReplicas: boolean
+  serveReplicas: boolean
+}
+
+export interface FederationPolicy {
+  revision: number
+  automaticRefresh: boolean
+  roles: FederationRolePolicy[]
+}
+
 export interface FederationPeer {
   serverId: string
   address: string
   roles: RoleDirection[]
   pairedAt: string
   exchange?: FederationExchange
+  policy?: FederationPolicy
 }
 
 export interface InvitationPreview {
@@ -86,6 +102,10 @@ export async function applyInvitation(invitation: string, address: string, roles
 
 export async function refreshFederationPeer(serverId: string) {
   return (await client.post<FederationPeer>(`/federation/peers/${encodeURIComponent(serverId)}/refresh`)).data
+}
+
+export async function saveFederationPolicy(serverId: string, pairedAt: string, policy: FederationPolicy) {
+  return (await client.put<FederationPeer>(`/federation/peers/${encodeURIComponent(serverId)}/policy`, { ...policy, pairedAt })).data
 }
 
 export async function removeFederationPeer(serverId: string) {

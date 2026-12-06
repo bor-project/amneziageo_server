@@ -41,7 +41,11 @@ internal sealed class StandaloneFederationGrants(StandaloneFederationOptions opt
                     SELECT 1 FROM FederationPeers AS p, json_each(p.RolesJson) AS r
                     WHERE p.Id = $peer AND p.LinkId = $link AND p.PeerKey IS NOT NULL
                         AND json_extract(r.value, '$.role') = $role
-                        AND json_extract(r.value, '$.direction') IN ('send', 'both'))
+                        AND json_extract(r.value, '$.direction') IN ('send', 'both')
+                        AND EXISTS (
+                            SELECT 1 FROM json_each(p.PolicyJson) AS policy
+                            WHERE json_extract(policy.value, '$.role') = $role
+                                AND json_extract(policy.value, '$.trusted') = 1))
                     AND (SELECT COUNT(*) FROM FederationPublicationGrants WHERE PeerId = $peer AND LinkId = $link) < $limit
                 ON CONFLICT(PeerId, LinkId, SourceHash) DO NOTHING;
             """;

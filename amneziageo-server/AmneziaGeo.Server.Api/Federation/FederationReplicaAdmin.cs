@@ -60,7 +60,7 @@ internal static class FederationReplicaAdmin
             : [];
         return Results.Ok(new FederationReplicaGrantAnswer(
             ids, [.. choices.Select(row => row.Choice).Where(one => one.Available || ids.Contains(one.ClientId))],
-            FederationStore.MaxReplicaGrants, LinkVersion(link.LinkId), groups));
+            FederationStore.MaxReplicaGrants, LinkVersion(link.LinkId, state.Policy.Revision), groups));
     }
 
     private static async Task<ReplicaChoiceRow[]> ReadChoicesAsync(
@@ -132,7 +132,7 @@ internal static class FederationReplicaAdmin
             return Results.NotFound();
         }
 
-        if (!string.Equals(request.ExpectedLinkVersion, LinkVersion(link.LinkId), StringComparison.Ordinal))
+        if (!string.Equals(request.ExpectedLinkVersion, LinkVersion(link.LinkId, state.Policy.Revision), StringComparison.Ordinal))
         {
             return Changed();
         }
@@ -185,13 +185,14 @@ internal static class FederationReplicaAdmin
 
     private sealed record ReplicaChoiceRow(string SubscriptionId, FederationReplicaChoice Choice);
 
-    private static string LinkVersion(string linkId) =>
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("ageo-replica-grant:" + linkId)));
+    private static string LinkVersion(string linkId, long policyRevision) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
+            FormattableString.Invariant($"ageo-replica-grant:{linkId}:{policyRevision}"))));
 
     private static bool ReplicaRole(string role) => role is "subscriptions" or "configs";
 
     private static bool CanSend(FederationExchangeState state, string role) =>
-        FederationReplicaSync.Direction(state, role) is "send" or "both";
+        FederationReplicaSync.CanSendOriginals(state, role);
 
     private static bool Valid(long[] ids) =>
         ids.Length <= FederationStore.MaxReplicaGrants && ids.All(id => id > 0) && ids.Distinct().Count() == ids.Length;

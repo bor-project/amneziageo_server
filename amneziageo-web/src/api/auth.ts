@@ -26,6 +26,8 @@ const complaints: Record<string, TextKey> = {
   "federation-invitation": "federation.badInvitation",
   "federation-direction": "federation.badDirection",
   "federation-busy": "federation.busy",
+  "federation-policy-invalid": "federation.policyInvalid",
+  "federation-policy-changed": "federation.policyChanged",
   "federation-link-upgrade": "federation.exchangeLegacy",
   "federation-replica-selection": "federation.replicaInvalidSelection",
   "federation-replica-changed": "federation.replicaChanged",

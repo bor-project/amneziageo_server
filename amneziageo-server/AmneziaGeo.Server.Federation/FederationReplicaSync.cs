@@ -74,7 +74,7 @@ internal sealed class FederationReplicaSync(
             .ConfigureAwait(false);
         if (reply?.Status is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
         {
-            await ClearAsync(state.Peer.Id, link.LinkId, started, ct).ConfigureAwait(false);
+            await ClearAsync(state.Peer.Id, link.LinkId, started, ct, state.Policy.Revision).ConfigureAwait(false);
         }
 
         if (reply?.Status == HttpStatusCode.OK)
@@ -117,18 +117,12 @@ internal sealed class FederationReplicaSync(
     internal async Task PruneAsync(CancellationToken ct) =>
         await store.PruneReplicasAsync(time.GetUtcNow() - CacheLifetime, ct).ConfigureAwait(false);
 
-    internal async Task ClearAsync(Guid peerId, string linkId, DateTimeOffset attempt, CancellationToken ct) =>
-        await store.ClearReplicasAsync(peerId, linkId, attempt, ct).ConfigureAwait(false);
+    internal Task ClearAsync(Guid peerId, string linkId, DateTimeOffset attempt, CancellationToken ct, long policyRevision) =>
+        store.ClearReplicasAsync(peerId, linkId, attempt, ct, policyRevision);
 
     private async Task<FederationSignedMessage?> PrepareAsync(FederationExchangeState state, FederationCredentials link,
         int version, string nonce, string? replyTo, CancellationToken ct)
     {
-        var revision = await store.ReserveReplicaRevisionAsync(state.Peer.Id, link.LinkId, ct).ConfigureAwait(false);
-        if (revision == 0)
-        {
-            return null;
-        }
-
         var documents = await BuildAsync(state, version, ct).ConfigureAwait(false);
         if (documents is null)
         {
@@ -137,15 +131,22 @@ internal sealed class FederationReplicaSync(
 
         var identity = await store.GetSigningIdentityAsync(ct).ConfigureAwait(false);
         var currentLink = await store.FindExchangeAsync(state.Peer.Id, ct).ConfigureAwait(false);
-        if (currentLink?.Credentials?.LinkId != link.LinkId)
+        if (currentLink?.Credentials?.LinkId != link.LinkId || currentLink.Policy.Revision != state.Policy.Revision)
         {
             return null;
         }
 
         if (!ValidDocuments(documents, version)
-            || documents.Any(item => Direction(currentLink, item.DeliveryRole) is not ("send" or "both")))
+            || documents.Any(item => !CanSendOriginals(currentLink, item.DeliveryRole)))
         {
             logger.LogWarning("Invalid federation replica snapshot for {ServerId}", state.Peer.Id);
+            return null;
+        }
+
+        var revision = await store.ReserveReplicaRevisionAsync(state.Peer.Id, link.LinkId, ct, state.Policy.Revision)
+            .ConfigureAwait(false);
+        if (revision == 0)
+        {
             return null;
         }
 
@@ -190,16 +191,21 @@ internal sealed class FederationReplicaSync(
         FederationReplicaMessage message, CancellationToken ct)
     {
         var now = time.GetUtcNow();
-        var replicas = message.Replicas.Select(item => new FederationReplica(Base64Url.DecodeFromChars(item.TokenHash),
-            protection.Protect(item.TokenHash, item.Extended ? JsonSerializer.Serialize(item, FederationProtocol.Json) : item.Body),
-            item.DeliveryRole, item.Extended)).ToArray();
-        return await store.ReceiveReplicasAsync(state.Peer.Id, link.LinkId, message.Revision,
-            now, replicas, ct, extended: message.ReplicaVersion == ExpandedVersion).ConfigureAwait(false);
+        var allowed = state.Policy.Roles.Where(role => role.ReceiveReplicas).Select(role => role.Role).ToHashSet(StringComparer.Ordinal);
+        var replicas = message.Replicas.Where(item => allowed.Contains(item.DeliveryRole))
+            .Select(item => new FederationReplica(Base64Url.DecodeFromChars(item.TokenHash),
+                protection.Protect(item.TokenHash, item.Extended ? JsonSerializer.Serialize(item, FederationProtocol.Json) : item.Body),
+                item.DeliveryRole, item.Extended)).ToArray();
+        return await store.ReceiveReplicasAsync(state.Peer.Id, link.LinkId, message.Revision, now,
+            replicas, ct, extended: message.ReplicaVersion == ExpandedVersion, policyRevision: state.Policy.Revision).ConfigureAwait(false);
     }
 
     internal static string? Direction(FederationExchangeState state, string role = "subscriptions") =>
         (JsonSerializer.Deserialize<FederationRole[]>(state.Peer.RolesJson, FederationProtocol.Json) ?? [])
             .FirstOrDefault(item => item.Role == role)?.Direction;
+
+    internal static bool CanSendOriginals(FederationExchangeState state, string role) =>
+        Direction(state, role) is ("send" or "both") && state.Policy.Roles.Any(item => item.Role == role && item.Trusted);
 
     private static bool Supports(FederationExchangeState state, int version) =>
         Direction(state) is not null || (version == ExpandedVersion && Direction(state, "configs") is not null);

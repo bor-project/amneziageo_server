@@ -24,9 +24,9 @@ server where you set it.
 | Configurations | Service availability, HTTPS port when applicable, and explicitly shared profile copies |
 
 The peer page shows the last attempt, the last successful exchange and incoming catalogs. **Check now** starts
-an exchange immediately. The panel also checks each link about every five minutes. A temporary outage leaves
-the last received catalog visible for up to 24 hours. An explicit rejection clears it. Locally supervised
-standalone update and subscription components can advertise availability when their catalogs live outside the panel.
+an exchange immediately. With **Automatically** selected under **Start exchanges from this server**, the server checks
+the link about every five minutes. In manual mode it still answers authenticated checks from its peer. A temporary outage leaves the
+last received catalog visible for up to 24 hours. An explicit rejection clears it.
 
 New invitations exchange signing public keys. Each signed message identifies its sender, recipient, link and
 revision. The receiver enforces the paired directions and rejects stale revisions. Catalogs carry service metadata. A separate signed exchange carries explicitly granted copies. Configure VPN routes and client subscriptions through their existing settings.
@@ -36,8 +36,42 @@ using the same panel addresses, roles and directions. Removing a peer revokes it
 with this panel. If a database restore rolls back the exchange counters, remove the link from both panels
 and pair them with a fresh invitation.
 
+### Set access and behavior
+
+Open the linked server and edit **Access and exchange settings**. Each server applies its own settings within
+the role and directions agreed at pairing.
+
+| Setting | Effect |
+|---|---|
+| Send catalog | Shares the local role's catalog. When disabled, the peer receives an empty, unavailable catalog for that role. |
+| Receive catalog | Keeps the catalog for this role. Disabling it clears the cached catalog for this role. |
+| Trusted server | Allows sending full copies for explicitly selected subscriptions or configurations. New links start with trust disabled. |
+| Receive copies | Accepts copies for this role. Disabling it discards cached copies and ignores incoming copies for the role. |
+| Serve copies to clients | Allows an authorized mirror URL to return a received copy. Turning it off leaves the cache available for later use until it expires. |
+
+Only the **Subscriptions** and **Configurations** roles can send or receive profile copies. Disabling
+trust retires the outgoing grants for the role. The old mirror links stop working after the peer
+accepts the next snapshot, or when its existing copies expire. Re-enabling trust requires selecting
+the publications again. Updates preserve prior explicit grants and the trust necessary for those roles.
+
 Administrators need both `access:write` and `routing:write` to list links or start an exchange using
-`GET /api/federation/peers` and `POST /api/federation/peers/{serverId}/refresh`.
+`GET /api/federation/peers` and `POST /api/federation/peers/{serverId}/refresh`. The same scopes apply
+to `PUT /api/federation/peers/{serverId}/policy`. Changes to trust or copy permissions also require
+`clients:write` and HTTPS.
+
+The standalone **Updates**, **Subscriptions** and **Configurations** services expose the same settings
+through their local CLI. Read the peer's current policy or change how checks start.
+
+~~~bash
+federation policy <peer-id>
+federation policy <peer-id> --manual
+federation policy <peer-id> --auto
+~~~
+
+Change one permission within the paired role and direction with
+`federation policy <peer-id> <role> <setting> <on|off>`. Role names are `updates`, `subscriptions` and
+`configs`. Settings are `send-catalog`, `receive-catalog`, `trusted`, `receive-replicas` and
+`serve-replicas`. Re-enable serving explicitly after disabling and re-enabling reception.
 
 ## Exchange catalogs from standalone update servers
 

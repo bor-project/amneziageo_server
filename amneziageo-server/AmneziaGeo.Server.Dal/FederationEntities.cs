@@ -34,6 +34,12 @@ internal sealed class FederationPeerEntity
 
     public byte[]? PeerKey { get; set; }
 
+    public string? PolicyJson { get; set; }
+
+    public long PolicyRevision { get; set; }
+
+    public bool AutomaticRefresh { get; set; } = true;
+
     public long SendRevision { get; set; }
 
     public long ReceiveRevision { get; set; }

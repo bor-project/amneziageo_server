@@ -25,7 +25,7 @@ internal sealed class FederationReplicaFeeds(
         }
 
         var replicas = new List<FederationReplicaDocument>();
-        if (subscriptions.Current.IsEnabled && FederationReplicaSync.Direction(state) is ("send" or "both"))
+        if (subscriptions.Current.IsEnabled && FederationReplicaSync.CanSendOriginals(state, "subscriptions"))
         {
             await AddClientsAsync(replicas, state.Peer.Id, link.LinkId, "subscriptions", ct).ConfigureAwait(false);
             if (version >= FederationReplicaSync.ExpandedVersion)
@@ -35,7 +35,7 @@ internal sealed class FederationReplicaFeeds(
         }
 
         if (version >= FederationReplicaSync.ExpandedVersion
-            && FederationReplicaSync.Direction(state, "configs") is ("send" or "both"))
+            && FederationReplicaSync.CanSendOriginals(state, "configs"))
         {
             await AddClientsAsync(replicas, state.Peer.Id, link.LinkId, "configs", ct).ConfigureAwait(false);
         }
