@@ -4,6 +4,7 @@ using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Core.Proxy;
+using AmneziaGeo.Server.Routing.Dns;
 using AmneziaGeo.Server.Routing.Firewall;
 
 namespace AmneziaGeo.Server.Api.Status;
@@ -85,6 +86,8 @@ public sealed record ServicesReport(DateTimeOffset? Checked, IReadOnlyList<Servi
     /// The port the panel answers on, zero before the first check.
     /// </summary>
     public int PanelPort { get; init; }
+
+    public IReadOnlyList<DnsRouteFailure> DnsFailures { get; init; } = [];
 }
 
 /// <summary>
@@ -103,8 +106,7 @@ public sealed record FrontFacts(bool IsRunning, string Message, long Fell, bool 
 /// <param name="IsRunning">Whether it takes questions.</param>
 /// <param name="Port">The port it answers on.</param>
 /// <param name="Fault">Why it does not run.</param>
-/// <param name="Way">What is wrong with the way out its questions take.</param>
-public sealed record ResolverFacts(bool IsEnabled, bool IsRunning, int Port, string Fault, string Way);
+public sealed record ResolverFacts(bool IsEnabled, bool IsRunning, int Port, string Fault);
 
 /// <summary>
 /// What the file of a certificate says.
@@ -258,11 +260,6 @@ public static class ServiceChecks
     /// The resolver does not run.
     /// </summary>
     public const string ResolverDown = "resolver-down";
-
-    /// <summary>
-    /// The way out of the resolver is broken.
-    /// </summary>
-    public const string ResolverWay = "resolver-way";
 
     /// <summary>
     /// The file of the certificate does not read.
@@ -483,10 +480,6 @@ public static class ServiceChecks
         if (!resolver.IsRunning)
         {
             faults.Add(new ServiceFault(ResolverDown, resolver.Fault));
-        }
-        else if (resolver.Way.Length > 0)
-        {
-            faults.Add(new ServiceFault(ResolverWay, resolver.Way));
         }
 
         var notes = firewall.Where(check => check.Kind == "dns" && TunnelFirewall.NeedsAttention(check.State))

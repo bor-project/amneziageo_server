@@ -7,6 +7,7 @@ import { useServices } from "@/api/overview"
 import type { ServiceFault, ServiceHealth } from "@/api/overview"
 import { scopes } from "@/api/scopes"
 import { certificateWhy } from "@/components/certificateWords"
+import { DnsRouteFailures } from "@/components/DnsRouteFailures"
 import { serviceTitle } from "@/components/serviceWords"
 import { card } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
@@ -57,13 +58,14 @@ export function ServiceStatus({ issuesOnly = false }: { issuesOnly?: boolean }) 
   const report = query.data
   const configs = useConfigs().data ?? []
   const reported = report?.services ?? []
+  const dnsFailures = report?.dnsFailures ?? []
   const services = issuesOnly
-    ? reported.filter((one) => one.faults.length > 0 || one.notes.length > 0)
+    ? reported.filter((one) => one.faults.length > 0 || one.notes.length > 0 || (one.kind === "dns" && dnsFailures.length > 0))
     : report && report.panelPort > 0 && !reported.some((one) => one.kind === "panel")
       ? [panelService(report.panelPort, report.checked), ...reported]
       : reported
 
-  if (issuesOnly && services.length === 0 && failed === null) {
+  if (issuesOnly && services.length === 0 && dnsFailures.length === 0 && failed === null) {
     return null
   }
 
@@ -104,13 +106,18 @@ export function ServiceStatus({ issuesOnly = false }: { issuesOnly?: boolean }) 
               <Service
                 key={`${one.kind}:${one.proxyId ?? one.name}`}
                 one={one}
-                to={serviceTarget(one, configs, (scope) => holds(user, scope))}
+                to={serviceTarget(one, configs, (scope) => holds(user, scope), issuesOnly)}
               />
             ))}
           </div>
-        ) : !issuesOnly && failed === null && (
+        ) : !issuesOnly && failed === null && dnsFailures.length === 0 && (
           <div className="text-sm text-muted">
             {report?.checked ? t("services.empty") : t("page.loading")}
+          </div>
+        )}
+        {dnsFailures.length > 0 && (
+          <div className="mt-2">
+            <DnsRouteFailures failures={dnsFailures} mayReadJournal={holds(user, scopes.manageAccess)} />
           </div>
         )}
       </div>
@@ -132,7 +139,7 @@ function panelService(port: number, checked: string | null): ServiceHealth {
   }
 }
 
-function serviceTarget(one: ServiceHealth, configs: Config[], may: (scope: string) => boolean): string | null {
+function serviceTarget(one: ServiceHealth, configs: Config[], may: (scope: string) => boolean, issuesOnly: boolean): string | null {
   switch (one.kind) {
     case "panel":
       return may(scopes.manageAccess) ? "/settings/server" : null
@@ -142,8 +149,11 @@ function serviceTarget(one: ServiceHealth, configs: Config[], may: (scope: strin
       return may(scopes.manageAccess) ? "/settings/certificates" : null
     case "updates":
       return may(scopes.manageAccess) && may(scopes.manageClientUpdates) ? "/settings/client-updates" : null
-    case "dns":
-      return may(scopes.manageRouting) ? "/routing/dns" : null
+    case "dns": {
+      const closed = one.faults.some((fault) => fault.code === "resolver-down")
+        || one.notes.some((note) => note.code === "ufw-dns-closed")
+      return may(scopes.manageRouting) && (!issuesOnly || closed) ? "/routing/dns" : null
+    }
     case "proxy":
       return typeof one.proxyId === "number" && may(scopes.manageProxies) ? `/proxies/${one.proxyId}/edit` : null
     case "endpoint": {
@@ -193,7 +203,7 @@ function serviceFacts(one: ServiceHealth, t: Text, language: string): string {
 
   const ports = one.ports.map((port) => `${port.protocol} ${port.port}`)
   const place = ports.length > 0 ? ports.join(", ") : one.kind === "subscription" ? t("services.onEndpoints") : ""
-  const parts = one.parts.map((part) => {
+  const parts = one.kind === "dns" && one.faults.length === 0 ? [t("dns.running")] : one.parts.map((part) => {
     const word = serviceParts[part]
 
     return word ? t(word) : part

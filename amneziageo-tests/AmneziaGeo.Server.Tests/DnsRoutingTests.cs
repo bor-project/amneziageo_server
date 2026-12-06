@@ -1,4 +1,5 @@
 using System.Net;
+using AmneziaGeo.Server.Api.Dns;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Geo;
 using AmneziaGeo.Server.Routing.Balance;
@@ -734,6 +735,249 @@ public sealed class DnsRoutingTests
         Assert.All(books, book => Assert.True(book.Disposed));
     }
 
+    [Fact]
+    public async Task InheritedDnsFailuresNameTheActualServerAndClearOnlyOnItsSuccess()
+    {
+        var link = First with { Id = 42, ParentId = 9, Kind = OutboundKind.Wg, Dns = ["10.8.0.1"] };
+        var balancer = new Balancer { Id = 23, Name = "mix", Members = [link.Name] };
+        var criterion = Criterion(1, "") with { DnsMode = TrafficDnsMode.Default, Dns = [] };
+        var plan = Plan([WithRules(Rule("mix"), criterion), Rule("second", 2)], [link, Second], [balancer]);
+        var works = false;
+        using var routes = new DnsRoutes(() => plan, (servers, mark) =>
+            new ProbeBook(() => mark != link.Mark || works ? servers[0] : null));
+        var packet = DnsBuilder.Question(1, "example.test");
+
+        Assert.Null(await routes.AskAsync(packet, false, CancellationToken.None).ConfigureAwait(false));
+        var before = Assert.Single(routes.Failures);
+        Assert.Equal(new DnsFailureSource("outbound", link.Id, link.Name), before.Source);
+        Assert.Equal(link.Name, before.Outbound);
+        Assert.Equal(["10.8.0.1:53"], before.Servers);
+        Assert.Equal("warning", before.Severity);
+
+        await routes.ForRule(new DnsWarmName(2, "example.test")).AskAsync(packet, false, CancellationToken.None).ConfigureAwait(false);
+        Assert.Equal(before, Assert.Single(routes.Failures));
+        works = true;
+        await routes.AskAsync(packet, false, CancellationToken.None).ConfigureAwait(false);
+        Assert.Empty(routes.Failures);
+    }
+
+    [Theory]
+    [InlineData("balancer", 23L, "mix")]
+    [InlineData("entry", 1L, "entry-1")]
+    [InlineData("rule", 64L, "rule-64")]
+    [InlineData("system", null, "")]
+    public async Task RouteFailureNamesWhereTheDnsIsConfigured(string kind, long? id, string name)
+    {
+        var action = kind == "system" ? RouteAction.Direct : RouteAction.Out;
+        var criterion = kind is "balancer" or "system"
+            ? Criterion(64, "") with { DnsMode = TrafficDnsMode.Default, Dns = [] }
+            : Criterion(64, "9.9.9.9");
+        var entry = Rule("mix") with { Action = action };
+        var rules = kind == "rule" ? new[] { criterion, Criterion(65, "1.1.1.1") } : new[] { criterion };
+        var balancer = new Balancer { Id = 23, Name = "mix", Members = [First.Name], Dns = ["10.8.0.1"] };
+        var plan = Plan([WithRules(entry, rules)], balancers: [balancer]) with { HostDns = ["127.0.0.53"] };
+        using var routes = new DnsRoutes(() => plan, (_, _) => new ProbeBook(() => null));
+
+        await routes.AskAsync(DnsBuilder.Question(1, "example.test"), false, CancellationToken.None).ConfigureAwait(false);
+
+        Assert.Equal(new DnsFailureSource(kind, id, name), Assert.Single(routes.Failures).Source);
+    }
+
+    [Fact]
+    public async Task CloseChecksLogOneWarningAndSpacedFailuresEscalate()
+    {
+        var plan = Plan([Rule()]);
+        var time = new Clock(DateTimeOffset.UnixEpoch);
+        var journal = new List<DnsRouteFailure>();
+        var report = new DnsFailureReport(() => plan, time, journal.Add);
+        var answering = false;
+        using var routes = new DnsRoutes(() => plan, (_, _) => new ProbeBook(() => answering ? "9.9.9.9" : null), failures: report);
+        var packet = DnsBuilder.Question(1, "example.test");
+
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            await routes.AskAsync(packet, false, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        Assert.Equal("warning", Assert.Single(routes.Failures).Severity);
+        Assert.NotNull(Assert.Single(journal).JournalReference);
+        time.Pass(TimeSpan.FromSeconds(2));
+        await routes.AskAsync(packet, false, CancellationToken.None).ConfigureAwait(false);
+        Assert.Equal("warning", Assert.Single(routes.Failures).Severity);
+        time.Pass(TimeSpan.FromSeconds(2));
+        await routes.AskAsync(packet, false, CancellationToken.None).ConfigureAwait(false);
+
+        Assert.Equal("error", Assert.Single(routes.Failures).Severity);
+        Assert.Equal(2, journal.Count);
+        answering = true;
+        await routes.AskAsync(packet, false, CancellationToken.None).ConfigureAwait(false);
+        Assert.Empty(routes.Failures);
+        Assert.Equal(2, journal.Count);
+    }
+
+    [Fact]
+    public void ReappearanceUsesTheExactJournalEventForTheCurrentReasonAndSeverity()
+    {
+        var plan = Plan([Rule()]);
+        var time = new Clock(DateTimeOffset.UnixEpoch);
+        var journal = new List<DnsRouteFailure>();
+        var report = new DnsFailureReport(() => plan, time, journal.Add);
+        var path = DnsRouting.Select(plan, "example.test").Path;
+
+        report.Write(path, report.Begin(), "timed out");
+        var first = Assert.Single(report.Read());
+        Assert.NotNull(first.JournalReference);
+        report.Write(path, report.Begin(), null);
+        Assert.Empty(report.Read());
+        report.Write(path, report.Begin(), "timed out");
+        Assert.Equal(first.JournalReference, Assert.Single(report.Read()).JournalReference);
+        Assert.Single(journal);
+
+        report.Write(path, report.Begin(), "network is unreachable");
+        var changed = Assert.Single(report.Read());
+        Assert.NotEqual(first.JournalReference, changed.JournalReference);
+        Assert.Equal(changed, journal[^1]);
+        report.Write(path, report.Begin(), "network is unreachable", persistent: true);
+        var error = Assert.Single(report.Read());
+        Assert.NotEqual(changed.JournalReference, error.JournalReference);
+        Assert.Equal("error", error.Severity);
+        Assert.Equal(error, journal[^1]);
+    }
+
+    [Theory]
+    [InlineData("outbound", "linked server 'bor'", "Routing > Linked servers > 'bor' > Server DNS")]
+    [InlineData("balancer", "balancer 'bor'", "Routing > Balancers > 'bor' > Balancer DNS")]
+    [InlineData("entry", "routing rule 'bor'", "Routing > 'bor' > DNS for domains")]
+    [InlineData("rule", "address set 'bor'", "Routing > Addresses > 'bor' > DNS addresses")]
+    [InlineData("system", "the system DNS of this server", "System DNS settings on this server")]
+    public void JournalNamesTheCauseAndWhereToEditTheEffectiveDns(string kind, string source, string setting)
+    {
+        var failure = new DnsRouteFailure("key", new DnsFailureSource(kind, 1, "bor"), "remote",
+            ["10.8.0.1:53"], "timed out", "warning", Guid.NewGuid());
+
+        var message = DnsHost.FailureMessage(failure);
+
+        Assert.Contains($"DNS failed for {source} via 'remote'.", message, StringComparison.Ordinal);
+        Assert.Contains("Timed out.", message, StringComparison.Ordinal);
+        Assert.Contains($"Check {setting}.", message, StringComparison.Ordinal);
+        Assert.Contains("10.8.0.1:53", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void JournalNamesTheConnectionSettingWhenThePathBreaksBeforeDns()
+    {
+        var failure = new DnsRouteFailure("key", new DnsFailureSource("outbound", 1, "bor"), "bor",
+            [], "the linked server carries no traffic", "error", Guid.NewGuid()) { Code = "outbound-down" };
+
+        Assert.Equal("DNS failed for linked server 'bor'. The linked server carries no traffic. Check Routing > Linked servers > 'bor' > Connections.",
+            DnsHost.FailureMessage(failure));
+    }
+
+    [Fact]
+    public async Task ExplicitCheckNeedsBothQueriesToFailBeforeEscalating()
+    {
+        var plan = Plan([Rule()]);
+        var answers = new Queue<string?>([null, "9.9.9.9", null, null]);
+        using var routes = new DnsRoutes(() => plan, (_, _) => new ProbeBook(answers.Dequeue));
+
+        await routes.CheckClientAsync("example.test", null, null, CancellationToken.None).ConfigureAwait(false);
+        Assert.Empty(routes.Failures);
+
+        await routes.CheckClientAsync("example.test", null, null, CancellationToken.None).ConfigureAwait(false);
+        Assert.Equal("error", Assert.Single(routes.Failures).Severity);
+    }
+
+    [Fact]
+    public async Task AppliesChangedDnsOnceThroughTheConfiguredPathAndUsesASyntheticName()
+    {
+        var criterion = Criterion(3, "9.9.9.9") with { Targets = ["internal.example.test"] };
+        var addresses = Criterion(4, "1.1.1.1") with { Targets = ["192.0.2.0/24"] };
+        var entry = WithRules(Rule(), criterion, addresses);
+        var plan = Plan([entry]);
+        var asked = new List<(string Server, uint Mark, string Name)>();
+        using var routes = new DnsRoutes(() => plan, (servers, mark) =>
+            new ProbeBook(() => servers[0] == "9.9.9.9" ? "192.0.2.1" : null,
+                name => asked.Add((servers[0], mark, name))));
+
+        await routes.CheckAppliedAsync(plan, CancellationToken.None).ConfigureAwait(false);
+        Assert.Equal(2, asked.Count);
+        Assert.All(asked, one => Assert.Equal(("9.9.9.9", First.Mark, "example.com"), one));
+        Assert.Empty(routes.Failures);
+        plan = Plan([entry]);
+        await routes.CheckAppliedAsync(plan, CancellationToken.None).ConfigureAwait(false);
+        Assert.Equal(2, asked.Count);
+
+        plan = Plan([WithRules(entry, criterion with { Dns = ["8.8.8.8"] }, addresses)]);
+        await routes.CheckAppliedAsync(plan, CancellationToken.None).ConfigureAwait(false);
+
+        Assert.Equal(4, asked.Count);
+        Assert.Equal(("8.8.8.8", First.Mark, "example.com"), asked[^1]);
+        var failure = Assert.Single(routes.Failures);
+        Assert.Equal(["8.8.8.8:53"], failure.Servers);
+        Assert.Equal("error", failure.Severity);
+    }
+
+    [Fact]
+    public async Task ASlowFailureDoesNotOutliveANewerSuccess()
+    {
+        var plan = Plan([Rule()]);
+        var old = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var call = 0;
+        var packet = DnsBuilder.Question(1, "example.test");
+        using var routes = new DnsRoutes(() => plan, (_, _) =>
+            new DeferredBook(() => ++call == 1 ? old.Task : Task.FromResult<byte[]?>(packet)));
+
+        var waiting = routes.AskAsync(packet, false, CancellationToken.None);
+        await routes.AskAsync(packet, false, CancellationToken.None).ConfigureAwait(false);
+        old.SetResult(null);
+        await waiting.ConfigureAwait(false);
+
+        Assert.Empty(routes.Failures);
+    }
+
+    [Fact]
+    public async Task NewSettingsDiscardAnOldInFlightFailure()
+    {
+        var plan = Plan([Rule()]);
+        var waiter = new WaitingBook();
+        using var routes = new DnsRoutes(() => plan, (servers, _) => servers[0] == "9.9.9.9" ? waiter : new ProbeBook(() => null));
+        var packet = DnsBuilder.Question(1, "example.test");
+        var old = routes.AskAsync(packet, false, CancellationToken.None);
+        plan = Plan([WithRules(Rule(), Criterion(1, "4.4.4.4"))]);
+
+        await routes.AskAsync(packet, false, CancellationToken.None).ConfigureAwait(false);
+        waiter.Answer.SetResult(null);
+        await old.ConfigureAwait(false);
+
+        Assert.Equal(["4.4.4.4:53"], Assert.Single(routes.Failures).Servers);
+        plan = Plan([Rule() with { Action = RouteAction.Block }]);
+        await routes.AskAsync(packet, false, CancellationToken.None).ConfigureAwait(false);
+        Assert.Empty(routes.Failures);
+    }
+
+    [Fact]
+    public void MissingDnsLeavesARoutingFailureWithoutMakingTheListenerFail()
+    {
+        var plan = Plan([WithRules(Rule("first"), Criterion(1, "") with { Dns = [] })]);
+        var report = new DnsFailureReport(() => plan);
+        using var routes = new DnsRoutes(() => plan, failures: report);
+        var state = new DnsState();
+        state.Observe(report);
+        state.Started(["10.8.0.1"], DateTimeOffset.UnixEpoch);
+        var dns = new DnsSets(new Ledger());
+
+        Assert.Equal("no-rule-dns", routes.Select("example.test").Way.Fault?.Code);
+        var body = DnsAnswers.Resolver(Settings, state, dns, plan).State;
+
+        Assert.True(body.IsRunning);
+        Assert.Empty(body.Fault);
+        Assert.Equal("error", Assert.Single(body.DnsFailures).Severity);
+        state.Stopped("port is taken");
+        var stopped = DnsAnswers.Resolver(Settings, state, dns, plan).State;
+        Assert.Equal("port is taken", stopped.Fault);
+        Assert.Equal(body.DnsFailures, stopped.DnsFailures);
+    }
+
     private static string Address(byte[]? answer) => DnsMessage.Read(answer!)!.Addresses.Single().ToString();
 
     private static TrafficRule Criterion(long id, string server) => new()
@@ -778,6 +1022,23 @@ public sealed class DnsRoutingTests
                 : [];
 
             return Task.FromResult<byte[]?>(DnsBuilder.Answer(asked.Id, asked.Question, asked.Type, answers));
+        }
+    }
+
+    private sealed class DeferredBook(Func<Task<byte[]?>> answer) : IDnsUpstream
+    {
+        public Task<byte[]?> AskAsync(ReadOnlyMemory<byte> question, bool stream, CancellationToken ct) => answer();
+    }
+
+    private sealed class ProbeBook(Func<string?> answer, Action<string>? asked = null) : IDnsUpstream
+    {
+        public Task<byte[]?> AskAsync(ReadOnlyMemory<byte> question, bool stream, CancellationToken ct)
+        {
+            asked?.Invoke(DnsMessage.Read(question.Span)!.Question);
+
+            return answer() is { } address
+                ? new Book(address).AskAsync(question, stream, ct)
+                : Task.FromResult<byte[]?>(null);
         }
     }
 

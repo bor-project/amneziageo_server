@@ -188,14 +188,14 @@ public class ServiceWatchTests
     }
 
     [Fact]
-    public void TheResolverSaysWhyItDoesNotRunOrWhereItsWayBroke()
+    public void TheResolverSaysWhyItDoesNotRun()
     {
-        var down = ServiceChecks.Of(Fine() with { Resolver = new ResolverFacts(true, false, 53, "there is no address", string.Empty) }, Now);
-        var way = ServiceChecks.Of(Fine() with { Resolver = new ResolverFacts(true, true, 53, string.Empty, "the outbound is down") }, Now);
+        var down = ServiceChecks.Of(Fine() with { Resolver = new ResolverFacts(true, false, 53, "there is no address") }, Now);
+        var up = ServiceChecks.Of(Fine(), Now);
 
         Assert.Equal([new ServiceFault(ServiceChecks.ResolverDown, "there is no address")], down[^1].Faults);
-        Assert.Equal([new ServiceFault(ServiceChecks.ResolverWay, "the outbound is down")], way[^1].Faults);
-        Assert.Equal([new ServicePort("udp", 53)], way[^1].Ports);
+        Assert.True(up[^1].Works);
+        Assert.Equal([new ServicePort("udp", 53)], up[^1].Ports);
     }
 
     [Fact]
@@ -204,7 +204,7 @@ public class ServiceWatchTests
         var facts = Fine(Awg1 with { IsEnabled = false }) with
         {
             Subscription = SubscriptionDefaults.Settings with { IsEnabled = false },
-            Resolver = new ResolverFacts(false, false, 53, string.Empty, string.Empty),
+            Resolver = new ResolverFacts(false, false, 53, string.Empty),
         };
 
         Assert.Empty(ServiceChecks.Of(facts, Now));
@@ -232,7 +232,7 @@ public class ServiceWatchTests
         var facts = Fine(Awg1, Awg2) with
         {
             Fronts = Front(new FrontFacts(true, "wstunnel ended with code 1", 1, true)),
-            Resolver = new ResolverFacts(true, false, 53, "port 53 is taken", string.Empty),
+            Resolver = new ResolverFacts(true, false, 53, "port 53 is taken"),
         };
 
         var services = ServiceChecks.Of(facts, Now);
@@ -536,7 +536,7 @@ public class ServiceWatchTests
         true,
         configs.Select(one => one.Name).ToHashSet(StringComparer.Ordinal),
         new Dictionary<ServicePort, string>(),
-        new ResolverFacts(true, true, 53, string.Empty, string.Empty),
+        new ResolverFacts(true, true, 53, string.Empty),
         []);
 
     // Writes a certificate made up for a name that runs out at the moment given and returns its file.

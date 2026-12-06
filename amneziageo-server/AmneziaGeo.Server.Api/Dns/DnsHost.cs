@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Sockets;
+using AmneziaGeo.Server.Api.Diagnostics;
 using AmneziaGeo.Server.Api.Firewall;
 using AmneziaGeo.Server.Api.Rules;
+using AmneziaGeo.Server.Core.Diagnostics;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Access;
 using AmneziaGeo.Server.Routing.Dns;
@@ -35,6 +37,8 @@ public sealed class DnsHost : BackgroundService
 
     private readonly DnsState _state;
 
+    private readonly DnsFailureReport _failures;
+
     private readonly AccessNames _names;
 
     private readonly StandInBook _book;
@@ -47,9 +51,13 @@ public sealed class DnsHost : BackgroundService
 
     private readonly ILogger<DnsHost> _logger;
 
+    private readonly PanelJournal? _journal;
+
     private DnsServer? _server;
 
     private DnsRoutes? _routes;
+
+    private Task _checking = Task.CompletedTask;
 
     private readonly SemaphoreSlim _poke = new(0, 1);
 
@@ -86,18 +94,22 @@ public sealed class DnsHost : BackgroundService
         DnsHolders holders,
         DnsStandIns standIns,
         TimeProvider time,
-        ILogger<DnsHost> logger)
+        ILogger<DnsHost> logger,
+        PanelJournal? journal = null)
     {
         _scopes = scopes;
         _plans = plans;
         _sets = sets;
         _state = state;
+        _failures = new DnsFailureReport(() => _plans.Held, time, LogFailure);
+        _state.Observe(_failures);
         _names = names;
         _book = book;
         _holders = holders;
         _standIns = standIns;
         _time = time;
         _logger = logger;
+        _journal = journal;
         _plans.Kept += Poke;
         _book.Stirred += RefreshHolders;
         _holders.Stirred += Poke;
@@ -119,7 +131,7 @@ public sealed class DnsHost : BackgroundService
     {
         if (_routes is { } routes)
         {
-            return await DnsLookup.AskAsync(routes.ForClient(name, client, inbound), name, ct).ConfigureAwait(false);
+            return await routes.CheckClientAsync(name, client, inbound, ct).ConfigureAwait(false);
         }
 
         return [];
@@ -145,6 +157,7 @@ public sealed class DnsHost : BackgroundService
         await base.StopAsync(ct).ConfigureAwait(false);
         try
         {
+            await _checking.WaitAsync(ct).ConfigureAwait(false);
             await SaveStandInsAsync(true, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -176,7 +189,7 @@ public sealed class DnsHost : BackgroundService
                 await RestAsync(stopping).ConfigureAwait(false);
                 await BookAsync(stopping).ConfigureAwait(false);
                 await MindAsync(stopping).ConfigureAwait(false);
-                Look();
+                CheckApplied(stopping);
                 await WarmAsync(stopping).ConfigureAwait(false);
                 await FlushAsync(stopping).ConfigureAwait(false);
                 await SaveAsync(stopping).ConfigureAwait(false);
@@ -185,6 +198,36 @@ public sealed class DnsHost : BackgroundService
         }
         catch (OperationCanceledException)
         {
+        }
+    }
+
+    private void CheckApplied(CancellationToken ct)
+    {
+        if (_checking.IsCompleted && _routes is { } routes && _plans.Held is { } plan)
+        {
+            _checking = CheckAppliedAsync(routes, plan, ct);
+        }
+    }
+
+    private async Task CheckAppliedAsync(DnsRoutes routes, RoutePlan plan, CancellationToken ct)
+    {
+        try
+        {
+            await routes.CheckAppliedAsync(plan, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "the applied DNS routes were not checked");
+        }
+        finally
+        {
+            if (!ReferenceEquals(plan, _plans.Held))
+            {
+                Poke();
+            }
         }
     }
 
@@ -237,7 +280,7 @@ public sealed class DnsHost : BackgroundService
 
     private void Serve(IReadOnlyList<IPAddress> addresses)
     {
-        var routes = new DnsRoutes(() => _plans.Held);
+        var routes = new DnsRoutes(() => _plans.Held, failures: _failures);
         var resolver = new DnsResolver(
             routes,
             new DnsCache(_settings.CacheSize, _time),
@@ -273,7 +316,6 @@ public sealed class DnsHost : BackgroundService
             "the resolver answers on {Addresses} port {Port}",
             string.Join(", ", _state.Listening),
             _settings.Port);
-        Look();
     }
 
     // Lets the name servers go, with the connections kept to them.
@@ -452,28 +494,54 @@ public sealed class DnsHost : BackgroundService
     private static TimeSpan Rest(TimeSpan lifetime) =>
         TimeSpan.FromTicks(Math.Clamp(lifetime.Ticks / 4, Between.Ticks, Saving.Ticks));
 
-    private void Look()
+    private void LogFailure(DnsRouteFailure failure)
     {
-        if (_routes is not { } routes)
-        {
-            return;
-        }
+        var message = FailureMessage(failure);
 
-        var fault = routes.Fault;
-        if (fault == _state.Way)
+        if (_journal is not null)
         {
-            return;
-        }
+            var level = failure.Severity == "error" ? LogLevel.Error : LogLevel.Warning;
+            if (message.Length > JournalDefaults.LongestMessage)
+            {
+                message = message[..JournalDefaults.LongestMessage];
+            }
 
-        _state.Leaves(fault);
-        if (fault is null)
-        {
-            _logger.LogInformation("the resolver is answered again");
+            _journal.Keep(new JournalEntry(_time.GetUtcNow(), level.ToString(), nameof(DnsHost), message, string.Empty,
+                failure.JournalReference));
         }
         else
         {
-            _logger.LogWarning("the questions of the resolver go unanswered: {Fault}", fault);
+            _logger.LogWarning("{Failure}", message);
         }
+    }
+
+    internal static string FailureMessage(DnsRouteFailure failure)
+    {
+        var name = failure.Source.Name;
+        var (source, section, field) = failure.Source.Kind switch
+        {
+            "outbound" => ($"linked server '{name}'", $"Routing > Linked servers > '{name}'", "Server DNS"),
+            "balancer" => ($"balancer '{name}'", $"Routing > Balancers > '{name}'", "Balancer DNS"),
+            "entry" => ($"routing rule '{name}'", $"Routing > '{name}'", "DNS for domains"),
+            "rule" => ($"address set '{name}'", $"Routing > Addresses > '{name}'", "DNS addresses"),
+            _ => ("the system DNS of this server", "System DNS settings on this server", string.Empty),
+        };
+        var setting = failure.Code switch
+        {
+            "outbound-off" or "balancer-off" => "Enabled",
+            "outbound-down" => "Connections",
+            "no-member" or "no-live-member" => "Linked servers",
+            "unknown-outbound" => "Route",
+            _ => field,
+        };
+        var location = setting.Length > 0 ? $"{section} > {setting}" : section;
+        var path = failure.Outbound is { } outbound && outbound != name ? $" via '{outbound}'" : string.Empty;
+        var detail = failure.Detail.Trim().TrimEnd('.');
+        var reason = detail.Length > 0 ? $" {char.ToUpperInvariant(detail[0])}{detail[1..]}." : string.Empty;
+        var missing = failure.Servers.Where(server => !detail.Contains(server, StringComparison.Ordinal)).ToArray();
+        var servers = missing.Length > 0 ? $" Configured DNS {string.Join(", ", missing)}." : string.Empty;
+
+        return $"DNS failed for {source}{path}.{reason} Check {location}.{servers}";
     }
 
     private async Task WarmAsync(CancellationToken ct)

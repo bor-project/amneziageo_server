@@ -293,8 +293,10 @@ public sealed record RoutePlan(IReadOnlyList<RouteLeg> Legs, IReadOnlyList<strin
             Fault(rule, way.Fault, cidrs4.Length + cidrs6.Length + found.Domains.Count,
                 known.Missing(rule)))
         {
-            DnsCriteria = rule.Criteria.ToDictionary(one => one.Id, one => new DomainMatcher(
-                GeoMaterializer.Materialize(one.Targets.Select(RouteRules.Target).OfType<GeoRule>().ToArray(), index).Domains)),
+            DnsCriteria = rule.Criteria.Select(one => (one.Id, GeoMaterializer.Materialize(
+                    one.Targets.Select(RouteRules.Target).OfType<GeoRule>().ToArray(), index).Domains))
+                .Where(one => one.Domains.Count > 0)
+                .ToDictionary(one => one.Id, one => new DomainMatcher(one.Domains)),
         };
     }
 

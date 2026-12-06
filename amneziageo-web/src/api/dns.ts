@@ -77,7 +77,22 @@ export interface DnsCheckRequest {
   dns?: DnsDraft
 }
 
+export interface DnsRouteFailure {
+  key: string
+  source: {
+    kind: "outbound" | "balancer" | "entry" | "rule" | "system"
+    id: number | null
+    name: string
+  }
+  outbound: string | null
+  servers: string[]
+  detail: string
+  severity: "warning" | "error"
+  journalReference: string | null
+}
+
 export interface DnsState {
+  dnsFailures?: DnsRouteFailure[]
   isRunning: boolean
   listening: string[]
   fault: string

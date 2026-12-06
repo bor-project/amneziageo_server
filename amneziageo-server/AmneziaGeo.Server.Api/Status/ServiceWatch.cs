@@ -123,7 +123,15 @@ public sealed class ServiceWatch : BackgroundService
     /// <summary>
     /// The services as the last check found them.
     /// </summary>
-    public ServicesReport Report => _report;
+    public ServicesReport Report
+    {
+        get
+        {
+            var report = _report;
+            var failures = _resolver.DnsFailures;
+            return failures.Count == 0 ? report : report with { DnsFailures = failures };
+        }
+    }
 
     /// <summary>
     /// Checks the services now and returns what it found.
@@ -142,7 +150,7 @@ public sealed class ServiceWatch : BackgroundService
             Write(report);
             _components?.Watch(report);
 
-            return report;
+            return Report;
         }
         finally
         {
@@ -234,8 +242,7 @@ public sealed class ServiceWatch : BackgroundService
             settings?.IsEnabled == true,
             _resolver.IsRunning,
             settings?.Port ?? 0,
-            _resolver.Fault ?? string.Empty,
-            _resolver.Way ?? string.Empty);
+            _resolver.Fault ?? string.Empty);
 
         return new ServiceFacts(
             configs,

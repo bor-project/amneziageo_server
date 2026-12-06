@@ -15,7 +15,8 @@ public sealed class JournalRecords
             Level TEXT NOT NULL,
             Category TEXT NOT NULL,
             Message TEXT NOT NULL,
-            Fault TEXT NOT NULL
+            Fault TEXT NOT NULL,
+            Reference TEXT
         );
         """;
 
@@ -67,7 +68,22 @@ public sealed class JournalRecords
         using var connection = Open();
         Run(connection, "PRAGMA auto_vacuum = INCREMENTAL");
         Run(connection, "PRAGMA journal_mode = WAL");
-        Run(connection, Schema);
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = Schema;
+        command.ExecuteNonQuery();
+
+        command.CommandText = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('Records') WHERE name = 'Reference')";
+        if (command.ExecuteScalar() is 0L)
+        {
+            command.CommandText = "ALTER TABLE Records ADD COLUMN Reference TEXT";
+            command.ExecuteNonQuery();
+        }
+
+        command.CommandText = "CREATE INDEX IF NOT EXISTS IX_Records_Reference ON Records (Reference) WHERE Reference IS NOT NULL";
+        command.ExecuteNonQuery();
+        transaction.Commit();
     }
 
     /// <summary>
@@ -88,12 +104,13 @@ public sealed class JournalRecords
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText =
-            "INSERT INTO Records (At, Level, Category, Message, Fault) VALUES ($at, $level, $category, $message, $fault)";
+            "INSERT INTO Records (At, Level, Category, Message, Fault, Reference) VALUES ($at, $level, $category, $message, $fault, $reference)";
         var at = command.Parameters.Add("$at", SqliteType.Integer);
         var level = command.Parameters.Add("$level", SqliteType.Text);
         var category = command.Parameters.Add("$category", SqliteType.Text);
         var message = command.Parameters.Add("$message", SqliteType.Text);
         var fault = command.Parameters.Add("$fault", SqliteType.Text);
+        var reference = command.Parameters.Add("$reference", SqliteType.Text);
         command.Prepare();
 
         foreach (var entry in entries)
@@ -103,6 +120,7 @@ public sealed class JournalRecords
             category.Value = entry.Category;
             message.Value = entry.Message;
             fault.Value = entry.Fault;
+            reference.Value = entry.Reference is { } id ? id.ToString("N") : DBNull.Value;
             command.ExecuteNonQuery();
         }
 
@@ -116,22 +134,37 @@ public sealed class JournalRecords
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT At, Level, Category, Message, Fault FROM Records ORDER BY Id DESC LIMIT $count";
+        command.CommandText = "SELECT At, Level, Category, Message, Fault, Reference FROM Records ORDER BY Id DESC LIMIT $count";
         command.Parameters.AddWithValue("$count", Math.Max(count, 0));
 
         var entries = new List<JournalEntry>();
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
-            entries.Add(new JournalEntry(
-                DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(0)),
-                reader.GetString(1),
-                reader.GetString(2),
-                reader.GetString(3),
-                reader.GetString(4)));
+            entries.Add(Read(reader));
         }
 
         return entries;
+    }
+
+    /// <summary>
+    /// Returns the record with the requested reference.
+    /// </summary>
+    public JournalEntry? Find(Guid reference)
+    {
+        if (!File.Exists(Location))
+        {
+            return null;
+        }
+
+        using var connection = Open(readOnly: true);
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT At, Level, Category, Message, Fault, Reference FROM Records WHERE Reference = $reference ORDER BY Id DESC LIMIT 1";
+        command.Parameters.AddWithValue("$reference", reference.ToString("N"));
+        using var reader = command.ExecuteReader();
+
+        return reader.Read() ? Read(reader) : null;
     }
 
     /// <summary>
@@ -190,9 +223,19 @@ public sealed class JournalRecords
         return removed;
     }
 
-    private SqliteConnection Open()
+    private static JournalEntry Read(SqliteDataReader reader) => new(
+        DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(0)),
+        reader.GetString(1),
+        reader.GetString(2),
+        reader.GetString(3),
+        reader.GetString(4),
+        reader.IsDBNull(5) ? null : Guid.ParseExact(reader.GetString(5), "N"));
+
+    private SqliteConnection Open(bool readOnly = false)
     {
-        var connection = new SqliteConnection(_connection);
+        var connection = readOnly
+            ? new SqliteConnection(new SqliteConnectionStringBuilder(_connection) { Mode = SqliteOpenMode.ReadOnly }.ToString())
+            : new SqliteConnection(_connection);
         DatabaseOpening.Open(connection);
 
         return connection;

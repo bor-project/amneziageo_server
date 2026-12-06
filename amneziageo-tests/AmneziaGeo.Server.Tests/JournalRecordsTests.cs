@@ -1,5 +1,6 @@
 using AmneziaGeo.Server.Core.Diagnostics;
 using AmneziaGeo.Server.Dal;
+using Microsoft.Data.Sqlite;
 
 namespace AmneziaGeo.Server.Tests;
 
@@ -107,6 +108,56 @@ public sealed class JournalRecordsTests : IDisposable
         new JournalRecords(_records.Location).Prepare();
 
         Assert.Equal(3, _records.Count());
+    }
+
+    [Fact]
+    public void AnOlderJournalKeepsItsEntriesAndFindsNewEntriesByReference()
+    {
+        var location = Path.Combine(_folder, "older.db");
+        var old = Made(1)[0];
+        var record = old with { Message = "DNS routing warning", Reference = Guid.NewGuid() };
+
+        try
+        {
+            using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = location }.ToString()))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE Records (
+                        Id INTEGER PRIMARY KEY,
+                        At INTEGER NOT NULL,
+                        Level TEXT NOT NULL,
+                        Category TEXT NOT NULL,
+                        Message TEXT NOT NULL,
+                        Fault TEXT NOT NULL
+                    );
+                    INSERT INTO Records (At, Level, Category, Message, Fault)
+                    VALUES ($at, $level, $category, $message, $fault);
+                    """;
+                command.Parameters.AddWithValue("$at", old.Time.ToUnixTimeMilliseconds());
+                command.Parameters.AddWithValue("$level", old.Level);
+                command.Parameters.AddWithValue("$category", old.Category);
+                command.Parameters.AddWithValue("$message", old.Message);
+                command.Parameters.AddWithValue("$fault", old.Fault);
+                command.ExecuteNonQuery();
+            }
+
+            var upgraded = new JournalRecords(location);
+            upgraded.Prepare();
+            upgraded.Write([record, old with { Message = "most recent" }]);
+
+            var reopened = new JournalRecords(location);
+            reopened.Prepare();
+
+            Assert.Equal(old, reopened.Latest(3)[2]);
+            Assert.Equal(record, reopened.Find(record.Reference!.Value));
+            Assert.Null(reopened.Find(Guid.NewGuid()));
+        }
+        finally
+        {
+            Pools.Clear(location);
+        }
     }
 
     private static List<JournalEntry> Made(int count, string tail = "") =>
