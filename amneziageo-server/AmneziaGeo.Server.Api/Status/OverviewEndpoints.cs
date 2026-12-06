@@ -13,7 +13,7 @@ public static class OverviewEndpoints
     /// Registers the monitor of the host.
     /// </summary>
     public static IServiceCollection AddOverview(this IServiceCollection services) =>
-        services.AddSingleton<SystemMonitor>();
+        services.AddSingleton<SystemMonitor>().AddSingleton<OverviewPanelAddresses>();
 
     /// <summary>
     /// Registers the watch of the services the server runs for its clients.
@@ -42,7 +42,8 @@ public static class OverviewEndpoints
     public static IEndpointRouteBuilder MapOverview(this IEndpointRouteBuilder routes)
     {
         routes
-            .MapGet("/api/overview", (SystemMonitor monitor) => Results.Ok(monitor.Report()))
+            .MapGet("/api/overview", async (SystemMonitor monitor, OverviewPanelAddresses addresses, HttpContext context, CancellationToken ct) =>
+                Results.Ok(monitor.Report(await addresses.ReadAsync(context, ct).ConfigureAwait(false))))
             .RequireScope(Scopes.ReadState);
         routes
             .MapGet("/api/overview/services", (ServiceWatch watch) => Results.Ok(watch.Report))
