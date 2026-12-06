@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { complaint } from "@/api/auth"
 import { replicationKey, saveFederationReplication, useFederationReplication } from "@/api/federation"
 import type { FederationReplicaChoice, FederationReplicaGroup, FederationReplicaGroupSelection, FederationReplicaLink,
-  FederationReplication, FederationReplicationRole } from "@/api/federation"
+  FederationReplication, FederationReplicationRole, FederationReplicationView } from "@/api/federation"
 import { Dialog } from "@/components/Dialog"
 import { Glyph } from "@/components/Glyph"
 import { card, field, label, primary, secondary, tool } from "@/components/styles"
@@ -17,15 +17,23 @@ interface ReplicationDraft {
   expectedLinkVersion: string
 }
 
-export function FederationReplicationCard({ serverId, address, role }: {
+export function FederationReplicationCard({ serverId, address, role, view }: {
   serverId: string
   address: string
   role: FederationReplicationRole
+  view: FederationReplicationView
 }) {
   const t = useText()
   const heading = useId()
-  const query = useFederationReplication(serverId, role)
+  const query = useFederationReplication(serverId, role, view)
   const cache = useQueryClient()
+  const key = replicationKey(serverId, role, view)
+  const publicOnly = view === "public"
+  const title = publicOnly
+    ? role === "configs" ? "federation.publicConfigs" : "federation.publicSubscriptions"
+    : role === "configs" ? "federation.configReplication" : "federation.replication"
+  const linksTitle = publicOnly ? "federation.replicaPublicLinks"
+    : role === "configs" ? "federation.replicaConfigLinks" : "federation.replicaLinks"
   const [draft, setDraft] = useState<ReplicationDraft | null>(null)
   const [filter, setFilter] = useState("")
   const [confirm, setConfirm] = useState(false)
@@ -72,10 +80,10 @@ export function FederationReplicationCard({ serverId, address, role }: {
     setPending(true)
     setError(null)
     try {
-      const result = await saveFederationReplication(serverId, role, picked, original, edit.expectedLinkVersion,
+      const result = await saveFederationReplication(serverId, role, view, picked, original, edit.expectedLinkVersion,
         groups, edit.expectedGroupIds)
-      await cache.cancelQueries({ queryKey: replicationKey(serverId, role) })
-      cache.setQueryData<FederationReplication>(replicationKey(serverId, role), (previous) =>
+      await cache.cancelQueries({ queryKey: key })
+      cache.setQueryData<FederationReplication>(key, (previous) =>
         previous && { ...previous, clientIds: result.clientIds, groups: result.groups })
       setCreated(result.links)
       reset()
@@ -104,7 +112,7 @@ export function FederationReplicationCard({ serverId, address, role }: {
   }
 
   return <section className={`min-w-0 space-y-3 p-4 ${card}`} aria-labelledby={heading} aria-busy={pending}>
-    <h2 id={heading} className="text-sm font-semibold text-ink">{t(role === "configs" ? "federation.configReplication" : "federation.replication")}</h2>
+    <h2 id={heading} className="text-sm font-semibold text-ink">{t(title)}</h2>
     {!current && <p role={query.error ? "alert" : "status"} className={query.error ? "text-sm text-alarm" : "text-sm text-muted"}>
       {t(query.error ? complaint(query.error) : "apiTokens.loading")}
     </p>}
@@ -164,22 +172,22 @@ export function FederationReplicationCard({ serverId, address, role }: {
       {(draft !== null || pending) && <div className="flex flex-wrap justify-end gap-2">
         <button type="button" className={secondary} disabled={pending} onClick={reset}>{t("apiTokens.cancel")}</button>
         <button type="button" className={`flex items-center gap-2 ${primary}`}
-          disabled={pending || !changed}
+          disabled={pending || !changed || count > current.limit}
           onClick={() => adds ? setConfirm(true) : void save()}>
           {pending && <Glyph name="refresh" className="size-4 motion-safe:animate-spin" />}
           {t(pending ? "federation.savingReplicas" : "outbounds.save")}
         </button>
       </div>}
     </>}
-    {confirm && <Dialog title={t("federation.confirmReplicas")} onClose={() => setConfirm(false)} actions={<>
+    {confirm && <Dialog title={t(publicOnly ? "federation.confirmPublicReplicas" : "federation.confirmReplicas")} onClose={() => setConfirm(false)} actions={<>
       <button type="button" className={secondary} onClick={() => setConfirm(false)}>{t("apiTokens.cancel")}</button>
       <button type="button" className={primary} onClick={() => void save()}>{t("federation.shareConfigs")}</button>
     </>}>
       <p className="break-all">{address}</p>
-      <p className="mt-2">{t("federation.replicaSecrets")}</p>
+      <p className="mt-2">{t(publicOnly ? "federation.replicaPublicFields" : "federation.replicaSecrets")}</p>
       {groups.some((one) => one.grantId === null) && <p className="mt-2">{t("federation.replicaGroupScope")}</p>}
     </Dialog>}
-    {created.length > 0 && <Dialog title={t(role === "configs" ? "federation.replicaConfigLinks" : "federation.replicaLinks")} onClose={() => setCreated([])} actions={
+    {created.length > 0 && <Dialog title={t(linksTitle)} onClose={() => setCreated([])} actions={
       <button type="button" className={primary} onClick={() => setCreated([])}>{t("apiTokens.done")}</button>
     }>
       <div className="max-h-[55vh] space-y-3 overflow-y-auto">

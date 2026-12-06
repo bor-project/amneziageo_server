@@ -103,3 +103,18 @@ internal sealed class FederationReplicaEntity
 
     public DateTime ReceivedUtc { get; set; }
 }
+
+internal sealed class FederationPublicReplicaEntity
+{
+    public Guid PeerId { get; set; }
+
+    public required string LinkId { get; set; }
+
+    public required byte[] TokenHash { get; set; }
+
+    public required string Body { get; set; }
+
+    public required string Role { get; set; }
+
+    public DateTime ReceivedUtc { get; set; }
+}

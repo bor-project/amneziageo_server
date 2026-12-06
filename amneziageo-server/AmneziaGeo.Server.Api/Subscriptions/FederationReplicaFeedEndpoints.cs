@@ -11,6 +11,9 @@ internal static class FederationReplicaFeedEndpoints
         group.MapGet("/subscriptions/{token}", WriteSubscriptionAsync);
         group.MapGet("/configs/{token}", WriteOneConfigAsync);
         group.MapGet("/configs/{token}/{memberId:long}", WriteMemberConfigAsync);
+        group.MapGet("/public/subscriptions/{token}", WritePublicSubscriptionAsync);
+        group.MapGet("/public/configs/{token}", WritePublicConfigAsync);
+        group.MapGet("/public/configs/{token}/{memberId:long}", WritePublicMemberAsync);
 
         return routes;
     }
@@ -19,6 +22,21 @@ internal static class FederationReplicaFeedEndpoints
         FederationReplicaProtection protection, SubscriptionState state, TimeProvider time, CancellationToken ct) =>
         FederationReplicaDelivery.WriteSubscriptionAsync(context, token, store, protection,
             state.Current with { Domains = [] }, time, ct);
+
+    private static Task WritePublicSubscriptionAsync(HttpContext context, string token, FederationStore store,
+        FederationReplicaProtection protection, SubscriptionState state, TimeProvider time, CancellationToken ct) =>
+        FederationReplicaDelivery.WritePublicAsync(context, token, store, protection,
+            state.Current with { Domains = [] }, time, "subscriptions", ct);
+
+    private static Task WritePublicConfigAsync(HttpContext context, string token, FederationStore store,
+        FederationReplicaProtection protection, SubscriptionState state, TimeProvider time, CancellationToken ct) =>
+        FederationReplicaDelivery.WritePublicAsync(context, token, store, protection,
+            state.Current with { Domains = [], IsEnabled = true }, time, "configs", ct);
+
+    private static Task WritePublicMemberAsync(HttpContext context, string token, long memberId, FederationStore store,
+        FederationReplicaProtection protection, SubscriptionState state, TimeProvider time, CancellationToken ct) =>
+        FederationReplicaDelivery.WritePublicAsync(context, token, store, protection,
+            state.Current with { Domains = [], IsEnabled = true }, time, "configs", ct, memberId);
 
     private static Task WriteOneConfigAsync(HttpContext context, string token, FederationStore store,
         FederationReplicaProtection protection, SubscriptionState state, TimeProvider time, CancellationToken ct) =>

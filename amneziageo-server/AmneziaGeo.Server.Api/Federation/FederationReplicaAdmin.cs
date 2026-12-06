@@ -42,48 +42,60 @@ internal static class FederationReplicaAdmin
     }
 
     private static async Task<IResult> ReadAsync(
-        Guid serverId, string? role, HttpContext http, FederationStore store, AppDbContext db, CancellationToken ct)
+        Guid serverId, string? role, string? view, HttpContext http, FederationStore store, AppDbContext db, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
         var kind = role ?? "subscriptions";
-        if (!ReplicaRole(kind) || await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false) is not { Credentials: { } link } state
-            || !CanSend(state, kind))
+        var publicOnly = view == "public";
+        if (!ReplicaRole(kind) || !ReplicaView(view)
+            || await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false) is not { Credentials: { } link } state
+            || !CanSend(state, kind, publicOnly))
         {
             return Results.NotFound();
         }
 
-        var grants = await store.GetReplicaGrantsAsync(serverId, link.LinkId, ct, kind).ConfigureAwait(false);
+        var grants = await store.GetReplicaGrantsAsync(serverId, link.LinkId, ct, kind, publicOnly).ConfigureAwait(false);
         var ids = grants.Select(one => one.ClientId).Order().ToArray();
-        var choices = await ReadChoicesAsync(db, ids, kind, ct).ConfigureAwait(false);
+        var choices = await ReadChoicesAsync(db, ids, kind, publicOnly, ct).ConfigureAwait(false);
         var groups = kind == "subscriptions"
-            ? await ReadGroupsAsync(store, serverId, link.LinkId, choices, ct).ConfigureAwait(false)
+            ? await ReadGroupsAsync(store, serverId, link.LinkId, choices, publicOnly, ct).ConfigureAwait(false)
             : [];
+        var otherViewGrants = await store.GetReplicaGrantsAsync(serverId, link.LinkId, ct, kind, !publicOnly).ConfigureAwait(false);
+        var otherViewGroups = kind == "subscriptions"
+            ? await store.GetReplicaGroupGrantsAsync(serverId, link.LinkId, ct, !publicOnly).ConfigureAwait(false)
+            : [];
+        var limit = Math.Max(0, FederationStore.MaxReplicaGrants - otherViewGrants.Length - otherViewGroups.Length);
         return Results.Ok(new FederationReplicaGrantAnswer(
             ids, [.. choices.Select(row => row.Choice).Where(one => one.Available || ids.Contains(one.ClientId))],
-            FederationStore.MaxReplicaGrants, LinkVersion(link.LinkId, state.Policy.Revision), groups));
+            limit, LinkVersion(link.LinkId, state.Policy.Revision, kind, publicOnly), groups));
     }
 
     private static async Task<ReplicaChoiceRow[]> ReadChoicesAsync(
-        AppDbContext db, long[] selected, string role, CancellationToken ct)
+        AppDbContext db, long[] selected, string role, bool publicOnly, CancellationToken ct)
     {
         var rows = await (
             from member in db.Clients.AsNoTracking()
             join endpoint in db.Configs.AsNoTracking() on member.ConfigId equals endpoint.Id
             where role == "configs" || member.SubscriptionId != "" || selected.Contains(member.Id)
-            let active = member.IsEnabled && endpoint.IsEnabled && member.PrivateKey != ""
+            let active = member.IsEnabled && endpoint.IsEnabled && (publicOnly || member.PrivateKey != "")
                 && endpoint.ListenPort > 0 && endpoint.ListenPort <= 65535
             orderby member.Name, endpoint.Name, member.Id
-            select new { member.Id, member.Name, InterfaceName = endpoint.Name, endpoint.Host, endpoint.PublicKey, member.SubscriptionId, Active = active })
+            select new
+            {
+                member.Id, member.Name, InterfaceName = endpoint.Name, endpoint.Host, ServerKey = endpoint.PublicKey,
+                ClientKey = publicOnly ? member.PublicKey : null, member.SubscriptionId, Active = active,
+            })
             .ToListAsync(ct).ConfigureAwait(false);
         return [.. rows.Select(one => new ReplicaChoiceRow(one.SubscriptionId, new FederationReplicaChoice(
             one.Id, one.Name, one.InterfaceName, one.Active && (role == "configs" || ClientRules.IsSubscription(one.SubscriptionId))
-                && FederationReplicaFeeds.EligibleHost(one.Host) && Curve25519.IsKey(one.PublicKey))))];
+                && FederationReplicaFeeds.EligibleHost(one.Host) && Curve25519.IsKey(one.ServerKey)
+                && (!publicOnly || Curve25519.IsKey(one.ClientKey)))))];
     }
 
     private static async Task<FederationReplicaGroupChoice[]> ReadGroupsAsync(
-        FederationStore store, Guid serverId, string linkId, ReplicaChoiceRow[] choices, CancellationToken ct)
+        FederationStore store, Guid serverId, string linkId, ReplicaChoiceRow[] choices, bool publicOnly, CancellationToken ct)
     {
-        var grants = await store.GetReplicaGroupGrantsAsync(serverId, linkId, ct).ConfigureAwait(false);
+        var grants = await store.GetReplicaGroupGrantsAsync(serverId, linkId, ct, publicOnly).ConfigureAwait(false);
         var bySource = grants.ToDictionary(one => Convert.ToHexString(one.SourceTokenHash), StringComparer.Ordinal);
         return [.. choices.Where(one => ClientRules.IsSubscription(one.SubscriptionId))
             .GroupBy(one => one.SubscriptionId, StringComparer.Ordinal)
@@ -100,7 +112,7 @@ internal static class FederationReplicaAdmin
     }
 
     private static async Task<IResult> SaveAsync(
-        Guid serverId, string? role, FederationReplicaGrantRequest request, HttpContext http, FederationStore store,
+        Guid serverId, string? role, string? view, FederationReplicaGrantRequest request, HttpContext http, FederationStore store,
         ClientStore clients, ConfigStore configs, AppDbContext db, FederationOperations operations, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
@@ -110,9 +122,10 @@ internal static class FederationReplicaAdmin
         }
 
         var kind = role ?? "subscriptions";
+        var publicOnly = view == "public";
         var groups = request.Groups ?? [];
         var expectedGroups = request.ExpectedGroupIds ?? [];
-        if (!ReplicaRole(kind) || request.ClientIds is not { } wanted || request.ExpectedClientIds is not { } expected
+        if (!ReplicaRole(kind) || !ReplicaView(view) || request.ClientIds is not { } wanted || request.ExpectedClientIds is not { } expected
             || !Valid(wanted) || !Valid(expected) || !Valid(groups, expectedGroups, kind)
             || wanted.Length + groups.Length > FederationStore.MaxReplicaGrants
             || expected.Length + expectedGroups.Length > FederationStore.MaxReplicaGrants)
@@ -127,17 +140,17 @@ internal static class FederationReplicaAdmin
         }
 
         if (await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false) is not { Credentials: { } link } state
-            || !CanSend(state, kind) || FederationProtocol.Address(state.Peer.HttpsAddress) is not { } panel)
+            || !CanSend(state, kind, publicOnly) || FederationProtocol.Address(state.Peer.HttpsAddress) is not { } panel)
         {
             return Results.NotFound();
         }
 
-        if (!string.Equals(request.ExpectedLinkVersion, LinkVersion(link.LinkId, state.Policy.Revision), StringComparison.Ordinal))
+        if (!string.Equals(request.ExpectedLinkVersion, LinkVersion(link.LinkId, state.Policy.Revision, kind, publicOnly), StringComparison.Ordinal))
         {
             return Changed();
         }
 
-        var grants = await store.GetReplicaGrantsAsync(serverId, link.LinkId, ct, kind).ConfigureAwait(false);
+        var grants = await store.GetReplicaGrantsAsync(serverId, link.LinkId, ct, kind, publicOnly).ConfigureAwait(false);
         var existing = grants.Select(one => one.ClientId).Order().ToArray();
         if (!existing.SequenceEqual(expected.Order()))
         {
@@ -148,7 +161,8 @@ internal static class FederationReplicaAdmin
         {
             if (await clients.FindAsync(id, ct).ConfigureAwait(false) is not { } member
                 || await configs.FindAsync(member.ConfigId, ct).ConfigureAwait(false) is not { } endpoint
-                || !FederationReplicaFeeds.Eligible(member, endpoint, kind))
+                || !(publicOnly ? FederationReplicaFeeds.EligiblePublic(member, endpoint, kind)
+                    : FederationReplicaFeeds.Eligible(member, endpoint, kind)))
             {
                 return Refuse(400, "federation-replica-selection", "select eligible configurations within the allowed limit");
             }
@@ -156,8 +170,8 @@ internal static class FederationReplicaAdmin
 
         if (groups.Any(one => one.GrantId is null))
         {
-            var rows = await ReadChoicesAsync(db, [], kind, ct).ConfigureAwait(false);
-            var choices = await ReadGroupsAsync(store, serverId, link.LinkId, rows, ct).ConfigureAwait(false);
+            var rows = await ReadChoicesAsync(db, [], kind, publicOnly, ct).ConfigureAwait(false);
+            var choices = await ReadGroupsAsync(store, serverId, link.LinkId, rows, publicOnly, ct).ConfigureAwait(false);
             if (groups.Any(one => one.GrantId is null && !choices.Any(choice => choice is { GrantId: null, Available: true }
                 && choice.AnchorClientId == one.AnchorClientId && choice.Version == one.Version)))
             {
@@ -165,34 +179,39 @@ internal static class FederationReplicaAdmin
             }
         }
 
-        var created = await store.SetReplicaSelectionsAsync(serverId, link.LinkId, wanted, expected, groups, expectedGroups, ct, kind)
+        var created = await store.SetReplicaSelectionsAsync(serverId, link.LinkId, wanted, expected, groups, expectedGroups, ct, kind, publicOnly)
             .ConfigureAwait(false);
         if (created is null)
         {
             return Changed();
         }
 
+        var prefix = publicOnly ? "api/federation/public" : "api/federation";
         var links = created.Clients.Select(one => new FederationReplicaLink(
-            one.ClientId, new Uri(panel, $"api/federation/{kind}/{one.Token}").AbsoluteUri))
+            one.ClientId, new Uri(panel, $"{prefix}/{kind}/{one.Token}").AbsoluteUri))
             .Concat(created.Groups.Select(one => new FederationReplicaLink(
-                one.AnchorClientId, new Uri(panel, $"api/federation/subscriptions/{one.Token}").AbsoluteUri, one.Id)))
+                one.AnchorClientId, new Uri(panel, $"{prefix}/subscriptions/{one.Token}").AbsoluteUri, one.Id)))
             .ToArray();
         var savedGroups = kind == "subscriptions"
-            ? await ReadGroupsAsync(store, serverId, link.LinkId, await ReadChoicesAsync(db, [], kind, ct).ConfigureAwait(false), ct).ConfigureAwait(false)
+            ? await ReadGroupsAsync(store, serverId, link.LinkId,
+                await ReadChoicesAsync(db, [], kind, publicOnly, ct).ConfigureAwait(false), publicOnly, ct).ConfigureAwait(false)
             : [];
         return Results.Ok(new FederationReplicaGrantSaved(wanted.Order().ToArray(), links, savedGroups));
     }
 
     private sealed record ReplicaChoiceRow(string SubscriptionId, FederationReplicaChoice Choice);
 
-    private static string LinkVersion(string linkId, long policyRevision) =>
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
-            FormattableString.Invariant($"ageo-replica-grant:{linkId}:{policyRevision}"))));
+    private static string LinkVersion(string linkId, long policyRevision, string role, bool publicOnly) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(publicOnly
+            ? FormattableString.Invariant($"ageo-public-replica-grant:{linkId}:{policyRevision}:{role}")
+            : FormattableString.Invariant($"ageo-replica-grant:{linkId}:{policyRevision}"))));
 
     private static bool ReplicaRole(string role) => role is "subscriptions" or "configs";
 
-    private static bool CanSend(FederationExchangeState state, string role) =>
-        FederationReplicaSync.CanSendOriginals(state, role);
+    private static bool ReplicaView(string? view) => view is null or "full" or "public";
+
+    private static bool CanSend(FederationExchangeState state, string role, bool publicOnly) =>
+        publicOnly ? FederationReplicaSync.CanSendPublic(state, role) : FederationReplicaSync.CanSendOriginals(state, role);
 
     private static bool Valid(long[] ids) =>
         ids.Length <= FederationStore.MaxReplicaGrants && ids.All(id => id > 0) && ids.Distinct().Count() == ids.Length;

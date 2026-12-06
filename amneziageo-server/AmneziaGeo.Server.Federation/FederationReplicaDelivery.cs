@@ -7,6 +7,8 @@ using AmneziaGeo.Server.Subscriptions;
 
 namespace AmneziaGeo.Server.Api.Subscriptions;
 
+internal sealed record FederationPublicAnswer(string View, string Role, FederationPublicProfile[] Profiles);
+
 internal static class FederationReplicaDelivery
 {
     internal static async Task WriteSubscriptionAsync(
@@ -14,13 +16,13 @@ internal static class FederationReplicaDelivery
         SubscriptionSettings settings, TimeProvider time, CancellationToken ct)
     {
         var document = await ReadAsync(context, token, store, protection, settings, time, "subscriptions", ct).ConfigureAwait(false);
-        if (document is null)
+        if (document?.Body is not { } body)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return;
         }
 
-        await SubscriptionAnswer.WriteNativeFeedAsync(context, document.Body, settings with { Title = string.Empty })
+        await SubscriptionAnswer.WriteNativeFeedAsync(context, body, settings with { Title = string.Empty })
             .ConfigureAwait(false);
     }
 
@@ -41,9 +43,37 @@ internal static class FederationReplicaDelivery
         await SubscriptionAnswer.WriteConfigLinkAsync(context, links[index], includeRevision: true).ConfigureAwait(false);
     }
 
+    internal static async Task WritePublicAsync(HttpContext context, string token, FederationStore store,
+        FederationReplicaProtection protection, SubscriptionSettings settings, TimeProvider time, string role, CancellationToken ct,
+        long? memberId = null)
+    {
+        var document = await ReadAsync(context, token, store, protection, settings, time, role, ct, publicOnly: true)
+            .ConfigureAwait(false);
+        if (document?.PublicProfiles is not { } profiles || !FederationReplicaSync.ValidPublicDocument(document))
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        if (memberId is { } id)
+        {
+            var profile = profiles.SingleOrDefault(item => item.MemberId == id);
+            if (profile is null)
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+
+            profiles = [profile];
+        }
+
+        await context.Response.WriteAsJsonAsync(new FederationPublicAnswer("public", role, profiles),
+            FederationProtocol.Json, ct).ConfigureAwait(false);
+    }
+
     private static async Task<FederationReplicaDocument?> ReadAsync(
         HttpContext context, string token, FederationStore store, FederationReplicaProtection protection,
-        SubscriptionSettings settings, TimeProvider time, string? role, CancellationToken ct)
+        SubscriptionSettings settings, TimeProvider time, string? role, CancellationToken ct, bool publicOnly = false)
     {
         var headers = context.Response.Headers;
         headers.CacheControl = "no-store";
@@ -58,9 +88,9 @@ internal static class FederationReplicaDelivery
 
         var hash = RefreshTokenStore.Fingerprint(token);
         var cutoff = time.GetUtcNow() - FederationReplicaSync.CacheLifetime;
-        var replica = await store.FindReplicaAsync(hash, cutoff, ct, role).ConfigureAwait(false);
+        var replica = await store.FindReplicaAsync(hash, cutoff, ct, role, publicOnly).ConfigureAwait(false);
         var encoded = Base64Url.EncodeToString(hash);
-        if (replica is null || protection.Read(encoded, replica.Body) is not { } body)
+        if (replica is null || replica.PublicOnly != publicOnly || protection.Read(encoded, replica.Body) is not { } body)
         {
             return null;
         }
@@ -73,8 +103,8 @@ internal static class FederationReplicaDelivery
         try
         {
             var document = JsonSerializer.Deserialize<FederationReplicaDocument>(body, FederationProtocol.Json);
-            return document is not null && document.Extended && document.TokenHash == encoded && document.DeliveryRole == replica.Role
-                ? document : null;
+            return document is not null && document.Extended && document.TokenHash == encoded
+                && document.DeliveryRole == replica.Role && document.IsPublic == publicOnly ? document : null;
         }
         catch (JsonException ex)
         {

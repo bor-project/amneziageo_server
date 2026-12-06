@@ -25,36 +25,60 @@ internal sealed class FederationReplicaFeeds(
         }
 
         var replicas = new List<FederationReplicaDocument>();
-        if (subscriptions.Current.IsEnabled && FederationReplicaSync.CanSendOriginals(state, "subscriptions"))
+        foreach (var role in new[] { "subscriptions", "configs" })
         {
-            await AddClientsAsync(replicas, state.Peer.Id, link.LinkId, "subscriptions", ct).ConfigureAwait(false);
-            if (version >= FederationReplicaSync.ExpandedVersion)
+            if (role == "subscriptions" ? !subscriptions.Current.IsEnabled : version < FederationReplicaSync.ExpandedVersion)
             {
-                await AddGroupsAsync(replicas, state.Peer.Id, link.LinkId, ct).ConfigureAwait(false);
+                continue;
             }
-        }
 
-        if (version >= FederationReplicaSync.ExpandedVersion
-            && FederationReplicaSync.CanSendOriginals(state, "configs"))
-        {
-            await AddClientsAsync(replicas, state.Peer.Id, link.LinkId, "configs", ct).ConfigureAwait(false);
+            if (FederationReplicaSync.CanSendOriginals(state, role))
+            {
+                await AddRoleAsync(replicas, state.Peer.Id, link.LinkId, role, version, ct, publicOnly: false).ConfigureAwait(false);
+            }
+
+            if (version == FederationReplicaSync.PublicVersion && FederationReplicaSync.CanSendPublic(state, role))
+            {
+                await AddRoleAsync(replicas, state.Peer.Id, link.LinkId, role, version, ct, publicOnly: true).ConfigureAwait(false);
+            }
         }
 
         return [.. replicas];
     }
 
-    private async Task AddClientsAsync(
-        List<FederationReplicaDocument> replicas, Guid peerId, string linkId, string role, CancellationToken ct)
+    private async Task AddRoleAsync(List<FederationReplicaDocument> replicas, Guid peerId, string linkId, string role,
+        int version, CancellationToken ct, bool publicOnly)
     {
-        var grants = await store.GetReplicaGrantsAsync(peerId, linkId, ct, role).ConfigureAwait(false);
+        await AddClientsAsync(replicas, peerId, linkId, role, ct, publicOnly).ConfigureAwait(false);
+        if (role == "subscriptions" && version >= FederationReplicaSync.ExpandedVersion)
+        {
+            await AddGroupsAsync(replicas, peerId, linkId, ct, publicOnly).ConfigureAwait(false);
+        }
+    }
+
+    private async Task AddClientsAsync(
+        List<FederationReplicaDocument> replicas, Guid peerId, string linkId, string role, CancellationToken ct, bool publicOnly)
+    {
+        var grants = await store.GetReplicaGrantsAsync(peerId, linkId, ct, role, publicOnly).ConfigureAwait(false);
         var outgoing = new List<FederationReplicaDocument>(grants.Length);
         foreach (var grant in grants)
         {
             var member = await clients.FindAsync(grant.ClientId, ct).ConfigureAwait(false);
             if (member is null || !Matches(member, grant.SourceTokenHash) || ledger.IsSpent(member)
                 || await configs.FindAsync(member.ConfigId, ct).ConfigureAwait(false) is not { } endpoint
-                || !Eligible(member, endpoint, role))
+                || !CanExport(member, endpoint, role, publicOnly))
             {
+                continue;
+            }
+
+            var hash = Base64Url.EncodeToString(grant.TokenHash);
+            if (publicOnly)
+            {
+                if (await feed.PublicReplicaAsync(endpoint, member, ct).ConfigureAwait(false) is { } profile)
+                {
+                    outgoing.Add(PublicDocument(hash, role, [profile]));
+                }
+
                 continue;
             }
 
@@ -64,17 +88,18 @@ internal sealed class FederationReplicaFeeds(
                 throw new InvalidDataException("A federated configuration exceeds the export limit.");
             }
 
-            outgoing.Add(new FederationReplicaDocument(Base64Url.EncodeToString(grant.TokenHash), body,
+            outgoing.Add(new FederationReplicaDocument(hash, body,
                 role == "configs" ? [member.Id] : null, role == "configs" ? role : null));
         }
 
-        var current = await store.GetReplicaGrantsAsync(peerId, linkId, ct, role).ConfigureAwait(false);
+        var current = await store.GetReplicaGrantsAsync(peerId, linkId, ct, role, publicOnly).ConfigureAwait(false);
         AddCurrent(replicas, outgoing, current.Select(item => item.TokenHash));
     }
 
-    private async Task AddGroupsAsync(List<FederationReplicaDocument> replicas, Guid peerId, string linkId, CancellationToken ct)
+    private async Task AddGroupsAsync(List<FederationReplicaDocument> replicas, Guid peerId, string linkId,
+        CancellationToken ct, bool publicOnly)
     {
-        var grants = await store.GetReplicaGroupGrantsAsync(peerId, linkId, ct).ConfigureAwait(false);
+        var grants = await store.GetReplicaGroupGrantsAsync(peerId, linkId, ct, publicOnly).ConfigureAwait(false);
         var outgoing = new List<FederationReplicaDocument>(grants.Length);
         var endpoints = await configs.ListAsync(ct).ConfigureAwait(false);
         foreach (var grant in grants)
@@ -82,7 +107,7 @@ internal sealed class FederationReplicaFeeds(
             var anchor = await clients.FindAsync(grant.AnchorClientId, ct).ConfigureAwait(false);
             if (anchor is null || !Matches(anchor, grant.SourceTokenHash))
             {
-                var active = await store.GetReplicaGroupGrantsAsync(peerId, linkId, ct).ConfigureAwait(false);
+                var active = await store.GetReplicaGroupGrantsAsync(peerId, linkId, ct, publicOnly).ConfigureAwait(false);
                 if (active.Any(item => item.Id == grant.Id))
                 {
                     throw new InvalidDataException("A federated subscription changed during export.");
@@ -99,14 +124,25 @@ internal sealed class FederationReplicaFeeds(
 
             var ids = new List<long>(members.Count);
             var links = new List<string>(members.Count);
+            var profiles = new List<FederationPublicProfile>(members.Count);
             var bytes = 0;
             var copies =
                 from endpoint in endpoints
                 join member in members on endpoint.Id equals member.ConfigId
-                where Eligible(member, endpoint) && !ledger.IsSpent(member)
+                where CanExport(member, endpoint, "subscriptions", publicOnly) && !ledger.IsSpent(member)
                 select (endpoint, member);
             foreach (var (endpoint, member) in copies)
             {
+                if (publicOnly)
+                {
+                    if (await feed.PublicReplicaAsync(endpoint, member, ct).ConfigureAwait(false) is { } view)
+                    {
+                        profiles.Add(view);
+                    }
+
+                    continue;
+                }
+
                 var config = await feed.ReplicaAsync(endpoint, member, ct).ConfigureAwait(false);
                 var profile = config.Links.Single();
                 bytes += profile.Length + (links.Count > 0 ? 1 : 0);
@@ -119,7 +155,7 @@ internal sealed class FederationReplicaFeeds(
                 links.Add(profile);
             }
 
-            if (links.Count > 0)
+            if (links.Count > 0 || profiles.Count > 0)
             {
                 var confirm = await clients.SubscribedAsync(anchor.SubscriptionId, ct).ConfigureAwait(false);
                 if (!members.Select(item => (item.Id, item.UpdatedUtc)).SequenceEqual(confirm.Select(item => (item.Id, item.UpdatedUtc))))
@@ -127,19 +163,45 @@ internal sealed class FederationReplicaFeeds(
                     throw new InvalidDataException("A federated subscription changed during export.");
                 }
 
-                var body = new ClientFeed(links, 0, 0, 0).Body;
-                outgoing.Add(new FederationReplicaDocument(Base64Url.EncodeToString(grant.TokenHash), body, [.. ids]));
+                var hash = Base64Url.EncodeToString(grant.TokenHash);
+                outgoing.Add(publicOnly ? PublicDocument(hash, "subscriptions", [.. profiles])
+                    : new FederationReplicaDocument(hash, new ClientFeed(links, 0, 0, 0).Body, [.. ids]));
             }
         }
 
-        var current = await store.GetReplicaGroupGrantsAsync(peerId, linkId, ct).ConfigureAwait(false);
+        var current = await store.GetReplicaGroupGrantsAsync(peerId, linkId, ct, publicOnly).ConfigureAwait(false);
         AddCurrent(replicas, outgoing, current.Select(item => item.TokenHash));
     }
 
+    private static FederationReplicaDocument PublicDocument(string hash, string role, FederationPublicProfile[] profiles)
+    {
+        var document = new FederationReplicaDocument(hash, Role: role == "configs" ? role : null, PublicProfiles: profiles);
+        if (!FederationReplicaSync.ValidPublicDocument(document))
+        {
+            throw new InvalidDataException("A federated public configuration exceeds the export limit.");
+        }
+
+        return document;
+    }
+
+    private static bool CanExport(TunnelClient client, ServerConfig endpoint, string role, bool publicOnly) =>
+        publicOnly ? EligiblePublic(client, endpoint, role) : Eligible(client, endpoint, role);
+
     internal static bool Eligible(TunnelClient client, ServerConfig endpoint, string role = "subscriptions") =>
+        EligibleClient(client, endpoint, role) && Curve25519.IsKey(client.PrivateKey);
+
+    internal static bool EligiblePublic(TunnelClient client, ServerConfig endpoint, string role = "subscriptions") =>
+        EligibleClient(client, endpoint, role) && Curve25519.IsKey(client.PublicKey) && client.Address.Count > 0
+        && !RepeatsSecret(client.PublicKey, client, endpoint) && !RepeatsSecret(endpoint.PublicKey, client, endpoint);
+
+    private static bool EligibleClient(TunnelClient client, ServerConfig endpoint, string role) =>
         client.IsEnabled && endpoint.IsEnabled && client.ConfigId == endpoint.Id
-        && (role == "configs" || ClientRules.IsSubscription(client.SubscriptionId)) && Curve25519.IsKey(client.PrivateKey)
+        && (role == "configs" || ClientRules.IsSubscription(client.SubscriptionId))
         && EligibleHost(endpoint.Host) && Curve25519.IsKey(endpoint.PublicKey) && endpoint.ListenPort is > 0 and <= 65535;
+
+    private static bool RepeatsSecret(string key, TunnelClient client, ServerConfig endpoint) =>
+        key == client.PrivateKey || key == client.PresharedKey || key == endpoint.PrivateKey
+        || key == endpoint.PresharedKey || key == endpoint.Obfuscation.HeaderProtectionKey;
 
     internal static bool EligibleHost(string host) => FederationReplicaFormat.EligibleHost(host);
 

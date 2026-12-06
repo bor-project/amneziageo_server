@@ -145,33 +145,52 @@ edited environment by restarting the package service or recreating its container
 ## Replicate subscriptions and configurations
 
 On the issuing panel, open a linked server with **Subscriptions** or **Configurations** set to **Send**
-or **Both**. Enable **Trusted server** for that role. Select individual profiles or, in **Subscription
-replication**, select an existing subscription to share all its profiles through one mirror URL. The
-group follows changes to the original subscription, including profiles added later. Selecting an individual
-profile still creates an independent grant. Up to 16 grants can be configured per role. One shared subscription
-can contain up to 64 profiles, subject to the size limit of the exchange.
+or **Both**. Select individual profiles or a subscription containing multiple profiles. Group grants
+follow the source subscription as profiles are added or removed. Each role supports up to 16 grants
+across both views. A shared subscription can contain up to 64 profiles, subject to the exchange size limit.
 
-An administrator needs `access:write`, `routing:write` and `clients:write`. Saving a new grant over
-HTTPS displays a copyable mirror link once. A grant includes the private keys and credentials in the
-original exports. Treat mirror links as credentials and omit the federation subscription and configuration
-paths from reverse proxy access logs.
+| View | Permission | Contents |
+|---|---|---|
+| Public details | Explicit selection on a paired link | Client and server public keys, assigned addresses, endpoint, allowed IP ranges, IP addresses of DNS servers, MTU and keepalive. |
+| Full copy | **Trusted server** for the sending role and explicit selection | Original configuration with its client private key and connection credentials. |
 
-Use **Check now** or wait for the next scheduled exchange to activate the links. A subscription link serves the
-native bundle at `api/federation/subscriptions/{token}`. The related direct URL for a grouped member is
-`api/federation/configs/{token}/{memberId}`. A single-profile grant has the direct URL
-`api/federation/configs/{token}`. The **Configurations** role grants direct downloads only. Existing
-single-profile subscriptions continue to exchange with older peers. Upgrade both ends for whole subscriptions
-or the Configurations role.
+A public grant remains public if you enable trust later. To send a full copy, select the publication
+separately. Revoking trust retires full grants for the role and preserves its public grants. A receive
+role can store and serve each allowed view according to **Receive copies** and **Serve copies to clients**.
 
-The receiver checks role and direction independently for each link and stores a complete valid snapshot.
-It can deliver the original VPN endpoint and keys over HTTPS while the issuer is unavailable. Copies remain
-available for up to 24 hours since the last accepted snapshot. Removing a grant or rotating the original
-subscription token removes the copy at the next successful exchange. Removing the link on the receiving side
-stops delivery there. A former recipient may retain a disclosed client key. Rotate that key to revoke its VPN access.
+An administrator needs `access:write`, `routing:write` and `clients:write`. Saving a grant over HTTPS
+displays its mirror link once. Keep both types of mirror links private and omit the federation subscription
+and configuration paths from reverse proxy access logs.
+
+Use **Check now** or wait for the next scheduled exchange. Public links under
+`api/federation/public/subscriptions/{token}` and `api/federation/public/configs/{token}` return JSON
+metadata. Public data contains no private keys, preshared keys, proxy credentials, or original subscription
+tokens. A public link cannot be used to import a VPN profile or recover a key. Both servers must support
+replica protocol v3 to exchange public detail copies.
+
+Full subscription links use `api/federation/subscriptions/{token}`. The related direct URL for
+a grouped member is `api/federation/configs/{token}/{memberId}`. A single-profile grant has the direct URL
+`api/federation/configs/{token}`. The **Configurations** role grants direct downloads only. Full copies
+continue to exchange with older peers that support the applicable role and replica format.
+
+On standalone subscription and configuration servers, use the local CLI with the service settings and an
+existing publication ID file. `grant-public` and `revoke-public` manage public detail copies.
+`grant` and `revoke` manage full copies.
+
+~~~bash
+federation grant-public <peer-id> <publication-id-file>
+federation revoke-public <peer-id> <publication-id-file>
+~~~
+
+The receiver checks role and direction independently for each link and stores complete valid snapshots.
+Copies remain available for up to 24 hours since the last accepted snapshot. Removing a grant or rotating
+the original subscription token removes the copy at the next successful exchange. Removing the link on
+the receiving side stops delivery there. A former recipient may retain a disclosed client key. Rotate that
+key to revoke its VPN access.
 
 Received copies cannot be granted onward. Update and VPN-only links do not exchange subscriptions or
-configuration exports. Manual import of a mirror link is available now. Automatic selection of a backup URL
-by the client is tracked separately.
+configuration exports. Manual import of a full mirror link is available now. Automatic selection of a backup
+URL by the client is tracked separately.
 
 ## IPv4 and IPv6 transport
 

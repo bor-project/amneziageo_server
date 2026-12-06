@@ -72,7 +72,12 @@ export function FederationPolicyCard({ peer, policy, canShare }: {
         previous?.map((one) => one.serverId === updated.serverId ? updated : one))
       for (const { role } of trustChanges) {
         if (sharesProfiles(role)) {
-          cache.removeQueries({ queryKey: replicationKey(peer.serverId, role) })
+          cache.removeQueries({ queryKey: replicationKey(peer.serverId, role, "full") })
+        }
+      }
+      for (const { role } of updated.roles) {
+        if (sharesProfiles(role)) {
+          void cache.invalidateQueries({ queryKey: replicationKey(peer.serverId, role) })
         }
       }
       setDraft(null)

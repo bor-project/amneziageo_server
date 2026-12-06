@@ -48,7 +48,7 @@ internal static class FederationReplicaFormat
         var budget = MaxLinkDocumentLength;
         foreach (var link in links)
         {
-            if (!ValidLink(link, ref budget))
+            if (!ReadLink(link, ref budget, null, out _))
             {
                 return null;
             }
@@ -57,8 +57,21 @@ internal static class FederationReplicaFormat
         return links;
     }
 
-    private static bool ValidLink(string link, ref int budget)
+    internal static FederationPublicProfile? PublicProfile(long memberId, string link)
     {
+        if (link.Length is <= 6 or > FederationReplicaSync.MaxDocumentBytes
+            || !link.StartsWith(LinkScheme, StringComparison.Ordinal) || !Base64Url.IsValid(link.AsSpan(LinkScheme.Length)))
+        {
+            return null;
+        }
+
+        var budget = MaxLinkDocumentLength;
+        return ReadLink(link, ref budget, memberId, out var profile) ? profile : null;
+    }
+
+    private static bool ReadLink(string link, ref int budget, long? memberId, out FederationPublicProfile? profile)
+    {
+        profile = null;
         try
         {
             var packed = Base64Url.DecodeFromChars(link.AsSpan(LinkScheme.Length));
@@ -86,7 +99,7 @@ internal static class FederationReplicaFormat
                 }
 
                 using var document = JsonDocument.Parse(text, DocumentOptions);
-                return ValidDocument(document.RootElement);
+                return ReadDocument(document.RootElement, memberId, out profile);
             }
             finally
             {
@@ -128,8 +141,9 @@ internal static class FederationReplicaFormat
         }
     }
 
-    private static bool ValidDocument(JsonElement document)
+    private static bool ReadDocument(JsonElement document, long? memberId, out FederationPublicProfile? profile)
     {
+        profile = null;
         var container = Text(document, "defaultContainer");
         var protocol = container switch
         {
@@ -159,9 +173,40 @@ internal static class FederationReplicaFormat
         var head = ConfigLines.Head(config);
         var peers = ConfigLines.Blocks(config);
         var key = ConfigLines.Value(head, "PrivateKey");
-        return Curve25519.IsKey(key) && key == Text(last.RootElement, "client_priv_key")
-            && peers.Count == 1 && Curve25519.IsKey(Text(last.RootElement, "server_pub_key"))
-            && ConfigLines.Value(peers[0].Values, "PublicKey") == Text(last.RootElement, "server_pub_key");
+        var serverKey = Text(last.RootElement, "server_pub_key");
+        if (!Curve25519.IsKey(key) || key != Text(last.RootElement, "client_priv_key") || peers.Count != 1
+            || serverKey is null || !Curve25519.IsKey(serverKey)
+            || ConfigLines.Value(peers[0].Values, "PublicKey") != serverKey)
+        {
+            return false;
+        }
+
+        if (memberId is not { } id)
+        {
+            return true;
+        }
+
+        var peer = peers[0].Values;
+        if (serverKey == key || serverKey == ConfigLines.Value(peer, "PresharedKey")
+            || serverKey == ConfigLines.Value(head, "HeaderProtectionKey"))
+        {
+            return false;
+        }
+
+        var privateKey = Curve25519.Bytes(key);
+        try
+        {
+            var clientKey = Convert.ToBase64String(Curve25519.PublicOf(privateKey));
+            profile = FederationPublicProfile.Create(id, clientKey, serverKey, host, number,
+                ConfigLines.Parts(ConfigLines.Value(head, "Address")), ConfigLines.Parts(ConfigLines.Value(peer, "AllowedIPs")),
+                ConfigLines.Parts(ConfigLines.Value(head, "DNS")), ConfigLines.Number(head, "MTU", 0),
+                ConfigLines.Number(peer, "PersistentKeepalive", 0));
+            return profile is not null;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(privateKey);
+        }
     }
 
     private static bool ValidText(string config)
