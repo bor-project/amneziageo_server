@@ -1,5 +1,6 @@
 import { Fragment } from "react"
 import { useSearchParams } from "react-router-dom"
+import { complaint } from "@/api/auth"
 import { useJournal, useVersions } from "@/api/diagnostics"
 import type { JournalEntry } from "@/api/diagnostics"
 import { useHealth } from "@/api/health"
@@ -19,9 +20,11 @@ export function Diagnostics() {
   const t = useText()
   const [params, setParams] = useSearchParams()
   const connections = params.get("log") === "connections"
+  const reference = params.get("entry")
 
   function pick(value: string) {
     const kept = new URLSearchParams(params)
+    kept.delete("entry")
 
     if (value === "connections") {
       kept.set("log", value)
@@ -47,18 +50,18 @@ export function Diagnostics() {
   return (
     <div className="mt-4 flex flex-col gap-4">
       {connections ? <AccessHead lead={picker} /> : <div className={`px-4 py-3 ${card}`}>{picker}</div>}
-      {connections ? <AccessLog /> : <Events />}
+      {connections ? <AccessLog /> : <Events reference={reference} showAll={() => pick("events")} />}
     </div>
   )
 }
 
-function Events() {
+function Events({ reference, showAll }: { reference: string | null; showAll: () => void }) {
   const t = useText()
   const language = useLanguage()
   const health = useHealth()
   const overview = useOverview()
   const versions = useVersions()
-  const journal = useJournal()
+  const journal = useJournal(reference)
   const roomy = useAbove(wideQuery)
   const tunnel = overview.data?.tunnel
   const known = versions.data
@@ -95,7 +98,7 @@ function Events() {
 
   return (
     <>
-      <div className={`px-4 py-3 ${card}`}>
+      {reference === null && <div className={`px-4 py-3 ${card}`}>
         <div className="text-sm font-semibold text-ink-soft">{t("diagnostics.versions")}</div>
         <div className="mt-2 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
           {rows.map(([caption, value]) => (
@@ -105,17 +108,20 @@ function Events() {
             </Fragment>
           ))}
         </div>
-      </div>
+      </div>}
 
       <div className={card}>
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <span className="text-sm font-semibold text-ink-soft">{t("diagnostics.log")}</span>
-          <button type="button" onClick={() => void journal.refetch()} className={secondary}>
-            {t("diagnostics.refresh")}
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+          <span className="text-sm font-semibold text-ink-soft">{t(reference === null ? "diagnostics.log" : "diagnostics.entry")}</span>
+          {reference === null
+            ? <button type="button" onClick={() => void journal.refetch()} className={secondary}>{t("diagnostics.refresh")}</button>
+            : <button type="button" onClick={showAll} className={secondary}>{t("diagnostics.allEntries")}</button>}
         </div>
 
-        {journal.data?.length === 0 && <div className="px-4 py-6 text-sm text-muted">{t("diagnostics.empty")}</div>}
+        {journal.isError && <div className="px-4 py-6 text-sm text-alarm" role="alert">{t(complaint(journal.error))}</div>}
+        {journal.data?.length === 0 && (
+          <div className="px-4 py-6 text-sm text-muted">{t(reference === null ? "diagnostics.empty" : "diagnostics.entryMissing")}</div>
+        )}
 
         {journal.data && journal.data.length > 0 && (
           <div className="max-h-[60vh] overflow-auto">

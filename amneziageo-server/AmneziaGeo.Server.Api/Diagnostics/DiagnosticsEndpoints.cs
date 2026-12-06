@@ -1,6 +1,9 @@
 using System.Runtime.InteropServices;
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Auth;
+using AmneziaGeo.Server.Core.Diagnostics;
+using AmneziaGeo.Server.Dal;
+using Microsoft.Data.Sqlite;
 
 namespace AmneziaGeo.Server.Api.Diagnostics;
 
@@ -23,9 +26,30 @@ public static class DiagnosticsEndpoints
 
         var reading = routes.MapGroup("/api/diagnostics").RequireScope(Scopes.ManageAccess);
         reading.MapGet("/", ReadAsync);
-        reading.MapGet("/log", (PanelJournal journal) => Results.Ok(journal.Latest()));
+        reading.MapGet("/log", Log);
 
         return routes;
+    }
+
+    private static IResult Log(Guid? reference, PanelJournal journal, JournalRecords records, ILoggerFactory loggerFactory)
+    {
+        if (reference is not { } id)
+        {
+            return Results.Ok(journal.Latest());
+        }
+
+        try
+        {
+            var entry = journal.Find(id) ?? records.Find(id);
+
+            return Results.Ok(entry is null ? Array.Empty<JournalEntry>() : new[] { entry });
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            loggerFactory.CreateLogger(nameof(DiagnosticsEndpoints)).LogDebug(ex, "The journal reference was not read");
+
+            return Results.Ok(Array.Empty<JournalEntry>());
+        }
     }
 
     private static async Task<IResult> ReadAsync(CancellationToken ct)

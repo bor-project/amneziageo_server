@@ -65,6 +65,26 @@ public sealed class PanelJournal : ILoggerProvider
     }
 
     /// <summary>
+    /// Returns the kept record with the requested reference.
+    /// </summary>
+    public JournalEntry? Find(Guid reference)
+    {
+        lock (_sync)
+        {
+            for (var back = 1; back <= _count; back++)
+            {
+                var entry = _entries[(_next - back + _entries.Length) % _entries.Length];
+                if (entry.Reference == reference)
+                {
+                    return entry;
+                }
+            }
+
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Keeps a record in place of the oldest one once the journal is full and puts it in line for the file.
     /// </summary>
     public void Keep(JournalEntry entry)

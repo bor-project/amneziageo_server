@@ -11,22 +11,28 @@ export function ServicesAlert() {
   const report = useServices(holds(user, scopes.readState)).data
   const down = report?.services.filter((one) => one.faults.length > 0).length ?? 0
 
-  if (down === 0) {
-    return null
-  }
-
-  const told = t("services.alert", { count: down })
+  const dns = report?.dnsFailures?.length ?? 0
+  const dnsErrors = report?.dnsFailures?.filter((one) => one.severity === "error").length ?? 0
 
   return (
-    <Link
-      to="/#service-issues"
-      title={told}
-      aria-label={told}
-      className="flex items-center gap-1.5 rounded-full border border-alarm-line bg-alarm-soft px-2.5 py-1 text-xs font-medium text-alarm"
-    >
+    <>
+      {down > 0 && <Alert count={down} title={t("services.alert", { count: down })} />}
+      {dnsErrors > 0
+        ? <Alert count={dnsErrors} title={t("services.dnsAlert", { count: dnsErrors })} />
+        : dns > 0 && <Alert count={dns} title={t("services.dnsWarning", { count: dns })} warning />}
+    </>
+  )
+}
+
+function Alert({ count, title, warning = false }: { count: number; title: string; warning?: boolean }) {
+  const tone = warning ? "border-warn bg-warn-soft text-warn" : "border-alarm-line bg-alarm-soft text-alarm"
+
+  return (
+    <Link to="/#service-issues" title={title} aria-label={title}
+      className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${tone}`}>
       <Mark />
-      <span className="max-sm:hidden">{told}</span>
-      <span className="sm:hidden">{down}</span>
+      <span className="max-sm:hidden">{title}</span>
+      <span className="sm:hidden">{count}</span>
     </Link>
   )
 }

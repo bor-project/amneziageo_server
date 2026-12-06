@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { client } from "./client"
+import type { DnsRouteFailure } from "./dns"
 
 export interface Portion {
   used: number
@@ -83,6 +84,7 @@ export interface ServiceHealth {
 }
 
 export interface ServicesReport {
+  dnsFailures?: DnsRouteFailure[]
   checked: string | null
   services: ServiceHealth[]
   panelPort: number

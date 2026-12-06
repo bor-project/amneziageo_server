@@ -15,7 +15,7 @@ public sealed class DnsState
 
     private string? _fault;
 
-    private string? _way;
+    private DnsFailureReport? _failures;
 
     private DnsSettings? _settings;
 
@@ -50,9 +50,9 @@ public sealed class DnsState
     public string? Fault => Volatile.Read(ref _fault);
 
     /// <summary>
-    /// What is wrong with the way out the questions take, or null.
+    /// Returns the failures of the routed name servers.
     /// </summary>
-    public string? Way => Volatile.Read(ref _way);
+    public IReadOnlyList<DnsRouteFailure> DnsFailures => Volatile.Read(ref _failures)?.Read() ?? [];
 
     /// <summary>
     /// The settings the resolver runs with, switched on only while the routing needs it, clients pick it or clients
@@ -158,15 +158,14 @@ public sealed class DnsState
     {
         Volatile.Write(ref _listening, []);
         Volatile.Write(ref _fault, fault);
-        Volatile.Write(ref _way, null);
         StartedUtc = null;
         IsRunning = false;
     }
 
     /// <summary>
-    /// Keeps what is wrong with the way out the questions take.
+    /// Sets the source of routed DNS failures.
     /// </summary>
-    public void Leaves(string? fault) => Volatile.Write(ref _way, fault);
+    public void Observe(DnsFailureReport failures) => Volatile.Write(ref _failures, failures);
 
     /// <summary>
     /// Counts a question the resolver took.

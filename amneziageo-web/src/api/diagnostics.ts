@@ -23,9 +23,9 @@ export function useVersions() {
   })
 }
 
-export function useJournal() {
+export function useJournal(reference: string | null) {
   return useQuery({
-    queryKey: ["diagnostics", "log"],
-    queryFn: async () => (await client.get<JournalEntry[]>("/diagnostics/log")).data,
+    queryKey: ["diagnostics", "log", reference],
+    queryFn: async () => (await client.get<JournalEntry[]>("/diagnostics/log", { params: { reference } })).data,
   })
 }

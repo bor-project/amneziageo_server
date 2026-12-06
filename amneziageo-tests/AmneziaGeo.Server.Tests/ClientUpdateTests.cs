@@ -154,7 +154,7 @@ public sealed class ClientUpdateTests : IDisposable
             true,
             new HashSet<string>(StringComparer.Ordinal),
             new Dictionary<ServicePort, string> { [new ServicePort(FirewallPlan.Tcp, 8444)] = PortState.Closed },
-            new ResolverFacts(false, false, 0, string.Empty, string.Empty),
+            new ResolverFacts(false, false, 0, string.Empty),
             []);
 
         var off = ServiceChecks.Of(facts, now);

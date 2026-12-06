@@ -11,6 +11,7 @@ import { scopes } from "@/api/scopes"
 import { AppCaption } from "@/components/AppMark"
 import { DnsOutcome, DnsPick, DnsServers } from "@/components/DnsField"
 import { DnsMark } from "@/components/DnsMark"
+import { DnsRouteFailures } from "@/components/DnsRouteFailures"
 import { clientsOfWords, clientWords, counted, fewNames, lacksServers, levelOf, ruleWords, templateWords } from "@/components/dnsWords"
 import { Box, Count, ListLine, Part, Pick, Shown } from "@/components/fields"
 import { ResolverTrouble } from "@/components/ResolverTrouble"
@@ -37,7 +38,7 @@ export function Dns() {
       )}
       {resolver.data && (
         <>
-          <Watch state={resolver.data.state} />
+          <Watch state={resolver.data.state} mayReadJournal={holds(user, scopes.manageAccess)} />
           <Editor settings={resolver.data} may={may} />
         </>
       )}
@@ -45,14 +46,14 @@ export function Dns() {
   )
 }
 
-function Watch({ state }: { state: DnsState }) {
+function Watch({ state, mayReadJournal }: { state: DnsState; mayReadJournal: boolean }) {
   const t = useText()
   const language = useLanguage()
 
   return (
     <div className="flex flex-col gap-3.5">
       <div className="grid gap-3.5 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
-        <Box caption={t("dns.state")}>
+        <Box caption={t("services.dns")}>
           <div className={state.isRunning ? "text-[15px] text-good" : "text-[15px] text-muted"}>
             {t(state.isRunning ? "dns.running" : "dns.stopped")}
           </div>
@@ -83,6 +84,7 @@ function Watch({ state }: { state: DnsState }) {
       </div>
 
       {state.fault.length > 0 && <div className="text-sm text-alarm">{state.fault}</div>}
+      <DnsRouteFailures failures={state.dnsFailures ?? []} mayReadJournal={mayReadJournal} />
     </div>
   )
 }

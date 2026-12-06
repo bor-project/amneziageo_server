@@ -106,6 +106,22 @@ public class PanelJournalTests
         Assert.Equal(JournalDefaults.LongestMessage, journal.Latest()[0].Message.Length);
     }
 
+    [Fact]
+    public void AReferenceFindsItsRecordWhileItStaysInMemory()
+    {
+        var journal = new PanelJournal(2, TimeProvider.System);
+        var reference = Guid.NewGuid();
+        var record = Made("DNS routing warning") with { Reference = reference };
+        journal.Keep(record);
+        journal.Keep(Made("next"));
+
+        Assert.Equal(record, journal.Find(reference));
+
+        journal.Keep(Made("newest"));
+
+        Assert.Null(journal.Find(reference));
+    }
+
     private static List<JournalEntry> Waiting(PanelJournal journal)
     {
         var waiting = new List<JournalEntry>();
