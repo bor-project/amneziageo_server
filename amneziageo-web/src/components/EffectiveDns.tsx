@@ -12,6 +12,7 @@ export function DnsChoiceLabel({ rule }: { rule: DnsFields }) {
   const t = useText()
   if (rule.dnsMode === "skip") { return <>{t("routing.dnsSkip")}</> }
   const choice = dnsChoice({ ...rule, dnsMode: rule.dnsMode })
+  if (choice === "system") { return <>{t("dns.system")}</> }
   return <>{dnsPresets.find((one) => one.key === choice)?.name ?? t(choice === "default" ? "routing.dnsDefault" : "routing.dnsCustom")}</>
 }
 
@@ -21,10 +22,14 @@ export function EffectiveDns({ rule, entry }: { rule: DnsFields; entry: Pick<Ent
   const balancers = useBalancers()
   const defaults = useDnsDefaults()
   if (rule.dnsMode === "skip") { return null }
-  if (outbounds.data === undefined || balancers.data === undefined || defaults.data === undefined) {
-    return <span className="text-muted">{t(outbounds.error || balancers.error || defaults.error ? "error.failed" : "page.loading")}</span>
+  const system = rule.dnsMode === "system"
+  const servers = system ? [] : outbounds.data
+  const groups = system ? [] : balancers.data
+  if (defaults.data === undefined || servers === undefined || groups === undefined) {
+    const error = defaults.error || (!system && (outbounds.error || balancers.error))
+    return <span className="text-muted">{t(error ? "error.failed" : "page.loading")}</span>
   }
-  const policy = dnsPolicy({ ...rule, dnsMode: rule.dnsMode }, entry, outbounds.data, balancers.data, defaults.data.servers)
+  const policy = dnsPolicy({ ...rule, dnsMode: rule.dnsMode }, entry, servers, groups, defaults.data.servers)
   return <DnsPolicyView policy={policy} />
 }
 

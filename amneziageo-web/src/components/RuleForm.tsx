@@ -33,7 +33,7 @@ export function RuleForm({ start, self, returning, pending, error, onSave, onCan
   const edited = !same(draft, start)
   const { leave, prompt } = useEditorExit(edited, pending)
   const [choice, setChoice] = useState<DnsChoice>(dnsChoice(start))
-  const hasDns = draft.dnsMode === "default" || draft.dns.length > 0 || Object.values(draft.dnsMembers).some((values) => values.length > 0)
+  const hasDns = draft.dnsMode !== "custom" || draft.dns.length > 0 || Object.values(draft.dnsMembers).some((values) => values.length > 0)
   const hasTargets = draft.targets.length > 0 || self !== undefined && start.targets.length === 0
 
   function put(change: Partial<TrafficRuleDraft>) {
@@ -50,6 +50,7 @@ export function RuleForm({ start, self, returning, pending, error, onSave, onCan
     <Part title={t("tab.dns")}>
       <div className="sm:col-span-2"><Pick id="rule-dns-mode" caption={t("tab.dns")} value={choice} onChange={(value) => { setChoice(value as DnsChoice); put(dnsChosen(draft, value as DnsChoice)) }}>
         <option value="default">{t("routing.dnsDefaultFromHandling")}</option>
+        <option value="system">{t("dns.system")}</option>
         {dnsPresets.map((one) => <option key={one.key} value={one.key}>{one.name} · {one.servers.join(", ")}</option>)}
         <option value="custom">{t("routing.dnsCustom")}</option>
       </Pick></div>

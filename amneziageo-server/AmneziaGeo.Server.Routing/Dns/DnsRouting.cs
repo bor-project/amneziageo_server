@@ -108,6 +108,11 @@ public static class DnsRouting
             ? new DnsFailureSource("rule", criterion.Id, criterion.Name)
             : entry;
         var system = new DnsFailureSource("system", null, string.Empty);
+        if (criterion?.DnsMode == TrafficDnsMode.System)
+        {
+            return Identified(ForSystem(plan), plan, question, system, null);
+        }
+
         if (leg.IsDirect)
         {
             return Identified(Resolve(inherited ? plan.HostDns : servers, DnsWay.Host, inherited),

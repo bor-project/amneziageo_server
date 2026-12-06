@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <Version>0.0.3.79</Version>
+    <Version>0.0.3.80</Version>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(ReleaseChannel)' != ''">
