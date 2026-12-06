@@ -185,7 +185,7 @@ export function Dashboard() {
             <Fact title={t("overview.threads")} value={String(data.panelThreads)} />
           </Group>
 
-          <Addresses list={data.addresses} />
+          {data.addresses.length > 0 && <Addresses list={data.addresses} />}
         </div>
 
         {keeps && <Backup />}
