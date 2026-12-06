@@ -9,6 +9,7 @@ import { useTail } from "@/components/crumbs"
 import { Dialog } from "@/components/Dialog"
 import { FederationExchangeCard } from "@/components/FederationExchangeCard"
 import { FederationPolicyCard } from "@/components/FederationPolicyCard"
+import { FederationRecoveryCard } from "@/components/FederationRecoveryCard"
 import { FederationReplicationCard } from "@/components/FederationReplicationCard"
 import { federationDirections, federationRoles } from "@/components/federationWords"
 import { card, danger, footer, label, secondary, toolRisky } from "@/components/styles"
@@ -84,9 +85,12 @@ export function FederationPeerPage() {
         </ul>
       </section>}
     </div>
-    {peer.exchange?.enabled && peer.policy && <FederationPolicyCard key={peer.serverId + peer.pairedAt}
+    {peer.exchange?.enabled && peer.policy && <FederationPolicyCard key={peer.serverId + peer.pairedAt + ":policy"}
       peer={peer} policy={peer.policy} canShare={canShare} />}
-    <FederationExchangeCard key={peer.serverId + peer.pairedAt} peer={peer} />
+    {canShare && window.location.protocol === "https:" && peer.exchange?.enabled &&
+      peer.policy?.roles.some((one) => one.allowRecovery) &&
+      <FederationRecoveryCard key={peer.serverId + peer.pairedAt + ":recovery"} serverId={peer.serverId} />}
+    <FederationExchangeCard key={peer.serverId + peer.pairedAt + ":exchange"} peer={peer} />
     {canShare && peer.exchange?.enabled && peer.roles.flatMap(({ role, direction }) => {
       if ((role !== "subscriptions" && role !== "configs") || (direction !== "send" && direction !== "both")) { return [] }
       const key = peer.serverId + peer.pairedAt + role

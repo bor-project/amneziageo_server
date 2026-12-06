@@ -89,8 +89,15 @@ internal static class FederationReplicaDelivery
         var hash = RefreshTokenStore.Fingerprint(token);
         var cutoff = time.GetUtcNow() - FederationReplicaSync.CacheLifetime;
         var replica = await store.FindReplicaAsync(hash, cutoff, ct, role, publicOnly).ConfigureAwait(false);
-        var encoded = Base64Url.EncodeToString(hash);
-        if (replica is null || replica.PublicOnly != publicOnly || protection.Read(encoded, replica.Body) is not { } body)
+        return replica is null || replica.PublicOnly != publicOnly ? null
+            : ReadCached(replica, protection, context.RequestServices.GetRequiredService<ILoggerFactory>()
+                .CreateLogger(typeof(FederationReplicaDelivery).FullName!));
+    }
+
+    internal static FederationReplicaDocument? ReadCached(FederationReplica replica, FederationReplicaProtection protection, ILogger logger)
+    {
+        var encoded = Base64Url.EncodeToString(replica.TokenHash);
+        if (protection.Read(encoded, replica.Body) is not { } body)
         {
             return null;
         }
@@ -104,12 +111,11 @@ internal static class FederationReplicaDelivery
         {
             var document = JsonSerializer.Deserialize<FederationReplicaDocument>(body, FederationProtocol.Json);
             return document is not null && document.Extended && document.TokenHash == encoded
-                && document.DeliveryRole == replica.Role && document.IsPublic == publicOnly ? document : null;
+                && document.DeliveryRole == replica.Role && document.IsPublic == replica.PublicOnly ? document : null;
         }
         catch (JsonException ex)
         {
-            context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(FederationReplicaDelivery).FullName!)
-                .LogWarning(ex, "Invalid stored federation replica");
+            logger.LogWarning(ex, "Invalid stored federation replica");
             return null;
         }
     }

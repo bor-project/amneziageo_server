@@ -118,3 +118,26 @@ internal sealed class FederationPublicReplicaEntity
 
     public DateTime ReceivedUtc { get; set; }
 }
+
+internal sealed class FederationRecoveryTicketEntity
+{
+    public required byte[] CodeHash { get; set; }
+
+    public required byte[] Challenge { get; set; }
+
+    public Guid PeerId { get; set; }
+
+    public required string LinkId { get; set; }
+
+    public long PolicyRevision { get; set; }
+
+    public required byte[] TokenHash { get; set; }
+
+    public required string Role { get; set; }
+
+    public long? MemberId { get; set; }
+
+    public required byte[] Digest { get; set; }
+
+    public DateTime ExpiresUtc { get; set; }
+}

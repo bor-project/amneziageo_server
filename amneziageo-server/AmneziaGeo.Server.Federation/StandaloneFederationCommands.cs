@@ -56,6 +56,14 @@ internal static class StandaloneFederationCommands
                 return await RefreshAsync(services, peerId, ct).ConfigureAwait(false);
             case ["federation", "policy", var id, .. var changes] when Guid.TryParse(id, out var peerId):
                 return await PolicyAsync(services, peerId, changes, ct).ConfigureAwait(false);
+            case ["federation", "recovery-list", var id]
+                when options.IsEnabled && options.Role is ("subscriptions" or "configs") && Guid.TryParse(id, out var peerId):
+                var recovery = services.GetRequiredService<FederationRecovery>();
+                Print(await recovery.ListAsync(peerId, ct, options.Role).ConfigureAwait(false));
+                return 0;
+            case ["federation", "recovery-approve", var id, var replicaId, var member, var revision, var challenge]
+                when options.IsEnabled && options.Role is ("subscriptions" or "configs") && Guid.TryParse(id, out var peerId):
+                return await ApproveAsync(services, options.Role, peerId, replicaId, member, revision, challenge, ct).ConfigureAwait(false);
             case ["federation", ("grant" or "grant-public") and var command, var id, var file]
                 when options.Role is ("subscriptions" or "configs") && Guid.TryParse(id, out var peerId):
                 return await GrantAsync(services, options, peerId, file, ct, command == "grant-public").ConfigureAwait(false);
@@ -69,10 +77,12 @@ internal static class StandaloneFederationCommands
                     federation pair <https-address> <send|receive|both> <invitation-file>
                     federation list | refresh <peer-id> | remove <peer-id>
                     federation policy <peer-id> [--auto|--manual]
-                    federation policy <peer-id> <role> <send-catalog|receive-catalog|trusted|receive-replicas|serve-replicas> <on|off>
+                    federation policy <peer-id> <role> <send-catalog|receive-catalog|trusted|receive-replicas|serve-replicas|allow-recovery> <on|off>
                     """;
                 return Refuse(options.Role == "updates" ? usage
-                    : usage + "\nfederation grant|grant-public|revoke|revoke-public <peer-id> <publication-id-file>");
+                    : usage + "\nfederation grant|grant-public|revoke|revoke-public <peer-id> <publication-id-file>"
+                        + "\nfederation recovery-list <peer-id>"
+                        + "\nfederation recovery-approve <peer-id> <replica-id> <member-id|single> <revision> <challenge>");
         }
     }
 
@@ -148,13 +158,33 @@ internal static class StandaloneFederationCommands
             "send-catalog" => selected with { SendCatalog = enabled },
             "receive-catalog" => selected with { ReceiveCatalog = enabled },
             "trusted" => selected with { Trusted = enabled },
-            "receive-replicas" => selected with { ReceiveReplicas = enabled, ServeReplicas = enabled && selected.ServeReplicas },
-            "serve-replicas" => selected with { ServeReplicas = enabled },
+            "receive-replicas" => selected with
+            {
+                ReceiveReplicas = enabled, ServeReplicas = enabled && selected.ServeReplicas, AllowRecovery = enabled && selected.AllowRecovery,
+            },
+            "serve-replicas" => selected with { ServeReplicas = enabled, AllowRecovery = enabled && selected.AllowRecovery },
+            "allow-recovery" => selected with { AllowRecovery = enabled },
             _ => null,
         };
         return edited is not null
             ? current with { Roles = [.. current.Roles.Select(item => item.Role == role ? edited : item)] }
             : null;
+    }
+
+    private static async Task<int> ApproveAsync(IServiceProvider services, string role, Guid peerId, string replicaId,
+        string member, string revision, string challenge, CancellationToken ct)
+    {
+        var memberId = member == "single" ? default(long?)
+            : long.TryParse(member, NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : 0;
+        var issued = await services.GetRequiredService<FederationRecovery>()
+            .IssueAsync(peerId, replicaId, memberId, revision, challenge, ct, role).ConfigureAwait(false);
+        if (issued is null)
+        {
+            return Refuse("The selected configuration cannot be recovered.");
+        }
+
+        Print(issued);
+        return 0;
     }
 
     private static FederationPeerAnswer[] Compare(IServiceProvider services, FederationPeerAnswer[] peers, CancellationToken ct) =>

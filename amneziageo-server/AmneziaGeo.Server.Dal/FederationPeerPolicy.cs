@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace AmneziaGeo.Server.Dal;
 
 public sealed record FederationRolePolicy(string Role, bool SendCatalog, bool ReceiveCatalog, bool Trusted,
-    bool ReceiveReplicas, bool ServeReplicas);
+    bool ReceiveReplicas, bool ServeReplicas, bool AllowRecovery = false);
 
 public sealed record FederationPeerPolicy(long Revision, bool AutomaticRefresh, FederationRolePolicy[] Roles)
 {
@@ -38,7 +38,8 @@ public sealed record FederationPeerPolicy(long Revision, bool AutomaticRefresh, 
         && (!role.ReceiveCatalog || limit.ReceiveCatalog)
         && (!role.Trusted || limit.SendCatalog && IsReplicaRole(role.Role))
         && (!role.ReceiveReplicas || limit.ReceiveReplicas)
-        && (!role.ServeReplicas || role.ReceiveReplicas);
+        && (!role.ServeReplicas || role.ReceiveReplicas)
+        && (!role.AllowRecovery || role.ReceiveReplicas && role.ServeReplicas && limit.ReceiveReplicas);
 
     private static FederationRolePolicy[] PairedRoles(string rolesJson)
     {
