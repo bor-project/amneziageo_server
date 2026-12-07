@@ -2,6 +2,7 @@ import axios from "axios"
 import { complaint } from "@/api/auth"
 import { useOpenPort } from "@/api/firewall"
 import type { PortOwner, PortState } from "@/api/firewall"
+import { CopyCommand } from "@/components/CopyCommand"
 import { Dialog } from "@/components/Dialog"
 import { primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
@@ -27,7 +28,7 @@ export function PortNote({
   state: PortState | undefined
   ahead?: boolean
   able: boolean
-  manual: string
+  manual: { text: string; command: string }
   owner?: PortOwner | null
   staged?: boolean
   onStage?: (on: boolean) => void
@@ -53,7 +54,12 @@ export function PortNote({
   }
 
   if (!able || (owner === null && onStage === undefined)) {
-    return <div className="mt-1 text-xs text-alarm">{manual}</div>
+    return (
+      <div className="mt-1 text-xs wrap-anywhere text-alarm">
+        {manual.text}
+        <CopyCommand command={manual.command} />
+      </div>
+    )
   }
 
   return (

@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom"
+import { CopyCommand } from "@/components/CopyCommand"
 import { complaint, reason } from "@/api/auth"
 import { useConfigs } from "@/api/configs"
 import type { Config } from "@/api/configs"
@@ -186,7 +187,12 @@ function Service({ one, to }: { one: ServiceHealth; to: string | null }) {
         </Link>
       )}
       {facts !== "" && <span className={`text-muted ${serviceLine}`}>{facts}</span>}
-      {down && <span className={`text-alarm ${serviceLine}`}>{serviceDown(one, t, language)}</span>}
+      {down && (
+        <div className={`text-alarm ${serviceLine}`}>
+          {serviceDown(one, t, language)}
+          {one.faults.some(needsModule) && <CopyCommand command="sudo amneziageo-server" />}
+        </div>
+      )}
       {one.notes.map((note) => (
         <span key={note.code + ":" + note.detail} className={`text-warn ${serviceLine}`}>
           {serviceNote(note, t)}
@@ -236,6 +242,10 @@ function upper(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
+function needsModule(fault: ServiceFault): boolean {
+  return fault.code === "interface-down" && fault.detail === "no-module"
+}
+
 function serviceFault(fault: ServiceFault, t: Text): string {
   if (fault.code === "proxy-fault") {
     const detail = fault.detail
@@ -243,7 +253,7 @@ function serviceFault(fault: ServiceFault, t: Text): string {
     return detail.startsWith("proxy-certificate-") || detail === "proxy-tls-required" ? t(reason(detail)) : detail
   }
 
-  if (fault.code === "interface-down" && fault.detail === "no-module") {
+  if (needsModule(fault)) {
     return t("services.noModule")
   }
 

@@ -130,7 +130,7 @@ export function DnsOutcome({
 
   return (
     <>
-      {check.lines.length > 0 && <div className="text-sm text-muted sm:col-span-2">{linesText(t, check.lines, caption)}</div>}
+      {check.lines.length > 0 && <div className="min-w-0 text-sm wrap-anywhere text-muted sm:col-span-2">{linesText(t, check.lines, caption)}</div>}
       {children}
       <DnsNotes findings={check.findings} view={view} skip={skip} members={members} />
     </>
