@@ -1,9 +1,11 @@
 import { complaint } from "@/api/auth"
 import { useOpenPort, useTunnelFirewall } from "@/api/firewall"
 import type { PortOwner, TunnelFirewallCheck } from "@/api/firewall"
+import { CopyCommand } from "@/components/CopyCommand"
 import { secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import type { TextKey } from "@/i18n"
+import { shellWord } from "@/shell"
 
 export function TunnelFirewallAccess({
   id, owner, available, managed, staged, onStage,
@@ -41,15 +43,19 @@ export function TunnelFirewallAccess({
         <div>
           <div className="mb-1 text-xs text-muted">{t("ports.vpnRuleHint")}</div>
           <ul className="space-y-2 text-sm text-warn">
-            {blocked.map((check) => (
-              <li key={commandFor(check)}>
-                {t(warningOf(check), {
-                  inbound: check.interface, source: check.source, destination: check.destination,
-                  protocol: check.protocol.toUpperCase(), port: check.port,
-                })}
-                <code className="mt-1 block break-all text-xs text-ink-soft">{commandFor(check)}</code>
-              </li>
-            ))}
+            {blocked.map((check) => {
+              const command = commandFor(check)
+
+              return (
+                <li key={command} className="wrap-anywhere">
+                  {t(warningOf(check), {
+                    inbound: check.interface, source: check.source, destination: check.destination,
+                    protocol: check.protocol.toUpperCase(), port: check.port,
+                  })}
+                  <CopyCommand command={command} />
+                </li>
+              )
+            })}
           </ul>
         </div>
       )}
@@ -70,10 +76,6 @@ function commandFor(check: TunnelFirewallCheck) {
   const source = shellWord(check.source)
   const destination = shellWord(check.destination)
   return check.kind === "dns"
-    ? ["ufw", "allow", "in", "on", inbound, "from", source, "to", destination, "port", check.port, "proto", shellWord(check.protocol)].join(" ")
-    : ["ufw", "route", "allow", "in", "on", inbound, "out", "on", destination, "from", source].join(" ")
-}
-
-function shellWord(value: string) {
-  return /^[a-zA-Z0-9._:/-]+$/.test(value) ? value : "'" + value.replaceAll("'", "'\\''") + "'"
+    ? ["sudo", "ufw", "allow", "in", "on", inbound, "from", source, "to", destination, "port", check.port, "proto", shellWord(check.protocol)].join(" ")
+    : ["sudo", "ufw", "route", "allow", "in", "on", inbound, "out", "on", destination, "from", source].join(" ")
 }

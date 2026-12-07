@@ -63,8 +63,8 @@ export function DnsMark({
         <>
           <span className="fixed inset-0 z-30" onMouseDown={() => setSpot(null)} />
           <span
-            style={{ top: spot.top, left: spot.left, maxWidth: width }}
-            className={`fixed z-40 flex w-max flex-col gap-1 px-3 py-2.5 text-left text-[13px] font-normal whitespace-normal text-body ${menu}`}
+            style={{ top: spot.top, left: spot.left, maxWidth: `min(${width}px, calc(100vw - 16px))` }}
+            className={`fixed z-40 flex w-max flex-col gap-1 px-3 py-2.5 text-left text-[13px] font-normal whitespace-normal wrap-anywhere text-body ${menu}`}
           >
             {title !== undefined && <span className="font-medium text-ink">{title}</span>}
             <Told said={said} />
@@ -97,18 +97,18 @@ export function DnsNotes({
   }
 
   return (
-    <div className="flex flex-col gap-1 sm:col-span-2">
+    <div className="flex min-w-0 flex-col gap-1 sm:col-span-2">
       {shown.map((one) => {
         const said = tell(t, language, one, view, context)
 
         return (
           <div key={said.key} className={`flex items-start gap-1.5 text-sm ${tone(one.level)}`}>
             {one.level !== "hint" && (
-              <span className="mt-0.5">
+              <span className="mt-0.5 shrink-0">
                 {said.rows.length > 0 ? <DnsMark findings={[one]} view={view} /> : <LevelIcon level={one.level} />}
               </span>
             )}
-            <span>{said.text}</span>
+            <span className="min-w-0 whitespace-normal wrap-anywhere">{said.text}</span>
           </div>
         )
       })}

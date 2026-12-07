@@ -17,7 +17,7 @@ import { ServiceStatus } from "@/components/ServiceStatus"
 import { UpdateBackupCard } from "@/components/UpdateBackupCard"
 import { useCrumbs } from "@/components/crumbs"
 import { Help } from "@/components/fields"
-import { card, danger, quiet, secondary, tool, toolRisky } from "@/components/styles"
+import { card, danger, primary, quiet, secondary, tool } from "@/components/styles"
 import { average, bytes, peak, percent, rate, share, span } from "@/format"
 import { useText } from "@/i18n"
 import type { TextKey } from "@/i18n"
@@ -399,7 +399,7 @@ function AwgControl() {
             </button>
           )}
           {mayChange && state && (state.running || !state.settled) && (
-            <button type="button" className={toolRisky} onClick={() => setConfirm(true)}>
+            <button type="button" className={tool} onClick={() => setConfirm(true)}>
               {t(state.running ? "overview.awg.stop" : "overview.awg.retryStop")}
             </button>
           )}
@@ -418,7 +418,7 @@ function AwgControl() {
               <button type="button" className={secondary} onClick={() => setConfirm(false)}>
                 {t("backup.cancel")}
               </button>
-              <button type="button" className={danger} onClick={stop}>
+              <button type="button" className={primary} onClick={stop}>
                 {t("overview.awg.stop")}
               </button>
             </>
