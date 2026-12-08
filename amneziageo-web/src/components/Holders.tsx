@@ -1,5 +1,7 @@
 import { useBalancers } from "@/api/balancers"
+import type { Balancer } from "@/api/balancers"
 import { useOutbounds } from "@/api/outbounds"
+import type { Outbound } from "@/api/outbounds"
 import { useRoutingEntries } from "@/api/routingEntries"
 import type { RouteLink, RoutingEntry } from "@/api/routingEntries"
 import { connectionCaption, connectionRoot } from "@/components/outboundConnections"
@@ -60,12 +62,6 @@ export function WayUse({ name, balancers, onBalancers, ruleLinks = [], onRuleLin
     put([...changes.values()])
   }
 
-  function replace(link: RouteLink, value: string) {
-    const action = value.startsWith("out:") ? "out" : value === "direct" || value === "block" ? value : ""
-    const outbound = action === "out" ? value.slice(4) : ""
-    put(ruleLinks.map((one) => one.id === link.id ? { ...one, action, outbound } : one))
-  }
-
   const items = ruleItems(all.map((one) => one.isDefault ? { ...one, name: t("routing.defaultRow") } : one))
   const removals = ruleLinks.filter((one) => !linked(one))
   return <Part title={t("outbounds.partUse")}>
@@ -77,23 +73,9 @@ export function WayUse({ name, balancers, onBalancers, ruleLinks = [], onRuleLin
       {removals.length > 0 && <div className="mt-3 grid gap-2 sm:grid-cols-2">
         {removals.map((one) => {
           const item = items.find((item) => item.key === String(one.id))
-          return <Pick key={one.id} id={`way-rule-${one.id}`}
-            caption={t("routing.newRuleRoute", { name: item?.name ?? String(one.id) })}
-            value={one.action === "out" ? `out:${one.outbound}` : one.action} onChange={(value) => replace(one, value)}>
-            <option value="">{t("rules.pick")}</option>
-            <option value="direct">{t("rules.actionDirect")}</option>
-            <option value="block">{t("rules.actionBlock")}</option>
-            <optgroup label={t("routing.linkedServers")}>
-              {outbounds.filter((way) => way.name !== name && way.kind !== "local").map((way) => (
-                <option key={way.id} value={`out:${way.name}`}>
-                  {connectionRoot(way, outbounds).name} · {connectionCaption(t, way)}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label={t("routing.balancers")}>
-              {groups.filter((way) => way.name !== name).map((way) => <option key={way.id} value={`out:${way.name}`}>{way.name}</option>)}
-            </optgroup>
-          </Pick>
+          return <RouteReplacement key={one.id} id={`way-rule-${one.id}`}
+            ruleName={item?.name ?? String(one.id)} previous={name} outbounds={outbounds} groups={groups} value={one}
+            onChange={(destination) => put(ruleLinks.map((link) => link.id === one.id ? { ...link, ...destination } : link))} />
         })}
       </div>}
     </div>
@@ -104,6 +86,46 @@ export function WayUse({ name, balancers, onBalancers, ruleLinks = [], onRuleLin
         fixed={holding.filter((one) => one.members.length === 1).map((one) => String(one.id))} onChange={(keys) => onBalancers(keys.map(Number))} /></div>
     </div>}
   </Part>
+}
+
+export interface RouteDestination {
+  action: RouteLink["action"]
+  outbound: string
+}
+
+export function RouteReplacement({ id, ruleName, previous, outbounds, groups, value, onChange, disabled }: {
+  id: string
+  ruleName: string
+  previous: string
+  outbounds: Outbound[]
+  groups: Balancer[]
+  value?: RouteDestination
+  onChange: (value: RouteDestination) => void
+  disabled?: boolean
+}) {
+  const t = useText()
+  const selected = value?.action === "out" ? `out:${value.outbound}` : value?.action ?? ""
+
+  function choose(choice: string) {
+    const action = choice.startsWith("out:") ? "out" : choice === "direct" || choice === "block" ? choice : ""
+    onChange({ action, outbound: action === "out" ? choice.slice(4) : "" })
+  }
+
+  return <Pick id={id} caption={t("routing.newRuleRoute", { name: ruleName })} value={selected} onChange={choose} disabled={disabled}>
+    <option value="">{t("rules.pick")}</option>
+    <option value="direct">{t("rules.actionDirect")}</option>
+    <option value="block">{t("rules.actionBlock")}</option>
+    <optgroup label={t("routing.linkedServers")}>
+      {outbounds.filter((way) => way.name !== previous && way.kind !== "local").map((way) => (
+        <option key={way.id} value={`out:${way.name}`}>
+          {connectionRoot(way, outbounds).name} · {connectionCaption(t, way)}
+        </option>
+      ))}
+    </optgroup>
+    <optgroup label={t("routing.balancers")}>
+      {groups.filter((way) => way.name !== previous).map((way) => <option key={way.id} value={`out:${way.name}`}>{way.name}</option>)}
+    </optgroup>
+  </Pick>
 }
 
 export function WayHolders({ name }: { name: string }) {

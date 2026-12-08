@@ -61,7 +61,9 @@ export function useChangeBalancer() {
 }
 
 export function useRemoveBalancer() {
-  return useRefreshing((id: number) => client.delete(`/balancers/${id}`))
+  return useRefreshing(({ id, ruleLinks }: { id: number; ruleLinks: RouteLink[] }) =>
+    ruleLinks.length === 0 ? client.delete(`/balancers/${id}`) : client.post(`/balancers/${id}/remove`, { ruleLinks }),
+  )
 }
 
 export function useMoveBalancer() {

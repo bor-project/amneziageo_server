@@ -139,7 +139,15 @@ export function BalancerForm({
                   <button type="button" onClick={() => put({ members: draft.members.filter((one) => one !== name) })} className={quiet}>✕</button>
                 </span>
                 {selected && <div className="basis-full"><LinkedProxy outbound={selected} value={draft.proxyChoices?.[name]}
-                  onChange={(value) => put({ proxyChoices: { ...draft.proxyChoices, [name]: value } })} /></div>}
+                  onChange={(value) => {
+                    const proxyChoices = { ...draft.proxyChoices }
+                    if (value === null) {
+                      delete proxyChoices[name]
+                    } else {
+                      proxyChoices[name] = value
+                    }
+                    put({ proxyChoices })
+                  }} /></div>}
               </div>
             })}
 
