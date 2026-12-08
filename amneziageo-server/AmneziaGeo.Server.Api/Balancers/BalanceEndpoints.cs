@@ -36,7 +36,10 @@ public static class BalanceEndpoints
             var result = await store.MoveAsync(id, request.Up, ct, request.TargetId).ConfigureAwait(false);
             return result.IsOk ? Results.NoContent() : Explain(result);
         });
-        writing.MapDelete("/{id:long}", RemoveAsync);
+        writing.MapDelete("/{id:long}", (long id, BalanceStore store, RouteApplier applier, CancellationToken ct) =>
+            RemoveAsync(id, store, applier, ct));
+        writing.MapPost("/{id:long}/remove", (long id, RemoveBalanceRequest request, BalanceStore store, RouteApplier applier, CancellationToken ct) =>
+            RemoveAsync(id, store, applier, ct, request.RuleLinks));
 
         return routes;
     }
@@ -187,9 +190,10 @@ public static class BalanceEndpoints
         long id,
         BalanceStore store,
         RouteApplier applier,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyList<RouteLink>? links = null)
     {
-        var result = await store.RemoveAsync(id, ct).ConfigureAwait(false);
+        var result = await store.RemoveAsync(id, ct, links).ConfigureAwait(false);
         if (!result.IsOk)
         {
             return Explain(result);
@@ -231,3 +235,5 @@ public static class BalanceEndpoints
 }
 
 internal sealed record MoveBalanceRequest(bool Up, long? TargetId = null);
+
+internal sealed record RemoveBalanceRequest(IReadOnlyList<RouteLink> RuleLinks);

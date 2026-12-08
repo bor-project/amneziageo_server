@@ -250,9 +250,9 @@ public sealed class BalanceStore
     }, ct);
 
     /// <summary>
-    /// Removes an unused balancer.
+    /// Removes a balancer and reroutes its rules.
     /// </summary>
-    public async Task<BalanceResult> RemoveAsync(long id, CancellationToken ct)
+    public Task<BalanceResult> RemoveAsync(long id, CancellationToken ct, IReadOnlyList<RouteLink>? links = null) => _db.AloneAsync(async () =>
     {
         var entity = await _db.Balancers
             .FirstOrDefaultAsync(balancer => balancer.Id == id, ct)
@@ -264,12 +264,27 @@ public sealed class BalanceStore
         }
 
         var name = entity.Name;
-        if (await _db.Rules.AnyAsync(rule => rule.Outbound == name, ct).ConfigureAwait(false))
+        var referenceIds = await _db.Rules.Where(rule => rule.Outbound == name)
+            .Select(rule => rule.Id).ToListAsync(ct).ConfigureAwait(false);
+        var references = referenceIds.ToHashSet();
+        var changes = links ?? [];
+        if (changes.Count != references.Count || changes.Any(link => link is null || !references.Contains(link.Id)))
         {
             return BalanceResult.No(
                 BalanceOutcome.Invalid,
                 "balancer-in-use",
-                $"a rule leaves through the balancer '{name}'");
+                $"select a new route for each rule using the balancer '{name}'");
+        }
+
+        if (changes.Count > 0)
+        {
+            var rules = new RouteStore(_db, _time);
+            if (await rules.CheckLinksAsync(name, changes, ct).ConfigureAwait(false) is { } invalid)
+            {
+                return BalanceResult.No(BalanceOutcome.Invalid, invalid.Code, invalid.Message);
+            }
+
+            await rules.ChangeLinksAsync(name, name, changes, ct).ConfigureAwait(false);
         }
 
         var gone = Read(entity);
@@ -277,7 +292,7 @@ public sealed class BalanceStore
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
 
         return BalanceResult.Done(gone);
-    }
+    }, ct);
 
     /// <summary>
     /// Returns why the outbound cannot be held by the balancers on the list and by no other, or null when it can.
