@@ -12,7 +12,8 @@ public static class ClientIpv6
     /// <summary>
     /// Completes a client's IPv6 addresses.
     /// </summary>
-    public static ClientAddressPick Complete(IReadOnlyList<string> ranges, IReadOnlyList<string> addresses, IEnumerable<string> taken)
+    public static ClientAddressPick Complete(IReadOnlyList<string> ranges, IReadOnlyList<string> addresses,
+        IEnumerable<string> taken, IEnumerable<string>? reserved = null)
     {
         ArgumentNullException.ThrowIfNull(ranges);
         ArgumentNullException.ThrowIfNull(addresses);
@@ -24,13 +25,13 @@ public static class ClientIpv6
             return new(addresses, null);
         }
         var held = Points(taken).Concat(own.Select(one => one.Address)).ToHashSet();
-        return Complete(own, addresses, held);
+        return Complete(own, addresses, held, Points(reserved ?? []).ToHashSet());
     }
 
     /// <summary>
     /// Plans IPv6 addresses for the clients of an interface.
     /// </summary>
-    public static ClientIpv6Plan Plan(ServerConfig config, IReadOnlyList<TunnelClient> clients)
+    public static ClientIpv6Plan Plan(ServerConfig config, IReadOnlyList<TunnelClient> clients, IEnumerable<string>? reserved = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(clients);
@@ -48,6 +49,7 @@ public static class ClientIpv6
         {
             Take(point);
         }
+        var unavailable = Points(reserved ?? []).ToHashSet();
         var projected = clients.ToArray();
         var changed = false;
         foreach (var member in members)
@@ -65,7 +67,7 @@ public static class ClientIpv6
                     counts[point] = count;
                 }
             }
-            var picked = Complete(own, member.Client.Address, held);
+            var picked = Complete(own, member.Client.Address, held, unavailable);
             if (picked.Fault is not null)
             {
                 return new(clients, picked.Fault);
@@ -89,7 +91,8 @@ public static class ClientIpv6
         }
     }
 
-    private static ClientAddressPick Complete(IReadOnlyList<AwgAllowedIp> own, IReadOnlyList<string> addresses, HashSet<IPAddress> occupied)
+    private static ClientAddressPick Complete(IReadOnlyList<AwgAllowedIp> own, IReadOnlyList<string> addresses,
+        HashSet<IPAddress> occupied, IReadOnlySet<IPAddress> reserved)
     {
         if (addresses.Count > ClientRules.MaxAddresses)
         {
@@ -120,7 +123,8 @@ public static class ClientIpv6
             }
         }
         var preferred = Preferred(own, current);
-        var held = occupied;
+        var held = occupied.ToHashSet();
+        held.UnionWith(reserved);
         held.UnionWith(current.Select(one => one.Address));
         held.UnionWith(endpoints);
         var result = new List<string>(addresses);

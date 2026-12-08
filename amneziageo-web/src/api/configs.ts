@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import axios from "axios"
 import type { Text } from "@/i18n"
-import { complaint } from "./auth"
+import { tunnelFault } from "./tunnelAddressConflict"
 import type { Inbound } from "./clients"
 import { client } from "./client"
 import type { InboundAccess } from "./inboundAccess"
@@ -222,7 +222,7 @@ export function failure(t: Text, error: unknown): string {
     return t("error.webSocketDown", { reason: downed.message })
   }
 
-  return t(complaint(error))
+  return tunnelFault(t, error)
 }
 
 export function draftOf(config: Config): ConfigDraft {

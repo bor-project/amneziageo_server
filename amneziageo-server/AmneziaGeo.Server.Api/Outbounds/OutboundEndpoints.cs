@@ -106,9 +106,16 @@ public static class OutboundEndpoints
         {
             outbound = outbound with { Name = InterfaceNames.Suggest(outbound.Host, await ImportNames.ReadAsync(db, ct).ConfigureAwait(false), "out0") };
         }
-        return OutboundRules.CheckName(outbound.Name) is { } fault
-            ? Refuse(StatusCodes.Status400BadRequest, fault.Code, fault.Message)
-            : Results.Ok(OutboundAnswers.Outbound(outbound, null, true) with { SuggestedDns = result.SuggestedDns });
+        if (OutboundRules.CheckName(outbound.Name) is { } fault)
+        {
+            return Refuse(StatusCodes.Status400BadRequest, fault.Code, fault.Message);
+        }
+        if (await TunnelAddressConflicts.OutboundAsync(db, outbound, null, ct).ConfigureAwait(false) is { } conflict)
+        {
+            return AddressRefusal(conflict);
+        }
+
+        return Results.Ok(OutboundAnswers.Outbound(outbound, null, true) with { SuggestedDns = result.SuggestedDns });
     }
 
     private static async Task<IResult> AddAsync(
@@ -353,7 +360,11 @@ public static class OutboundEndpoints
 
     private static bool Secrets(HttpContext context) => context.Caller()?.Holds(Scopes.ManageRouting) == true;
 
-    private static IResult Explain(OutboundResult result) => Refuse(Status(result.Outcome), result.Code, result.Message);
+    private static IResult Explain(OutboundResult result) => result.AddressConflict is { } conflict
+        ? AddressRefusal(conflict) : Refuse(Status(result.Outcome), result.Code, result.Message);
+
+    private static IResult AddressRefusal(TunnelAddressConflict conflict) =>
+        Results.Conflict(new { error = TunnelAddressConflict.Error, message = conflict.Describe(), conflict });
 
     private static int Status(OutboundOutcome outcome) => outcome switch
     {

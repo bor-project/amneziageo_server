@@ -253,6 +253,8 @@ public static class FeatureNames
     /// </summary>
     public const string Disconnect = "disconnect";
 
+    public const string Routing = "routing";
+
     /// <summary>
     /// The measurement of the speed against the server.
     /// </summary>

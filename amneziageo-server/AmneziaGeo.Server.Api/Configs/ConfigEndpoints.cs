@@ -116,9 +116,16 @@ public static partial class ConfigEndpoints
         {
             config = config with { Name = InterfaceNames.Suggest(config.Address.FirstOrDefault(), await ImportNames.ReadAsync(db, ct).ConfigureAwait(false), "awg0") };
         }
-        return ConfigRules.CheckName(config.Name) is { } fault
-            ? Refuse(StatusCodes.Status400BadRequest, fault.Code, fault.Message)
-            : Results.Ok(ConfigAnswers.Config(config, true));
+        if (ConfigRules.CheckName(config.Name) is { } fault)
+        {
+            return Refuse(StatusCodes.Status400BadRequest, fault.Code, fault.Message);
+        }
+        if (await TunnelAddressConflicts.InterfaceAsync(db, config, null, ct).ConfigureAwait(false) is { } conflict)
+        {
+            return Results.Conflict(new { error = TunnelAddressConflict.Error, message = conflict.Describe(), conflict });
+        }
+
+        return Results.Ok(ConfigAnswers.Config(config, true));
     }
 
     private static async Task<IResult> AddAsync(
@@ -515,9 +522,17 @@ public static partial class ConfigEndpoints
     private static ConfigResponse Describe(ServerConfig config, bool secrets, IReadOnlyList<ServerConfig> all) =>
         ConfigAnswers.Config(config, secrets) with { SubnetOverlap = ConfigSubnets.Conflict(config, all) };
 
-    private static IResult Explain(ConfigResult result) => result.Conflict is { } conflict
-        ? Results.Json(new { error = result.Code, result.Message, conflict }, statusCode: Status(result.Outcome))
-        : Refuse(Status(result.Outcome), result.Code, result.Message);
+    private static IResult Explain(ConfigResult result)
+    {
+        if (result.AddressConflict is { } addressConflict)
+        {
+            return Results.Conflict(new { error = result.Code, result.Message, conflict = addressConflict });
+        }
+
+        return result.Conflict is { } conflict
+            ? Results.Json(new { error = result.Code, result.Message, conflict }, statusCode: Status(result.Outcome))
+            : Refuse(Status(result.Outcome), result.Code, result.Message);
+    }
 
     private static int Status(ConfigOutcome outcome) => outcome switch
     {

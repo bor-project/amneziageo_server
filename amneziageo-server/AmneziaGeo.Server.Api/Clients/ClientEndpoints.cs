@@ -831,7 +831,9 @@ public static partial class ClientEndpoints
     private static IResult Missing(long id) =>
         Refuse(StatusCodes.Status404NotFound, "unknown-config", $"there is no endpoint under the number {id}");
 
-    private static IResult Explain(ClientResult result) => Refuse(Status(result.Outcome), result.Code, result.Message);
+    private static IResult Explain(ClientResult result) => result.AddressConflict is { } conflict
+        ? Results.Conflict(new { error = result.Code, result.Message, conflict })
+        : Refuse(Status(result.Outcome), result.Code, result.Message);
 
     private static int Status(ClientOutcome outcome) => outcome switch
     {

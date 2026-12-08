@@ -1539,6 +1539,8 @@ export const en = {
   "diagnostics.system": "System",
   "diagnostics.kernel": "Kernel",
   "diagnostics.wstunnel": "wstunnel",
+  "diagnostics.addressConflicts": "VPN address conflicts",
+  "error.tunnelAddressConflict": "{name} ({range}) conflicts with {other} ({otherRange}).",
   "diagnostics.missing": "none",
   "diagnostics.entry": "Log entry",
   "diagnostics.allEntries": "All entries",

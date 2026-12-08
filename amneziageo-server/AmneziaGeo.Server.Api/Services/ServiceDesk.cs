@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using AmneziaGeo.Server.Api.Subscriptions;
+using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Subscriptions;
 using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Awg.Client;
@@ -60,6 +61,7 @@ public sealed class ServiceDesk
     private readonly SubscriptionCertificates? _certificates;
     private readonly XHttpHost? _xhttp;
     private readonly ProxyHost? _fronts;
+    private readonly ClientRoutingUpdates? _routing;
 
     /// <summary>
     /// ctor
@@ -76,7 +78,8 @@ public sealed class ServiceDesk
         AnswerSlots? slots = null,
         SubscriptionCertificates? certificates = null,
         XHttpHost? xhttp = null,
-        ProxyHost? fronts = null)
+        ProxyHost? fronts = null,
+        ClientRoutingUpdates? routing = null)
     {
         ArgumentNullException.ThrowIfNull(life);
         ArgumentNullException.ThrowIfNull(json);
@@ -93,6 +96,7 @@ public sealed class ServiceDesk
         _certificates = certificates;
         _xhttp = xhttp;
         _fronts = fronts;
+        _routing = routing;
     }
 
     /// <summary>
@@ -214,7 +218,9 @@ public sealed class ServiceDesk
     private async Task<TunnelClient> HeardAsync(HelloRequest request, Proven proven, CancellationToken ct)
     {
         var client = proven.Client!;
-        var refused = Says(request, proven.Shared) is { Disconnect: false };
+        var words = Says(request, proven.Shared);
+        _routing?.Note(client, words?.TakesRoutingSignal == true);
+        var refused = words is { Disconnect: false };
         if (client.DisconnectRefused == refused)
         {
             return client;
@@ -810,7 +816,7 @@ public sealed class ServiceDesk
     }
 
     // What an application says about itself with its hello.
-    private sealed record Said(bool? Disconnect);
+    private sealed record Said(bool? Disconnect, bool TakesRoutingSignal);
 
     // The client behind a token and what it shares with its endpoint, or why the token was refused.
     private sealed record Proven(

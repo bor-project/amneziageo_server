@@ -10,7 +10,10 @@ namespace AmneziaGeo.Server.Api.Diagnostics;
 /// <summary>
 /// The versions of what the panel runs on.
 /// </summary>
-public sealed record DiagnosticsResponse(string Runtime, string Distribution, string Kernel, string Wstunnel);
+public sealed record DiagnosticsResponse(string Runtime, string Distribution, string Kernel, string Wstunnel)
+{
+    public IReadOnlyList<TunnelAddressConflict> AddressConflicts { get; init; } = [];
+}
 
 /// <summary>
 /// The routes the panel reports on itself through.
@@ -52,7 +55,7 @@ public static class DiagnosticsEndpoints
         }
     }
 
-    private static async Task<IResult> ReadAsync(CancellationToken ct)
+    private static async Task<IResult> ReadAsync(AppDbContext db, CancellationToken ct)
     {
         var wstunnel = await HostVersions.WstunnelAsync(ct).ConfigureAwait(false);
 
@@ -60,6 +63,9 @@ public static class DiagnosticsEndpoints
             RuntimeInformation.FrameworkDescription,
             HostVersions.Distribution(),
             HostVersions.Kernel(),
-            wstunnel));
+            wstunnel)
+        {
+            AddressConflicts = await TunnelAddressConflicts.ListAsync(db, ct).ConfigureAwait(false),
+        });
     }
 }

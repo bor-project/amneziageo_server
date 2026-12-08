@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
+import type { TunnelAddressConflict } from "./tunnelAddressConflict"
 import type { InboundAccess } from "./inboundAccess"
 import type { DnsMode } from "./dns"
 import type { TrafficLimits, TrafficLimitsState } from "./trafficLimits"
@@ -154,7 +155,7 @@ export function useSwitchClient() {
 
 export interface ClientBatch {
   done: number[]
-  failed: { id: number; code: string; message: string }[]
+  failed: { id: number; code: string; message: string; addressConflict?: TunnelAddressConflict | null }[]
   unsynced: { config: string; message: string }[]
 }
 

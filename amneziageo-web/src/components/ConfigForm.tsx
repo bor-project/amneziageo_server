@@ -6,6 +6,7 @@ import { InboundAccessFields } from "@/components/InboundAccessFields"
 import { Link } from "react-router-dom"
 import { span } from "@/address"
 import { complaint } from "@/api/auth"
+import { tunnelFault } from "@/api/tunnelAddressConflict"
 import { isPlainObfuscation, plainObfuscation } from "@/api/plainWireGuard"
 import { downedOf, failure, useConfigs, useFreshConfig, useImportConfig, useKeyPair, usePresharedKey, useQuicProfile } from "@/api/configs"
 import type { ConfigDraft, Obfuscation } from "@/api/configs"
@@ -28,7 +29,7 @@ import { manual, useOpening } from "@/components/opening"
 import { pathFault, portFault, usePathHolders, useServicesHolders, useSocketHolders } from "@/components/ports"
 import { danger, field, footer, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
-import type { Text, TextKey } from "@/i18n"
+import type { Text } from "@/i18n"
 import { holds } from "@/store/authSlice"
 import { same } from "@/store/draftSlice"
 import { useAppSelector } from "@/store/hooks"
@@ -486,7 +487,7 @@ export function ConfigForm({
             </button>
           </div>
           {read.error !== null && read.error !== undefined && (
-            <div className="text-sm text-alarm sm:col-span-2">{t(complaint(read.error) as TextKey)}</div>
+            <div className="text-sm text-alarm sm:col-span-2">{tunnelFault(t, read.error)}</div>
           )}
         </Part>
       )}

@@ -1,11 +1,13 @@
 import { useQuery } from "@tanstack/react-query"
 import { client } from "./client"
+import type { TunnelAddressConflict } from "./tunnelAddressConflict"
 
 export interface Versions {
   runtime: string
   distribution: string
   kernel: string
   wstunnel: string
+  addressConflicts?: TunnelAddressConflict[]
 }
 
 export interface JournalEntry {
