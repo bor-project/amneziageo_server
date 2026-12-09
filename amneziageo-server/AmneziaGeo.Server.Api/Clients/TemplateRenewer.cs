@@ -16,6 +16,8 @@ public sealed class TemplateRenewer
 
     private readonly ILogger<TemplateRenewer> _logger;
 
+    private readonly ClientRoutingUpdates? _updates;
+
     /// <summary>
     /// ctor
     /// </summary>
@@ -23,12 +25,13 @@ public sealed class TemplateRenewer
         TemplateStore store,
         TemplateRefresher refresher,
         TimeProvider time,
-        ILogger<TemplateRenewer> logger)
+        ILogger<TemplateRenewer> logger, ClientRoutingUpdates? updates = null)
     {
         _store = store;
         _refresher = refresher;
         _time = time;
         _logger = logger;
+        _updates = updates;
     }
 
     /// <summary>
@@ -47,6 +50,11 @@ public sealed class TemplateRenewer
             {
                 renewed.Add(template.Name);
             }
+        }
+
+        if (renewed.Count > 0)
+        {
+            _updates?.Refresh();
         }
 
         return renewed;

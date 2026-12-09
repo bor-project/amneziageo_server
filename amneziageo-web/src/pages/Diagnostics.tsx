@@ -2,6 +2,7 @@ import { Fragment } from "react"
 import { useSearchParams } from "react-router-dom"
 import { complaint } from "@/api/auth"
 import { useJournal, useVersions } from "@/api/diagnostics"
+import { tunnelAddressConflictText } from "@/api/tunnelAddressConflict"
 import type { JournalEntry } from "@/api/diagnostics"
 import { useHealth } from "@/api/health"
 import { useOverview } from "@/api/overview"
@@ -65,6 +66,7 @@ function Events({ reference, showAll }: { reference: string | null; showAll: () 
   const roomy = useAbove(wideQuery)
   const tunnel = overview.data?.tunnel
   const known = versions.data
+  const conflicts = known?.addressConflicts ?? []
   const { order, toggle, choose, direct } = useOrder()
 
   const heads = [
@@ -108,6 +110,15 @@ function Events({ reference, showAll }: { reference: string | null; showAll: () 
             </Fragment>
           ))}
         </div>
+      </div>}
+
+      {reference === null && conflicts.length > 0 && <div className={`px-4 py-3 ${card}`}>
+        <div className="text-sm font-semibold text-ink-soft">{t("diagnostics.addressConflicts")}</div>
+        <ul className="mt-2 space-y-1 text-sm text-alarm">
+          {conflicts.map((conflict, index) => (
+            <li key={index}>{tunnelAddressConflictText(t, conflict)}</li>
+          ))}
+        </ul>
       </div>}
 
       <div className={card}>

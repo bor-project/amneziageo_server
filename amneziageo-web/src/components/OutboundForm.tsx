@@ -2,7 +2,7 @@ import { useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
-import { complaint } from "@/api/auth"
+import { tunnelFault } from "@/api/tunnelAddressConflict"
 import type { Obfuscation } from "@/api/configs"
 import { draftOf, useImportOutbound, useOutboundKeys, useOutboundProxies, useOutbounds } from "@/api/outbounds"
 import { useConfigs, useQuicProfile } from "@/api/configs"
@@ -15,7 +15,6 @@ import { headerProtectionMtu } from "@/components/headerProtection"
 import { Count, Flag, Line, ListLine, Part, Pick, Switch } from "@/components/fields"
 import { danger, field, footer, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
-import type { TextKey } from "@/i18n"
 import { same } from "@/store/draftSlice"
 
 export function OutboundForm({
@@ -192,7 +191,7 @@ export function OutboundForm({
             </button>
           </div>
           {fileFailed && <div className="text-sm text-alarm sm:col-span-2" role="alert">{t("outbounds.configFileError")}</div>}
-          {read.error != null && <div className="text-sm text-alarm sm:col-span-2" role="alert">{t(complaint(read.error) as TextKey)}</div>}
+          {read.error != null && <div className="text-sm text-alarm sm:col-span-2" role="alert">{tunnelFault(t, read.error)}</div>}
         </Part>
       )}
       <Part title={t("outbounds.settings")}>
@@ -359,7 +358,7 @@ export function OutboundForm({
 
 
       {error !== null && error !== undefined && (
-        <div className="text-sm text-alarm">{t(complaint(error) as TextKey)}</div>
+        <div className="text-sm text-alarm">{tunnelFault(t, error)}</div>
       )}
 
       <div className={footer}>

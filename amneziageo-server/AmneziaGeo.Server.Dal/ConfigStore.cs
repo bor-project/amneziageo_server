@@ -23,7 +23,7 @@ public enum ConfigOutcome
 /// <summary>
 /// The endpoint a command produced, and why it was refused.
 /// </summary>
-public sealed record ConfigResult(ConfigOutcome Outcome, string Code, string Message, ServerConfig? Record, ConfigSubnetOverlap? Conflict = null)
+public sealed record ConfigResult(ConfigOutcome Outcome, string Code, string Message, ServerConfig? Record, ConfigSubnetOverlap? Conflict = null, TunnelAddressConflict? AddressConflict = null)
 {
     /// <summary>
     /// Tells whether the command went through.
@@ -393,7 +393,8 @@ public sealed class ConfigStore
                 members.Add(_db.Clients.Attach(snapshot).Entity);
             }
         }
-        return (ClientIpv6.Plan(config, [.. members.Select(ClientStore.Read)], previousAutomatic), [.. members]);
+        var reserved = await TunnelAddressConflicts.HeldAsync(_db, ct).ConfigureAwait(false);
+        return (ClientIpv6.Plan(config, [.. members.Select(ClientStore.Read)], previousAutomatic, reserved), [.. members]);
     }
 
     private ConfigEntity CurrentConfig(ConfigEntity snapshot)
@@ -433,7 +434,8 @@ public sealed class ConfigStore
         {
             return await write().ConfigureAwait(false);
         }
-        await using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct).ConfigureAwait(false);
+        var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct).ConfigureAwait(false);
+        await using var owned = transaction.ConfigureAwait(false);
         var result = await write().ConfigureAwait(false);
         if (result.IsOk)
         {
@@ -645,7 +647,7 @@ public sealed class ConfigStore
         ConfigResult.No(ConfigOutcome.PortTaken, "websocket-path-taken", message);
 
     /// <summary>
-    /// Checks newly introduced IPv4 conflicts.
+    /// Checks conflicts introduced by the proposed interface.
     /// </summary>
     public async Task<ConfigResult?> SubnetConflictAsync(ServerConfig draft, ServerConfig? previous, CancellationToken ct)
     {
@@ -657,11 +659,18 @@ public sealed class ConfigStore
         var others = await _db.Configs.AsNoTracking().Where(one => one.Id != draft.Id && one.IsEnabled)
             .OrderBy(one => one.Id).ToArrayAsync(ct).ConfigureAwait(false);
         var conflict = ConfigSubnets.Conflict(draft, others.Select(Read), previous);
-        return conflict is null
-            ? null
-            : new ConfigResult(ConfigOutcome.SubnetOverlap, "config-subnet-overlap",
+        if (conflict is not null)
+        {
+            return new ConfigResult(ConfigOutcome.SubnetOverlap, "config-subnet-overlap",
                 $"{conflict.Name} ({conflict.Range}) overlaps {conflict.OtherName} ({conflict.OtherRange})", null, conflict);
+        }
+
+        return await TunnelAddressConflicts.InterfaceAsync(_db, draft, previous, ct).ConfigureAwait(false) is { } addressConflict
+            ? AddressTaken(addressConflict) : null;
     }
+
+    private static ConfigResult AddressTaken(TunnelAddressConflict conflict) =>
+        new(ConfigOutcome.AddressTaken, TunnelAddressConflict.Error, conflict.Describe(), null, AddressConflict: conflict);
 
     private async Task<ConfigResult?> IdentityTakenAsync(ServerConfig draft, long id, CancellationToken ct)
     {

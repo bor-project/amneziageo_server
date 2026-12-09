@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { complaint } from "@/api/auth"
+import { tunnelFault } from "@/api/tunnelAddressConflict"
 import { useClients, useSwitchClient, useSwitchClients } from "@/api/clients"
 import type { Client } from "@/api/clients"
 import { useConfigs } from "@/api/configs"
@@ -89,6 +90,15 @@ export function Clients() {
         { label: t("action.settings"), onPick: () => navigate(`/clients/${one.id}/settings`) },
       ] : []),
     ]
+  }
+
+  async function turnOne(one: Client, on: boolean) {
+    setNote({ view, told: quiet })
+    try {
+      await turn.mutateAsync({ id: one.id, on })
+    } catch (error) {
+      setNote({ view, told: { text: tunnelFault(t, error), title: "" } })
+    }
   }
 
   async function turnAll(on: boolean) {
@@ -217,7 +227,7 @@ export function Clients() {
                   value={one.isEnabled}
                   title={one.isEnabled ? t("action.turnOff") : t("action.turnOn")}
                   disabled={!may || turn.isPending}
-                  onChange={(on) => void turn.mutateAsync({ id: one.id, on })}
+                  onChange={(on) => void turnOne(one, on)}
                 />
               ),
             },

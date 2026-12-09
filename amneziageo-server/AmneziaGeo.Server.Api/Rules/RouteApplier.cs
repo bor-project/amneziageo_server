@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Api.Dns;
+using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Awg.Device;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Geo;
@@ -83,6 +84,8 @@ public sealed class RouteApplier
 
     private readonly ILogger<RouteApplier> _logger;
 
+    private readonly ClientRoutingUpdates? _routing;
+
     /// <summary>
     /// ctor
     /// </summary>
@@ -105,10 +108,12 @@ public sealed class RouteApplier
         TemplateStore templates,
         StandInBook book,
         IHostNetwork network,
-        ILogger<RouteApplier> logger)
+        ILogger<RouteApplier> logger,
+        ClientRoutingUpdates? routing = null)
     {
         _network = network;
         _logger = logger;
+        _routing = routing;
         _names = names;
         _templates = templates;
         _book = book;
@@ -220,6 +225,8 @@ public sealed class RouteApplier
         {
             await SettleAsync(ct).ConfigureAwait(false);
         }
+
+        _routing?.Refresh();
     }
 
     /// <summary>
@@ -235,6 +242,8 @@ public sealed class RouteApplier
         {
             await SettleAsync(ct).ConfigureAwait(false);
         }
+
+        _routing?.Refresh();
     }
 
     /// <summary>
@@ -275,6 +284,7 @@ public sealed class RouteApplier
     {
         var laid = await RulesAsync(plan, ct).ConfigureAwait(false);
         await GuardAsync(laid, ct).ConfigureAwait(false);
+        _routing?.Applied(laid);
 
         return laid;
     }

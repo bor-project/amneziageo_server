@@ -6,6 +6,7 @@ import { Link } from "react-router-dom"
 import { nth, numberOf, parse, reserved, span, write } from "@/address"
 import type { Span } from "@/address"
 import { complaint } from "@/api/auth"
+import { tunnelFault } from "@/api/tunnelAddressConflict"
 import { useClients } from "@/api/clients"
 import type { Client, ClientDraft } from "@/api/clients"
 import { useConfigs } from "@/api/configs"
@@ -25,7 +26,7 @@ import { Line, LinkLine, Links, Part, Pick, Regenerate, Switch } from "@/compone
 import { few, names, proxyItems, ruleItems } from "@/components/members"
 import { danger, field, footer, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
-import type { Text, TextKey } from "@/i18n"
+import type { Text } from "@/i18n"
 import { randomId, randomKey } from "@/keys"
 import { holds } from "@/store/authSlice"
 import { same } from "@/store/draftSlice"
@@ -378,7 +379,7 @@ export function ClientForm({
       </Part>
 
       {(accessFault || error !== null && error !== undefined) && (
-        <div role="alert" className="text-sm text-alarm">{t(error !== null && error !== undefined ? complaint(error) as TextKey : "inbound.notApplied")}</div>
+        <div role="alert" className="text-sm text-alarm">{error !== null && error !== undefined ? tunnelFault(t, error) : t("inbound.notApplied")}</div>
       )}
 
       <div className={footer}>

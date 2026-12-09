@@ -1550,6 +1550,8 @@ export const ru: Dictionary = {
   "diagnostics.system": "Система",
   "diagnostics.kernel": "Ядро",
   "diagnostics.wstunnel": "wstunnel",
+  "diagnostics.addressConflicts": "Конфликты адресов VPN",
+  "error.tunnelAddressConflict": "{name} ({range}) пересекается с {other} ({otherRange}).",
   "diagnostics.missing": "нет",
   "diagnostics.entry": "Запись журнала",
   "diagnostics.allEntries": "Все записи",
