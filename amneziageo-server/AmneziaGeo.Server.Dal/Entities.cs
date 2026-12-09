@@ -352,6 +352,8 @@ public sealed class GeoSourceEntity
 {
     public long Id { get; set; }
 
+    public string DefaultKey { get; set; } = string.Empty;
+
     public string Name { get; set; } = string.Empty;
 
     public string Kind { get; set; } = string.Empty;

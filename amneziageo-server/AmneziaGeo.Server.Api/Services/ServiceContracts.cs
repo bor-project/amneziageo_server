@@ -102,7 +102,10 @@ public sealed record SubscriptionFeature(string Url, string Revision, string Pin
 /// <param name="Name">The name the source is known by.</param>
 /// <param name="Kind">Whether the source holds address lists or site lists.</param>
 /// <param name="Url">The address the file of the source is fetched from.</param>
-public sealed record SourceItem(string Name, string Kind, string Url);
+/// <param name="Mirror">The server address of an AmneziaGeo database.</param>
+/// <param name="Pin">The certificate SHA-256 on the server address.</param>
+/// <param name="Digest">The file SHA-256 for an address inside the tunnel.</param>
+public sealed record SourceItem(string Name, string Kind, string Url, string? Mirror = null, string? Pin = null, string? Digest = null);
 
 /// <summary>
 /// Arguments of the sources feature.

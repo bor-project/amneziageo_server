@@ -1708,6 +1708,8 @@ export const ru: Dictionary = {
   "error.forwardingOff": "Хост не даёт включить пересылку пакетов",
   "error.raiseFailed": "Интерфейс не поднялся: {reason}",
   "error.webSocketDown": "WebSocket прокси не запустился: {reason}",
+  "geo.restoreDefaults": "Восстановить списки по умолчанию",
+  "geo.restoringDefaults": "Восстановление списков",
   "geo.updateAll": "Обновить все",
   "geo.updating": "Обновление",
   "geo.update": "Обновить",

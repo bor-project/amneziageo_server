@@ -132,6 +132,12 @@ public sealed class ServiceDesk
             case Wanted.Hello:
                 await _slots.AnswerAsync(() => HelloAsync(context, point), context.RequestAborted).ConfigureAwait(false);
                 break;
+            case Wanted.Geo:
+                using (var scope = _scopes.CreateScope())
+                {
+                    await GeoDelivery.WriteAsync(context, scope.ServiceProvider).ConfigureAwait(false);
+                }
+                break;
             case Wanted.Down:
                 await DownAsync(context).ConfigureAwait(false);
                 break;
@@ -602,6 +608,13 @@ public sealed class ServiceDesk
             return Wanted.Up;
         }
 
+        if ((HttpMethods.IsGet(method) || HttpMethods.IsHead(method))
+            && GeoDelivery.IsPath(path)
+            && (context.Request.IsHttps || PlainInside.Reaches(context, point)))
+        {
+            return Wanted.Geo;
+        }
+
         var subscriptions = _subscriptions.Current;
         var asked = SubscriptionAnswer.Asked(path, subscriptions)
             ?? SubscriptionAnswer.AskedHold(path, subscriptions)
@@ -813,6 +826,7 @@ public sealed class ServiceDesk
         Down = 3,
         Up = 4,
         Subscription = 5,
+        Geo = 8,
     }
 
     // What an application says about itself with its hello.
