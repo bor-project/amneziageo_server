@@ -209,6 +209,7 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
         builder.Entity<GeoSourceEntity>(entity =>
         {
             entity.Property(source => source.Name).HasMaxLength(GeoSourceRules.MaxNameLength);
+            entity.Property(source => source.DefaultKey).HasMaxLength(GeoSourceRules.MaxNameLength);
             entity.Property(source => source.Kind).HasMaxLength(16);
             entity.Property(source => source.Url).HasMaxLength(GeoSourceRules.MaxUrlLength);
             entity.HasIndex(source => source.Name).IsUnique();

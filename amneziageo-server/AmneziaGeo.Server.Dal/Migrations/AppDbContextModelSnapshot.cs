@@ -1138,6 +1138,11 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<DateTimeOffset>("CreatedUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("DefaultKey")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ETag")
                         .IsRequired()
                         .HasColumnType("TEXT");

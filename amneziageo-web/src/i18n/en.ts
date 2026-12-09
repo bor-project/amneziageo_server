@@ -1697,6 +1697,8 @@ export const en = {
   "error.forwardingOff": "The host keeps packet forwarding off",
   "error.raiseFailed": "The interface did not come up: {reason}",
   "error.webSocketDown": "The WebSocket proxy did not start: {reason}",
+  "geo.restoreDefaults": "Restore default lists",
+  "geo.restoringDefaults": "Restoring default lists",
   "geo.updateAll": "Update all",
   "geo.updating": "Updating",
   "geo.update": "Update",

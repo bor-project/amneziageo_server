@@ -1,7 +1,7 @@
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { complaint } from "@/api/auth"
 import { useFailure } from "@/api/failure"
-import { useGeoKeys, useGeoSources, useMoveGeoSource, useUpdateGeo } from "@/api/geo"
+import { useGeoKeys, useGeoSources, useMoveGeoSource, useRestoreGeoDefaults, useUpdateGeo } from "@/api/geo"
 import type { GeoSource } from "@/api/geo"
 import { scopes } from "@/api/scopes"
 import { Move } from "@/components/Move"
@@ -28,6 +28,7 @@ export function Geo() {
   const keys = useGeoKeys()
   const move = useMoveGeoSource()
   const updateAll = useUpdateGeo()
+  const restore = useRestoreGeoDefaults()
   const may = holds(user, scopes.manageRouting)
   const find = params.get("find") ?? ""
   const all = sources.data ?? []
@@ -56,6 +57,15 @@ export function Geo() {
         </Box>
       </div>
 
+      {may && (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {restore.isError && <span role="alert" className="text-sm text-alarm">{t(complaint(restore.error))}</span>}
+          <button type="button" className={secondary} disabled={restore.isPending || updateAll.isPending}
+            onClick={() => restore.mutate()}>
+            {t(restore.isPending ? "geo.restoringDefaults" : "geo.restoreDefaults")}
+          </button>
+        </div>
+      )}
       <div className={card}>
         {sources.isPending && failed === null && <div className="px-4 py-6 text-sm text-muted">{t("geo.loading")}</div>}
         {failed !== null && (
@@ -81,7 +91,7 @@ export function Geo() {
                   <button
                     type="button"
                     onClick={() => void updateAll.mutateAsync()}
-                    disabled={updateAll.isPending}
+                    disabled={updateAll.isPending || restore.isPending}
                     className={`shrink-0 ${secondary}`}
                   >
                     {updateAll.isPending ? t("geo.updating") : t("geo.updateAll")}

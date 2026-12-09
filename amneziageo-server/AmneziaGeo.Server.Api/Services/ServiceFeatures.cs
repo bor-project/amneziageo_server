@@ -306,9 +306,21 @@ public sealed class SourcesOffer : IHelloFeature
 
         using var scope = _scopes.CreateScope();
         var sources = await scope.ServiceProvider.GetRequiredService<GeoStore>().ListAsync(ct).ConfigureAwait(false);
+        var local = peer.Context.Connection.LocalIpAddress;
+        var reached = local?.IsIPv4MappedToIPv6 == true ? local.MapToIPv4() : local;
+        var inside = reached is not null && PlainInside.Addresses(peer.Endpoint).Contains(reached);
         var items = sources.Where(source => source.IsEnabled)
             .OrderBy(source => source.Position)
-            .Select(source => new SourceItem(source.Name, source.Kind, source.Url))
+            .Select(source =>
+            {
+                var address = GeoDelivery.Address(peer.Context.Request, source, inside);
+                var certificate = peer.Context.Features.Get<ISslStreamFeature>()?.SslStream.LocalCertificate;
+                var pin = address is not null && certificate is not null
+                    ? Convert.ToHexStringLower(SHA256.HashData(certificate.GetRawCertData()))
+                    : null;
+                var digest = address is not null && !peer.Context.Request.IsHttps ? source.Sha256 : null;
+                return new SourceItem(source.Name, source.Kind, source.Url, address, pin, digest);
+            })
             .ToList();
 
         return items.Count == 0 ? null : new SourcesFeature(items);
