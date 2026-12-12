@@ -81,7 +81,7 @@ public sealed class GeoRefresher
             }
 
             var download = fetched.Download;
-            _logger.LogInformation(
+            _logger.Log(download.Changed ? LogLevel.Information : LogLevel.Trace,
                 "geo source {Name} {State}, {Count} entries",
                 source.Name,
                 download.Changed ? "downloaded" : "unchanged",

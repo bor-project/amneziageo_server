@@ -86,6 +86,41 @@ public sealed class JournalRecords
         transaction.Commit();
     }
 
+    public string? ReadMinimumLevel()
+    {
+        if (!File.Exists(Location))
+        {
+            return null;
+        }
+
+        using var connection = Open(readOnly: true);
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'JournalSettings'";
+        if (command.ExecuteScalar() is null)
+        {
+            return null;
+        }
+
+        command.CommandText = "SELECT MinimumLevel FROM JournalSettings WHERE Id = 1";
+        return command.ExecuteScalar() as string;
+    }
+
+    public void SaveMinimumLevel(string minimumLevel)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE IF NOT EXISTS JournalSettings (
+                Id INTEGER PRIMARY KEY CHECK (Id = 1),
+                MinimumLevel TEXT NOT NULL
+            );
+            INSERT INTO JournalSettings (Id, MinimumLevel) VALUES (1, $level)
+            ON CONFLICT(Id) DO UPDATE SET MinimumLevel = excluded.MinimumLevel
+            """;
+        command.Parameters.AddWithValue("$level", minimumLevel);
+        command.ExecuteNonQuery();
+    }
+
     /// <summary>
     /// Adds records to the journal in one step.
     /// </summary>
@@ -130,11 +165,16 @@ public sealed class JournalRecords
     /// <summary>
     /// Returns the latest records, the newest first.
     /// </summary>
-    public IReadOnlyList<JournalEntry> Latest(int count)
+    public IReadOnlyList<JournalEntry> Latest(int count, string? level = null)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT At, Level, Category, Message, Fault, Reference FROM Records ORDER BY Id DESC LIMIT $count";
+        command.CommandText = """
+            SELECT At, Level, Category, Message, Fault, Reference FROM Records
+            WHERE $level IS NULL OR Level = $level
+            ORDER BY Id DESC LIMIT $count
+            """;
+        command.Parameters.AddWithValue("$level", (object?)level ?? DBNull.Value);
         command.Parameters.AddWithValue("$count", Math.Max(count, 0));
 
         var entries = new List<JournalEntry>();

@@ -419,7 +419,7 @@ public sealed class AccessHost : BackgroundService
         }
     }
 
-    private void Trim()
+    internal void Trim()
     {
         var now = _time.GetUtcNow();
         if (now - _trimmed < AccessDefaults.Trimming)
@@ -433,7 +433,7 @@ public sealed class AccessHost : BackgroundService
             var removed = _records.Trim(now.AddDays(-Settings.Days), AccessDefaults.MostRecords);
             if (removed > 0)
             {
-                _logger.LogInformation("the connection log let {Count} old records go", removed);
+                _logger.LogTrace("the connection log let {Count} old records go", removed);
             }
         }
         catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)

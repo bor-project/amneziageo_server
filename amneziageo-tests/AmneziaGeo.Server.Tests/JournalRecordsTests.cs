@@ -25,6 +25,25 @@ public sealed class JournalRecordsTests : IDisposable
     }
 
     [Fact]
+    public void TheFirstLevelCanBeSavedBeforeTheJournalStarts()
+    {
+        var path = Path.Combine(_folder, "new.db");
+        var fresh = new JournalRecords(path);
+        try
+        {
+            Assert.Null(fresh.ReadMinimumLevel());
+            fresh.SaveMinimumLevel("Warning");
+            fresh.Prepare();
+            Assert.Equal("Warning", new JournalRecords(path).ReadMinimumLevel());
+            Assert.Equal(0, fresh.Count());
+        }
+        finally
+        {
+            Pools.Clear(path);
+        }
+    }
+
+    [Fact]
     public void TheJournalLivesBesideTheDatabaseOfThePanel() =>
         Assert.Equal(
             Path.Combine(Path.GetFullPath("/var/lib/amneziageo-server"), "journal.db"),
@@ -144,12 +163,15 @@ public sealed class JournalRecordsTests : IDisposable
             }
 
             var upgraded = new JournalRecords(location);
+            Assert.Null(upgraded.ReadMinimumLevel());
             upgraded.Prepare();
+            upgraded.SaveMinimumLevel("Trace");
             upgraded.Write([record, old with { Message = "most recent" }]);
 
             var reopened = new JournalRecords(location);
             reopened.Prepare();
 
+            Assert.Equal("Trace", reopened.ReadMinimumLevel());
             Assert.Equal(old, reopened.Latest(3)[2]);
             Assert.Equal(record, reopened.Find(record.Reference!.Value));
             Assert.Null(reopened.Find(Guid.NewGuid()));

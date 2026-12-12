@@ -820,7 +820,11 @@ public sealed class DnsRoutingTests
         var plan = Plan([Rule()]);
         var time = new Clock(DateTimeOffset.UnixEpoch);
         var journal = new List<DnsRouteFailure>();
-        var report = new DnsFailureReport(() => plan, time, journal.Add);
+        var report = new DnsFailureReport(() => plan, time, failure =>
+        {
+            journal.Add(failure);
+            return true;
+        });
         var answering = false;
         using var routes = new DnsRoutes(() => plan, (_, _) => new ProbeBook(() => answering ? "9.9.9.9" : null), failures: report);
         var packet = DnsBuilder.Question(1, "example.test");
@@ -847,12 +851,31 @@ public sealed class DnsRoutingTests
     }
 
     [Fact]
+    public void FilteredWarningsHaveNoJournalLinkAndCanBeRecordedAfterALevelChange()
+    {
+        var plan = Plan([Rule()]);
+        var enabled = false;
+        var report = new DnsFailureReport(() => plan, record: _ => enabled);
+        var path = DnsRouting.Select(plan, "example.test").Path;
+        report.Write(path, report.Begin(), "timed out");
+        Assert.Null(Assert.Single(report.Read()).JournalReference);
+
+        enabled = true;
+        report.Write(path, report.Begin(), "timed out");
+        Assert.NotNull(Assert.Single(report.Read()).JournalReference);
+    }
+
+    [Fact]
     public void ReappearanceUsesTheExactJournalEventForTheCurrentReasonAndSeverity()
     {
         var plan = Plan([Rule()]);
         var time = new Clock(DateTimeOffset.UnixEpoch);
         var journal = new List<DnsRouteFailure>();
-        var report = new DnsFailureReport(() => plan, time, journal.Add);
+        var report = new DnsFailureReport(() => plan, time, failure =>
+        {
+            journal.Add(failure);
+            return true;
+        });
         var path = DnsRouting.Select(plan, "example.test").Path;
 
         report.Write(path, report.Begin(), "timed out");

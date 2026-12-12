@@ -1,5 +1,9 @@
+using AmneziaGeo.Server.Api.Diagnostics;
+using AmneziaGeo.Server.Api.Rules;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Access;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace AmneziaGeo.Server.Tests;
 
@@ -259,6 +263,51 @@ public sealed class AccessRecordsTests : IDisposable
         Assert.Equal(Noon.AddMinutes(6), stock.Oldest);
         Assert.Equal(Noon.AddMinutes(9), stock.Newest);
         Assert.True(stock.Bytes > 0);
+    }
+
+    [Theory]
+    [InlineData(1, LogLevel.Trace)]
+    [InlineData(180, LogLevel.Trace)]
+    [InlineData(180, LogLevel.Information)]
+    public void ScheduledCleanupOnlyReportsExpiredRecordsAtTrace(int count, LogLevel minimum)
+    {
+        _records.Write([.. Enumerable.Range(0, count).Select(i => Made(i, "expired.test") with { At = DateTimeOffset.UtcNow.AddDays(-100) }),
+            Made(0, "current.test") with { At = DateTimeOffset.UtcNow }]);
+        using var services = new ServiceCollection().BuildServiceProvider();
+        using var journal = new PanelJournal(10, TimeProvider.System) { MinimumLevel = minimum };
+        using var factory = LoggerFactory.Create(logging => logging.AddProvider(journal).SetMinimumLevel(LogLevel.Trace));
+        using var host = new AccessHost(services.GetRequiredService<IServiceScopeFactory>(), new AccessGate(),
+            new AccessNames(), _records, new RoutePlans(), TimeProvider.System, factory.CreateLogger<AccessHost>());
+
+        host.Trim();
+
+        Assert.Equal(1, _records.Stock().Records);
+        if (minimum == LogLevel.Information)
+        {
+            Assert.Empty(journal.Latest());
+            Assert.False(journal.Waiting.TryRead(out _));
+            return;
+        }
+
+        var entry = Assert.Single(journal.Latest());
+        Assert.Equal("Trace", entry.Level);
+        Assert.Equal($"the connection log let {count} old records go", entry.Message);
+    }
+
+    [Fact]
+    public void FailedCleanupIsStillAWarning()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        using var journal = new PanelJournal(10, TimeProvider.System) { MinimumLevel = LogLevel.Warning };
+        using var factory = LoggerFactory.Create(logging => logging.AddProvider(journal));
+        using var host = new AccessHost(services.GetRequiredService<IServiceScopeFactory>(), new AccessGate(),
+            new AccessNames(), new AccessRecords(_folder), new RoutePlans(), TimeProvider.System, factory.CreateLogger<AccessHost>());
+
+        host.Trim();
+
+        var entry = Assert.Single(journal.Latest());
+        Assert.Equal("Warning", entry.Level);
+        Assert.NotEmpty(entry.Fault);
     }
 
     [Fact]
