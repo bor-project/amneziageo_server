@@ -833,6 +833,8 @@ public sealed class TemplateEntity
 
     public string Entries { get; set; } = string.Empty;
 
+    public string? DnsSnapshotJson { get; set; }
+
     public string RoutingDnsJson { get; set; } = string.Empty;
 
     public string AllowedIps { get; set; } = string.Empty;

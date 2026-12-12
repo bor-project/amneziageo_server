@@ -67,8 +67,9 @@ public sealed class TemplateRenewer
         if (pass.Silence is { } silence)
         {
             _logger.LogWarning(
-                "template {Name} keeps the ranges worked out at {Refreshed}: {Silence}",
+                "template {Name}: all {Queries} DNS queries failed, keeping ranges from {Refreshed}: {Silence}",
                 template.Name,
+                pass.DnsQueries,
                 template.RefreshedUtc,
                 silence);
 
@@ -82,15 +83,25 @@ public sealed class TemplateRenewer
             return false;
         }
 
-        _logger.LogInformation(
-            "template {Name} was worked out anew, {Count} ranges",
-            template.Name,
-            pass.Template.AllowedIps.Count);
+        if (pass.DnsFailures > 0)
+        {
+            _logger.LogWarning(
+                "template {Name}: partial refresh, {Failed} of {Queries} DNS queries failed, kept previous answers where available, {Count} ranges",
+                template.Name, pass.DnsFailures, pass.DnsQueries, pass.Template.AllowedIps.Count);
+        }
+        else
+        {
+            _logger.LogInformation(
+                "template {Name} was worked out anew, {Count} ranges",
+                template.Name,
+                pass.Template.AllowedIps.Count);
+        }
 
         return true;
     }
 
     private static bool Due(ClientTemplate template, TimeSpan? olderThan, DateTimeOffset now) =>
         template.Entries.Count > 0
-        && (olderThan is null || template.RefreshedUtc is not { } stamp || now - stamp >= olderThan);
+        && (olderThan is null || template.RefreshedUtc is not { } stamp || now - stamp >= olderThan
+            || template.DnsSnapshot is { Retry: true } && now - stamp >= TemplateSchedule.Between);
 }

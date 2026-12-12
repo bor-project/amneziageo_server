@@ -68,6 +68,8 @@ public sealed record ClientTemplate
 
     public TemplateRoutingDns? RoutingDns { get; init; }
 
+    public TemplateDnsSnapshot? DnsSnapshot { get; init; }
+
     /// <summary>
     /// The numbers of the routing presets the clients of the template are handed, in the order they get them.
     /// </summary>

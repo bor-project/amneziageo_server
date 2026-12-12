@@ -1900,6 +1900,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<DateTimeOffset?>("RefreshedUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("DnsSnapshotJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("RoutingDnsJson")
                         .IsRequired()
                         .HasColumnType("TEXT");

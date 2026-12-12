@@ -59,8 +59,9 @@ The ranges are not written by hand. The template keeps a list of entries, the wa
 
 A network, address or domain can be added by pressing Enter, using Add in the input, or selecting a suggestion.
 A link contributes its host. The server queries both address families for domains and exact GeoSite names.
-Keywords and expressions have no address of their own. One pass asks at most 4000 names and stops after a minute; a name that
-did not answer in time counts as not found. An answer no packet goes to through a tunnel is left out: the machine
+Keywords and expressions have no address of their own. Each pass looks up at most 4000 names within a minute,
+including one retry for failed queries when saving or refreshing a template. A name with no current or saved addresses
+counts as missing. The panel omits addresses unsuitable for tunnel traffic, including the machine
 itself (`127.0.0.0/8`, `::1`), no address at all (`0.0.0.0/8`, `::`), a link-local or group address, the block from
 `240.0.0.0` and the broadcast. A name that answers with nothing else counts as not found. A private address stays,
 since a name of an inner resolver may lead to a host behind the server.
@@ -79,11 +80,17 @@ the template; when nothing came out, the default ranges go instead.
 A name server of the file inside the network of the interface, the resolver of the panel among them, answers only
 through the tunnel: when the ranges leave it out, it is added to `AllowedIPs` as a single address.
 
-The list is worked out again when the template is saved, by `Refresh` in the routing section
-(`POST /api/templates/{id}/refresh`), on
-its own once a day and right after the geo databases change: names move and geo databases update, and the files
-of the clients follow only after a new pass. When the name servers give no answer, the panel keeps the list it had
-and tries again in an hour.
+The panel recalculates the list when you save the template, when you select `Refresh` in the routing section
+(`POST /api/templates/{id}/refresh`), once a day and after a geo database update.
+
+The panel saves DNS answers separately for each name, DNS choice and address family. If some queries fail,
+the panel publishes successful changes and keeps the previous addresses for failed queries. It logs the
+failure count and checks the template again on the next hourly run. A valid negative reply removes the
+old addresses for that query. If all DNS queries fail, the saved list and its last refresh time stay unchanged.
+
+Templates saved before this update have only a merged list of ranges. On a partial refresh the panel keeps
+that original list alongside new addresses until it has received the missing answers. Removing entries from
+a template clears this temporary fallback.
 
 ## Routing by name
 
