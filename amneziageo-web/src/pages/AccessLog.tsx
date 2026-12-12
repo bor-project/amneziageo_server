@@ -62,12 +62,13 @@ const recordWords: Words = {
   other: "access.recordOther",
 }
 
-const outcomeWords: Record<Outcome, TextKey> = {
-  ok: "access.ok",
-  empty: "access.empty",
-  reset: "access.reset",
-  silent: "access.silent",
-  unreachable: "access.unreachable",
+const outcomes: Record<Outcome, { word: TextKey; tone: string }> = {
+  ok: { word: "access.ok", tone: "text-good" },
+  closed: { word: "access.closed", tone: "text-muted" },
+  empty: { word: "access.empty", tone: "text-warn" },
+  reset: { word: "access.reset", tone: "text-alarm" },
+  silent: { word: "access.silent", tone: "text-alarm" },
+  unreachable: { word: "access.unreachable", tone: "text-alarm" },
 }
 
 const keyWords: Record<Grouping, TextKey> = {
@@ -222,6 +223,7 @@ export function AccessLog() {
   const names = (clients.data ?? []).map((one) => one.name).sort(collator.compare)
   const channels = (outbounds.data ?? []).map((one) => one.name)
   const found = summary.data
+  const failedOutcomes = found?.outcomes.filter((one) => failures.includes(one.key)) ?? []
 
   function apply(next: View) {
     setDraft(next)
@@ -324,10 +326,11 @@ export function AccessLog() {
             >
               <option value="">{t("access.all")}</option>
               <option value="ok">{t("access.ok")}</option>
+              <option value="closed">{t("access.closed")}</option>
               <option value="failed">{t("access.failed")}</option>
               {failures.map((one) => (
                 <option key={one} value={one}>
-                  {t(outcomeWords[one])}
+                  {t(outcomes[one].word)}
                 </option>
               ))}
             </select>
@@ -394,21 +397,19 @@ export function AccessLog() {
           </div>
         )}
 
-        {found && found.outcomes.some((one) => one.key !== "ok") && (
+        {failedOutcomes.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
             <span className="mr-0.5">{t("access.failures")}</span>
-            {found.outcomes
-              .filter((one) => one.key !== "ok")
-              .map((one) => (
-                <button
-                  key={one.key}
-                  type="button"
-                  onClick={() => apply({ ...draft, outcome: one.key })}
-                  className="rounded-md bg-alarm-soft px-2 py-0.5 text-alarm hover:bg-active"
-                >
-                  {t(outcomeWords[one.key as Outcome] ?? "access.failed")} · {one.count.toLocaleString(language)}
-                </button>
-              ))}
+            {failedOutcomes.map((one) => (
+              <button
+                key={one.key}
+                type="button"
+                onClick={() => apply({ ...draft, outcome: one.key })}
+                className="rounded-md bg-alarm-soft px-2 py-0.5 text-alarm hover:bg-active"
+              >
+                {t(outcomes[one.key].word)} · {one.count.toLocaleString(language)}
+              </button>
+            ))}
           </div>
         )}
 
@@ -762,9 +763,9 @@ function How({ verdict, way, via, path }: { verdict: Verdict; way: string; via: 
 
 function Result({ outcome }: { outcome: Outcome }) {
   const t = useText()
-  const tone = outcome === "ok" ? "text-good" : outcome === "empty" ? "text-warn" : "text-alarm"
+  const { word, tone } = outcomes[outcome]
 
-  return <span className={tone}>{t(outcomeWords[outcome])}</span>
+  return <span className={tone}>{t(word)}</span>
 }
 
 function Share({ value, tone }: { value: number; tone: string }) {

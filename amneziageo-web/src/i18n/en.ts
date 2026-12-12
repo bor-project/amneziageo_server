@@ -1596,6 +1596,7 @@ export const en = {
   "access.ok": "success",
   "access.failed": "failure",
   "access.silent": "no answer",
+  "access.closed": "closed",
   "access.reset": "reset",
   "access.empty": "no data",
   "access.unreachable": "unreachable",
