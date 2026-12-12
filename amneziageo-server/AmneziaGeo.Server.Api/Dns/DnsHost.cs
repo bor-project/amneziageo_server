@@ -529,25 +529,28 @@ public sealed class DnsHost : BackgroundService
     private static TimeSpan Rest(TimeSpan lifetime) =>
         TimeSpan.FromTicks(Math.Clamp(lifetime.Ticks / 4, Between.Ticks, Saving.Ticks));
 
-    private void LogFailure(DnsRouteFailure failure)
+    private bool LogFailure(DnsRouteFailure failure)
     {
-        var message = FailureMessage(failure);
+        var level = failure.Severity == "error" ? LogLevel.Error : LogLevel.Warning;
+        if (_journal is not null && !_journal.Accepts(level))
+        {
+            return false;
+        }
 
+        var message = FailureMessage(failure);
         if (_journal is not null)
         {
-            var level = failure.Severity == "error" ? LogLevel.Error : LogLevel.Warning;
             if (message.Length > JournalDefaults.LongestMessage)
             {
                 message = message[..JournalDefaults.LongestMessage];
             }
 
-            _journal.Keep(new JournalEntry(_time.GetUtcNow(), level.ToString(), nameof(DnsHost), message, string.Empty,
-                failure.JournalReference));
+            return _journal.Keep(new JournalEntry(_time.GetUtcNow(), level.ToString(), nameof(DnsHost), message, string.Empty,
+                failure.JournalReference), level);
         }
-        else
-        {
-            _logger.LogWarning("{Failure}", message);
-        }
+
+        _logger.Log(level, "{Failure}", message);
+        return false;
     }
 
     internal static string FailureMessage(DnsRouteFailure failure)

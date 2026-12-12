@@ -3,7 +3,7 @@ using AmneziaGeo.Server.Routing.Route;
 namespace AmneziaGeo.Server.Routing.Dns;
 
 public sealed class DnsFailureReport(
-    Func<RoutePlan?> plan, TimeProvider? time = null, Action<DnsRouteFailure>? record = null)
+    Func<RoutePlan?> plan, TimeProvider? time = null, Func<DnsRouteFailure, bool>? record = null)
 {
     internal event Action? Changed;
 
@@ -153,9 +153,16 @@ public sealed class DnsFailureReport(
         var failure = path.Failure(detail, severity, publish ? Guid.NewGuid() : logged?.JournalReference);
         if (publish)
         {
-            record!(failure);
-            logged = failure;
-            loggedAt = now;
+            if (record!(failure))
+            {
+                logged = failure;
+                loggedAt = now;
+            }
+            else
+            {
+                failure = failure with { JournalReference = null };
+                logged = null;
+            }
         }
 
         return new Observation(path, number, misses, counted ? now : previous!.Checked, failure, logged, loggedAt);

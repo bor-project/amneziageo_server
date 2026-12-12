@@ -15,6 +15,8 @@ public sealed record DiagnosticsResponse(string Runtime, string Distribution, st
     public IReadOnlyList<TunnelAddressConflict> AddressConflicts { get; init; } = [];
 }
 
+public sealed record JournalLevelRequest(string? MinimumLevel);
+
 /// <summary>
 /// The routes the panel reports on itself through.
 /// </summary>
@@ -30,28 +32,58 @@ public static class DiagnosticsEndpoints
         var reading = routes.MapGroup("/api/diagnostics").RequireScope(Scopes.ManageAccess);
         reading.MapGet("/", ReadAsync);
         reading.MapGet("/log", Log);
+        reading.MapGet("/log/level", (PanelJournal journal) => new JournalLevelRequest(journal.MinimumLevel.ToString()));
+        reading.MapPut("/log/level", SetLevel);
 
         return routes;
     }
 
-    private static IResult Log(Guid? reference, PanelJournal journal, JournalRecords records, ILoggerFactory loggerFactory)
+    private static IResult SetLevel(JournalLevelRequest request, JournalHost host, ILogger<JournalHost> logger)
     {
-        if (reference is not { } id)
+        if (PanelJournal.Level(request.MinimumLevel) is not { } level)
+        {
+            return BadLevel();
+        }
+
+        try
+        {
+            host.SetMinimumLevel(level);
+            return Results.Ok(new JournalLevelRequest(level.ToString()));
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            logger.LogError(ex, "The journal minimum level could not be saved");
+            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    private static IResult BadLevel() => Results.BadRequest(new Failure("bad-log-level", "Unknown journal level"));
+
+    private static IResult Log(Guid? reference, string? level, PanelJournal journal, JournalRecords records, ILogger<JournalHost> logger)
+    {
+        if (reference is null && string.IsNullOrEmpty(level))
         {
             return Results.Ok(journal.Latest());
         }
 
         try
         {
-            var entry = journal.Find(id) ?? records.Find(id);
+            if (reference is { } id)
+            {
+                var entry = journal.Find(id) ?? records.Find(id);
+                return Results.Ok(entry is null ? Array.Empty<JournalEntry>() : new[] { entry });
+            }
 
-            return Results.Ok(entry is null ? Array.Empty<JournalEntry>() : new[] { entry });
+            return PanelJournal.Level(level) is { } selected
+                ? Results.Ok(journal.Filter(records, selected))
+                : BadLevel();
         }
         catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
         {
-            loggerFactory.CreateLogger(nameof(DiagnosticsEndpoints)).LogDebug(ex, "The journal reference was not read");
-
-            return Results.Ok(Array.Empty<JournalEntry>());
+            logger.LogDebug(ex, "The journal file could not be read");
+            return Results.Ok(reference is null
+                ? journal.Latest().Where(entry => string.Equals(entry.Level, level, StringComparison.OrdinalIgnoreCase)).ToArray()
+                : Array.Empty<JournalEntry>());
         }
     }
 

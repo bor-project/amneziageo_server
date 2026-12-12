@@ -1,11 +1,12 @@
 import { Fragment } from "react"
 import { useSearchParams } from "react-router-dom"
 import { complaint } from "@/api/auth"
-import { useJournal, useVersions } from "@/api/diagnostics"
+import { useJournal, useJournalSettings, useSaveJournalSettings, useVersions } from "@/api/diagnostics"
 import { tunnelAddressConflictText } from "@/api/tunnelAddressConflict"
 import type { JournalEntry } from "@/api/diagnostics"
 import { useHealth } from "@/api/health"
 import { useOverview } from "@/api/overview"
+import { CheckSpinner } from "@/components/CheckSpinner"
 import { SortCaption } from "@/components/Rows"
 import { SortControl } from "@/components/SortControl"
 import { ariaSort, useOrder, useSorted } from "@/components/sort"
@@ -26,6 +27,9 @@ export function Diagnostics() {
   function pick(value: string) {
     const kept = new URLSearchParams(params)
     kept.delete("entry")
+    if (reference !== null) {
+      kept.delete("level")
+    }
 
     if (value === "connections") {
       kept.set("log", value)
@@ -50,8 +54,39 @@ export function Diagnostics() {
 
   return (
     <div className="mt-4 flex flex-col gap-4">
-      {connections ? <AccessHead lead={picker} /> : <div className={`px-4 py-3 ${card}`}>{picker}</div>}
+      {connections ? <AccessHead lead={picker} /> : (
+        <div className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 ${card}`}>
+          {picker}
+          {reference === null && <RecordingLevel />}
+        </div>
+      )}
       {connections ? <AccessLog /> : <Events reference={reference} showAll={() => pick("events")} />}
+    </div>
+  )
+}
+
+function RecordingLevel() {
+  const t = useText()
+  const settings = useJournalSettings()
+  const save = useSaveJournalSettings()
+
+  return (
+    <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+      <label htmlFor="journal-minimum" className="text-sm text-ink">{t("diagnostics.minimum")}</label>
+      {save.isPending && <CheckSpinner />}
+      <select
+        id="journal-minimum"
+        className={`w-full sm:w-44 ${fieldBox}`}
+        disabled={!settings.data || save.isPending}
+        value={save.isPending ? save.variables : settings.data?.minimumLevel ?? ""}
+        onChange={(e) => save.mutate(e.target.value)}
+      >
+        {!settings.data && <option value="" />}
+        {levels.map((level) => <option key={level}>{level}</option>)}
+      </select>
+      {(settings.isError || save.isError) && (
+        <span className="text-sm text-alarm" role="alert">{t(complaint(save.error ?? settings.error))}</span>
+      )}
     </div>
   )
 }
@@ -62,7 +97,21 @@ function Events({ reference, showAll }: { reference: string | null; showAll: () 
   const health = useHealth()
   const overview = useOverview()
   const versions = useVersions()
-  const journal = useJournal(reference)
+  const [params, setParams] = useSearchParams()
+  const wanted = params.get("level") ?? ""
+  const level = reference === null && levels.includes(wanted) ? wanted : ""
+  const journal = useJournal(reference, level)
+
+  function filter(value: string) {
+    const next = new URLSearchParams(params)
+    if (value) {
+      next.set("level", value)
+    } else {
+      next.delete("level")
+    }
+    setParams(next, { replace: true })
+  }
+
   const roomy = useAbove(wideQuery)
   const tunnel = overview.data?.tunnel
   const known = versions.data
@@ -125,13 +174,26 @@ function Events({ reference, showAll }: { reference: string | null; showAll: () 
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
           <span className="text-sm font-semibold text-ink-soft">{t(reference === null ? "diagnostics.log" : "diagnostics.entry")}</span>
           {reference === null
-            ? <button type="button" onClick={() => void journal.refetch()} className={secondary}>{t("diagnostics.refresh")}</button>
+            ? (
+              <div className="flex w-full items-center gap-2 sm:w-auto">
+                <select
+                  aria-label={t("diagnostics.filterLevel")}
+                  value={level}
+                  onChange={(e) => filter(e.target.value)}
+                  className={`min-w-0 flex-1 sm:w-44 ${fieldBox}`}
+                >
+                  <option value="">{t("diagnostics.allLevels")}</option>
+                  {levels.map((name) => <option key={name}>{name}</option>)}
+                </select>
+                <button type="button" onClick={() => void journal.refetch()} className={secondary}>{t("diagnostics.refresh")}</button>
+              </div>
+            )
             : <button type="button" onClick={showAll} className={secondary}>{t("diagnostics.allEntries")}</button>}
         </div>
 
         {journal.isError && <div className="px-4 py-6 text-sm text-alarm" role="alert">{t(complaint(journal.error))}</div>}
         {journal.data?.length === 0 && (
-          <div className="px-4 py-6 text-sm text-muted">{t(reference === null ? "diagnostics.empty" : "diagnostics.entryMissing")}</div>
+          <div className="px-4 py-6 text-sm text-muted">{t(reference !== null ? "diagnostics.entryMissing" : level ? "diagnostics.noMatch" : "diagnostics.empty")}</div>
         )}
 
         {journal.data && journal.data.length > 0 && (

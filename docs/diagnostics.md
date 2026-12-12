@@ -6,15 +6,31 @@ panel.
 | Route | Right | Returns |
 |---|---|---|
 | `GET /api/diagnostics` | `access:write` | the runtime, the system, the kernel release and what `wstunnel --version` prints |
-| `GET /api/diagnostics/log` | `access:write` | the latest 500 records of the log, the newest first |
+| `GET /api/diagnostics/log` | `access:write` | up to 500 latest events, newest first. Optional `level` matches one level, `reference` opens one event |
+| `GET /api/diagnostics/log/level` | `access:write` | the minimum level for new journal events |
+| `PUT /api/diagnostics/log/level` | `access:write` | saves and applies a threshold such as `{"minimumLevel":"Warning"}` |
 
 The versions of the panel and of the AmneziaWG module come from `/api/health` and `/api/overview`.
 
-The journal keeps what passes the `Logging` levels of `appsettings.json`: `Information` by default,
-`Warning` for ASP.NET Core and Entity Framework. The page gets the latest 500 records the panel holds in
-memory. Every record also goes to `journal.db` beside the database of the panel: the code that logs only puts
-it in line, and the line goes to the file within a second, in one transaction. After a restart the panel reads
-the latest 500 records back from the file, so the page shows what happened before it.
+## The event log
+
+Open **Settings > Diagnostics > Event log**. **Minimum log level** controls which new events the panel
+keeps in memory and writes to `journal.db`. The levels in ascending order are `Trace`, `Debug`, `Information`,
+`Warning`, `Error` and `Critical`. For example, `Warning` also records errors and critical events.
+The selection takes effect immediately and survives a restart. Until the first change the panel uses
+`Logging:LogLevel:Default` (normally `Information`). ASP.NET Core and Entity Framework keep their own
+category filters. Console logging uses the host configuration.
+
+Use the filter next to **Refresh** to see a single level. It searches saved events as well as the latest
+buffered events and returns up to 500 matches. **All levels** restores the latest 500 events across levels.
+Filtering leaves the recording threshold and history unchanged. A direct link to an event bypasses the filter.
+
+Successful log cleanups, routine template refreshes and checks of unchanged geo sources use `Trace`.
+A cleanup failure still produces a warning. The connection log has its own switch and retention period.
+
+The panel keeps its threshold and events in `journal.db` beside the panel database. The writer collects
+queued events for one second and saves them in a transaction. At startup the panel reads the latest
+500 records back from the file.
 
 The file keeps at most a hundred thousand records and 32 MB together with its write-ahead log. Past either
 limit the oldest records go: a tenth of the limit of records at once, or a tenth of the records at a time

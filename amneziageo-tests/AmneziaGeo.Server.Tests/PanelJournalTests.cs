@@ -122,6 +122,22 @@ public class PanelJournalTests
         Assert.Null(journal.Find(reference));
     }
 
+    [Fact]
+    public void TheThresholdAppliesBeforeFormattingAndToDirectEntriesButNotToHistory()
+    {
+        using var journal = new PanelJournal(5, TimeProvider.System) { MinimumLevel = LogLevel.Warning };
+        var logger = journal.CreateLogger("panel");
+        logger.Log(LogLevel.Information, default, "", null, (_, _) => throw new InvalidOperationException());
+        Assert.False(journal.Keep(Made("filtered")));
+        Assert.True(journal.Keep(Made("warning") with { Level = "Warning" }));
+        logger.LogError("error");
+        journal.Recall([Made("history")]);
+
+        Assert.Equal(["error", "warning", "history"], journal.Latest().Select(item => item.Message));
+        Assert.Equal(["warning", "error"], Waiting(journal).Select(item => item.Message));
+        Assert.Equal(0, journal.Dropped);
+    }
+
     private static List<JournalEntry> Waiting(PanelJournal journal)
     {
         var waiting = new List<JournalEntry>();

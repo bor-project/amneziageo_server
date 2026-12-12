@@ -91,7 +91,7 @@ public sealed class TemplateRenewer
         }
         else
         {
-            _logger.LogInformation(
+            _logger.LogTrace(
                 "template {Name} was worked out anew, {Count} ranges",
                 template.Name,
                 pass.Template.AllowedIps.Count);
