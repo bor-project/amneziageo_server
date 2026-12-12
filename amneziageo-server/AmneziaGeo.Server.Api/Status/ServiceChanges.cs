@@ -12,6 +12,7 @@ internal sealed class ServiceChanges
     internal static readonly string[] Proxy = [ServiceChecks.Proxy, ServiceChecks.Endpoint];
     internal static readonly string[] Panel = ["panel", ServiceChecks.Certificate, ServiceChecks.Endpoint, ServiceChecks.Subscription, ServiceChecks.Proxy, ServiceChecks.Updates];
     internal static readonly string[] Components = [ServiceChecks.Updates, ServiceChecks.Subscription, ServiceChecks.Endpoint, ServiceChecks.Proxy];
+    internal static readonly string[] Installation = [.. Components, ServiceChecks.Certificate, ServiceChecks.Resolver, "routes"];
     internal static readonly string[] Subscriptions = [ServiceChecks.Subscription, ServiceChecks.Certificate, ServiceChecks.Endpoint];
     internal static readonly string[] Certificates = [ServiceChecks.Certificate, ServiceChecks.Subscription, ServiceChecks.Proxy, ServiceChecks.Endpoint];
     internal static readonly string[] PanelCertificate = [ServiceChecks.Certificate, ServiceChecks.Subscription];

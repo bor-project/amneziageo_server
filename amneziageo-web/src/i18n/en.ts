@@ -1587,8 +1587,8 @@ export const en = {
   "diagnostics.source": "Source",
   "diagnostics.message": "Message",
   "diagnostics.show": "Log",
-  "diagnostics.events": "Event log",
-  "diagnostics.connections": "Connection log",
+  "diagnostics.events": "Events",
+  "diagnostics.connections": "Connections",
 
   "access.record": "Record connections to the log",
   "access.keep": "Keep",

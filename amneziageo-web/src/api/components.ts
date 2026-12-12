@@ -1,8 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { FederationRole } from "./federation"
+import { holds } from "@/store/authSlice"
+import { useAppSelector } from "@/store/hooks"
+import { scopes } from "./scopes"
 import { client } from "./client"
 
-export type ComponentRole = "updates" | "subscriptions" | "configs"
+export type ComponentRole = Exclude<FederationRole, "amnezia">
 export type ComponentState = "running" | "stopped" | "not installed" | "unknown"
 export type ComponentAction = "start" | "stop"
 
@@ -13,7 +16,7 @@ export interface InstalledComponent {
   autostart: boolean
 }
 
-type ComponentCatalog = Record<ComponentRole, InstalledComponent> & Partial<Record<"proxy" | "amnezia", InstalledComponent>>
+export type ComponentCatalog = Record<FederationRole, InstalledComponent> & { embedded?: FederationRole[] }
 
 const componentKey = ["components"]
 
@@ -21,8 +24,39 @@ export function useComponents(enabled = true) {
   return useQuery({
     queryKey: componentKey,
     queryFn: async ({ signal }) => (await client.get<ComponentCatalog>("/components", { signal })).data,
+    refetchOnWindowFocus: true,
     enabled,
   })
+}
+
+export function useInstallation() {
+  const user = useAppSelector((state) => state.auth.user)
+  const read = holds(user, scopes.readState)
+  const manage = holds(user, scopes.manageAccess)
+  const catalog = useComponents(read)
+  const local = useQuery({
+    queryKey: [...componentKey, "installed"],
+    queryFn: async ({ signal }) => (await client.get<FederationRole[]>("/components/installed", { signal })).data,
+    enabled: !read && manage,
+    refetchOnWindowFocus: true,
+  })
+  const source = read ? catalog : local
+  const roles = read ? catalog.data?.embedded : manage ? local.data : undefined
+  const embedded = (role: FederationRole) => roles?.includes(role) ?? (read && catalog.data?.[role]?.kind === "local")
+  const installed = (role: FederationRole) => read ? catalog.data?.[role]?.installed === true : embedded(role)
+  return {
+    installed, embedded,
+    pending: (read || manage) && source.isPending,
+    error: source.error,
+  }
+}
+
+export function useInstalled() {
+  return useInstallation().installed
+}
+
+export function useEmbedded() {
+  return useInstallation().embedded
 }
 
 export function useChangeComponent(role: ComponentRole) {
@@ -48,7 +82,10 @@ export function useInstallComponent() {
     onMutate: () => cache.cancelQueries({ queryKey: componentKey }),
     onSuccess: (saved, { role }) => {
       cache.setQueryData<ComponentCatalog>(componentKey, (previous) =>
-        previous === undefined ? previous : { ...previous, [role]: saved })
+        previous === undefined ? previous : {
+          ...previous, [role]: saved,
+          embedded: previous.embedded?.filter((item) => item !== role).concat(saved.installed ? [role] : []),
+        })
     },
     onSettled: async () => {
       await Promise.all([componentKey, ["federation"], ["panel"], ["overview"], ["services"], ["awg"],

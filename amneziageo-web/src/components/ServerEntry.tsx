@@ -1,15 +1,4 @@
-import { Link } from "react-router-dom"
-import type { FederationRole } from "@/api/federation"
-import { secondary } from "@/components/styles"
-import { useMayPair } from "@/components/useServerEntry"
 import { useText } from "@/i18n"
-
-export function AddServer({ role }: { role: FederationRole }) {
-  const t = useText()
-  const may = useMayPair()
-  return may && <Link className={`inline-flex items-center justify-center text-center ${secondary}`}
-    to={`/settings/servers/new?role=${role}`}>{t("servers.add")}</Link>
-}
 
 export function OpenPanel({ address }: { address: string }) {
   const t = useText()

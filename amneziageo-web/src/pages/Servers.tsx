@@ -20,7 +20,7 @@ import { useAppSelector } from "@/store/hooks"
 
 const roles = ["amnezia", "proxy", "subscriptions", "updates"] as const
 const icons = { amnezia: "shield", proxy: "route", subscriptions: "feed", updates: "download" } as const
-const paths = { amnezia: "/interfaces", proxy: "/proxies", subscriptions: "/settings/subscriptions", updates: "/settings/client-updates" }
+const paths = { amnezia: "/interfaces", proxy: "/proxies", subscriptions: "/subscriptions", updates: "/updates" }
 const permissions = {
   amnezia: [scopes.manageInterfaces, scopes.manageClients, scopes.manageRouting],
   proxy: [scopes.manageProxies],
@@ -35,7 +35,6 @@ const action = "min-w-28 rounded-lg border border-line-button px-3 py-1.5 text-s
 export function Servers() {
   const t = useText()
   const user = useAppSelector((state) => state.auth.user)
-  const mayPair = useMayPair()
   const catalog = useComponents()
   const change = useInstallComponent()
   const [confirm, setConfirm] = useState<FederationRole | null>(null)
@@ -59,8 +58,6 @@ export function Servers() {
           if (!info) { return null }
           const separate = info.kind === "docker" || info.kind === "package"
           const may = !separate && !catalog.error && holds(user, [scopes.manageAccess, scopes.manageUpdates, ...permissions[role]])
-          const edit = info.installed && (separate || role === "amnezia" || role === "proxy" ||
-            holds(user, [scopes.manageAccess, ...permissions[role]]))
           const busy = change.isPending && change.variables.role === role
           const label = t(federationRoles[role])
           const verb = t(info.installed ? busy ? "servers.removing" : "servers.remove" : busy ? "servers.installing" : "servers.install")
@@ -76,7 +73,7 @@ export function Servers() {
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 max-sm:w-full">
-              {edit && <Link className={link} to={separate ? `/settings/components/${role}` : paths[role]}>{t("action.settings")}</Link>}
+              {info.installed && <Link className={link} to={paths[role]}>{t("action.settings")}</Link>}
               {may && <button type="button" className={action} aria-label={`${verb} ${label}`} disabled={change.isPending}
                 onClick={() => {
                   change.reset()
@@ -88,13 +85,7 @@ export function Servers() {
       </ul>}
       {change.error && !confirm && <p role="alert" className="p-4 text-sm text-alarm">{t(complaint(change.error))}</p>}
     </section>
-    <section className={card}>
-      <div className={`border-b border-line ${row}`}>
-        <h2 className={title}>{t("routing.linkedServers")}</h2>
-        {mayPair && <Link to="/settings/servers/new" className={primary}>{t("action.add")}</Link>}
-      </div>
-      {mayPair ? <ManagedPeers /> : <ReadOnlyPeers />}
-    </section>
+    <LinkedServers />
     <TunnelLinks installed={catalog.data?.amnezia?.installed === true} />
     {confirm && <Dialog title={t("servers.confirm")} onClose={() => {
       if (!change.isPending) { setConfirm(null); change.reset() }
@@ -113,33 +104,54 @@ export function Servers() {
   </div>
 }
 
-function ManagedPeers() {
-  const peers = useFederationPeers()
-  return <PeerRows rows={peers.data} error={peers.error} manage />
-}
-
-function ReadOnlyPeers() {
-  const peers = useServerSummaries()
-  return <PeerRows rows={peers.data} error={peers.error} manage={false} />
-}
-
-function PeerRows({ rows, error, manage }: { rows?: ServerSummary[]; error: unknown; manage: boolean }) {
+export function LinkedServers({ role }: { role?: FederationRole }) {
   const t = useText()
+  const mayPair = useMayPair()
+  return <section className={card}>
+    <div className={`border-b border-line ${row}`}>
+      <h2 className={title}>{t("routing.linkedServers")}</h2>
+      {mayPair && <Link to={role ? `/settings/servers/new?role=${role}` : "/settings/servers/new"} className={role ? secondary : primary}>
+        {t(role ? "servers.add" : "action.add")}
+      </Link>}
+    </div>
+    {mayPair ? <ManagedPeers role={role} /> : <ReadOnlyPeers role={role} />}
+  </section>
+}
+
+function ManagedPeers({ role }: { role?: FederationRole }) {
+  const peers = useFederationPeers()
+  return <PeerRows rows={peers.data} error={peers.error} role={role} manage />
+}
+
+function ReadOnlyPeers({ role }: { role?: FederationRole }) {
+  const peers = useServerSummaries()
+  return <PeerRows rows={peers.data} error={peers.error} role={role} manage={false} />
+}
+
+function PeerRows({ rows: all, error, manage, role }: {
+  rows?: ServerSummary[]
+  error: unknown
+  manage: boolean
+  role?: FederationRole
+}) {
+  const t = useText()
+  const rows = role ? all?.filter((peer) => peer.roles.some((item) => item.role === role)) : all
   if (error) { return <p role="alert" className="p-4 text-sm text-alarm">{t(complaint(error))}</p> }
   if (!rows?.length) { return <p className="p-4 text-sm text-muted">{t(rows ? "outbounds.empty" : "apiTokens.loading")}</p> }
   return <ul className="divide-y divide-line">
     {rows.map((peer) => <li className={row} key={peer.serverId}>
       <div className="min-w-0 flex-1 basis-52">
         {manage ? <Link className="break-all text-sm font-medium text-ink hover:text-brand-ink"
-          to={`/settings/servers/peers/${encodeURIComponent(peer.serverId)}`}>{peer.address}</Link>
+          to={`/settings/servers/peers/${encodeURIComponent(peer.serverId)}${role ? `?role=${role}` : ""}`}>{peer.address}</Link>
           : <span className="break-all text-sm font-medium text-ink">{peer.address}</span>}
         <p className={`mt-1 text-xs ${peer.exchange?.error ? "text-alarm" : peer.exchange?.lastSuccessAt ? "text-good" : "text-muted"}`}>
           {t(federationExchangeStatus(peer.exchange))}
         </p>
       </div>
       <div className="flex min-w-0 flex-wrap gap-1">
-        {peer.roles.map((one) => <span className={chip} key={one.role} title={t(federationDirections[one.direction])}>
-          {t(federationRoles[one.role])}
+        {peer.roles.filter((one) => !role || role === one.role).map((one) =>
+          <span className={chip} key={one.role} title={t(federationDirections[one.direction])}>
+          {t(role ? federationDirections[one.direction] : federationRoles[one.role])}
         </span>)}
       </div>
       {manage && <OpenPanel address={peer.address} />}

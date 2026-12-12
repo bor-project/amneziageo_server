@@ -1,32 +1,32 @@
-import { Link, Navigate, useNavigate } from "react-router-dom"
-import { complaint } from "@/api/auth"
-import { useChangeComponent, useComponents } from "@/api/components"
+import type { ReactNode } from "react"
+import { useChangeComponent, useComponents, useEmbedded } from "@/api/components"
 import type { ComponentRole, ComponentState, InstalledComponent } from "@/api/components"
 import { scopes } from "@/api/scopes"
 import { ComponentStatus } from "@/components/ComponentStatus"
-import { EditorClose } from "@/components/EditorExit"
+import { LinkedServers } from "./Servers"
+import { complaint } from "@/api/auth"
 import { Glyph } from "@/components/Glyph"
 import { card, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
 import { useAppSelector } from "@/store/hooks"
 
-export function ComponentPage({ role }: { role: ComponentRole }) {
-  const t = useText()
-  const catalog = useComponents()
+export function ComponentPage({ role, children }: { role: ComponentRole; children: ReactNode }) {
+  const user = useAppSelector((s) => s.auth.user)
+  const read = holds(user, scopes.readState)
+  const catalog = useComponents(read)
   const component = catalog.data?.[role]
+  const embedded = useEmbedded()
+  const canEdit = role === "proxy" ? read : holds(user, scopes.manageAccess)
+    && (role !== "updates" || holds(user, scopes.manageClientUpdates))
 
-  if (component === undefined) {
-    return catalog.error === null
-      ? <div className="mt-4 text-sm text-muted">{t("page.loading")}</div>
-      : <div className="mt-4 text-sm text-alarm" role="alert">{t(complaint(catalog.error))}</div>
-  }
-
-  if (!component.installed) {
-    return <Navigate to="/settings/servers" replace />
-  }
-
-  return <ComponentControls key={role} role={role} component={component} queryError={catalog.error} />
+  return <>
+    {read && component && <div className="mt-4 flex min-w-0 flex-col gap-4">
+      <ComponentControls key={role} role={role} component={component} queryError={catalog.error} />
+      <LinkedServers role={role} />
+    </div>}
+    {embedded(role) && canEdit && children}
+  </>
 }
 
 function ComponentControls({
@@ -39,22 +39,24 @@ function ComponentControls({
   queryError: Error | null
 }) {
   const t = useText()
-  const navigate = useNavigate()
   const user = useAppSelector((s) => s.auth.user)
   const change = useChangeComponent(role)
   const may = holds(user, scopes.manageAccess) && (role !== "updates" || holds(user, scopes.manageClientUpdates))
+    && (role !== "proxy" || holds(user, scopes.manageProxies))
   const state: ComponentState = queryError === null ? component.state : "unknown"
   const action = state === "running" ? "stop" : "start"
   const currentAction = change.isPending ? change.variables : action
   const fault = change.error ?? queryError
   const local = component.kind === "local"
-  const settings = role === "updates" ? "/settings/client-updates" : "/settings/subscriptions"
 
   return (
-    <div className="mt-4 flex flex-col gap-4">
-      <EditorClose onClose={() => navigate("/settings/servers")} pending={change.isPending} />
+    <>
       <section className={`flex flex-wrap items-center justify-between gap-4 p-4 ${card}`}>
-        <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2 text-sm">
+        <div className="min-w-0 flex-1 basis-44">
+          <h2 className="text-sm font-semibold text-ink">{t("servers.local")}</h2>
+          <p className="mt-1 break-all text-sm text-muted">{window.location.host}</p>
+        </div>
+        <dl className="grid min-w-0 grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted">{t("components.state")}</dt>
           <dd className="font-medium" aria-live="polite"><ComponentStatus state={state} /></dd>
           {component.kind !== "none" && (
@@ -64,11 +66,6 @@ function ComponentControls({
             </>
           )}
         </dl>
-        {may && local && (
-          <Link className={secondary} to={settings}>
-            {t(role === "updates" ? "tab.clientUpdates" : "tab.subscriptions")}
-          </Link>
-        )}
         {may && !local && (state === "stopped" || state === "running" || change.isPending) && (
           <button
             type="button"
@@ -85,6 +82,6 @@ function ComponentControls({
         )}
       </section>
       {fault !== null && <div className="text-sm text-alarm" role="alert">{t(complaint(fault))}</div>}
-    </div>
+    </>
   )
 }

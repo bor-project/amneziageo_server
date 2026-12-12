@@ -25,7 +25,6 @@ public sealed class LocalComponents(
     private volatile LocalRoles _roles = new(true, true, true, true);
     private EndpointRuntime? _vpn;
     private FrontOptions? _proxy;
-    private ServicesReport _latest = ServicesReport.None;
 
     internal LocalRoles Roles => _roles;
 
@@ -67,16 +66,21 @@ public sealed class LocalComponents(
                 _proxy.Enabled = roles.Proxy;
             }
 
-            Publish(_latest);
+            Publish(ServicesReport.None);
         }
     }
 
-    internal void Watch(ServicesReport report)
+    internal bool Watch(ServicesReport report)
     {
         lock (_publish)
         {
-            _latest = report;
+            if (!ReferenceEquals(report.Installation, _roles))
+            {
+                return false;
+            }
+
             Publish(report);
+            return true;
         }
     }
 
@@ -152,13 +156,13 @@ public sealed class LocalComponents(
             return Embedded("unknown");
         }
 
-        var service = report.Services.FirstOrDefault(one => one.Kind == kind);
-        return Embedded(service switch
+        var services = report.Services.Where(one => one.Kind == kind);
+        if (services.Any(one => one.Works))
         {
-            null => "stopped",
-            { Works: true } => "running",
-            _ => "unknown",
-        });
+            return Embedded("running");
+        }
+
+        return Embedded(services.Any() ? "unknown" : "stopped");
     }
 
     private static string DataDirectory(PanelHealth health)

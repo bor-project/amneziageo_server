@@ -118,8 +118,9 @@ export function useTunnelSummaries() {
   })
 }
 
-export function useOutbounds() {
+export function useOutbounds(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ["outbounds"],
     queryFn: async () => (await client.get<Outbound[]>("/outbounds")).data,
     refetchInterval: 15000,

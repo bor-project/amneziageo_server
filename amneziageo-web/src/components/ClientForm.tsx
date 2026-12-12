@@ -7,6 +7,7 @@ import { nth, numberOf, parse, reserved, span, write } from "@/address"
 import type { Span } from "@/address"
 import { complaint } from "@/api/auth"
 import { tunnelFault } from "@/api/tunnelAddressConflict"
+import { useInstallation } from "@/api/components"
 import { useClients } from "@/api/clients"
 import type { Client, ClientDraft } from "@/api/clients"
 import { useConfigs } from "@/api/configs"
@@ -57,10 +58,18 @@ export function ClientForm({
   const configs = useConfigs().data ?? []
   const others = (useClients().data ?? []).filter((one) => one.id !== self)
   const templates = useTemplates()
-  const [draft, setDraft] = useState(start)
+  const [values, setDraft] = useState(start)
   const defaults = useDefaultTemplate()
+  const { installed, embedded } = useInstallation()
+  const subscriptions = installed("subscriptions")
+  const proxy = embedded("proxy")
+  const proxies = useProxies(proxy)
+  const draft = {
+    ...values,
+    proxyIds: proxy ? values.proxyIds : start.proxyIds,
+    subscriptionId: subscriptions ? values.subscriptionId : start.subscriptionId,
+  }
   const template = draft.templateId === null ? defaults.data : (templates.data ?? []).find((one) => one.id === draft.templateId)
-  const proxies = useProxies()
   const proxyIds = draft.proxyIds ?? null
   const inheritedProxies = template?.proxyIds ?? []
   const mayChooseProxyList = template !== undefined || proxyIds !== null
@@ -88,7 +97,7 @@ export function ClientForm({
   const rest = prefix.length > 0 ? spans.slice(1) : spans
   const derived = whole ? rest.map((one) => nth(one, BigInt(shown))).join(", ") : ""
   const clash = others.some((one) => one.name.toLowerCase() === draft.name.trim().toLowerCase())
-  const misnamed = !/^[A-Za-z0-9_-]{0,64}$/.test(draft.subscriptionId)
+  const misnamed = subscriptions && !/^[A-Za-z0-9_-]{0,64}$/.test(draft.subscriptionId)
   const allowed = limit === gigabytes(start.dailyLimit) ? start.dailyLimit : allowanceOf(limit)
   const check = useDnsCheck(draft.configId > 0 ? { id: self, client: moving ? { ...draft, address: [] } : draft } : null)
   const files = useResolver(false).data?.filesMode ?? "routing"
@@ -287,29 +296,31 @@ export function ClientForm({
         <DnsOutcome check={check.data} checking={check.isFetching} caption="dnsCheck.lineClient" view="client" />
       </Part>
 
-      <Part title={t("templates.partProxies")}>
-        <Pick
-          id="client-proxy-list"
-          caption={t("clients.proxyList")}
-          value={proxyIds === null ? "template" : "own"}
-          disabled={!mayChooseProxyList}
-          onChange={(source) => put({ proxyIds: source === "template" ? null : inheritedProxies })}
-        >
-          <option value="template">{t("clients.proxyListTemplate")}</option>
-          <option value="own">{t("clients.proxyListOwn")}</option>
-        </Pick>
-        <div className="sm:col-span-2">
-          <Links
-            id="client-proxies"
-            value={(proxyIds ?? inheritedProxies).map(String)}
-            items={proxyItems(proxies.data ?? [])}
-            placeholder={t("templates.addProxy")}
-            orderLabels={[t("templates.proxyEarlier"), t("templates.proxyLater")]}
-            onChange={proxyIds === null ? undefined : (keys) => put({ proxyIds: keys.map(Number) })}
-          />
-          {proxies.error !== null && <div className="mt-2 text-sm text-alarm">{t(complaint(proxies.error))}</div>}
-        </div>
-      </Part>
+      {proxy && (
+        <Part title={t("templates.partProxies")}>
+          <Pick
+            id="client-proxy-list"
+            caption={t("clients.proxyList")}
+            value={proxyIds === null ? "template" : "own"}
+            disabled={!mayChooseProxyList}
+            onChange={(source) => put({ proxyIds: source === "template" ? null : inheritedProxies })}
+          >
+            <option value="template">{t("clients.proxyListTemplate")}</option>
+            <option value="own">{t("clients.proxyListOwn")}</option>
+          </Pick>
+          <div className="sm:col-span-2">
+            <Links
+              id="client-proxies"
+              value={(proxyIds ?? inheritedProxies).map(String)}
+              items={proxyItems(proxies.data ?? [])}
+              placeholder={t("templates.addProxy")}
+              orderLabels={[t("templates.proxyEarlier"), t("templates.proxyLater")]}
+              onChange={proxyIds === null ? undefined : (keys) => put({ proxyIds: keys.map(Number) })}
+            />
+            {proxies.error !== null && <div className="mt-2 text-sm text-alarm">{t(complaint(proxies.error))}</div>}
+          </div>
+        </Part>
+      )}
 
       <Part title={t("clients.partRouting")}>
         <div className="sm:col-span-2">
@@ -355,14 +366,16 @@ export function ClientForm({
           />
         )}
 
-        <Line
-          id="client-subscription"
-          caption={<AppCaption caption={t("clients.subscription")} what="subscription" />}
-          value={draft.subscriptionId}
-          onChange={(subscriptionId) => put({ subscriptionId: subscriptionId.trim() })}
-          fault={misnamed ? t("error.badClientSubscription") : ""}
-          after={<Regenerate title={t("clients.generate")} onClick={() => put({ subscriptionId: randomId() })} />}
-        />
+        {subscriptions && (
+          <Line
+            id="client-subscription"
+            caption={<AppCaption caption={t("clients.subscription")} what="subscription" />}
+            value={draft.subscriptionId}
+            onChange={(subscriptionId) => put({ subscriptionId: subscriptionId.trim() })}
+            fault={misnamed ? t("error.badClientSubscription") : ""}
+            after={<Regenerate title={t("clients.generate")} onClick={() => put({ subscriptionId: randomId() })} />}
+          />
+        )}
 
         <InboundAccessFields id="client-inbound" value={draft.inboundAccess} legacy={draft.inbound}
           clients={others} inherited

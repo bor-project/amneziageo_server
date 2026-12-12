@@ -2,6 +2,7 @@ import { useLayoutEffect, useState } from "react"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
 import { complaint } from "@/api/auth"
+import { useEmbedded } from "@/api/components"
 import { useClients } from "@/api/clients"
 import { useDnsCheck, useResolver } from "@/api/dns"
 import { useOutbounds } from "@/api/outbounds"
@@ -67,7 +68,9 @@ export function TemplateForm({
   const t = useText()
   const defaults = useTemplateDefaults().data
   const presets = usePresets().data ?? []
-  const proxies = useProxies()
+  const embedded = useEmbedded()
+  const proxy = embedded("proxy")
+  const proxies = useProxies(proxy)
   const links = (useOutbounds().data ?? []).filter((one) => one.kind !== "local" && one.parentId == null)
   const templates = useTemplates().data ?? []
   const titles = new Map(templates.map((one): [number, string] => [one.id, one.name]))
@@ -75,7 +78,8 @@ export function TemplateForm({
     one.templateId === null ? t("clients.noTemplate") : (titles.get(one.templateId) ?? ""),
   )
   const resolver = useResolver(false).data
-  const [draft, setDraft] = useState(start)
+  const [values, setDraft] = useState(start)
+  const draft = proxy ? values : { ...values, proxyIds: start.proxyIds, proxyFailover: start.proxyFailover }
   const limits = useTrafficLimits(start.limits)
   const [touched, setTouched] = useState(false)
   const pending = activity !== undefined
@@ -183,23 +187,25 @@ export function TemplateForm({
         </div>
       </Part>
 
-      <Part title={t("templates.partProxies")}>
-        <div className="sm:col-span-2">
-          <Switch id="template-proxy-failover" caption={t("templates.proxyFailover")}
-            value={draft.proxyFailover} onChange={(proxyFailover) => put({ proxyFailover })} disabled={readOnly} />
-        </div>
-        <div className="sm:col-span-2">
-          <Links
-            id="template-proxies"
-            value={draft.proxyIds.map(String)}
-            items={proxyItems(proxies.data ?? [])}
-            placeholder={t("templates.addProxy")}
-            orderLabels={[t("templates.proxyEarlier"), t("templates.proxyLater")]}
-            onChange={(keys) => put({ proxyIds: keys.map(Number) })}
-          />
-          {proxies.error !== null && <div className="mt-2 text-sm text-alarm">{t(complaint(proxies.error))}</div>}
-        </div>
-      </Part>
+      {proxy && (
+        <Part title={t("templates.partProxies")}>
+          <div className="sm:col-span-2">
+            <Switch id="template-proxy-failover" caption={t("templates.proxyFailover")}
+              value={draft.proxyFailover} onChange={(proxyFailover) => put({ proxyFailover })} disabled={readOnly} />
+          </div>
+          <div className="sm:col-span-2">
+            <Links
+              id="template-proxies"
+              value={draft.proxyIds.map(String)}
+              items={proxyItems(proxies.data ?? [])}
+              placeholder={t("templates.addProxy")}
+              orderLabels={[t("templates.proxyEarlier"), t("templates.proxyLater")]}
+              onChange={(keys) => put({ proxyIds: keys.map(Number) })}
+            />
+            {proxies.error !== null && <div className="mt-2 text-sm text-alarm">{t(complaint(proxies.error))}</div>}
+          </div>
+        </Part>
+      )}
 
       <Part title={
         <div className="flex flex-wrap items-center justify-between gap-2">

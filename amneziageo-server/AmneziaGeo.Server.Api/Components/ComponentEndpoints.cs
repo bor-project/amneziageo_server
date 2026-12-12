@@ -25,23 +25,43 @@ internal static class ComponentEndpoints
 
     public static IEndpointRouteBuilder MapComponents(this IEndpointRouteBuilder routes)
     {
+        routes.MapGet("/api/components/installed", (LocalComponents local) => Results.Ok(Embedded(local.Roles)))
+            .RequireScope(Scopes.ManageAccess);
         var group = routes.MapGroup("/api/components").RequireScope(Scopes.ReadState);
         group.MapGet("", ReadAsync);
         group.MapGet("/peers", ServerInventory.PeersAsync);
         group.MapGet("/tunnels", ServerInventory.TunnelsAsync);
         group.MapPut("/{role}/installation", InstallAsync)
             .RequireScope(Scopes.ManageAccess).RequireScope(Scopes.ManageUpdates)
-            .AddEndpointFilter<UdpChangesFilter>().Recheck(ServiceChanges.Components);
+            .AddEndpointFilter<UdpChangesFilter>().Recheck(ServiceChanges.Installation);
         group.MapPost("/{role}/{action}", ChangeAsync).RequireScope(Scopes.ManageAccess).Recheck(ServiceChanges.Components);
 
         return routes;
     }
 
-    private static async Task<IResult> ReadAsync(ComponentRuntime runtime, ILogger<ComponentRuntime> logger, CancellationToken ct)
+    private static string[] Embedded(LocalRoles roles) =>
+    [
+        .. roles.Amnezia ? new[] { "amnezia" } : [],
+        .. roles.Proxy ? new[] { "proxy" } : [],
+        .. roles.Subscriptions ? new[] { "subscriptions" } : [],
+        .. roles.Updates ? new[] { "updates" } : [],
+    ];
+
+    private static async Task<IResult> ReadAsync(
+        ComponentRuntime runtime, LocalComponents local, ILogger<ComponentRuntime> logger, CancellationToken ct)
     {
         try
         {
-            return Results.Ok(await runtime.ReadAsync(ct).ConfigureAwait(false));
+            var catalog = await runtime.ReadAsync(ct).ConfigureAwait(false);
+            return Results.Ok(new
+            {
+                catalog.Amnezia,
+                catalog.Proxy,
+                catalog.Subscriptions,
+                catalog.Updates,
+                catalog.Configs,
+                Embedded = Embedded(local.Roles),
+            });
         }
         catch (Exception ex) when (Unavailable(ex, ct))
         {

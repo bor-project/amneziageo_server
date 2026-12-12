@@ -1,9 +1,8 @@
 import { Link } from "react-router-dom"
 import { complaint } from "@/api/auth"
-import { useComponents } from "@/api/components"
-import { scopes } from "@/api/scopes"
+import { useInstallation } from "@/api/components"
 import { Caret, Glyph } from "@/components/Glyph"
-import { settingsBlocks } from "@/components/menu"
+import { applicable, settingsBlocks } from "@/components/menu"
 import { card } from "@/components/styles"
 import { useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
@@ -14,23 +13,20 @@ export function SettingsCatalog() {
   const t = useText()
   const user = useAppSelector((state) => state.auth.user)
   const spots = useSpots()
-  const mayRead = holds(user, scopes.readState)
-  const catalog = useComponents(mayRead)
+  const catalog = useInstallation()
   const blocks = settingsBlocks
     .map((block) => block
       .map(({ label, items }) => ({
         label,
         items: items.filter((item) =>
-          holds(user, item.scope)
-          && (item.to !== "/settings/subscriptions" || catalog.data?.subscriptions?.installed !== false)
-          && (item.to !== "/settings/client-updates" || catalog.data?.updates?.installed !== false)),
+          (holds(user, item.scope) || (item.or && holds(user, item.or))) && applicable(item.needs, catalog)),
       }))
       .filter(({ items }) => items.length > 0))
     .filter((block) => block.length > 0)
 
   return (
     <div className="mt-4 grid gap-4 sm:grid-cols-2">
-      {mayRead && catalog.error !== null && (
+      {catalog.error !== null && (
         <div className="text-sm text-alarm sm:col-span-2" role="alert">
           {t(complaint(catalog.error))}
         </div>

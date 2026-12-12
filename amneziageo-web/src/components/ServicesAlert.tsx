@@ -1,4 +1,6 @@
 import { Link } from "react-router-dom"
+import { useEmbedded } from "@/api/components"
+import { serviceInstalled } from "@/components/serviceWords"
 import { CheckSpinner } from "@/components/CheckSpinner"
 import { rechecking, useServiceEvents, useServices } from "@/api/overview"
 import { scopes } from "@/api/scopes"
@@ -12,13 +14,19 @@ export function ServicesAlert() {
   const enabled = holds(user, scopes.readState)
   useServiceEvents(enabled)
   const report = useServices(enabled).data
-  const failures = report?.services.filter((one) => one.faults.length > 0) ?? []
+  const embedded = useEmbedded()
+  const failures = report?.services.filter((one) => one.faults.length > 0 && serviceInstalled(one.kind, embedded)) ?? []
   const down = failures.length
   const checking = failures.some((one) => rechecking(report, one.kind))
   const checkingRoutes = rechecking(report, "routes")
 
-  const dns = report?.dnsFailures?.length ?? 0
-  const dnsErrors = report?.dnsFailures?.filter((one) => one.severity === "error").length ?? 0
+  const routes = embedded("amnezia") ? report?.dnsFailures ?? [] : []
+  const dns = routes.length
+  const dnsErrors = routes.filter((one) => one.severity === "error").length
+
+  if (!enabled) {
+    return null
+  }
 
   return (
     <>
@@ -34,7 +42,7 @@ function Alert({ count, title, checking, warning = false }: { checking: boolean;
   const tone = warning ? "border-warn bg-warn-soft text-warn" : "border-alarm-line bg-alarm-soft text-alarm"
 
   return (
-    <Link to="/#service-issues" title={title} aria-label={title}
+    <Link to="/settings/diagnostics?tab=services" title={title} aria-label={title}
       className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${tone}`}>
       {checking ? <CheckSpinner /> : <Mark />}
       <span className="max-sm:hidden">{title}</span>

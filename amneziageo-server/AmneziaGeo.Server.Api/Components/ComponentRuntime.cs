@@ -26,6 +26,8 @@ internal sealed partial class ComponentRuntime
             Environment.GetEnvironmentVariable(UpdateModes.ContainerVariable)) == UpdateModes.Docker;
     }
 
+    internal bool EmbeddedProxy => _local.Roles.Proxy;
+
     public async Task<ComponentCatalog> ReadAsync(CancellationToken ct)
     {
         if (!_container)
