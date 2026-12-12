@@ -979,7 +979,7 @@ export const ru: Dictionary = {
   "clientUpdates.source": "Источник",
   "clientUpdates.own": "Свой",
   "clientUpdates.address": "Адрес",
-  "clientUpdates.default": "Включён по умолчанию",
+  "clientUpdates.default": "Источник по умолчанию для клиентов",
   "clientUpdates.directory": "Директория",
   "clientUpdates.free": "свободно {size}",
   "clientUpdates.writable": "чтение и запись",

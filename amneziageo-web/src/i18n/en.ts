@@ -980,7 +980,7 @@ export const en = {
   "clientUpdates.source": "Source",
   "clientUpdates.own": "Own",
   "clientUpdates.address": "Address",
-  "clientUpdates.default": "On by default",
+  "clientUpdates.default": "Default source for clients",
   "clientUpdates.directory": "Directory",
   "clientUpdates.free": "{size} free",
   "clientUpdates.writable": "reads and writes",

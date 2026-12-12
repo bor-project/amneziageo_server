@@ -4,6 +4,7 @@ using AmneziaGeo.Server.Routing.Host;
 using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Api.Updates;
 using AmneziaGeo.Server.Api.Web;
+using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Dal;
 
 namespace AmneziaGeo.Server.Api.Components;
@@ -47,7 +48,8 @@ public sealed class LocalComponents(
         _proxy = services.GetRequiredService<FrontOptions>();
         var subscriptions = await services.GetRequiredService<SubscriptionStore>().ReadAsync(ct).ConfigureAwait(false);
         var releases = await services.GetRequiredService<ClientUpdateStore>().ReadAsync(ct).ConfigureAwait(false);
-        Set(LocalRoles.Read(_manifest, new(true, _proxy.Enabled, legacy || subscriptions.IsEnabled, legacy || releases.IsEnabled)));
+        var defaults = new LocalRoles(true, _proxy.Enabled, legacy || subscriptions.IsEnabled, legacy || releases.IsEnabled);
+        Set(LocalRoles.Read(_manifest, defaults), releases);
         if (!Roles.Amnezia && _vpn.Running)
         {
             _vpn.Begin(false);
@@ -56,7 +58,7 @@ public sealed class LocalComponents(
 
     internal void Save(LocalRoles roles) => roles.Write(_manifest);
 
-    internal void Set(LocalRoles roles)
+    internal void Set(LocalRoles roles, ClientUpdateSettings? releases = null)
     {
         lock (_publish)
         {
@@ -66,7 +68,7 @@ public sealed class LocalComponents(
                 _proxy.Enabled = roles.Proxy;
             }
 
-            Publish(ServicesReport.None);
+            Publish(ServicesReport.None, releases ?? updates.Current);
         }
     }
 
@@ -79,16 +81,16 @@ public sealed class LocalComponents(
                 return false;
             }
 
-            Publish(report);
+            Publish(report, updates.Current);
             return true;
         }
     }
 
-    private void Publish(ServicesReport report)
+    private void Publish(ServicesReport report, ClientUpdateSettings releases)
     {
         var subscription = Roles.Subscriptions ? Status(report, ServiceChecks.Subscription) : ComponentStatus.Missing;
         var update = !Roles.Updates ? ComponentStatus.Missing :
-            updates.Current.Own ? Status(report, ServiceChecks.Updates) : Embedded("stopped");
+            releases.IsEnabled && releases.Own ? Status(report, ServiceChecks.Updates) : Embedded("stopped");
         var catalog = new ComponentCatalog(update, subscription, subscription)
         {
             Proxy = Roles.Proxy ? Status(report, ServiceChecks.Proxy) : ComponentStatus.Missing,
