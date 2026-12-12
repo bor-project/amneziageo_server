@@ -8,13 +8,20 @@ namespace AmneziaGeo.Server.Api.Federation;
 
 internal sealed record FederationReply<T>(HttpStatusCode Status, T? Data);
 
-internal sealed class FederationTransport(IConfiguration configuration, ILogger<FederationTransport> logger)
+internal interface IFederationTransport
+{
+    Task<FederationReply<T>?> CallAsync<T>(
+        Uri panel, string action, string? token, object? body, CancellationToken ct,
+        int maxResponseBytes = FederationProtocol.MaxBodyBytes);
+}
+
+internal sealed class FederationTransport(IConfiguration configuration, ILogger<FederationTransport> logger) : IFederationTransport
 {
     private static readonly IPAddress AzureService = IPAddress.Parse("168.63.129.16");
     private static readonly IPAddress Ipv6Metadata = IPAddress.Parse("fd00:ec2::254");
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(6);
 
-    internal async Task<FederationReply<T>?> CallAsync<T>(
+    public async Task<FederationReply<T>?> CallAsync<T>(
         Uri panel, string action, string? token, object? body, CancellationToken ct,
         int maxResponseBytes = FederationProtocol.MaxBodyBytes)
     {

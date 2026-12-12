@@ -1,6 +1,6 @@
 # Standalone configuration server
 
-The configuration server serves published VPN profiles over HTTPS from its own SQLite database. The operator
+The legacy configuration server serves published VPN profiles over HTTPS from its own SQLite database. The operator
 creates or exports profiles in the panel, prepares a publication, and imports it with the local command. The
 server stores each accepted version and reads the latest one on each request. It can run independently of the
 VPN, panel, subscriptions server, and updates server.
@@ -93,55 +93,63 @@ discovery, automatic refresh, and device holds. The VPN endpoint answers hello a
 
 ## Replicate with linked servers
 
-Run the federation commands as the same account and with the same environment as the HTTPS process. On the
-standalone subscriptions server, use the same commands with the subscriptions executable. A configuration
-server pairs for the `configs` role. A subscription server pairs for the `subscriptions` role. The direction
-is relative to the server on which you run the command. Use the opposite direction on its partner, or use
-`both` on both servers.
+The **AmneziaGeo** role shares selected VPN configurations through **Routing → Linked servers**.
+The standalone configuration host still serves its local publications. It no longer pairs or exchanges
+replicas. Its previous links grant no access to the profiles on the AmneziaGeo server. Create a fresh
+invitation between the panels for configuration sharing.
 
-1. On the recipient, create an invitation with its public HTTPS address. Save the invitation to a private
-   file and transfer it to the publisher. It expires after 15 minutes. A linked panel can issue this
-   invitation in **Linked servers**. Select **Configurations** for a configuration server or **Subscriptions**
-   for a subscription server.
-2. On the publisher, apply the invitation with the publisher's own HTTPS address. The command returns the
-   linked server ID. Use `federation list` to see the addresses, roles, directions, and last exchange.
-3. Put the ID of the local publication in a private one-line file. Grant this linked server access only if
-   it may hold the private keys in the publication. Capture the new URLs from the command output. The grant
-   keeps the same URLs as the publication is updated.
-4. Trigger an exchange with `federation refresh` or wait for the periodic check. For a linked panel, use
-   **Check** in the linked server card.
+For a group of profiles published on a standalone **Subscriptions** server, run the CLI as the
+service account with the same environment and data directory as the HTTPS process. Each node needs
+its own identity, HTTPS certificate and data directory. Each must trust the other's certificate.
+Use the HTTPS listener root for standalone services. Include the configured panel path for a panel.
+Set `Federation__AllowedPrivateAddresses__0` and subsequent entries for explicitly permitted private
+peer addresses.
 
-Example for two configuration servers. Run the first command on the recipient:
+On the sender, create an invitation. Transfer it privately to the receiver within 15 minutes.
 
 ~~~bash
 umask 077
-./AmneziaGeo.Server.Configs.Host federation invite https://mirror.example.net:2097/ receive > invitation.txt
+./AmneziaGeo.Server.Subscriptions.Host federation invite https://publisher.example.net:2096/ send > invitation.txt
 ~~~
 
-On the publisher, apply the transferred invitation. This example uses `jq` to read the peer ID:
+On the receiver, inspect the offer and accept it. Check the address and direction before pairing.
 
 ~~~bash
-peer_id=$(./AmneziaGeo.Server.Configs.Host federation pair https://publisher.example.net:2097/ send /path/to/private/invitation.txt | jq -er .serverId)
-./AmneziaGeo.Server.Configs.Host federation grant "$peer_id" /path/to/private/group-id.txt
-./AmneziaGeo.Server.Configs.Host federation refresh "$peer_id"
+./AmneziaGeo.Server.Subscriptions.Host federation inspect /private/invitation.txt
+./AmneziaGeo.Server.Subscriptions.Host federation pair https://mirror.example.net:2096/ receive /private/invitation.txt
 ~~~
 
-The recipient subscription URL serves the complete set of links. Its member URLs serve the matching
-`memberId`. A configuration server issues member URLs for a grant. For example, use the following paths
-under the recipient's HTTPS address:
+On each side, run `./AmneziaGeo.Server.Subscriptions.Host federation list`. Set `peer_id` to the
+other server's `serverId` reported by the local CLI. On the sender, save the local publication ID
+in a private one-line file. To share the public details of all its profiles, run the following.
 
-- `/api/federation/subscriptions/<mirror-token>` serves a replicated subscription on a subscription server.
-- `/api/federation/configs/<mirror-token>/<memberId>` serves one member. Use the same member ID across versions.
-- `/api/federation/configs/<mirror-token>` also works when the publication has exactly one member.
+~~~bash
+./AmneziaGeo.Server.Subscriptions.Host federation grant-public "$peer_id" /private/group-id.txt
+./AmneziaGeo.Server.Subscriptions.Host federation refresh "$peer_id"
+~~~
 
-Use `federation revoke <peer-id> <group-id-file>` to remove a grant and `federation remove <peer-id>` to
-remove a link. A published revocation or a removed grant takes effect on the recipient after its next
-successful exchange. Removing the receiver's link stops mirror delivery immediately. A receiver can use
-its last accepted snapshot for 24 hours if a peer is unavailable. Copies remain available across restarts
-when the receiver retains its data directory.
+The returned URL serves JSON without client credentials. For full profiles, first verify that the
+recipient is authorized to hold private keys. On **each** server, enable ownership for this role
+using the corresponding local peer ID.
 
-Keep the `federation` subdirectory of the component's data directory private and include it in any backup
-that should preserve the server's identity and accepted copies. Configure `Federation__AllowedPrivateAddresses__0`
-and subsequent entries if a linked hostname resolves to a private address you explicitly trust. The two
-servers verify HTTPS certificates, including when private addresses are allowed. Keep invitations and
-mirror URLs out of shared logs and shell arguments.
+~~~bash
+./AmneziaGeo.Server.Subscriptions.Host federation policy "$peer_id" subscriptions own on
+~~~
+
+On the sender, explicitly grant the full publication. Keep the resulting URL private.
+
+~~~bash
+./AmneziaGeo.Server.Subscriptions.Host federation grant "$peer_id" /private/group-id.txt
+./AmneziaGeo.Server.Subscriptions.Host federation refresh "$peer_id"
+~~~
+
+The full subscription URL serves every member of the accepted snapshot. Use
+`/api/federation/configs/<mirror-token>/<memberId>` to download a single member.
+The receiver can serve the last accepted snapshot for up to 24 hours during an outage.
+
+Use `federation revoke-public <peer-id> <group-id-file>` for public details and
+`federation revoke <peer-id> <group-id-file>` for full copies. Refresh the link to deliver
+revocation. On the receiver, `federation policy <peer-id> subscriptions own off` withdraws full
+downloads and recovery immediately. Use `federation remove <peer-id>` to remove the link.
+Keep the `federation` subdirectory private and include it in backups that preserve server identity.
+See [access and recovery](outbounds.md#replicate-subscriptions-and-configurations) for more details.

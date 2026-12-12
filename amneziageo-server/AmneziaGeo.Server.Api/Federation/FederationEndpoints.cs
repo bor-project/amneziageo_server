@@ -1,6 +1,7 @@
 using System.Text.Json;
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Api.Components;
+using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Host;
@@ -23,14 +24,15 @@ internal sealed record FederationPolicyRequest(
         foreach (var role in Roles)
         {
             if (role is not { Role: { } name, SendCatalog: { } send, ReceiveCatalog: { } receive,
-                Trusted: { } trusted, ReceiveReplicas: { } receiveReplicas, ServeReplicas: { } serve })
+                Own: { } own, ReceiveReplicas: { } receiveReplicas, ServeReplicas: { } serve })
             {
                 return null;
             }
 
-            var recovery = role.AllowRecovery ?? (receiveReplicas && serve
+            var recovery = role.AllowRecovery ?? (own && receiveReplicas && serve
                 && current.Roles.Any(existing => existing.Role == name && existing.AllowRecovery));
-            roles.Add(new FederationRolePolicy(name, send, receive, trusted, receiveReplicas, serve, recovery));
+            roles.Add(new FederationRolePolicy(name, send, receive, receiveReplicas, serve, own, recovery,
+                role.PublishToClients ?? false));
         }
 
         return new FederationPeerPolicy(revision, automatic, [.. roles]);
@@ -38,8 +40,8 @@ internal sealed record FederationPolicyRequest(
 }
 
 internal sealed record FederationRolePolicyRequest(
-    string? Role, bool? SendCatalog, bool? ReceiveCatalog, bool? Trusted, bool? ReceiveReplicas, bool? ServeReplicas,
-    bool? AllowRecovery = null);
+    string? Role, bool? SendCatalog, bool? ReceiveCatalog, bool? Own, bool? ReceiveReplicas, bool? ServeReplicas,
+    bool? AllowRecovery = null, bool? PublishToClients = null);
 
 internal static class FederationEndpoints
 {
@@ -56,7 +58,7 @@ internal static class FederationEndpoints
         admin.MapDelete("/peers/{serverId:guid}", RemoveAsync);
         admin.MapPost("/peers/{serverId:guid}/refresh", RefreshAsync);
 
-        routes.MapFederationExchange();
+        routes.MapFederationExchange(requireSigning: true);
     }
 
     private static async Task<IResult> RolesAsync(IFederationAvailability roles, CancellationToken ct) =>
@@ -83,12 +85,12 @@ internal static class FederationEndpoints
         FederationPairRequest request, HttpContext http, FederationPairing pairing, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
-        return (await pairing.PairAsync(request, ct).ConfigureAwait(false)).Answer();
+        return (await pairing.PairAsync(request, ct, requireSigning: true).ConfigureAwait(false)).Answer();
     }
 
     private static async Task<IResult> UpdatePolicyAsync(
         Guid serverId, FederationPolicyRequest request, HttpContext http, FederationStore store,
-        FederationOperations operations, FederationSync sync, IAuditLog audit, TimeProvider time, CancellationToken ct)
+        IFederationAvailability available, FederationOperations operations, FederationSync sync, IAuditLog audit, TimeProvider time, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
         if (http.Caller() is not { } caller)
@@ -117,7 +119,8 @@ internal static class FederationEndpoints
             return PolicyChanged();
         }
 
-        if (request.Read(state.Policy) is not { } requested || !requested.IsValidFor(state.Peer.RolesJson))
+        if (request.Read(state.Policy) is not { } requested || !requested.IsValidFor(state.Peer.RolesJson)
+            || !await available.AllowsEditAsync(state.Policy, requested, ct).ConfigureAwait(false))
         {
             return InvalidPolicy();
         }
@@ -152,7 +155,8 @@ internal static class FederationEndpoints
         requested.Roles.Any(role =>
         {
             var existing = current.Roles.SingleOrDefault(item => item.Role == role.Role);
-            return existing is null || existing.Trusted != role.Trusted || existing.ReceiveReplicas != role.ReceiveReplicas
+            return existing is null || existing.Own != role.Own || existing.PublishToClients != role.PublishToClients
+                || existing.ReceiveReplicas != role.ReceiveReplicas
                 || existing.ServeReplicas != role.ServeReplicas || existing.AllowRecovery != role.AllowRecovery;
         });
 
@@ -206,33 +210,37 @@ internal static class FederationEndpoints
         Results.Json(new Failure(error, message), statusCode: status);
 }
 
-internal sealed class FederationAvailability(ComponentRuntime components, ILogger<FederationAvailability> logger) : IFederationAvailability
+internal sealed class FederationAvailability(ComponentRuntime components, LocalComponents local, FrontOptions proxy,
+    ILogger<FederationAvailability> logger) : IFederationAvailability
 {
+    public async Task<bool> HasAsync(string role, CancellationToken ct) =>
+        role == "amnezia" || role == "subscriptions" && local.Catalog.Subscriptions.Installed
+        || (await ReadAsync(ct).ConfigureAwait(false)).Contains(role, StringComparer.Ordinal);
+
     public async Task<string[]> ReadAsync(CancellationToken ct)
     {
         try
         {
-            var catalog = await components.ReadAsync(ct).ConfigureAwait(false);
+            var catalog = local.Catalog;
+            if (!catalog.Updates.Installed || !catalog.Subscriptions.Installed)
+            {
+                catalog = await components.ReadAsync(ct).ConfigureAwait(false);
+            }
+
             return
             [
                 "amnezia",
                 .. catalog.Updates.Installed ? new[] { "updates" } : [],
                 .. catalog.Subscriptions.Installed ? new[] { "subscriptions" } : [],
-                .. catalog.Configs.Installed ? new[] { "configs" } : [],
+                .. proxy.Enabled ? new[] { "proxy" } : [],
             ];
         }
         catch (Exception ex) when (ex is HostNetworkException or JsonException or IOException or HttpRequestException
             || ex is OperationCanceledException && !ct.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Federation component status is unavailable");
-            return ["amnezia"];
+            return proxy.Enabled ? ["amnezia", "proxy"] : ["amnezia"];
         }
     }
 
-    public async Task<bool> SupportsAsync(FederationRole[] roles, CancellationToken ct) =>
-        roles.All(one => one.Role == "amnezia")
-        || Supports(roles, await ReadAsync(ct).ConfigureAwait(false));
-
-    private static bool Supports(FederationRole[] roles, string[] available) =>
-        roles.All(one => available.Contains(one.Role, StringComparer.Ordinal));
 }

@@ -25,7 +25,12 @@ export function FederationApply() {
   const [preview, setPreview] = useState<InvitationPreview | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<unknown>(null)
-  const selected = roles.filter((one) => available.data?.includes(one.role))
+  const offered: RoleDirection[] = preview?.roles.flatMap((one): RoleDirection[] => {
+    if (available.data?.includes(one.role)) { return [one] }
+    return one.direction === "send" ? [] : [{ ...one, direction: "receive" }]
+  }) ?? []
+  const selected = roles.filter((one) => offered.some((item) =>
+    item.role === one.role && (item.direction === "both" || one.direction === item.direction)))
   useTail([{ label: t("federation.applyInvitation") }])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -71,8 +76,7 @@ export function FederationApply() {
         <LocalServerAddress value={address} onChange={setAddress} disabled={pending} />
         {available.isPending && <div role="status" className="text-sm text-muted">{t("apiTokens.loading")}</div>}
         {available.error && <div role="alert" className="text-sm text-alarm">{t(complaint(available.error))}</div>}
-        {available.data && <FederationRoleFields disabled={pending} offered={preview.roles} roles={roles} onChange={setRoles}
-          unavailable={preview.roles.filter((one) => !available.data.includes(one.role)).map((one) => one.role)} />}
+        {available.data && <FederationRoleFields disabled={pending} offered={offered} roles={selected} onChange={setRoles} />}
       </div>
     )}
     {error !== null && <div role="alert" className="text-sm text-alarm">{t(complaint(error))}</div>}

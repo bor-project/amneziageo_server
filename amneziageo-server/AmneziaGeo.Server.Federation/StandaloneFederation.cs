@@ -73,11 +73,11 @@ internal static class StandaloneFederation
         builder.Services.AddScoped<FederationPairing>();
         builder.Services.AddScoped<FederationSync>();
         builder.Services.AddSingleton(TimeProvider.System);
-        builder.Services.AddSingleton<FederationTransport>();
+        builder.Services.AddSingleton<IFederationTransport, FederationTransport>();
         builder.Services.AddSingleton<FederationOperations>();
         builder.Services.AddSingleton<FederationSignatures>();
         builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning);
-        if (options.IsEnabled)
+        if (options.IsEnabled && FederationProtocol.Known(options.Role))
         {
             builder.Services.AddHostedService<FederationWorker>();
         }
@@ -92,9 +92,6 @@ internal static class StandaloneFederation
             if (scope.ServiceProvider.GetService<StandaloneFederationGrants>() is { } grants)
             {
                 await grants.PrepareAsync(ct).ConfigureAwait(false);
-                var options = scope.ServiceProvider.GetRequiredService<StandaloneFederationOptions>();
-                await scope.ServiceProvider.GetRequiredService<FederationStore>()
-                    .PreserveStandaloneTrustAsync(options.Role, ct).ConfigureAwait(false);
             }
         }
     }
@@ -103,7 +100,7 @@ internal static class StandaloneFederation
     {
         var options = app.Services.GetRequiredService<StandaloneFederationOptions>();
         var settings = app.Services.GetRequiredService<SubscriptionSettings>();
-        if (!settings.IsEnabled)
+        if (!settings.IsEnabled || options.Role != "subscriptions")
         {
             return;
         }
@@ -130,19 +127,9 @@ internal static class StandaloneFederation
         app.MapGet($"/api/federation/public/{options.Role}/{{token}}", (HttpContext http, string token, FederationStore store,
             FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
             FederationReplicaDelivery.WritePublicAsync(http, token, store, protection, settings, time, options.Role, ct));
-        if (options.Role == "configs")
-        {
-            app.MapGet("/api/federation/public/configs/{token}/{memberId:long}", (HttpContext http, string token, long memberId,
-                FederationStore store, FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
-                FederationReplicaDelivery.WritePublicAsync(http, token, store, protection, settings, time, options.Role, ct, memberId));
-        }
-
-        if (options.Role == "subscriptions")
-        {
-            app.MapGet("/api/federation/subscriptions/{token}", (HttpContext http, string token, FederationStore store,
-                FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
-                FederationReplicaDelivery.WriteSubscriptionAsync(http, token, store, protection, settings, time, ct));
-        }
+        app.MapGet("/api/federation/subscriptions/{token}", (HttpContext http, string token, FederationStore store,
+            FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
+            FederationReplicaDelivery.WriteSubscriptionAsync(http, token, store, protection, settings, time, ct));
 
         app.MapGet("/api/federation/configs/{token}", (HttpContext http, string token, FederationStore store,
             FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>

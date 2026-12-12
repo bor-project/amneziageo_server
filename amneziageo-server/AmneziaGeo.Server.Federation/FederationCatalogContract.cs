@@ -8,7 +8,8 @@ using AmneziaGeo.Server.Updates;
 namespace AmneziaGeo.Server.Api.Federation;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-internal sealed record FederationCatalog(string Role, bool Available, FederationCatalogItem[] Items);
+internal sealed record FederationCatalog(string Role, bool Available, FederationCatalogItem[] Items,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PublishToClients = false);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record FederationCatalogItem(
@@ -20,7 +21,9 @@ internal sealed record FederationCatalogItem(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Platform = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Architecture = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Sha256 = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Bytes = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Bytes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Transport = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? RequiresAuth = null);
 
 internal static class FederationCatalogContract
 {
@@ -31,16 +34,22 @@ internal static class FederationCatalogContract
         && catalogs.Select(catalog => catalog.Role).Distinct(StringComparer.Ordinal).Count() == catalogs.Length;
 
     private static bool ValidRole(FederationCatalog? catalog) => catalog is not null
-        && catalog.Role is "amnezia" or "updates" or "subscriptions" or "configs"
+        && FederationProtocol.Known(catalog.Role)
         && catalog.Items is { Length: <= MaxItems }
         && (catalog.Available || catalog.Items.Length == 0)
-        && (catalog.Role is not ("subscriptions" or "configs") || catalog.Items.Length <= 1)
+        && (catalog.Role != "subscriptions" || catalog.Items.Length <= 1)
         && catalog.Items.All(item => ValidItem(catalog.Role, item))
         && catalog.Items.Select(item => item.Id).Distinct(StringComparer.Ordinal).Count() == catalog.Items.Length;
 
     private static bool ValidItem(string role, FederationCatalogItem? item)
     {
         if (item?.Id is not { Length: > 0 and <= 128 })
+        {
+            return false;
+        }
+
+        if (role == "proxy" ? item.Transport is not ("websocket" or "http" or "xhttp" or "quic") || item.RequiresAuth is null
+            : item.Transport is not null || item.RequiresAuth is not null)
         {
             return false;
         }
@@ -58,7 +67,7 @@ internal static class FederationCatalogContract
 
         var metadata = item.Version is null && item.Channel is null && item.Platform is null
             && item.Architecture is null && item.Sha256 is null && item.Bytes is null;
-        return metadata && (role == "amnezia"
+        return metadata && (role is "amnezia" or "proxy"
             ? long.TryParse(item.Id, NumberStyles.None, CultureInfo.InvariantCulture, out var id)
                 && id > 0 && id.ToString(CultureInfo.InvariantCulture) == item.Id
                 && Host(item.Address) is { } host && host == item.Address && Port(item.Port)

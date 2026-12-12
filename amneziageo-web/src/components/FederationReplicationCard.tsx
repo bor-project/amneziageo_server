@@ -30,10 +30,10 @@ export function FederationReplicationCard({ serverId, address, role, view }: {
   const key = replicationKey(serverId, role, view)
   const publicOnly = view === "public"
   const title = publicOnly
-    ? role === "configs" ? "federation.publicConfigs" : "federation.publicSubscriptions"
-    : role === "configs" ? "federation.configReplication" : "federation.replication"
+    ? role === "amnezia" ? "federation.publicConfigs" : "federation.publicSubscriptions"
+    : role === "amnezia" ? "federation.configReplication" : "federation.replication"
   const linksTitle = publicOnly ? "federation.replicaPublicLinks"
-    : role === "configs" ? "federation.replicaConfigLinks" : "federation.replicaLinks"
+    : role === "amnezia" ? "federation.replicaConfigLinks" : "federation.replicaLinks"
   const [draft, setDraft] = useState<ReplicationDraft | null>(null)
   const [filter, setFilter] = useState("")
   const [confirm, setConfirm] = useState(false)

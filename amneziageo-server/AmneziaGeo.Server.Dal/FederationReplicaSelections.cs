@@ -48,7 +48,7 @@ public sealed partial class FederationStore
                 {
                     "subscriptions" => await SetSubscriptionsAsync(peerId, linkId, clientIds, expectedClientIds,
                         groups, expectedGroupIds, ct, publicOnly).ConfigureAwait(false),
-                    "configs" when groups.Count == 0 && expectedGroupIds.Count == 0 =>
+                    "amnezia" when groups.Count == 0 && expectedGroupIds.Count == 0 =>
                         await SaveClientSelectionsAsync(peerId, linkId, role, clientIds, expectedClientIds, ct, publicOnly)
                             .ConfigureAwait(false) is { } saved ? new FederationReplicaSavedGrants(saved, []) : null,
                     _ => null,
@@ -91,7 +91,7 @@ public sealed partial class FederationStore
         var pairedRole = role == SubscriptionClientsRole ? "subscriptions" : role;
         return [.. grants
             .Where(item => CanGrantReplicas(item.RolesJson, item.PolicyJson, pairedRole, publicOnly)
-                && (role == "configs" || item.SubscriptionId.Length > 0)
+                && (role == "amnezia" || item.SubscriptionId.Length > 0)
                 && CryptographicOperations.FixedTimeEquals(item.Grant.SourceTokenHash, RefreshTokenStore.Fingerprint(item.SubscriptionId)))
             .Select(item => new FederationReplicaGroupGrant(
                 item.Grant.Id, item.Grant.AnchorClientId, item.Grant.TokenHash, item.Grant.SourceTokenHash, publicOnly))];
@@ -166,7 +166,7 @@ public sealed partial class FederationStore
 
         var addedIds = clientIds.Where(id => !existing.Contains(id)).ToArray();
         var sources = await _db.Clients.AsNoTracking()
-            .Where(item => addedIds.Contains(item.Id) && (role == "configs" || item.SubscriptionId != ""))
+            .Where(item => addedIds.Contains(item.Id) && (role == "amnezia" || item.SubscriptionId != ""))
             .OrderBy(item => item.Id).Select(item => new { item.Id, item.SubscriptionId }).ToArrayAsync(ct).ConfigureAwait(false);
         if (sources.Length != addedIds.Length)
         {

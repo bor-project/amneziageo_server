@@ -89,9 +89,15 @@ internal static class FederationReplicaDelivery
         var hash = RefreshTokenStore.Fingerprint(token);
         var cutoff = time.GetUtcNow() - FederationReplicaSync.CacheLifetime;
         var replica = await store.FindReplicaAsync(hash, cutoff, ct, role, publicOnly).ConfigureAwait(false);
-        return replica is null || replica.PublicOnly != publicOnly ? null
-            : ReadCached(replica, protection, context.RequestServices.GetRequiredService<ILoggerFactory>()
-                .CreateLogger(typeof(FederationReplicaDelivery).FullName!));
+        if (replica is null || replica.PublicOnly != publicOnly
+            || !await context.RequestServices.GetRequiredService<IFederationAvailability>()
+                .HasAsync(replica.Role, ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return ReadCached(replica, protection, context.RequestServices.GetRequiredService<ILoggerFactory>()
+            .CreateLogger(typeof(FederationReplicaDelivery).FullName!));
     }
 
     internal static FederationReplicaDocument? ReadCached(FederationReplica replica, FederationReplicaProtection protection, ILogger logger)

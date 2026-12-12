@@ -13,16 +13,18 @@ internal sealed record FederationRecoveryIssued(string Code, DateTimeOffset Expi
 internal sealed record FederationRecoveryRequest(string? Code, string? DeviceSecret);
 
 internal sealed class FederationRecovery(
-    FederationStore store, FederationReplicaProtection protection, TimeProvider time, ILogger<FederationRecovery> logger)
+    FederationStore store, FederationReplicaProtection protection, TimeProvider time, ILogger<FederationRecovery> logger,
+    IFederationAvailability availability)
 {
     internal async Task<FederationRecoveryOption[]> ListAsync(Guid peerId, CancellationToken ct, string? role = null)
     {
         var sources = await store.ListRecoverySourcesAsync(peerId, time.GetUtcNow() - FederationReplicaSync.CacheLifetime, ct, role)
             .ConfigureAwait(false);
+        var installed = await availability.ReadAsync(ct).ConfigureAwait(false);
         var options = new List<FederationRecoveryOption>();
         foreach (var source in sources)
         {
-            if (ReadLinks(source) is not { } copy)
+            if (!installed.Contains(source.Role, StringComparer.Ordinal) || ReadLinks(source) is not { } copy)
             {
                 continue;
             }
@@ -52,7 +54,8 @@ internal sealed class FederationRecovery(
 
         var cutoff = time.GetUtcNow() - FederationReplicaSync.CacheLifetime;
         var source = await store.FindRecoverySourceAsync(peerId, fingerprint, cutoff, ct, role).ConfigureAwait(false);
-        if (source is null || ReadSelected(source, memberId) is not { } original
+        if (source is null || !await availability.HasAsync(source.Role, ct).ConfigureAwait(false)
+            || ReadSelected(source, memberId) is not { } original
             || !CryptographicOperations.FixedTimeEquals(RefreshTokenStore.Fingerprint(original), digest))
         {
             return null;
@@ -74,7 +77,8 @@ internal sealed class FederationRecovery(
 
         var now = time.GetUtcNow();
         var ticket = await store.FindRecoveryTicketAsync(code, challenge, now, ct).ConfigureAwait(false);
-        if (ticket is null || (role is not null && role != ticket.Role))
+        if (ticket is null || (role is not null && role != ticket.Role)
+            || !await availability.HasAsync(ticket.Role, ct).ConfigureAwait(false))
         {
             return null;
         }

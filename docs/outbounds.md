@@ -18,10 +18,20 @@ server where you set it.
 
 | Role | Shared data |
 |---|---|
-| AmneziaGeo | Active direct VPN endpoints with configured addresses and UDP ports |
+| AmneziaGeo | Active direct VPN endpoints and individually authorized configuration copies |
 | Updates | Latest local published client installers by channel, platform and architecture, with version, size and digest |
 | Subscriptions | Service availability, HTTPS port when applicable, and explicitly shared subscription copies |
-| Configurations | Service availability, HTTPS port when applicable, and explicitly shared profile copies |
+| Proxy | Enabled local proxy addresses, ports, transports and authentication requirements |
+
+If only one server has the component, create the invitation on that server and select **Send**.
+The other server can accept the service in the **Receive** direction without installing it. Its
+operator manages the service on the providing server. When both sides have the component, select
+complementary directions or explicitly agree to **Both**. Stopping a service keeps the pairing in
+place. Installing another component leaves the original permissions unchanged. Pair again to expand
+the agreed directions. Configure an ordinary source by address if you only need to use a service.
+
+The AmneziaGeo role covers configurations. A previous VPN-only link needs a fresh invitation before
+it can share profiles. The former standalone configurations role grants no access to profiles.
 
 The peer page shows the last attempt, the last successful exchange and incoming catalogs. **Check now** starts
 an exchange immediately. With **Automatically** selected under **Start exchanges from this server**, the server checks
@@ -45,22 +55,28 @@ the role and directions agreed at pairing.
 |---|---|
 | Send catalog | Shares the local role's catalog. When disabled, the peer receives an empty, unavailable catalog for that role. |
 | Receive catalog | Keeps the catalog for this role. Disabling it clears the cached catalog for this role. |
-| Trusted server | Allows sending full copies for explicitly selected subscriptions or configurations. New links start with trust disabled. |
+| Publish to clients | Marks the outgoing catalog for client publication. Each role starts with publication off. |
+| Trusted server | Shares only explicitly selected public details. This is the initial setting. |
+| Own server | Permits full copies for this role when both servers agree and the issuer selects the profiles. |
 | Receive copies | Accepts copies for this role. Disabling it discards cached copies and ignores incoming copies for the role. |
 | Serve copies to clients | Allows an authorized mirror URL to return a received copy. Turning it off leaves the cache available for later use until it expires. |
 | Allow recovery | Enables individual approvals for received full copies. Requires reception and serving for the paired role. Starts disabled. |
 
-Only the **Subscriptions** and **Configurations** roles can send or receive profile copies. Disabling
-trust retires the outgoing grants for the role. The old mirror links stop working after the peer
-accepts the next snapshot, or when its existing copies expire. Re-enabling trust requires selecting
-the publications again. Updates preserve prior explicit grants and the trust necessary for those roles.
+**Subscriptions** and **AmneziaGeo** support copies when the role was negotiated with the component
+installed on both servers. Withdrawing ownership on the receiver stops its full downloads and recovery
+immediately. Withdrawing it on the issuer retires its full grants. The receiver applies the revocation
+at the next successful exchange or when the snapshot expires.
+
+Upgrading clears old full replica grants, cached full copies and pending recovery codes. Original
+profiles remain with the issuer. Old trusted links keep public access within their negotiated roles.
+For a new full copy, verify ownership on both servers and select the profiles again.
 
 Administrators need both `access:write` and `routing:write` to list links or start an exchange using
 `GET /api/federation/peers` and `POST /api/federation/peers/{serverId}/refresh`. The same scopes apply
-to `PUT /api/federation/peers/{serverId}/policy`. Changes to trust or copy permissions also require
+to `PUT /api/federation/peers/{serverId}/policy`. Changes to ownership, client publication or copy permissions require
 `clients:write` and HTTPS.
 
-The standalone **Updates**, **Subscriptions** and **Configurations** services expose the same settings
+The standalone **Updates** and **Subscriptions** services expose the same settings
 through their local CLI. Read the peer's current policy or change how checks start.
 
 ~~~bash
@@ -70,9 +86,11 @@ federation policy <peer-id> --auto
 ~~~
 
 Change one permission within the paired role and direction with
-`federation policy <peer-id> <role> <setting> <on|off>`. Role names are `updates`, `subscriptions` and
-`configs`. Settings are `send-catalog`, `receive-catalog`, `trusted`, `receive-replicas`,
-`serve-replicas` and `allow-recovery`. Re-enable serving and recovery explicitly after disabling reception.
+`federation policy <peer-id> <role> <setting> <on|off>`. The paired roles are `amnezia`, `updates`, `subscriptions`
+and `proxy`. Settings include `send-catalog`, `receive-catalog`, `publish-to-clients`, `own`,
+`receive-replicas`, `serve-replicas` and `allow-recovery`. Only permissions available for the
+local component and the agreed direction can change. Re-enable serving and recovery explicitly
+after disabling reception.
 
 ## Exchange catalogs from standalone update servers
 
@@ -145,7 +163,7 @@ edited environment by restarting the package service or recreating its container
 
 ## Replicate subscriptions and configurations
 
-On the issuing panel, open a linked server with **Subscriptions** or **Configurations** set to **Send**
+On the issuing panel, open a linked server with **Subscriptions** or **AmneziaGeo** set to **Send**
 or **Both**. Select individual profiles or a subscription containing multiple profiles. Group grants
 follow the source subscription as profiles are added or removed. Each role supports up to 16 grants
 across both views. A shared subscription can contain up to 64 profiles, subject to the exchange size limit.
@@ -153,10 +171,10 @@ across both views. A shared subscription can contain up to 64 profiles, subject 
 | View | Permission | Contents |
 |---|---|---|
 | Public details | Explicit selection on a paired link | Client and server public keys, assigned addresses, endpoint, allowed IP ranges, IP addresses of DNS servers, MTU and keepalive. |
-| Full copy | **Trusted server** for the sending role and explicit selection | Original configuration with its client private key and connection credentials. |
+| Full copy | **Own server** on both ends for the role and explicit selection | Original configuration with its client private key and connection credentials. |
 
-A public grant remains public if you enable trust later. To send a full copy, select the publication
-separately. Revoking trust retires full grants for the role and preserves its public grants. A receive
+A public grant remains public if you select **Own server** later. To send a full copy, select the publication
+separately. Withdrawing ownership retires full grants for the role and preserves its public grants. A receive
 role can store and serve each allowed view according to **Receive copies** and **Serve copies to clients**.
 
 An administrator needs `access:write`, `routing:write` and `clients:write`. Saving a grant over HTTPS
@@ -171,10 +189,11 @@ replica protocol v3 to exchange public detail copies.
 
 Full subscription links use `api/federation/subscriptions/{token}`. The related direct URL for
 a grouped member is `api/federation/configs/{token}/{memberId}`. A single-profile grant has the direct URL
-`api/federation/configs/{token}`. The **Configurations** role grants direct downloads only. Full copies
-continue to exchange with older peers that support the applicable role and replica format.
+`api/federation/configs/{token}`. The **AmneziaGeo** role grants direct downloads only. Full copies require a signed
+exchange with explicit confirmation of ownership from the recipient. Older peers without this
+confirmation cannot receive private values.
 
-On standalone subscription and configuration servers, use the local CLI with the service settings and an
+On standalone subscription servers, use the local CLI with the service settings and an
 existing publication ID file. `grant-public` and `revoke-public` manage public detail copies.
 `grant` and `revoke` manage full copies.
 
@@ -189,20 +208,20 @@ the original subscription token removes the copy at the next successful exchange
 the receiving side stops delivery there. A former recipient may retain a disclosed client key. Rotate that
 key to revoke its VPN access.
 
-Received copies cannot be granted onward. Update and VPN-only links do not exchange subscriptions or
+Received copies cannot be granted onward. Update, proxy and previous VPN-only links do not exchange subscriptions or
 configuration exports. Manual import of a full mirror link is available now. Automatic selection of a backup
 URL by the client is tracked separately.
 
 ## Recover a configuration on a replacement device
 
-A trusted server can restore a previously received full copy while the issuing server is unavailable.
+A server marked **Own server** can restore an authorized full copy while the issuer is unavailable.
 On the server holding the copy, open the linked server for the issuer. Enable **Allow recovery** for its
-incoming **Subscriptions** or **Configurations** role. **Receive copies** and **Serve copies to clients**
+incoming **Subscriptions** or **AmneziaGeo** role. **Receive copies** and **Serve copies to clients**
 must be enabled. An authorized administrator selects one cached member, including when the mirror holds
 a subscription with several configurations.
 
 1. Open the **Page to open on the new device** over HTTPS. Copy its device request and keep that tab open.
-2. On the trusted server, open **Recover a configuration**. Verify the owner's identity and confirm that
+2. On the receiving server, open **Recover a configuration**. Verify the owner's identity and confirm that
    the request came from their replacement device. Select the profile and approve the device request.
 3. Give the owner the one-time code. The owner enters it in the tab that generated the request and
    imports the returned `vpn://` configuration into the VPN application.
@@ -214,12 +233,12 @@ up to 24 hours since the last accepted snapshot. Changing the link policy, revok
 replacing or withdrawing the selected revision invalidates the approval. Public copies are unavailable
 for recovery. Existing full-copy URLs continue working under their existing access rules.
 
-On a standalone subscription or configuration server, open `/api/federation/recovery` on the HTTPS
+On a standalone subscription server, open `/api/federation/recovery` on the HTTPS
 listener root and use its local CLI. The approval takes the `replicaId`, `memberId` and
 `revision` from the listing. For an older singleton copy with an empty `memberId`, use `single`.
 
 ~~~bash
-federation policy <peer-id> <subscriptions|configs> allow-recovery on
+federation policy <peer-id> subscriptions allow-recovery on
 federation recovery-list <peer-id>
 federation recovery-approve <peer-id> <replica-id> <member-id|single> <revision> <device-request>
 ~~~

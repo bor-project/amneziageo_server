@@ -18,6 +18,16 @@ internal sealed class StandaloneFederationGrants(StandaloneFederationOptions opt
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await PrepareAsync(connection, FullGrants, ct).ConfigureAwait(false);
         await PrepareAsync(connection, PublicGrants, ct).ConfigureAwait(false);
+        using var cleanup = connection.CreateCommand();
+        cleanup.CommandText = $"""
+            DELETE FROM {FullGrants} AS g WHERE NOT EXISTS (
+                SELECT 1 FROM FederationPeers AS p, json_each(p.PolicyJson) AS policy
+                WHERE p.Id = g.PeerId AND p.LinkId = g.LinkId
+                    AND json_extract(policy.value, '$.role') = $role
+                    AND json_extract(policy.value, '$.own') = 1)
+            """;
+        cleanup.Parameters.AddWithValue("$role", options.Role);
+        await cleanup.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     private static async Task PrepareAsync(SqliteConnection connection, string table, CancellationToken ct)
@@ -51,10 +61,11 @@ internal sealed class StandaloneFederationGrants(StandaloneFederationOptions opt
                     WHERE p.Id = $peer AND p.LinkId = $link AND p.PeerKey IS NOT NULL
                         AND json_extract(r.value, '$.role') = $role
                         AND json_extract(r.value, '$.direction') IN ('send', 'both')
+                        AND $role = 'subscriptions' AND COALESCE(json_extract(r.value, '$.profiles'), 1) = 1
                         AND ($public = 1 OR EXISTS (
                             SELECT 1 FROM json_each(p.PolicyJson) AS policy
                             WHERE json_extract(policy.value, '$.role') = $role
-                                AND json_extract(policy.value, '$.trusted') = 1)))
+                                AND json_extract(policy.value, '$.own') = 1)))
                     AND (SELECT COUNT(*) FROM {FullGrants} WHERE PeerId = $peer AND LinkId = $link)
                         + (SELECT COUNT(*) FROM {PublicGrants} WHERE PeerId = $peer AND LinkId = $link) < $limit
                     AND NOT EXISTS (SELECT 1 FROM {Table(!publicOnly)} WHERE TokenHash = $hash)

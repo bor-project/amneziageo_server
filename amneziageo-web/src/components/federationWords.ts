@@ -5,7 +5,7 @@ export const federationRoles: Record<FederationRole, TextKey> = {
   amnezia: "federation.amnezia",
   updates: "components.updates",
   subscriptions: "components.subscriptions",
-  configs: "components.configs",
+  proxy: "proxies.title",
 }
 
 export const federationDirections: Record<FederationDirection, TextKey> = {

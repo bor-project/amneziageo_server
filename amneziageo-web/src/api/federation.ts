@@ -1,14 +1,15 @@
 import { useQuery } from "@tanstack/react-query"
 import { client } from "./client"
 
-export type FederationReplicationRole = "subscriptions" | "configs"
+export type FederationReplicationRole = "subscriptions" | "amnezia"
 export type FederationReplicationView = "public" | "full"
-export type FederationRole = "amnezia" | "updates" | FederationReplicationRole
+export type FederationRole = "proxy" | "updates" | FederationReplicationRole
 export type FederationDirection = "send" | "receive" | "both"
 
 export interface RoleDirection {
   role: FederationRole
   direction: FederationDirection
+  profiles?: boolean
 }
 
 export interface FederationCatalogItem {
@@ -19,12 +20,15 @@ export interface FederationCatalogItem {
   channel?: string | null
   platform?: string | null
   architecture?: string | null
+  transport?: string
+  requiresAuth?: boolean
   bytes?: number | null
 }
 
 export interface FederationCatalog {
   role: FederationRole
   available: boolean
+  publishToClients?: boolean
   items: FederationCatalogItem[]
 }
 
@@ -40,7 +44,8 @@ export interface FederationRolePolicy {
   role: FederationRole
   sendCatalog: boolean
   receiveCatalog: boolean
-  trusted: boolean
+  own: boolean
+  publishToClients: boolean
   receiveReplicas: boolean
   serveReplicas: boolean
   allowRecovery?: boolean

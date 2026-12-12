@@ -28,14 +28,15 @@ public sealed class FederationCatalogTests : IDisposable
     {
         var vpn = new FederationCatalog("amnezia", true, [new FederationCatalogItem("42", "vpn.example.net", 443)]);
         var subscriptions = new FederationCatalog("subscriptions", true, [new FederationCatalogItem("service", Port: 2096)]);
-        var configs = subscriptions with { Role = "configs" };
+        var proxy = new FederationCatalog("proxy", true, [new FederationCatalogItem("42", "vpn.example.net", 443,
+            Transport: "websocket", RequiresAuth: true)]);
         var installer = new FederationCatalogItem("v2.0.2.0:AmneziaGeo-2.0.2.0-win-x64.exe",
             Version: "2.0.2.0", Channel: "stable", Platform: "windows", Architecture: "x64", Sha256: new string('b', 64), Bytes: 5);
         var updates = new FederationCatalog("updates", true, [installer]);
 
-        Assert.True(FederationCatalogs.Valid([vpn, subscriptions, updates, configs]));
-        Assert.False(FederationCatalogs.Valid([configs with { Items = [new FederationCatalogItem("publication-secret")] }]));
-        Assert.False(FederationCatalogs.Valid([configs with { Items = [configs.Items[0] with { Address = "vpn.example.net" }] }]));
+        Assert.True(FederationCatalogs.Valid([vpn, subscriptions, updates, proxy]));
+        Assert.False(FederationCatalogs.Valid([proxy with { Items = [new FederationCatalogItem("publication-secret")] }]));
+        Assert.False(FederationCatalogs.Valid([proxy with { Items = [proxy.Items[0] with { Transport = "invalid" }] }]));
         Assert.False(FederationCatalogs.Valid([vpn, vpn]));
         Assert.False(FederationCatalogs.Valid([vpn with { Available = false }]));
         Assert.False(FederationCatalogs.Valid([vpn with { Items = [vpn.Items[0] with { Address = "vpn.example.net/secret", Port = 0 }] }]));
@@ -75,6 +76,10 @@ public sealed class FederationCatalogTests : IDisposable
             PresharedKey = "fixture-psk",
             WebSocketPath = "fixture-private-path",
         };
+        db.TransportProxies.AddRange(
+            new TransportProxyEntity { Name = "local", Host = "local.example.net", Port = 443, Secret = "fixture-secret", Path = "fixture-path" },
+            new TransportProxyEntity { Name = "external", Host = "remote.example.net", Port = 444, Hosted = false },
+            new TransportProxyEntity { Name = "off", Host = "off.example.net", Port = 445, IsEnabled = false });
         db.Configs.AddRange(
             ready,
             new ConfigEntity { Name = "udp-private", Host = "vpn.example.net", ListenPort = 444, UdpPrivate = true },
@@ -96,7 +101,7 @@ public sealed class FederationCatalogTests : IDisposable
         var source = new FederationCatalogs(db, runtime, network, updates, subscriptions,
             new ComponentRuntime(new UpdateOptions(), local), NullLogger<FederationCatalogs>.Instance);
 
-        var catalog = await source.ReadAsync(["subscriptions", "amnezia", "configs"], CancellationToken.None).ConfigureAwait(false);
+        var catalog = await source.ReadAsync(["subscriptions", "amnezia", "proxy"], CancellationToken.None).ConfigureAwait(false);
 
         Assert.Collection(catalog,
             item =>
@@ -107,9 +112,11 @@ public sealed class FederationCatalogTests : IDisposable
             },
             item =>
             {
-                Assert.Equal("configs", item.Role);
+                Assert.Equal("proxy", item.Role);
                 Assert.True(item.Available);
-                Assert.Equal(new FederationCatalogItem("service", Port: 2096), Assert.Single(item.Items));
+                var proxy = Assert.Single(item.Items);
+                Assert.Equal("local.example.net", proxy.Address);
+                Assert.True(proxy.RequiresAuth);
             },
             item =>
             {

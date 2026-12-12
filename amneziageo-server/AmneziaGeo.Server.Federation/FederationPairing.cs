@@ -23,7 +23,7 @@ internal sealed record FederationInvitationAnswer(string Invitation, DateTimeOff
 internal sealed record FederationInspectAnswer(string Address, Guid ServerId, DateTimeOffset ExpiresAt, FederationRole[] Roles);
 
 internal sealed class FederationPairing(FederationStore store, IFederationAvailability available,
-    FederationTransport transport, FederationOperations operations, FederationSignatures signatures, FederationSync sync, TimeProvider time)
+    IFederationTransport transport, FederationOperations operations, FederationSignatures signatures, FederationSync sync, TimeProvider time)
 {
     internal async Task<FederationAction<FederationInvitationAnswer>> InviteAsync(FederationInvitationRequest request, CancellationToken ct)
     {
@@ -55,9 +55,16 @@ internal sealed class FederationPairing(FederationStore store, IFederationAvaila
 
         var address = new Uri(link.Address);
         var reply = await transport.CallAsync<FederationOffer>(address, "inspect", link.Token, null, ct).ConfigureAwait(false);
-        return ReadOffer(link, reply, time.GetUtcNow()) is { } offer
-            ? FederationAction<FederationInspectAnswer>.Ok(new FederationInspectAnswer(address.AbsoluteUri, offer.ServerId, offer.ExpiresAt, offer.Roles))
-            : RemoteFailure<FederationInspectAnswer>(reply?.Status);
+        if (ReadOffer(link, reply, time.GetUtcNow()) is not { } offer)
+        {
+            return RemoteFailure<FederationInspectAnswer>(reply?.Status);
+        }
+
+        var installed = await available.ReadAsync(ct).ConfigureAwait(false);
+        var roles = FederationProtocol.Offered(offer.Roles, installed);
+        return roles.Length == 0 ? UnavailableRole<FederationInspectAnswer>()
+            : FederationAction<FederationInspectAnswer>.Ok(new FederationInspectAnswer(
+                address.AbsoluteUri, offer.ServerId, offer.ExpiresAt, roles));
     }
 
     internal async Task<FederationAction<FederationPeerAnswer>> PairAsync(FederationPairRequest request, CancellationToken ct,
@@ -75,7 +82,8 @@ internal sealed class FederationPairing(FederationStore store, IFederationAvaila
             return Invalid<FederationPeerAnswer>();
         }
 
-        if (!await available.SupportsAsync(roles, ct).ConfigureAwait(false))
+        var installed = await available.ReadAsync(ct).ConfigureAwait(false);
+        if (!FederationProtocol.Fits(roles, FederationProtocol.Offered(roles, installed)))
         {
             return UnavailableRole<FederationPeerAnswer>();
         }
@@ -87,7 +95,7 @@ internal sealed class FederationPairing(FederationStore store, IFederationAvaila
         }
 
         var address = new Uri(link.Address);
-        var rolesJson = Write(roles);
+        var rolesJson = Write(FederationProtocol.Negotiate(roles, installed));
         if (await store.FindPeerAsync(link.ServerId, ct).ConfigureAwait(false) is { } existing
             && (existing.HttpsAddress != address.AbsoluteUri || existing.RolesJson != rolesJson))
         {
@@ -107,7 +115,8 @@ internal sealed class FederationPairing(FederationStore store, IFederationAvaila
 
         var identity = await store.GetSigningIdentityAsync(ct).ConfigureAwait(false);
         var accept = new FederationAcceptRequest(identity.ServerId, link.ServerId, ownAddress.AbsoluteUri,
-            FederationProtocol.Invert(roles), FederationSignatures.PublicKey(identity));
+            FederationProtocol.Invert(roles), FederationSignatures.PublicKey(identity),
+            [.. installed.Intersect(roles.Select(role => role.Role), StringComparer.Ordinal)]);
         var receipt = await transport.CallAsync<FederationReceipt>(address, "accept", link.Token, accept, ct).ConfigureAwait(false);
         if (receipt?.Data?.ServerId != link.ServerId)
         {
@@ -138,8 +147,12 @@ internal sealed class FederationPairing(FederationStore store, IFederationAvaila
         }
 
         var serverId = await store.GetIdentityAsync(ct).ConfigureAwait(false);
-        return FederationAction<FederationOffer>.Ok(new FederationOffer(
-            serverId, invitation.ExpiresUtc, FederationProtocol.Invert(Read(invitation.RoleScopeJson))));
+        var installed = await available.ReadAsync(ct).ConfigureAwait(false);
+        var offered = Read(invitation.RoleScopeJson).Where(role => FederationProtocol.Known(role.Role)
+            && installed.Contains(role.Role, StringComparer.Ordinal)).ToArray();
+        return offered.Length == 0 ? UnavailableRole<FederationOffer>()
+            : FederationAction<FederationOffer>.Ok(new FederationOffer(
+                serverId, invitation.ExpiresUtc, FederationProtocol.Invert(offered)));
     }
 
     internal async Task<FederationAction<FederationReceipt>> AcceptAsync(FederationAcceptRequest request, string? token,
@@ -164,7 +177,10 @@ internal sealed class FederationPairing(FederationStore store, IFederationAvaila
             return FederationAction<FederationReceipt>.Refuse(403, "federation-direction", "the requested roles exceed the invitation");
         }
 
-        if (!await available.SupportsAsync(roles, ct).ConfigureAwait(false))
+        if (request.Installed is not { Length: <= 4 } installed
+            || installed.Any(role => !FederationProtocol.Known(role))
+            || roles.Any(role => role.Direction != "send" && !installed.Contains(role.Role, StringComparer.Ordinal))
+            || !await available.SupportsAsync(roles, ct).ConfigureAwait(false))
         {
             return UnavailableRole<FederationReceipt>();
         }
@@ -184,7 +200,7 @@ internal sealed class FederationPairing(FederationStore store, IFederationAvaila
         var localKey = credentials is null ? null
             : FederationSignatures.PublicKey(await store.GetSigningIdentityAsync(ct).ConfigureAwait(false));
         var result = await store.AcceptInvitationAsync(
-            token, request.ServerId, address.AbsoluteUri, Write(roles), time.GetUtcNow(), ct, credentials).ConfigureAwait(false);
+            token, request.ServerId, address.AbsoluteUri, Write(FederationProtocol.Negotiate(roles, installed)), time.GetUtcNow(), ct, credentials).ConfigureAwait(false);
         return result switch
         {
             FederationAcceptResult.Accepted => FederationAction<FederationReceipt>.Ok(new FederationReceipt(serverId, localKey)),

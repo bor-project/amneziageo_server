@@ -23,7 +23,7 @@ public sealed class FederationReplicaProtocolTests
             """[{"role":"subscriptions","direction":"receive"}]""", now), credentials, null, null, null, null);
         var signer = new FederationSignatures(NullLogger<FederationSignatures>.Instance);
         var sync = new FederationReplicaSync(null!, null!, signer, null!, null!, TimeProvider.System,
-            NullLogger<FederationReplicaSync>.Instance);
+            NullLogger<FederationReplicaSync>.Instance, null!);
         var recipient = Guid.NewGuid();
         var requestNonce = FederationSignatures.NewNonce();
         var message = new FederationReplicaMessage(1, identity.ServerId, recipient, credentials.LinkId, 17,
@@ -47,7 +47,7 @@ public sealed class FederationReplicaProtocolTests
     }
 
     [Fact]
-    public void ExpandedMessageValidatesEachRoleBeforeReplacingTheSnapshot()
+    public void FullSnapshotRequiresOwnershipForEveryRole()
     {
         var now = new DateTimeOffset(2026, 12, 6, 0, 30, 0, TimeSpan.Zero);
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -55,7 +55,7 @@ public sealed class FederationReplicaProtocolTests
         var credentials = new FederationCredentials("test-link", key.ExportSubjectPublicKeyInfo());
         var signer = new FederationSignatures(NullLogger<FederationSignatures>.Instance);
         var sync = new FederationReplicaSync(null!, null!, signer, null!, null!, TimeProvider.System,
-            NullLogger<FederationReplicaSync>.Instance);
+            NullLogger<FederationReplicaSync>.Instance, null!);
         var recipient = Guid.NewGuid();
         var publicKey = Curve25519.Create().PublicKey;
         var endpoint = new ServerConfig { Id = 1, Name = "vpn", Host = "vpn.example.test", PublicKey = publicKey, ListenPort = 443 };
@@ -63,19 +63,23 @@ public sealed class FederationReplicaProtocolTests
         var body = new ClientFeed([ClientLink.Link(endpoint, client)], 0, 0, 0).Body;
         var configHash = Base64Url.EncodeToString(RefreshTokenStore.Fingerprint("configuration"));
         var subscriptionHash = Base64Url.EncodeToString(RefreshTokenStore.Fingerprint("subscription"));
-        var config = new FederationReplicaDocument(configHash, body, [12L], "configs");
+        var config = new FederationReplicaDocument(configHash, body, [12L], "amnezia");
         var subscription = new FederationReplicaDocument(subscriptionHash, body);
-        var message = new FederationReplicaMessage(2, identity.ServerId, recipient, credentials.LinkId, 17,
+        var message = new FederationReplicaMessage(3, identity.ServerId, recipient, credentials.LinkId, 17,
             now, FederationSignatures.NewNonce(), null, [subscription, config]);
         var signed = FederationSignatures.SignDocument(identity, message);
-        var peer = Peer("""[{"role":"subscriptions","direction":"receive"},{"role":"configs","direction":"both"}]""");
+        var peer = Peer("""[{"role":"subscriptions","direction":"receive"},{"role":"amnezia","profiles":true,"direction":"both"}]""");
 
-        Assert.NotNull(sync.Verify(signed, peer, credentials, FederationReplicaSync.ExpandedVersion, recipient, null, now));
+        Assert.Null(sync.Verify(signed, peer, credentials, FederationReplicaSync.PublicVersion, recipient, null, now));
+        var own = peer with { Policy = peer.Policy with { Roles = [.. peer.Policy.Roles.Select(role => role with { Own = true })] } };
+        Assert.NotNull(sync.Verify(signed, own, credentials, FederationReplicaSync.PublicVersion, recipient, null, now));
+        var partial = own with { Policy = own.Policy with { Roles = [.. own.Policy.Roles.Select(role => role with { Own = role.Role == "subscriptions" })] } };
+        Assert.Null(sync.Verify(signed, partial, credentials, FederationReplicaSync.PublicVersion, recipient, null, now));
         Assert.Null(sync.Verify(signed, peer, credentials, FederationReplicaSync.LegacyVersion, recipient, null, now));
-        Assert.Null(sync.Verify(signed, Peer("""[{"role":"subscriptions","direction":"receive"},{"role":"configs","direction":"send"}]"""),
-            credentials, FederationReplicaSync.ExpandedVersion, recipient, null, now));
-        Assert.Null(sync.Verify(signed, Peer("""[{"role":"configs","direction":"receive"}]"""),
-            credentials, FederationReplicaSync.ExpandedVersion, recipient, null, now));
+        Assert.Null(sync.Verify(signed, Peer("""[{"role":"subscriptions","direction":"receive"},{"role":"amnezia","profiles":true,"direction":"send"}]"""),
+            credentials, FederationReplicaSync.PublicVersion, recipient, null, now));
+        Assert.Null(sync.Verify(signed, Peer("""[{"role":"amnezia","profiles":true,"direction":"receive"}]"""),
+            credentials, FederationReplicaSync.PublicVersion, recipient, null, now));
 
         FederationExchangeState Peer(string roles) =>
             new(new FederationPeer(identity.ServerId, "https://peer.example.net/", roles, now), credentials, null, null, null, null);

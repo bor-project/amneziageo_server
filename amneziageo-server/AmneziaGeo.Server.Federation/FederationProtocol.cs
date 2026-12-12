@@ -5,7 +5,8 @@ using AmneziaGeo.Server.Dal;
 
 namespace AmneziaGeo.Server.Api.Federation;
 
-internal sealed record FederationRole(string Role, string Direction);
+internal sealed record FederationRole(string Role, string Direction,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Profiles = null);
 
 internal sealed record FederationOffer(Guid ServerId, DateTimeOffset ExpiresAt, FederationRole[] Roles);
 
@@ -23,7 +24,7 @@ internal sealed record FederationInspectRequest(string? Invitation);
 internal sealed record FederationPairRequest(string? Invitation, string? Address, FederationRole[]? Roles);
 
 internal sealed record FederationAcceptRequest(Guid ServerId, Guid IssuerId, string? Address, FederationRole[]? Roles,
-    string? PublicKey = null);
+    string? PublicKey = null, string[]? Installed = null);
 
 internal sealed record FederationReceipt(Guid ServerId, string? PublicKey = null);
 
@@ -94,17 +95,29 @@ internal static class FederationProtocol
         return new Uri(address.AbsoluteUri.TrimEnd('/') + "/", UriKind.Absolute);
     }
 
+    internal static bool Known(string role) => role is "amnezia" or "updates" or "subscriptions" or "proxy";
+
+    internal static FederationRole[] Offered(FederationRole[] offered, string[] installed) =>
+        [.. offered.Where(role => installed.Contains(role.Role, StringComparer.Ordinal) || role.Direction != "send")
+            .Select(role => installed.Contains(role.Role, StringComparer.Ordinal) ? role : role with { Direction = "receive" })];
+
+    internal static FederationRole[] Negotiate(FederationRole[] roles, string[] installed) =>
+        [.. roles.Select(role => role with
+        {
+            Profiles = role.Role is "subscriptions" or "amnezia" ? installed.Contains(role.Role, StringComparer.Ordinal) : null,
+        })];
+
     internal static FederationRole[]? Normalize(FederationRole[]? roles)
     {
         if (roles is not { Length: > 0 and <= 4 }
-            || roles.Any(one => one is null || one.Role is not ("amnezia" or "updates" or "subscriptions" or "configs")
+            || roles.Any(one => one is null || !Known(one.Role)
                 || one.Direction is not ("send" or "receive" or "both"))
             || roles.Select(one => one.Role).Distinct(StringComparer.Ordinal).Count() != roles.Length)
         {
             return null;
         }
 
-        return [.. roles.OrderBy(one => one.Role, StringComparer.Ordinal)];
+        return [.. roles.OrderBy(one => one.Role, StringComparer.Ordinal).Select(one => one with { Profiles = null })];
     }
 
     internal static FederationRole[] Invert(FederationRole[] roles) =>

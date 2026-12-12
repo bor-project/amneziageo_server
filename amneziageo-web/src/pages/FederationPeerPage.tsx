@@ -2,7 +2,7 @@ import { useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { useQueryClient } from "@tanstack/react-query"
 import { complaint } from "@/api/auth"
-import { peerKey, removeFederationPeer, useFederationPeers } from "@/api/federation"
+import { useFederationRoles, peerKey, removeFederationPeer, useFederationPeers } from "@/api/federation"
 import type { FederationPeer } from "@/api/federation"
 import { scopes } from "@/api/scopes"
 import { useTail } from "@/components/crumbs"
@@ -27,6 +27,7 @@ export function FederationPeerPage() {
   const navigate = useNavigate()
   const cache = useQueryClient()
   const peers = useFederationPeers()
+  const installed = useFederationRoles().data ?? []
   const peer = peers.data?.find((item) => item.serverId === serverId)
   const [removeOpen, setRemoveOpen] = useState(false)
   const [pending, setPending] = useState(false)
@@ -88,16 +89,18 @@ export function FederationPeerPage() {
     {peer.exchange?.enabled && peer.policy && <FederationPolicyCard key={peer.serverId + peer.pairedAt + ":policy"}
       peer={peer} policy={peer.policy} canShare={canShare} />}
     {canShare && window.location.protocol === "https:" && peer.exchange?.enabled &&
-      peer.policy?.roles.some((one) => one.allowRecovery) &&
+      peer.policy?.roles.some((one) => installed.includes(one.role) && one.own && one.allowRecovery) &&
       <FederationRecoveryCard key={peer.serverId + peer.pairedAt + ":recovery"} serverId={peer.serverId} />}
     <FederationExchangeCard key={peer.serverId + peer.pairedAt + ":exchange"} peer={peer} />
-    {canShare && peer.exchange?.enabled && peer.roles.flatMap(({ role, direction }) => {
-      if ((role !== "subscriptions" && role !== "configs") || (direction !== "send" && direction !== "both")) { return [] }
+    {canShare && peer.exchange?.enabled && peer.roles.flatMap(({ role, direction, profiles }) => {
+      if (!installed.includes(role) || !(profiles ?? role === "subscriptions")
+        || !peer.policy?.roles.some((item) => item.role === role && item.sendCatalog)) { return [] }
+      if ((role !== "subscriptions" && role !== "amnezia") || (direction !== "send" && direction !== "both")) { return [] }
       const key = peer.serverId + peer.pairedAt + role
-      const trusted = peer.policy?.roles.some((one) => one.role === role && one.trusted)
+      const own = peer.policy?.roles.some((one) => one.role === role && one.own)
       return [
         <FederationReplicationCard key={key + "public"} serverId={peer.serverId} address={peer.address} role={role} view="public" />,
-        ...(trusted ? [
+        ...(own ? [
           <FederationReplicationCard key={key + "full"} serverId={peer.serverId} address={peer.address} role={role} view="full" />,
         ] : []),
       ]
