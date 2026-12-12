@@ -41,7 +41,7 @@ export function Sectioned({
   const { tail } = useContext(Held)
   const { pathname, search } = useLocation()
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
-  const open = items.filter((one) => holds(user, one.scope))
+  const open = items.filter((one) => holds(user, one.scope) || (one.or && holds(user, one.or)))
   const tabs = shown(open)
   const now = here(open, pathname)
   const listed = now !== undefined && pathname === now.to

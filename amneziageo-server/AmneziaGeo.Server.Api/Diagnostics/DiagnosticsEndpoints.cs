@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using AmneziaGeo.Server.Api.Auth;
+using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Core.Diagnostics;
 using AmneziaGeo.Server.Dal;
@@ -87,9 +88,12 @@ public static class DiagnosticsEndpoints
         }
     }
 
-    private static async Task<IResult> ReadAsync(AppDbContext db, CancellationToken ct)
+    private static async Task<IResult> ReadAsync(AppDbContext db, HttpContext http, CancellationToken ct)
     {
-        var wstunnel = await HostVersions.WstunnelAsync(ct).ConfigureAwait(false);
+        var roles = http.RequestServices.GetService<LocalComponents>()?.Roles;
+        var wstunnel = roles is { Amnezia: false, Proxy: false }
+            ? string.Empty
+            : await HostVersions.WstunnelAsync(ct).ConfigureAwait(false);
 
         return Results.Ok(new DiagnosticsResponse(
             RuntimeInformation.FrameworkDescription,
@@ -97,7 +101,9 @@ public static class DiagnosticsEndpoints
             HostVersions.Kernel(),
             wstunnel)
         {
-            AddressConflicts = await TunnelAddressConflicts.ListAsync(db, ct).ConfigureAwait(false),
+            AddressConflicts = roles?.Amnezia == false
+                ? []
+                : await TunnelAddressConflicts.ListAsync(db, ct).ConfigureAwait(false),
         });
     }
 }

@@ -1574,8 +1574,8 @@ export const ru: Dictionary = {
   "diagnostics.source": "Источник",
   "diagnostics.message": "Сообщение",
   "diagnostics.show": "Журнал",
-  "diagnostics.events": "Журнал событий",
-  "diagnostics.connections": "Журнал подключений",
+  "diagnostics.events": "События",
+  "diagnostics.connections": "Подключения",
 
   "access.record": "Записывать подключения в журнал",
   "access.keep": "Хранить",

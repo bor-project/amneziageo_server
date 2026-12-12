@@ -38,6 +38,7 @@ internal sealed record LocalRoles(bool Amnezia, bool Proxy, bool Subscriptions, 
     internal bool Allows(PathString path)
     {
         if (!Amnezia && (path.StartsWithSegments("/api/panel/awg") || path.StartsWithSegments("/api/configs")
+            || path.StartsWithSegments("/api/panel/names") || path.StartsWithSegments("/api/geo")
             || path.StartsWithSegments("/api/templates") || path.StartsWithSegments("/api/balancers")
             || path.StartsWithSegments("/api/clients") || path.StartsWithSegments("/api/routing")
             || path.StartsWithSegments("/api/routing-entries") || path.StartsWithSegments("/api/traffic-rules")
@@ -46,7 +47,7 @@ internal sealed record LocalRoles(bool Amnezia, bool Proxy, bool Subscriptions, 
             return false;
         }
 
-        return (Proxy || !path.StartsWithSegments("/api/proxies"))
+        return (Proxy || (!path.StartsWithSegments("/api/proxies") && !path.StartsWithSegments("/api/panel/proxy-names")))
             && (Subscriptions || !path.StartsWithSegments("/api/subscription"))
             && (Updates || !path.StartsWithSegments("/api/client-updates"));
     }

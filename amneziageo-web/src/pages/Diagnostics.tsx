@@ -1,5 +1,7 @@
 import { Fragment } from "react"
 import { useSearchParams } from "react-router-dom"
+import { useEmbedded, useInstallation } from "@/api/components"
+import { scopes } from "@/api/scopes"
 import { complaint } from "@/api/auth"
 import { useJournal, useJournalSettings, useSaveJournalSettings, useVersions } from "@/api/diagnostics"
 import { tunnelAddressConflictText } from "@/api/tunnelAddressConflict"
@@ -7,12 +9,17 @@ import type { JournalEntry } from "@/api/diagnostics"
 import { useHealth } from "@/api/health"
 import { useOverview } from "@/api/overview"
 import { CheckSpinner } from "@/components/CheckSpinner"
+import { diagnosticLink, diagnosticTab, diagnosticTabs } from "@/components/diagnosticTabs"
+import { ServiceStatus } from "@/components/ServiceStatus"
+import { Tabs } from "@/components/Tabs"
 import { SortCaption } from "@/components/Rows"
 import { SortControl } from "@/components/SortControl"
 import { ariaSort, useOrder, useSorted } from "@/components/sort"
 import { card, fieldBox, secondary } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
 import { AccessHead, AccessLog } from "@/pages/AccessLog"
+import { holds } from "@/store/authSlice"
+import { useAppSelector } from "@/store/hooks"
 import { useAbove, wideQuery } from "@/theme/width"
 
 const loud = new Set(["Warning", "Error", "Critical"])
@@ -21,47 +28,44 @@ const levels = ["Trace", "Debug", "Information", "Warning", "Error", "Critical"]
 export function Diagnostics() {
   const t = useText()
   const [params, setParams] = useSearchParams()
-  const connections = params.get("log") === "connections"
+  const { embedded, pending } = useInstallation()
+  const user = useAppSelector((state) => state.auth.user)
+  const tabs = diagnosticTabs(holds(user, scopes.readState), holds(user, scopes.manageAccess), embedded("amnezia"))
+  const active = diagnosticTab(params, tabs)
   const reference = params.get("entry")
 
-  function pick(value: string) {
-    const kept = new URLSearchParams(params)
-    kept.delete("entry")
-    if (reference !== null) {
-      kept.delete("level")
-    }
-
-    if (value === "connections") {
-      kept.set("log", value)
-    } else {
-      kept.delete("log")
-    }
-
-    setParams(kept)
+  if (pending && (params.get("tab") ?? params.get("log")) === "connections") {
+    return <p className="mt-4 text-sm text-muted" role="status">{t("page.loading")}</p>
   }
 
-  const picker = (
-    <select
-      aria-label={t("diagnostics.show")}
-      value={connections ? "connections" : "events"}
-      onChange={(e) => pick(e.target.value)}
-      className={`w-full sm:w-64 ${fieldBox}`}
-    >
-      <option value="events">{t("diagnostics.events")}</option>
-      <option value="connections">{t("diagnostics.connections")}</option>
-    </select>
-  )
+  function showAll() {
+    const next = new URLSearchParams(diagnosticLink(params, "events"))
+    next.delete("entry")
+    next.delete("level")
+    setParams(next)
+  }
 
   return (
-    <div className="mt-4 flex flex-col gap-4">
-      {connections ? <AccessHead lead={picker} /> : (
-        <div className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 ${card}`}>
-          {picker}
-          {reference === null && <RecordingLevel />}
+    <>
+      <Tabs wrap items={tabs.map((tab) => ({
+        to: diagnosticLink(params, tab),
+        label: t(tab === "services" ? "services.title" : `diagnostics.${tab}`),
+        active: active === tab,
+      }))} />
+      {active === "services" && <ServiceStatus />}
+      {active === "events" && (
+        <div className="mt-4 flex min-w-0 flex-col gap-4">
+          {reference === null && <Versions />}
+          <Events reference={reference} showAll={showAll} />
         </div>
       )}
-      {connections ? <AccessLog /> : <Events reference={reference} showAll={() => pick("events")} />}
-    </div>
+      {active === "connections" && (
+        <div className="mt-4 flex min-w-0 flex-col gap-4">
+          <AccessHead />
+          <AccessLog />
+        </div>
+      )}
+    </>
   )
 }
 
@@ -91,19 +95,64 @@ function RecordingLevel() {
   )
 }
 
+function Versions() {
+  const t = useText()
+  const embedded = useEmbedded()
+  const user = useAppSelector((state) => state.auth.user)
+  const showTunnel = embedded("amnezia") && holds(user, scopes.readState)
+  const health = useHealth()
+  const tunnel = useOverview(showTunnel).data?.tunnel
+  const known = useVersions().data
+  const conflicts = embedded("amnezia") ? known?.addressConflicts ?? [] : []
+  const rows: [string, string][] = [[t("diagnostics.panel"), health.data?.version ?? ""]]
+  if (showTunnel) {
+    rows.push([t("diagnostics.amneziawg"), tunnel === undefined ? "" : tunnel.loaded ? tunnel.version : t("diagnostics.missing")])
+  }
+  rows.push(
+    [t("diagnostics.runtime"), known?.runtime ?? ""],
+    [t("diagnostics.system"), known?.distribution ?? ""],
+    [t("diagnostics.kernel"), known?.kernel ?? ""],
+  )
+  if (embedded("proxy")) {
+    rows.push([t("diagnostics.wstunnel"), known === undefined ? "" : known.wstunnel.length > 0 ? known.wstunnel : t("diagnostics.missing")])
+  }
+
+  return (
+    <>
+      <div className={`px-4 py-3 ${card}`}>
+        <div className="text-sm font-semibold text-ink-soft">{t("diagnostics.versions")}</div>
+        <div className="mt-2 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm">
+          {rows.map(([caption, value]) => (
+            <Fragment key={caption}>
+              <span className="text-faint">{caption}</span>
+              <span className="wrap-anywhere text-body">{value}</span>
+            </Fragment>
+          ))}
+        </div>
+      </div>
+
+      {conflicts.length > 0 && <div className={`px-4 py-3 ${card}`}>
+        <div className="text-sm font-semibold text-ink-soft">{t("diagnostics.addressConflicts")}</div>
+        <ul className="mt-2 space-y-1 text-sm text-alarm">
+          {conflicts.map((conflict, index) => (
+            <li key={index}>{tunnelAddressConflictText(t, conflict)}</li>
+          ))}
+        </ul>
+      </div>}
+    </>
+  )
+}
+
 function Events({ reference, showAll }: { reference: string | null; showAll: () => void }) {
   const t = useText()
   const language = useLanguage()
-  const health = useHealth()
-  const overview = useOverview()
-  const versions = useVersions()
   const [params, setParams] = useSearchParams()
   const wanted = params.get("level") ?? ""
   const level = reference === null && levels.includes(wanted) ? wanted : ""
   const journal = useJournal(reference, level)
 
   function filter(value: string) {
-    const next = new URLSearchParams(params)
+    const next = new URLSearchParams(diagnosticLink(params, "events"))
     if (value) {
       next.set("level", value)
     } else {
@@ -113,9 +162,6 @@ function Events({ reference, showAll }: { reference: string | null; showAll: () 
   }
 
   const roomy = useAbove(wideQuery)
-  const tunnel = overview.data?.tunnel
-  const known = versions.data
-  const conflicts = known?.addressConflicts ?? []
   const { order, toggle, choose, direct } = useOrder()
 
   const heads = [
@@ -138,107 +184,76 @@ function Events({ reference, showAll }: { reference: string | null; showAll: () 
   const chosen = heads.find((head) => head.key === order?.key)
   const entries = useSorted(journal.data ?? [], chosen?.sort, order)
 
-  const rows: [string, string][] = [
-    [t("diagnostics.panel"), health.data?.version ?? ""],
-    [t("diagnostics.amneziawg"), tunnel === undefined ? "" : tunnel.loaded ? tunnel.version : t("diagnostics.missing")],
-    [t("diagnostics.runtime"), known?.runtime ?? ""],
-    [t("diagnostics.system"), known?.distribution ?? ""],
-    [t("diagnostics.kernel"), known?.kernel ?? ""],
-    [t("diagnostics.wstunnel"), known === undefined ? "" : known.wstunnel.length > 0 ? known.wstunnel : t("diagnostics.missing")],
-  ]
-
   return (
-    <>
-      {reference === null && <div className={`px-4 py-3 ${card}`}>
-        <div className="text-sm font-semibold text-ink-soft">{t("diagnostics.versions")}</div>
-        <div className="mt-2 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
-          {rows.map(([caption, value]) => (
-            <Fragment key={caption}>
-              <span className="text-faint">{caption}</span>
-              <span className="text-body">{value}</span>
-            </Fragment>
-          ))}
-        </div>
-      </div>}
-
-      {reference === null && conflicts.length > 0 && <div className={`px-4 py-3 ${card}`}>
-        <div className="text-sm font-semibold text-ink-soft">{t("diagnostics.addressConflicts")}</div>
-        <ul className="mt-2 space-y-1 text-sm text-alarm">
-          {conflicts.map((conflict, index) => (
-            <li key={index}>{tunnelAddressConflictText(t, conflict)}</li>
-          ))}
-        </ul>
-      </div>}
-
-      <div className={card}>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
-          <span className="text-sm font-semibold text-ink-soft">{t(reference === null ? "diagnostics.log" : "diagnostics.entry")}</span>
-          {reference === null
-            ? (
-              <div className="flex w-full items-center gap-2 sm:w-auto">
-                <select
-                  aria-label={t("diagnostics.filterLevel")}
-                  value={level}
-                  onChange={(e) => filter(e.target.value)}
-                  className={`min-w-0 flex-1 sm:w-44 ${fieldBox}`}
-                >
-                  <option value="">{t("diagnostics.allLevels")}</option>
-                  {levels.map((name) => <option key={name}>{name}</option>)}
-                </select>
-                <button type="button" onClick={() => void journal.refetch()} className={secondary}>{t("diagnostics.refresh")}</button>
-              </div>
-            )
-            : <button type="button" onClick={showAll} className={secondary}>{t("diagnostics.allEntries")}</button>}
-        </div>
-
-        {journal.isError && <div className="px-4 py-6 text-sm text-alarm" role="alert">{t(complaint(journal.error))}</div>}
-        {journal.data?.length === 0 && (
-          <div className="px-4 py-6 text-sm text-muted">{t(reference !== null ? "diagnostics.entryMissing" : level ? "diagnostics.noMatch" : "diagnostics.empty")}</div>
-        )}
-
-        {journal.data && journal.data.length > 0 && (
-          <div className="max-h-[60vh] overflow-auto">
-            {roomy ? (
-              <table className="w-full min-w-[40rem] table-fixed text-left text-xs">
-                <colgroup>
-                  <col className="w-48" />
-                  <col className="w-24" />
-                  <col className="w-40" />
-                  <col />
-                </colgroup>
-                <thead className="text-faint">
-                  <tr>
-                    {heads.map((head) => (
-                      <th
-                        key={head.key}
-                        aria-sort={ariaSort(head.key, order)}
-                        className={`${head.pad} overflow-hidden py-1.5 font-normal whitespace-nowrap`}
-                      >
-                        <SortCaption caption={head.caption} name={head.key} order={order} toggle={toggle} />
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {entries.map((place) => (
-                    <Record key={place.at} entry={place.item} language={language} />
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <>
-                <div className="border-b border-line px-4 py-3">
-                  <SortControl options={heads} order={order} choose={choose} direct={direct} fill />
-                </div>
-                {entries.map((place) => (
-                  <Note key={place.at} entry={place.item} language={language} />
-                ))}
-              </>
-            )}
-          </div>
-        )}
+    <div className={card}>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+        <span className="text-sm font-semibold text-ink-soft">{t(reference === null ? "diagnostics.log" : "diagnostics.entry")}</span>
+        {reference === null && <RecordingLevel />}
+        {reference === null
+          ? (
+            <div className="flex w-full items-center gap-2 sm:w-auto">
+              <select
+                aria-label={t("diagnostics.filterLevel")}
+                value={level}
+                onChange={(e) => filter(e.target.value)}
+                className={`min-w-0 flex-1 sm:w-44 ${fieldBox}`}
+              >
+                <option value="">{t("diagnostics.allLevels")}</option>
+                {levels.map((name) => <option key={name}>{name}</option>)}
+              </select>
+              <button type="button" onClick={() => void journal.refetch()} className={secondary}>{t("diagnostics.refresh")}</button>
+            </div>
+          )
+          : <button type="button" onClick={showAll} className={secondary}>{t("diagnostics.allEntries")}</button>}
       </div>
-    </>
+
+      {journal.isError && <div className="px-4 py-6 text-sm text-alarm" role="alert">{t(complaint(journal.error))}</div>}
+      {journal.data?.length === 0 && (
+        <div className="px-4 py-6 text-sm text-muted">{t(reference !== null ? "diagnostics.entryMissing" : level ? "diagnostics.noMatch" : "diagnostics.empty")}</div>
+      )}
+
+      {journal.data && journal.data.length > 0 && (
+        <div className="max-h-[60vh] overflow-auto">
+          {roomy ? (
+            <table className="w-full min-w-[40rem] table-fixed text-left text-xs">
+              <colgroup>
+                <col className="w-48" />
+                <col className="w-24" />
+                <col className="w-40" />
+                <col />
+              </colgroup>
+              <thead className="text-faint">
+                <tr>
+                  {heads.map((head) => (
+                    <th
+                      key={head.key}
+                      aria-sort={ariaSort(head.key, order)}
+                      className={`${head.pad} overflow-hidden py-1.5 font-normal whitespace-nowrap`}
+                    >
+                      <SortCaption caption={head.caption} name={head.key} order={order} toggle={toggle} />
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {entries.map((place) => (
+                  <Record key={place.at} entry={place.item} language={language} />
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <>
+              <div className="border-b border-line px-4 py-3">
+                <SortControl options={heads} order={order} choose={choose} direct={direct} fill />
+              </div>
+              {entries.map((place) => (
+                <Note key={place.at} entry={place.item} language={language} />
+              ))}
+            </>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
 

@@ -11,7 +11,7 @@ export interface ReleaseRoad {
   home: string
 }
 
-let road: ReleaseRoad = { http: client, base: "/client-updates", home: "/settings/client-updates" }
+let road: ReleaseRoad = { http: client, base: "/client-updates", home: "/updates" }
 
 export function takeReleaseRoad(next: ReleaseRoad): void {
   road = next

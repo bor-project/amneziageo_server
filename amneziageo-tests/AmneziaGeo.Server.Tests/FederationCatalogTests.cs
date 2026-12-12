@@ -23,6 +23,17 @@ public sealed class FederationCatalogTests : IDisposable
 
     public void Dispose() => _folder.Delete(recursive: true);
 
+    [Theory]
+    [InlineData("docker", "stopped")]
+    [InlineData("package", "running")]
+    public void OffersInstalledProxyForPairingRegardlessOfProcessState(string kind, string state)
+    {
+        var catalog = ComponentCatalog.Empty with { Proxy = new ComponentStatus(true, kind, state, false) };
+
+        Assert.Equal("proxy", Assert.Single(FederationAvailability.Roles(catalog)));
+        Assert.Empty(FederationAvailability.Roles(ComponentCatalog.Empty));
+    }
+
     [Fact]
     public void AcceptsOnlyTheFieldsAllowedForEachRole()
     {
@@ -128,6 +139,10 @@ public sealed class FederationCatalogTests : IDisposable
         var json = JsonSerializer.Serialize(catalog, FederationProtocol.Json);
         Assert.DoesNotContain("fixture-", json, StringComparison.Ordinal);
         Assert.DoesNotContain(ready.Name, json, StringComparison.Ordinal);
+
+        local.Set(local.Roles with { Proxy = false });
+        var removed = Assert.Single(await source.ReadAsync(["proxy"], CancellationToken.None).ConfigureAwait(false));
+        Assert.DoesNotContain(removed.Items, item => item.Address == "local.example.net");
 
         runtime.Begin(false);
         var stopped = await source.ReadAsync(["amnezia"], CancellationToken.None).ConfigureAwait(false);

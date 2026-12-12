@@ -48,7 +48,7 @@ export function FederationApply() {
         cache.setQueryData<FederationPeer[]>(peerKey, (previous) =>
           [...(previous ?? []).filter((item) => item.serverId !== peer.serverId), peer])
         void cache.invalidateQueries({ queryKey: peerKey })
-        navigate(settings ? `/settings/servers/peers/${encodeURIComponent(peer.serverId)}` : federationPeerPath(peer.serverId), { replace: true })
+        navigate(settings ? `/settings/servers/peers/${encodeURIComponent(peer.serverId)}${role ? `?role=${role}` : ""}` : federationPeerPath(peer.serverId), { replace: true })
       }
     } catch (failure) {
       setError(failure)

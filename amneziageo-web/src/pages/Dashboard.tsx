@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import axios from "axios"
 import { complaint } from "@/api/auth"
-import { useComponents } from "@/api/components"
+import { useInstalled } from "@/api/components"
 import { useAwg, useSetAwg } from "@/api/awg"
 import { useBackup, useRestore } from "@/api/backup"
 import { useFailure } from "@/api/failure"
@@ -324,7 +324,7 @@ function told(error: unknown): string {
 
 function Head({ data, version }: { data: Overview; version?: string }) {
   const t = useText()
-  const vpn = useComponents().data?.amnezia?.installed
+  const installed = useInstalled()
   const seen = useRef<string | undefined>(undefined)
   const watchingRollback = useAppSelector((s) => s.ui.updateWatch?.rollback === true)
 
@@ -346,7 +346,7 @@ function Head({ data, version }: { data: Overview; version?: string }) {
   return (
     <div className={`px-4 py-3 ${card}`}>
       <div className="flex flex-wrap items-center gap-3">
-        {vpn !== false && <>
+        {installed("amnezia") && <>
           <span className={`size-2 rounded-full ${data.tunnel.loaded ? "bg-good" : "bg-alarm"}`} />
           <span className="text-sm font-medium text-ink">{t("overview.kernel")}</span>
           <span className="text-sm text-muted">

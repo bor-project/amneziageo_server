@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using AmneziaGeo.Server.Api.ClientUpdates;
 using AmneziaGeo.Server.Api.Components;
+using AmneziaGeo.Server.Api.Proxies;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Dal;
@@ -25,7 +26,9 @@ internal sealed class FederationCatalogs(
     public async Task<FederationCatalog[]> ReadAsync(IEnumerable<string> roles, CancellationToken ct)
     {
         var requested = roles.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        var standalone = requested.Contains("updates", StringComparer.Ordinal) && updates.Store is null
+        var embeddedProxy = components.EmbeddedProxy;
+        var standalone = requested.Contains("proxy", StringComparer.Ordinal) && !embeddedProxy
+            || requested.Contains("updates", StringComparer.Ordinal) && updates.Store is null
             || requested.Contains("subscriptions", StringComparer.Ordinal) && !LocalSubscription();
         var installed = standalone ? await ComponentsAsync(ct).ConfigureAwait(false) : ComponentCatalog.Empty;
         var catalogs = new List<FederationCatalog>(requested.Length);
@@ -37,7 +40,8 @@ internal sealed class FederationCatalogs(
                 "amnezia" => await ReadVpnAsync(ct).ConfigureAwait(false),
                 "updates" => ReadUpdates(installed.Updates, ct),
                 "subscriptions" => ReadSubscriptionService(role, installed.Subscriptions),
-                "proxy" => await ReadProxiesAsync(ct).ConfigureAwait(false),
+                "proxy" when embeddedProxy => await ReadProxiesAsync(ct).ConfigureAwait(false),
+                "proxy" => await ReadStandaloneProxyAsync(installed.Proxy, ct).ConfigureAwait(false),
                 _ => throw new ArgumentOutOfRangeException(nameof(roles)),
             });
         }
@@ -71,6 +75,25 @@ internal sealed class FederationCatalogs(
         }
 
         return new FederationCatalog("amnezia", items.Count > 0, [.. items]);
+    }
+
+    private async Task<FederationCatalog> ReadStandaloneProxyAsync(ComponentStatus status, CancellationToken ct)
+    {
+        if (RunningStandalone(status))
+        {
+            try
+            {
+                var exchange = new ProxyExchange(Environment.GetEnvironmentVariable("PROXY_STATE") ?? "/var/lib/amneziageo-proxy");
+                var catalog = await exchange.ReadAsync(["proxy"], ct).ConfigureAwait(false);
+                return catalog.Single();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                logger.LogWarning(ex, "The standalone proxy catalog is unavailable");
+            }
+        }
+
+        return new FederationCatalog("proxy", false, []);
     }
 
     private async Task<FederationCatalog> ReadProxiesAsync(CancellationToken ct)

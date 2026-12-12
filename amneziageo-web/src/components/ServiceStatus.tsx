@@ -1,4 +1,7 @@
 import { Link } from "react-router-dom"
+import { useComponents, useEmbedded } from "@/api/components"
+import { ComponentStatus } from "@/components/ComponentStatus"
+import { federationRoles } from "@/components/federationWords"
 import { CopyCommand } from "@/components/CopyCommand"
 import { complaint, reason } from "@/api/auth"
 import { useConfigs } from "@/api/configs"
@@ -11,7 +14,7 @@ import type { ServiceFault, ServiceHealth } from "@/api/overview"
 import { scopes } from "@/api/scopes"
 import { certificateWhy } from "@/components/certificateWords"
 import { DnsRouteFailures } from "@/components/DnsRouteFailures"
-import { serviceTitle } from "@/components/serviceWords"
+import { serviceInstalled, serviceTitle } from "@/components/serviceWords"
 import { card } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
 import type { Text, TextKey } from "@/i18n"
@@ -61,9 +64,10 @@ export function ServiceStatus({ issuesOnly = false }: { issuesOnly?: boolean }) 
   const failed = useFailure(query)
   const report = query.data
   const busy = check.isPending || !!report?.checking?.length
-  const configs = useConfigs().data ?? []
-  const reported = report?.services ?? []
-  const dnsFailures = report?.dnsFailures ?? []
+  const embedded = useEmbedded()
+  const reported = report?.services.filter((one) => serviceInstalled(one.kind, embedded)) ?? []
+  const configs = useConfigs(holds(user, scopes.manageInterfaces) && reported.some((one) => one.kind === "endpoint")).data ?? []
+  const dnsFailures = embedded("amnezia") ? report?.dnsFailures ?? [] : []
   const services = issuesOnly
     ? reported.filter((one) => one.faults.length > 0 || one.notes.length > 0 || (one.kind === "dns" && dnsFailures.length > 0))
     : report && report.panelPort > 0 && !reported.some((one) => one.kind === "panel")
@@ -93,7 +97,9 @@ export function ServiceStatus({ issuesOnly = false }: { issuesOnly?: boolean }) 
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           {issuesOnly && (
             <h2 id="service-issues-heading" className="text-sm font-medium text-ink">
-              {t("services.issues")}
+              <Link to="/settings/diagnostics?tab=services" className="hover:text-brand-ink hover:underline">
+                {t("services.issues")}
+              </Link>
             </h2>
           )}
           <div className="ml-auto flex items-center gap-2">
@@ -105,12 +111,13 @@ export function ServiceStatus({ issuesOnly = false }: { issuesOnly?: boolean }) 
             {refresh}
           </div>
         </div>
+        {!issuesOnly && <LocalServices />}
         {check.isError && <div role="alert" className="text-sm text-alarm">{t("services.checkFailed")}</div>}
         {failed !== null && (
           <div className="flex flex-wrap items-baseline justify-between gap-2 py-2 text-sm text-alarm" role="alert">
             <span>{t(complaint(failed))}</span>
             {issuesOnly && (
-              <Link to="/settings/services" className="text-xs text-brand-ink hover:text-brand-lit">
+              <Link to="/settings/diagnostics?tab=services" className="text-xs text-brand-ink hover:text-brand-lit">
                 {t("services.title")}
               </Link>
             )}
@@ -143,6 +150,31 @@ export function ServiceStatus({ issuesOnly = false }: { issuesOnly?: boolean }) 
   )
 }
 
+function LocalServices() {
+  const t = useText()
+  const catalog = useComponents()
+  const roles = ["amnezia", "updates", "subscriptions", "proxy"] as const
+  const paths = { amnezia: "/", updates: "/updates", subscriptions: "/subscriptions", proxy: "/proxies" }
+
+  if (catalog.error) {
+    return <p role="alert" className="text-sm text-alarm">{t(complaint(catalog.error))}</p>
+  }
+
+  return (
+    <dl className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+      {roles.map((role) => {
+        const info = catalog.data?.[role]
+        return info?.installed && (
+          <div key={role} className="flex flex-wrap items-baseline justify-between gap-x-3 rounded-lg bg-hover px-3 py-2 text-sm">
+            <dt><Link to={paths[role]} className="text-brand-ink hover:underline">{t(federationRoles[role])}</Link></dt>
+            <dd><ComponentStatus state={info.state} /></dd>
+          </div>
+        )
+      })}
+    </dl>
+  )
+}
+
 function panelService(port: number, checked: string | null): ServiceHealth {
   return {
     kind: "panel",
@@ -162,11 +194,11 @@ function serviceTarget(one: ServiceHealth, configs: Config[], may: (scope: strin
     case "panel":
       return may(scopes.manageAccess) ? "/settings/server" : null
     case "subscription":
-      return may(scopes.manageAccess) ? "/settings/subscriptions" : null
+      return may(scopes.manageAccess) ? "/subscriptions" : null
     case "certificate":
       return may(scopes.manageAccess) ? "/settings/certificates" : null
     case "updates":
-      return may(scopes.manageAccess) && may(scopes.manageClientUpdates) ? "/settings/client-updates" : null
+      return may(scopes.manageAccess) && may(scopes.manageClientUpdates) ? "/updates" : null
     case "dns": {
       const closed = one.faults.some((fault) => fault.code === "resolver-down")
         || one.notes.some((note) => note.code === "ufw-dns-closed")

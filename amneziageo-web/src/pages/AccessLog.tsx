@@ -1,5 +1,9 @@
 import { useState } from "react"
 import type { KeyboardEvent, ReactNode } from "react"
+import { useSearchParams } from "react-router-dom"
+import { scopes } from "@/api/scopes"
+import { holds } from "@/store/authSlice"
+import { useAppSelector } from "@/store/hooks"
 import { useAccess, useAccessRecords, useAccessSummary, useClearAccess, useSaveAccess } from "@/api/access"
 import type { AccessCount, AccessFilter, AccessGroup, AccessRecord, AccessSummary, Grouping, Outcome, Verdict } from "@/api/access"
 import { complaint } from "@/api/auth"
@@ -40,7 +44,17 @@ const stops: Stop[] = ["block", "held", "guard"]
 
 const groupings: Grouping[] = ["domain", "name", "rule", "way", "client"]
 
-const start: View = { period: "hour", since: "", until: "", client: "", how: "", outcome: "", search: "" }
+function readView(params: URLSearchParams): View {
+  return {
+    period: periods.find((value) => value === params.get("period")) ?? "hour",
+    since: params.get("since") ?? "",
+    until: params.get("until") ?? "",
+    client: params.get("client") ?? "",
+    how: params.get("how") ?? "",
+    outcome: params.get("outcome") ?? "",
+    search: params.get("search") ?? "",
+  }
+}
 
 const small = "h-8 rounded-md border border-line-input bg-input px-2 text-xs text-ink outline-none focus:border-brand"
 
@@ -87,7 +101,7 @@ const byWords: Record<Grouping, TextKey> = {
   client: "access.byClient",
 }
 
-export function AccessHead({ lead }: { lead: ReactNode }) {
+export function AccessHead() {
   const t = useText()
   const language = useLanguage()
   const state = useAccess()
@@ -131,7 +145,6 @@ export function AccessHead({ lead }: { lead: ReactNode }) {
   return (
     <div className={`flex flex-col gap-2.5 px-4 py-3 ${card}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {lead}
         {held && (
           <div className="flex items-center gap-2.5">
             <span className="text-sm text-ink">{t("access.record")}</span>
@@ -210,28 +223,45 @@ export function AccessLog() {
   const t = useText()
   const language = useLanguage()
   const state = useAccess()
-  const clients = useClients()
-  const outbounds = useOutbounds()
-  const [draft, setDraft] = useState<View>(start)
-  const [applied, setApplied] = useState(() => ({ view: start, at: Date.now() }))
-  const [shown, setShown] = useState<Shown>("summary")
-  const [by, setBy] = useState<Grouping>("domain")
-  const filter = filterOf(applied.view, applied.at)
+  const mayRead = useAppSelector((state) => holds(state.auth.user, scopes.readState))
+  const clients = useClients(mayRead)
+  const outbounds = useOutbounds(mayRead)
+  const [params, setParams] = useSearchParams()
+  const [editing, setDraft] = useState<View | null>(null)
+  const [at, setAt] = useState(Date.now)
+  const applied = readView(params)
+  const draft = editing ?? applied
+  const shown: Shown = params.get("shown") === "records" ? "records" : "summary"
+  const by = groupings.find((value) => value === params.get("by")) ?? "domain"
+  const filter = filterOf(applied, at)
   const summary = useAccessSummary(filter, by)
   const records = useAccessRecords(filter, shown === "records")
   const collator = new Intl.Collator(language, { numeric: true, sensitivity: "base" })
-  const names = (clients.data ?? []).map((one) => one.name).sort(collator.compare)
-  const channels = (outbounds.data ?? []).map((one) => one.name)
+  const names = mayRead ? (clients.data ?? []).map((one) => one.name).sort(collator.compare) : []
+  const channels = mayRead ? (outbounds.data ?? []).map((one) => one.name) : []
   const found = summary.data
   const failedOutcomes = found?.outcomes.filter((one) => failures.includes(one.key)) ?? []
 
+  function update(values: Partial<View & { shown: Shown; by: Grouping }>) {
+    const next = new URLSearchParams(params)
+    for (const [key, value] of Object.entries(values)) {
+      if (value) {
+        next.set(key, value)
+      } else {
+        next.delete(key)
+      }
+    }
+    setParams(next, { replace: true })
+  }
+
   function apply(next: View) {
-    setDraft(next)
-    setApplied({ view: next, at: Date.now() })
+    setDraft(null)
+    setAt(Date.now())
+    update(next)
   }
 
   function settle() {
-    if (JSON.stringify(draft) !== JSON.stringify(applied.view)) {
+    if (editing !== null) {
       apply(draft)
     }
   }
@@ -286,6 +316,7 @@ export function AccessLog() {
               className={`w-full ${fieldBox}`}
             >
               <option value="">{t("access.all")}</option>
+              {draft.client && !names.includes(draft.client) && <option>{draft.client}</option>}
               {names.map((name) => (
                 <option key={name} value={name}>
                   {name}
@@ -304,6 +335,9 @@ export function AccessLog() {
               <option value="">{t("access.all")}</option>
               <option value="local">{t("access.local")}</option>
               <option value="relay">{t("access.relay")}</option>
+              {draft.how.startsWith("way:") && !channels.includes(draft.how.slice(4)) && (
+                <option value={draft.how}>{t("access.through", { name: draft.how.slice(4) })}</option>
+              )}
               {channels.map((name) => (
                 <option key={name} value={`way:${name}`}>
                   {t("access.through", { name })}
@@ -418,13 +452,13 @@ export function AccessLog() {
 
       <div className={card}>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
-          <Toggle
+          <Toggle<Shown>
             value={shown}
             options={[
               ["summary", t("access.summary")],
               ["records", t("access.records")],
             ]}
-            onChange={setShown}
+            onChange={(value) => update({ shown: value })}
           />
           {shown === "summary" && (
             <div className="flex items-center gap-2 text-xs text-muted">
@@ -432,7 +466,7 @@ export function AccessLog() {
               <select
                 id="access-by"
                 value={by}
-                onChange={(e) => setBy(e.target.value as Grouping)}
+                onChange={(e) => update({ by: e.target.value as Grouping })}
                 className={small}
               >
                 {groupings.map((one) => (

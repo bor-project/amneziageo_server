@@ -4,12 +4,16 @@ using AmneziaGeo.Server.Api.ClientUpdates;
 using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Api.Configs;
 using AmneziaGeo.Server.Api.Services;
+using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Api.Updates;
 using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Dal;
+using AmneziaGeo.Server.Geo;
+using AmneziaGeo.Server.Routing.Dns;
 using AmneziaGeo.Server.Routing.Host;
+using AmneziaGeo.Server.Routing.Route;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -23,7 +27,8 @@ public sealed class ComponentInstallationTests
     {
         var roles = new LocalRoles(false, false, false, false);
         foreach (var path in new[] { "/api/configs", "/api/panel/awg", "/api/CLIENTS/5", "/api/proxies",
-            "/api/subscription", "/api/client-updates", "/api/balancers", "/api/templates/routing" })
+            "/api/subscription", "/api/client-updates", "/api/balancers", "/api/templates/routing",
+            "/api/geo/sources", "/api/panel/names", "/api/panel/proxy-names" })
         {
             Assert.False(roles.Allows(path));
         }
@@ -32,7 +37,101 @@ public sealed class ComponentInstallationTests
         Assert.True(roles.Allows("/api/components/proxy/installation"));
         Assert.True(roles.Allows("/api/panel"));
         Assert.True(roles.With("proxy", true).Allows("/api/proxies"));
+        Assert.True(roles.With("proxy", true).Allows("/api/panel/proxy-names"));
+        Assert.False(roles.With("proxy", true).Allows("/api/panel/names"));
+        Assert.True(roles.With("amnezia", true).Allows("/api/panel/names"));
+        Assert.True(roles.With("amnezia", true).Allows("/api/geo/entries"));
+        Assert.False(roles.With("amnezia", true).Allows("/api/panel/proxy-names"));
         Assert.Throws<ArgumentOutOfRangeException>(() => roles.With("configs", true));
+    }
+
+    [Fact]
+    public async Task DistinguishesInstalledPanelRolesFromReadAccessToRunningServices()
+    {
+        using var bench = new Bench();
+        var directory = Directory.CreateTempSubdirectory("roles-");
+        try
+        {
+            await using var app = await StartAsync(bench, directory).ConfigureAwait(false);
+            using var api = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var local = app.Services.GetRequiredService<LocalComponents>();
+            local.Set(new(false, true, false, false));
+            api.DefaultRequestHeaders.Add("X-View", "read");
+            using var denied = await api.GetAsync("/api/components/installed").ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            var catalog = await api.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/components").ConfigureAwait(false);
+            Assert.Equal("proxy", Assert.Single(catalog.GetProperty("embedded").EnumerateArray()).GetString());
+            Assert.True(catalog.GetProperty("proxy").GetProperty("installed").GetBoolean());
+            api.DefaultRequestHeaders.Remove("X-View");
+            api.DefaultRequestHeaders.Add("X-View", "access");
+            using var hidden = await api.GetAsync("/api/components").ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.Forbidden, hidden.StatusCode);
+            var roles = await api.GetFromJsonAsync<string[]>("/api/components/installed").ConfigureAwait(false);
+            Assert.NotNull(roles);
+            Assert.Equal(["proxy"], roles);
+            local.Set(new(true, false, true, true));
+            var changed = await api.GetFromJsonAsync<string[]>("/api/components/installed").ConfigureAwait(false);
+            Assert.NotNull(changed);
+            Assert.Equal(["amnezia", "subscriptions", "updates"], changed);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task StaleChecksCannotRestoreVpnFailuresAfterSwitchingToProxyOnly()
+    {
+        using var bench = new Bench();
+        var directory = Directory.CreateTempSubdirectory("roles-");
+        try
+        {
+            await using var app = await StartAsync(bench, directory, monitor: true).ConfigureAwait(false);
+            using var api = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var local = app.Services.GetRequiredService<LocalComponents>();
+            var watch = app.Services.GetRequiredService<ServiceWatch>();
+            var dns = app.Services.GetRequiredService<DnsState>();
+            dns.Took(DnsDefaults.Settings with { IsEnabled = true });
+            dns.Stopped("port busy");
+            var rule = new RouteRule { Id = 1, Name = "direct", Action = RouteAction.Direct, Dns = ["9.9.9.9"] };
+            var plan = RoutePlan.Build([rule], [], GeoIndex.Load([], new MemoryGeoFiles()), ["awg1"], dns.Settings);
+            var failures = new DnsFailureReport(() => plan);
+            dns.Observe(failures);
+            failures.Write(DnsRouting.Select(plan, "example.test").Path, failures.Begin(), "timed out");
+            var initial = await watch.CheckAsync(default).ConfigureAwait(false);
+            Assert.Contains(initial.Services, item => item.Kind == ServiceChecks.Resolver && !item.Works);
+            Assert.Single(initial.DnsFailures);
+            local.Set(new(false, true, false, false));
+            Assert.Empty(watch.Report.Services);
+            Assert.Empty(watch.Report.DnsFailures);
+            Assert.False(local.Watch(initial));
+            var changed = await watch.CheckAsync(default).ConfigureAwait(false);
+            Assert.Empty(changed.Services);
+            Assert.Empty(changed.DnsFailures);
+            Assert.Equal("stopped", local.Catalog.Proxy.State);
+            Assert.False(local.Catalog.Subscriptions.Installed);
+            _ = watch.Changes.Request(ServiceChanges.Installation);
+            Assert.Equal([ServiceChecks.Proxy, ServiceChecks.Certificate], watch.Report.Checking);
+            api.DefaultRequestHeaders.Add("X-View", "read");
+            var body = await api.GetStringAsync("/api/overview/services").ConfigureAwait(false);
+            Assert.DoesNotContain("port busy", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("timed out", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("installation", body, StringComparison.OrdinalIgnoreCase);
+            api.DefaultRequestHeaders.Remove("X-View");
+            api.DefaultRequestHeaders.Add("X-View", "access");
+            using var denied = await api.GetAsync("/api/overview/services").ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            local.Set(new(false, false, false, false));
+            local.Set(new(false, true, false, false));
+            Assert.False(local.Watch(changed));
+            Assert.Null(watch.Report.Checked);
+            Assert.Equal("unknown", local.Catalog.Proxy.State);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     [Fact]
@@ -151,7 +250,7 @@ public sealed class ComponentInstallationTests
         Assert.Equal(expected, response.StatusCode);
     }
 
-    private static async Task<WebApplication> StartAsync(Bench bench, DirectoryInfo directory)
+    private static async Task<WebApplication> StartAsync(Bench bench, DirectoryInfo directory, bool monitor = false)
     {
         var app = await PlainWireGuardApiTests.CreateAsync(bench, configureServices: services =>
         {
@@ -161,14 +260,21 @@ public sealed class ComponentInstallationTests
                 provider.GetRequiredService<PanelHealth>(), provider.GetRequiredService<ClientUpdateState>(),
                 provider.GetRequiredService<ILogger<LocalComponents>>(), directory.FullName));
             services.AddSingleton<ComponentRuntime>();
+            if (monitor)
+            {
+                services.AddOverview();
+                services.AddSingleton(new ListenPlan([], [], []));
+                services.AddSingleton<ServiceWatch>();
+            }
         }, configure: app =>
         {
             app.Use(async (context, next) =>
             {
-                if (context.Request.Headers.ContainsKey("X-View"))
+                if (context.Request.Headers.TryGetValue("X-View", out var view))
                 {
+                    var scope = view == "access" ? Scopes.ManageAccess : Scopes.ReadState;
                     context.Items["amneziageo.caller"] = new Principal(1, "viewer", AuthScheme.Password, 1,
-                        new HashSet<string> { Scopes.ReadState }, "viewer");
+                        new HashSet<string> { scope }, "viewer");
                 }
 
                 await next(context).ConfigureAwait(false);
@@ -176,6 +282,10 @@ public sealed class ComponentInstallationTests
             app.UseInstalledComponents();
             app.MapComponents();
             app.MapAwg();
+            if (monitor)
+            {
+                app.MapOverview();
+            }
         }).ConfigureAwait(false);
         await app.Services.GetRequiredService<LocalComponents>().LoadAsync(default).ConfigureAwait(false);
         await app.Services.GetRequiredService<SubscriptionServer>().StartAsync(default).ConfigureAwait(false);

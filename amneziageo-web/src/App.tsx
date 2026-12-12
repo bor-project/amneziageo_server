@@ -11,12 +11,12 @@ import {
 } from "react-router-dom"
 import { scopes } from "@/api/scopes"
 import { Boot } from "@/components/Boot"
+import { diagnosticLink } from "@/components/diagnosticTabs"
 import { Layout } from "@/components/Layout"
 import { RequireAuth, RequireScope } from "@/components/RequireAuth"
 import { Sectioned } from "@/components/Section"
-import { clients, interfaces, proxies, settings, settingsComponents } from "@/components/menu"
+import { clients, interfaces, proxies, settings, subscriptions, updates } from "@/components/menu"
 import { RoutingSection } from "@/components/RoutingEditor"
-import { ServiceStatus } from "@/components/ServiceStatus"
 import { Balancers } from "@/pages/Balancers"
 import { Directions } from "@/pages/Directions"
 import { FederationApply } from "@/pages/FederationApply"
@@ -142,7 +142,7 @@ const router = createBrowserRouter(
             </Route>
             <Route path="connections/*" element={<Moved />} />
             <Route path="proxies" element={<Sectioned title="proxies.title" to="/proxies" items={proxies} />}>
-              <Route index element={<Proxies />} />
+              <Route index element={<ComponentPage role="proxy"><Proxies /></ComponentPage>} />
               <Route element={<RequireScope scope={scopes.manageProxies} />}>
                 <Route path="new" element={<ProxyPage />} />
                 <Route path=":proxyId/edit" element={<ProxyPage />} />
@@ -188,20 +188,42 @@ const router = createBrowserRouter(
                 <Route path="channels/:outboundId/connections/new" element={<OutboundPage addingConnection />} />
                 <Route path="channels/:outboundId/delete" element={<OutboundRemove />} />
               </Route>
-              <Route path="geo/*" element={<GeoAlias />} />
-              <Route path="proxies/*" element={<ProxyAlias />} />
               <Route path="dns" element={<Dns />} />
             </Route>
             {moved.map((one) => (
               <Route key={one.from} path={one.from} element={<Navigate to={one.to} replace />} />
             ))}
           </Route>
+          <Route element={<RequireScope scope={scopes.manageAccess} or={scopes.readState} />}>
+            <Route path="subscriptions" element={<Sectioned title="tab.subscriptions" to="/subscriptions" items={subscriptions} />}>
+              <Route index element={<ComponentPage role="subscriptions"><Subscriptions /></ComponentPage>} />
+            </Route>
+            <Route path="updates" element={<Sectioned title="info.updates" to="/updates" items={updates} />}>
+              <Route index element={<ComponentPage role="updates"><ClientUpdates /></ComponentPage>} />
+              <Route element={<RequireScope scope={scopes.manageAccess} />}>
+                <Route element={<RequireScope scope={scopes.manageClientUpdates} />}>
+                  <Route path="new" element={<ClientReleasePage />} />
+                  <Route path=":tag/edit" element={<ClientReleasePage />} />
+                  <Route path=":tag/delete" element={<ClientReleaseRemove />} />
+                </Route>
+              </Route>
+            </Route>
+          </Route>
+          <Route path="routing/geo/*" element={<Legacy to="/settings/geo" />} />
+          <Route path="routing/proxies/*" element={<Legacy to="/proxies" />} />
+          <Route path="settings/services" element={<Legacy to="/settings/diagnostics" services />} />
+          <Route path="settings/client-updates/*" element={<Legacy to="/updates" />} />
+          <Route path="settings/subscriptions" element={<Legacy to="/subscriptions" />} />
+          <Route path="settings/components/updates" element={<Legacy to="/updates" />} />
+          <Route path="settings/components/subscriptions" element={<Legacy to="/subscriptions" />} />
+          <Route path="settings/components/configs" element={<Legacy to="/subscriptions" />} />
+          <Route path="settings/components/proxy" element={<Legacy to="/proxies" />} />
           <Route path="settings" element={<Sectioned title="nav.settings" to="/settings" items={settings} />}>
             <Route element={<RequireScope scope={scopes.manageAccess} or={scopes.readState} />}>
               <Route index element={<SettingsCatalog />} />
+              <Route path="diagnostics" element={<Diagnostics />} />
             </Route>
             <Route element={<RequireScope scope={scopes.readState} />}>
-              <Route path="services" element={<ServiceStatus />} />
               <Route path="servers" element={<Servers />} />
               <Route element={<RequireScope scope={scopes.manageAccess} />}>
                 <Route element={<RequireScope scope={scopes.manageRouting} />}>
@@ -210,9 +232,6 @@ const router = createBrowserRouter(
                   <Route path="servers/peers/:serverId" element={<FederationPeerPage />} />
                 </Route>
               </Route>
-              {settingsComponents.map(({ to, component }) => (
-                <Route key={component} path={to.slice("/settings/".length)} element={<ComponentPage role={component} />} />
-              ))}
             </Route>
             <Route element={<RequireScope scope={scopes.readState} />}>
               <Route path="geo" element={<Geo />} />
@@ -226,13 +245,6 @@ const router = createBrowserRouter(
               <Route path="server" element={<PanelServer />} />
               <Route path="names" element={<PanelNames />} />
               <Route path="certificates" element={<PanelCertificates />} />
-              <Route path="subscriptions" element={<Subscriptions />} />
-              <Route element={<RequireScope scope={scopes.manageClientUpdates} />}>
-                <Route path="client-updates" element={<ClientUpdates />} />
-                <Route path="client-updates/new" element={<ClientReleasePage />} />
-                <Route path="client-updates/:tag/edit" element={<ClientReleasePage />} />
-                <Route path="client-updates/:tag/delete" element={<ClientReleaseRemove />} />
-              </Route>
               <Route path="users" element={<Accounts />} />
               <Route path="users/new" element={<UserPage />} />
               <Route path="users/roles/new" element={<RolePage />} />
@@ -243,7 +255,6 @@ const router = createBrowserRouter(
               <Route path="users/:name/edit" element={<UserPage />} />
               <Route path="users/:name/password" element={<UserPassword />} />
               <Route path="users/:name/delete" element={<UserRemove />} />
-              <Route path="diagnostics" element={<Diagnostics />} />
             </Route>
           </Route>
         </Route>
@@ -304,16 +315,11 @@ function movedTo(path: string): string {
   return rest.startsWith("/interfaces") ? rest : "/clients"
 }
 
-function ProxyAlias() {
-  const { pathname, search, hash } = useLocation()
-
-  return <Navigate to={pathname.replace(/^\/routing\/proxies/, "/proxies") + search + hash} replace />
-}
-
-function GeoAlias() {
-  const { pathname, search, hash } = useLocation()
-
-  return <Navigate to={pathname.replace(/^\/routing\/geo/, "/settings/geo") + search + hash} replace />
+function Legacy({ to, services = false }: { to: string; services?: boolean }) {
+  const { search, hash } = useLocation()
+  const rest = useParams()["*"]
+  const query = services ? diagnosticLink(new URLSearchParams(search), "services") : search
+  return <Navigate to={to + (rest ? `/${rest}` : "") + query + hash} replace />
 }
 
 function BalancerLegacy({ remove = false }: { remove?: boolean }) {

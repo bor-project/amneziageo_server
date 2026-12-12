@@ -2,6 +2,7 @@ using AmneziaGeo.Server.Api.ClientUpdates;
 using AmneziaGeo.Server.Api.Configs;
 using AmneziaGeo.Server.Api.Firewall;
 using AmneziaGeo.Server.Api.Services;
+using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Host;
@@ -63,6 +64,7 @@ internal sealed partial class ComponentRuntime
                     log.LogError(rollback, "Failed to restore component {Role}", role);
                 }
 
+                _ = services.GetService<ServiceChanges>()?.Request(ServiceChanges.Installation);
                 throw new ComponentChangeException("Local component change failed", ex);
             }
 

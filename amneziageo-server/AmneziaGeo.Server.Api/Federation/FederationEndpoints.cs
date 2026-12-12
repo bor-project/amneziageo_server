@@ -1,7 +1,6 @@
 using System.Text.Json;
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Api.Components;
-using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Host;
@@ -210,7 +209,7 @@ internal static class FederationEndpoints
         Results.Json(new Failure(error, message), statusCode: status);
 }
 
-internal sealed class FederationAvailability(ComponentRuntime components, LocalComponents local, FrontOptions proxy,
+internal sealed class FederationAvailability(ComponentRuntime components, LocalComponents local,
     ILogger<FederationAvailability> logger) : IFederationAvailability
 {
     public async Task<bool> HasAsync(string role, CancellationToken ct) =>
@@ -222,31 +221,26 @@ internal sealed class FederationAvailability(ComponentRuntime components, LocalC
         try
         {
             var catalog = local.Catalog;
-            if (!catalog.Updates.Installed || !catalog.Subscriptions.Installed)
+            if (!catalog.Updates.Installed || !catalog.Subscriptions.Installed || !catalog.Proxy.Installed)
             {
                 catalog = await components.ReadAsync(ct).ConfigureAwait(false);
             }
 
-            return
-            [
-                .. local.Roles.Amnezia ? new[] { "amnezia" } : [],
-                .. catalog.Updates.Installed ? new[] { "updates" } : [],
-                .. catalog.Subscriptions.Installed ? new[] { "subscriptions" } : [],
-                .. proxy.Enabled ? new[] { "proxy" } : [],
-            ];
+            return Roles(catalog);
         }
         catch (Exception ex) when (ex is HostNetworkException or JsonException or IOException or HttpRequestException
             || ex is OperationCanceledException && !ct.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Federation component status is unavailable");
-            return
-            [
-                .. local.Roles.Amnezia ? new[] { "amnezia" } : [],
-                .. proxy.Enabled ? new[] { "proxy" } : [],
-                .. local.Roles.Subscriptions ? new[] { "subscriptions" } : [],
-                .. local.Roles.Updates ? new[] { "updates" } : [],
-            ];
+            return Roles(local.Catalog);
         }
     }
 
+    internal static string[] Roles(ComponentCatalog catalog) =>
+    [
+        .. catalog.Amnezia.Installed ? new[] { "amnezia" } : [],
+        .. catalog.Updates.Installed ? new[] { "updates" } : [],
+        .. catalog.Subscriptions.Installed ? new[] { "subscriptions" } : [],
+        .. catalog.Proxy.Installed ? new[] { "proxy" } : [],
+    ];
 }

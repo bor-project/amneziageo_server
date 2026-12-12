@@ -112,7 +112,10 @@ export function useCheckServices() {
     onSettled: () => {
       recheckDns(cache)
       void cache.invalidateQueries({ queryKey: ["firewall"] })
-      return cache.invalidateQueries({ queryKey: ["services"] })
+      return Promise.all([
+        cache.invalidateQueries({ queryKey: ["services"] }),
+        cache.invalidateQueries({ queryKey: ["components"] }),
+      ])
     },
   })
 }
@@ -196,8 +199,9 @@ export function useServiceEvents(enabled: boolean) {
   }, [cache, enabled])
 }
 
-export function useOverview() {
+export function useOverview(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ["overview"],
     queryFn: async () => (await client.get<Overview>("/overview")).data,
     refetchInterval: 2000,

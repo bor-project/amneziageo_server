@@ -127,10 +127,11 @@ export interface Resolver extends DnsDraft {
   state: DnsState
 }
 
-export function useResolver(poll = true) {
+export function useResolver(poll = true, enabled = true) {
   return useQuery({
     queryKey: ["dns"],
     queryFn: async ({ signal }) => (await client.get<Resolver>("/dns", { signal })).data,
+    enabled,
     refetchInterval: poll ? 5000 : false,
   })
 }

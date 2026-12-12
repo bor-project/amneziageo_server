@@ -109,8 +109,9 @@ export interface ClientConfig {
   panelDetail?: string
 }
 
-export function useClients() {
+export function useClients(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ["clients"],
     queryFn: async () => (await client.get<Client[]>("/clients")).data,
     refetchInterval: 2000,

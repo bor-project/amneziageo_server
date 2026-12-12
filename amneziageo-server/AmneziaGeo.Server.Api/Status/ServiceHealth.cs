@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Serialization;
+using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Panel;
@@ -81,6 +82,8 @@ public sealed record ServicesReport(DateTimeOffset? Checked, IReadOnlyList<Servi
     /// The report before the first check.
     /// </summary>
     public static readonly ServicesReport None = new(null, []);
+
+    internal LocalRoles? Installation { get; init; }
 
     /// <summary>
     /// The port the panel answers on, zero before the first check.
