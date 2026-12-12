@@ -156,6 +156,28 @@ public sealed class AccessRecordsTests : IDisposable
     }
 
     [Fact]
+    public void AnOrderlyCloseCountsOnlyTowardsTheDomainTotal()
+    {
+        _records.Write(
+        [
+            Made(1, "one.example.org") with { Outcome = AccessOutcome.Closed },
+            Made(2, "two.example.org") with { Outcome = AccessOutcome.Reset },
+            Made(3, "two.example.org") with { Outcome = AccessOutcome.Ok },
+        ]);
+
+        var summary = _records.Summary(Span(), AccessGrouping.Domain);
+        var group = Assert.Single(summary.Groups);
+        var closed = Span() with { Outcome = AccessOutcome.Closed };
+
+        Assert.Equal((3L, 1L, 1L), (group.Count, group.Ok, group.Failed));
+        Assert.Contains(new AccessCount(AccessOutcome.Closed, 1), summary.Outcomes);
+        Assert.Equal("one.example.org", Assert.Single(_records.List(closed)).Name);
+        Assert.Equal(AccessOutcome.Reset, Assert.Single(_records.List(Span() with { Outcome = AccessOutcome.Failed })).Outcome);
+        var onlyClosed = Assert.Single(_records.Summary(closed, AccessGrouping.Domain).Groups);
+        Assert.Equal((1L, 0L, 0L), (onlyClosed.Count, onlyClosed.Ok, onlyClosed.Failed));
+    }
+
+    [Fact]
     public void TheSummaryPutsTheNamesOfADomainTogetherAndCountsTheirClients()
     {
         _records.Write(

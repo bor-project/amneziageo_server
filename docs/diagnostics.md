@@ -44,8 +44,8 @@ itself or was handed to another server, and what came back to it. It is off unti
 | `DELETE /api/access/records` | `access:write` | removes every record |
 
 `records` and `summary` take `from` and `to` (ISO 8601; the last hour when left out), `client` (a client or a
-source address), `verdict`, `way` (an outbound), `path`, `outcome` (one outcome, or `failed` for every outcome
-but `ok`) and `search` (a part of the name, the address, the rule or the client). `records` also takes `limit`
+source address), `verdict`, `way` (an outbound), `path`, `outcome` (one outcome, or `failed` for `empty`,
+`reset`, `silent` and `unreachable`) and `search` (a part of the name, the address, the rule or the client). `records` also takes `limit`
 (200 by default, 1000 at most) and `before`, the number of the record the page ends before. `summary` takes
 `by`: `domain` (the default, the last two labels of the name, three under a country with second level domains),
 `name`, `rule`, `way` or `client`; it returns the total, the counts by verdict, by outbound, by path and by
@@ -69,9 +69,14 @@ how many did not (`failed`).
 |---|---|
 | `ok` | the other side answered: with data over TCP, with any packet over the other protocols |
 | `empty` | the other side took the TCP connection and sent nothing in 10 seconds |
-| `reset` | the other side reset the TCP connection, or closed it before it sent anything |
+| `closed` | the peer closed TCP normally (FIN) before the log observed any reply data |
+| `reset` | the TCP connection was reset before the log observed any reply data |
 | `silent` | nothing came back in time: 10 seconds after the last packet that asked, 30 at most |
 | `unreachable` | an ICMP error came back: the address or the port cannot be reached |
+
+A `closed` connection counts toward the total only. It contributes to neither successes nor failures.
+Once a response has been recorded as `ok`, a later FIN or RST leaves that result unchanged.
+Older `reset` records can include normal closes because the log did not store the original TCP flags.
 
 A connection the panel dropped (`block`, `held`, `guard`) has no path and no outcome, and neither has one the
 panel stopped watching because the log was turned off or the panel stopped.
@@ -93,7 +98,7 @@ the name the connection told and the outcome the panel saw.
 The log also watches what comes back. While it runs, `prerouting` puts bit `0x00010000` on the connection mark
 of every connection it lets out, and the chain `answer` on the postrouting hook, which the answers the host
 passes on and the ones it gives itself both go through, hands to the same group, under `ag:r`, the first packet
-that comes back to such a connection and, over TCP, the first one that carries data or resets or closes it; bits `0x00020000` and `0x00040000` note what went, so no other packet of the connection is
+that comes back to such a connection and, over TCP, the first packet with PSH, RST or FIN. Bits `0x00020000` and `0x00040000` note what went, so no other packet of the connection is
 handed over. An error about MTU (`fragmentation needed`, `packet too big`) is not an answer. The mark that sends
 a connection to its outbound lives in the low 16 bits of the connection mark and is taken back masked
 (`ct mark and 0x0000ffff`), so the bits of the log never reach the routing rules. The panel holds a record

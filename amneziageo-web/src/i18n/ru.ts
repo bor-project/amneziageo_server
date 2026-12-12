@@ -1607,6 +1607,7 @@ export const ru: Dictionary = {
   "access.ok": "успешно",
   "access.failed": "сбой",
   "access.silent": "нет ответа",
+  "access.closed": "закрыто",
   "access.reset": "сброшено",
   "access.empty": "без данных",
   "access.unreachable": "недоступно",
