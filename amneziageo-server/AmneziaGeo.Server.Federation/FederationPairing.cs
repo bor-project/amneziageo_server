@@ -259,6 +259,11 @@ internal static class FederationExchangeEndpoints
             return (await pairing.AcceptAsync(request, Token(http), requireSigning, ct).ConfigureAwait(false)).Answer();
         }).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
         exchange.MapPost("/sync", SyncAsync).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxSyncBytes));
+        if (routes.ServiceProvider.GetService<IServiceProviderIsService>()?.IsService(typeof(FederationUpdateTransfer)) == true)
+        {
+            exchange.MapPost("/update-file", FederationUpdateTransfer.SendAsync)
+                .WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
+        }
     }
 
     private static async Task<IResult> OfferAsync(HttpContext http, FederationPairing pairing, CancellationToken ct)

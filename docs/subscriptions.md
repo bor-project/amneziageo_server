@@ -229,3 +229,7 @@ Use `grant-public` to share public details for every profile in a publication. A
 can only receive these details. Full copies require **Own server** on both ends and a separate
 `grant` for the publication. The recipient tracks updates and can serve the last accepted snapshot
 for up to 24 hours during an outage. The original URL and device hold access remain with the issuer.
+
+The public URL returns an ordered JSON list. Append `/{memberId}` to read a single entry by its
+stable ID. A client needs a matching local profile and keys to use public changes. Initial setup
+requires a full profile from an authorized owner. See [the two views and their permissions](outbounds.md#replicate-subscriptions-and-configurations).

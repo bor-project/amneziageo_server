@@ -214,6 +214,7 @@ internal sealed class FederationAvailability(ComponentRuntime components, LocalC
 {
     public async Task<bool> HasAsync(string role, CancellationToken ct) =>
         role == "amnezia" && local.Roles.Amnezia || role == "subscriptions" && local.Catalog.Subscriptions.Installed
+        || role == "updates" && local.Catalog.Updates.Installed
         || (await ReadAsync(ct).ConfigureAwait(false)).Contains(role, StringComparer.Ordinal);
 
     public async Task<string[]> ReadAsync(CancellationToken ct)

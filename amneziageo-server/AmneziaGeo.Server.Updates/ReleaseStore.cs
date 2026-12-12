@@ -66,7 +66,7 @@ public sealed record StoreStatus(string Directory, bool Writable, long FreeBytes
 /// <summary>
 /// Keeps the releases of the client as folders of files, each with the manifest a client reads beside them.
 /// </summary>
-public sealed class ReleaseStore
+public sealed partial class ReleaseStore
 {
     /// <summary>
     /// The folder under the directory the releases are kept in.
@@ -563,9 +563,10 @@ public sealed class ReleaseStore
     }
 
     // Writes the record and the manifest of a release, each whole or not at all.
-    private void Save(Release release)
+    private void Save(Release release) => Save(release, Home(release.Tag));
+
+    private static void Save(Release release, string home)
     {
-        var home = Home(release.Tag);
         Write(Path.Combine(home, RecordName), JsonSerializer.Serialize(release.Record, Json) + "\n");
         Write(Path.Combine(home, ReleaseManifest.FileName), ReleaseManifest.Build(release.Tag, release.Record.Description, release.Record.Files).Serialize());
     }

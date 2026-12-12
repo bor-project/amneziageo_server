@@ -151,6 +151,13 @@ internal sealed class FederationReplicaSync(
     private async Task<FederationSignedMessage?> PrepareAsync(FederationExchangeState state, FederationCredentials link,
         int version, string nonce, string? replyTo, CancellationToken ct, string[]? consent)
     {
+        var revision = await store.ReserveReplicaRevisionAsync(state.Peer.Id, link.LinkId, ct, state.Policy.Revision)
+            .ConfigureAwait(false);
+        if (revision == 0)
+        {
+            return null;
+        }
+
         var installed = await availability.ReadAsync(ct).ConfigureAwait(false);
         var outgoing = ForDelivery(state, installed, version == PublicVersion ? consent : null);
         var documents = await BuildAsync(outgoing, version, ct).ConfigureAwait(false);
@@ -172,13 +179,6 @@ internal sealed class FederationReplicaSync(
                 : !CanSendOriginals(outgoing, item.DeliveryRole)))
         {
             logger.LogWarning("Invalid federation replica snapshot for {ServerId}", state.Peer.Id);
-            return null;
-        }
-
-        var revision = await store.ReserveReplicaRevisionAsync(state.Peer.Id, link.LinkId, ct, state.Policy.Revision)
-            .ConfigureAwait(false);
-        if (revision == 0)
-        {
             return null;
         }
 
@@ -221,8 +221,10 @@ internal sealed class FederationReplicaSync(
             && FederationSignatures.ValidAcceptance(message.AcceptOriginals)
             && message.Replicas.All(item => Direction(state, item.DeliveryRole) is ("receive" or "both")
                 && FederationPeerPolicy.SupportsProfiles(state.Peer.RolesJson, item.DeliveryRole)
-                && (item.IsPublic || version == PublicVersion && state.Policy.Roles.Any(role =>
-                    role.Role == item.DeliveryRole && role.Own && role.ReceiveReplicas))) ? message : null;
+                && (item.IsPublic ? item.PublicProfiles!.All(profile => profile.Proof is null
+                    || LinkedProfileAccess.ValidProof(profile, item.DeliveryRole, state, signatures, now))
+                    : version == PublicVersion && state.Policy.Roles.Any(role =>
+                        role.Role == item.DeliveryRole && role.Own && role.ReceiveReplicas))) ? message : null;
     }
 
     private async Task<bool> SaveAsync(FederationExchangeState state, FederationCredentials link,

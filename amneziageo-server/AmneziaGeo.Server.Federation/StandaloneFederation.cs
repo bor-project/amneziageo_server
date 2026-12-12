@@ -52,6 +52,7 @@ internal static class StandaloneFederation
 
         builder.AddStandaloneExchange(options);
         builder.Services.AddSingleton(releases);
+        builder.Services.AddReleaseSynchronization(_ => () => releases);
         builder.Services.AddSingleton<StandaloneUpdateCatalog>();
         builder.Services.AddSingleton<IFederationAvailability>(services => services.GetRequiredService<StandaloneUpdateCatalog>());
         builder.Services.AddSingleton<IFederationCatalogSource>(services => services.GetRequiredService<StandaloneUpdateCatalog>());
@@ -154,6 +155,9 @@ internal static class StandaloneFederation
         app.MapGet($"/api/federation/public/{options.Role}/{{token}}", (HttpContext http, string token, FederationStore store,
             FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
             FederationReplicaDelivery.WritePublicAsync(http, token, store, protection, settings, time, options.Role, ct));
+        app.MapGet("/api/federation/public/subscriptions/{token}/{memberId:long}", (HttpContext http, string token, long memberId,
+            FederationStore store, FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
+            FederationReplicaDelivery.WritePublicAsync(http, token, store, protection, settings, time, options.Role, ct, memberId));
         app.MapGet("/api/federation/subscriptions/{token}", (HttpContext http, string token, FederationStore store,
             FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
             FederationReplicaDelivery.WriteSubscriptionAsync(http, token, store, protection, settings, time, ct));

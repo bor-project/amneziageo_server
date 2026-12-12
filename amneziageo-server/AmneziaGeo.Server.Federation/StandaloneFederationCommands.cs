@@ -56,6 +56,19 @@ internal static class StandaloneFederationCommands
                 var paired = await pairing.PairAsync(new FederationPairRequest(await ReadFileAsync(file, ct).ConfigureAwait(false),
                     address, [new FederationRole(role, direction)]), ct, requireSigning: true).ConfigureAwait(false);
                 return Show(paired, Print);
+            case ["federation", "releases", ("sync" or "status" or "auto" or "manual") and var action]
+                when options.Role == "updates":
+                var runner = services.GetRequiredService<FederationReleaseRunner>();
+                if (action == "sync")
+                {
+                    await runner.RunAsync(false, ct).ConfigureAwait(false);
+                }
+
+                var status = action is "auto" or "manual"
+                    ? await runner.SetAsync(action == "auto", ct).ConfigureAwait(false)
+                    : await runner.StatusAsync(ct).ConfigureAwait(false);
+                Print(status);
+                return status is null || action == "sync" && status.Last is { Conflicts: > 0 } or { Failed: > 0 } ? 1 : 0;
             case ["federation", "list"]:
                 var sync = services.GetRequiredService<FederationSync>();
                 var peers = await store.ListExchangeAsync(ct).ConfigureAwait(false);
@@ -90,6 +103,11 @@ internal static class StandaloneFederationCommands
                     federation policy <peer-id> [--auto|--manual]
                     federation policy <peer-id> <role> <send-catalog|receive-catalog|publish-to-clients|own|receive-replicas|serve-replicas|allow-recovery> <on|off>
                     """;
+                if (options.Role == "updates")
+                {
+                    return Refuse(usage + "\nfederation releases status|sync|auto|manual");
+                }
+
                 return Refuse(options.Role != "subscriptions" ? usage
                     : usage + "\nfederation grant|grant-public|revoke|revoke-public <peer-id> <publication-id-file>"
                         + "\nfederation recovery-list <peer-id>"

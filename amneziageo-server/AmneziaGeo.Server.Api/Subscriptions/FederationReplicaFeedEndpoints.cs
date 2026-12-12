@@ -12,6 +12,7 @@ internal static class FederationReplicaFeedEndpoints
         group.MapGet("/configs/{token}", WriteOneConfigAsync);
         group.MapGet("/configs/{token}/{memberId:long}", WriteMemberConfigAsync);
         group.MapGet("/public/subscriptions/{token}", WritePublicSubscriptionAsync);
+        group.MapGet("/public/subscriptions/{token}/{memberId:long}", WritePublicSubscriptionMemberAsync);
         group.MapGet("/public/configs/{token}", WritePublicConfigAsync);
         group.MapGet("/public/configs/{token}/{memberId:long}", WritePublicMemberAsync);
 
@@ -27,6 +28,11 @@ internal static class FederationReplicaFeedEndpoints
         FederationReplicaProtection protection, SubscriptionState state, TimeProvider time, CancellationToken ct) =>
         FederationReplicaDelivery.WritePublicAsync(context, token, store, protection,
             state.Current with { Domains = [] }, time, "subscriptions", ct);
+
+    private static Task WritePublicSubscriptionMemberAsync(HttpContext context, string token, long memberId, FederationStore store,
+        FederationReplicaProtection protection, SubscriptionState state, TimeProvider time, CancellationToken ct) =>
+        FederationReplicaDelivery.WritePublicAsync(context, token, store, protection,
+            state.Current with { Domains = [] }, time, "subscriptions", ct, memberId);
 
     private static Task WritePublicConfigAsync(HttpContext context, string token, FederationStore store,
         FederationReplicaProtection protection, SubscriptionState state, TimeProvider time, CancellationToken ct) =>

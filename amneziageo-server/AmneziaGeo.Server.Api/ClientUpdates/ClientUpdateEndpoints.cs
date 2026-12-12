@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Api.Auth;
+using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Auth;
@@ -26,6 +27,15 @@ public static class ClientUpdateEndpoints
         group.MapGet("/", ReadAsync);
         group.MapPut("/", SaveAsync).Recheck(ServiceChecks.Updates);
         group.MapPost("/check", CheckAsync).Recheck(ServiceChecks.Updates);
+        group.MapGet("/sync", async (FederationReleaseRunner runner, CancellationToken ct) =>
+            SyncAnswer(await runner.StatusAsync(ct).ConfigureAwait(false)));
+        group.MapPut("/sync", async (ReleaseSyncSetting setting, FederationReleaseRunner runner, CancellationToken ct) =>
+            SyncAnswer(await runner.SetAsync(setting.Automatic, ct).ConfigureAwait(false)));
+        group.MapPost("/sync", async (FederationReleaseRunner runner, CancellationToken ct) =>
+        {
+            await runner.RunAsync(false, ct).ConfigureAwait(false);
+            return SyncAnswer(await runner.StatusAsync(ct).ConfigureAwait(false));
+        });
         group.MapGet("/releases", (int page, int size, ClientUpdateServer server, CancellationToken ct) =>
             AnswerAsync(server, async hub => Results.Ok(await hub.ListAsync(page > 0 ? page : 1, size > 0 ? size : 20, ct).ConfigureAwait(false))));
         group.MapPost("/releases", (ReleaseDraft draft, ClientUpdateServer server, CancellationToken ct) =>
@@ -60,6 +70,9 @@ public static class ClientUpdateEndpoints
 
         return routes;
     }
+
+    private static IResult SyncAnswer(ReleaseSyncStatus? status) =>
+        status is null ? Results.Conflict() : Results.Ok(status);
 
     private static async Task<IResult> ReadAsync(
         ClientUpdateStore store,

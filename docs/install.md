@@ -336,7 +336,8 @@ On either a panel or a standalone host, `amneziageo-server updates status --json
 <https://bor-project.github.io/amneziageo_server/service/recipes/updates-service.html>.
 
 The update server can [exchange release catalogs with linked servers](outbounds.md#exchange-catalogs-from-standalone-update-servers)
-through its own HTTPS listener. Use its local federation CLI to pair it and compare releases.
+through its own HTTPS listener. Use its local federation CLI to pair it, compare releases and
+[synchronize client installers](outbounds.md#synchronize-client-installers).
 
 ### Certificates for the standalone updates server
 

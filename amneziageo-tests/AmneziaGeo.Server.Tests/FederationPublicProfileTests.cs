@@ -53,6 +53,26 @@ public sealed class FederationPublicProfileTests
     }
 
     [Fact]
+    public void SignedPublicFieldsAreBoundToOneMemberRoleAndServer()
+    {
+        var now = DateTimeOffset.UtcNow;
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var issuer = new FederationSigningIdentity(Guid.NewGuid(), key.ExportPkcs8PrivateKey());
+        var state = new FederationExchangeState(new FederationPeer(issuer.ServerId, "https://issuer.example/", "[]", now),
+            new FederationCredentials("link", key.ExportSubjectPublicKeyInfo()), null, null, null, null);
+        var endpoint = ConfigDefaults.Fresh("awg0") with { Id = 21, Host = "vpn.example", Address = ["10.0.0.1/24"] };
+        var client = ClientDefaults.Fresh(endpoint.Id, "first") with { Id = 7, Address = ["10.0.0.2/32"] };
+        var profile = FederationPublicProfile.FromLink(client.Id, ClientLink.Link(endpoint, client))!;
+        var signed = LinkedProfileAccess.Sign(issuer, "subscriptions", endpoint, client, profile, now.UtcTicks);
+        var signatures = new FederationSignatures(NullLogger<FederationSignatures>.Instance);
+        Assert.True(LinkedProfileAccess.ValidProof(signed, "subscriptions", state, signatures, now));
+        Assert.False(LinkedProfileAccess.ValidProof(signed, "amnezia", state, signatures, now));
+        Assert.False(LinkedProfileAccess.ValidProof(signed with { MemberId = 8 }, "subscriptions", state, signatures, now));
+        Assert.False(LinkedProfileAccess.ValidProof(signed with { Host = "other.example" }, "subscriptions", state, signatures, now));
+        Assert.False(LinkedProfileAccess.ValidProof(signed, "subscriptions", state, signatures, now.AddDays(2)));
+    }
+
+    [Fact]
     public void PublicViewCannotContainAnOriginalOrExpandPairedDirections()
     {
         var now = new DateTimeOffset(2026, 12, 6, 19, 0, 0, TimeSpan.Zero);

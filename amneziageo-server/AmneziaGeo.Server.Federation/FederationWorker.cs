@@ -5,7 +5,7 @@ namespace AmneziaGeo.Server.Api.Federation;
 internal sealed class FederationWorker(IServiceScopeFactory scopes, FederationOperations operations, TimeProvider time,
     ILogger<FederationWorker> logger) : BackgroundService
 {
-    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -36,6 +36,7 @@ internal sealed class FederationWorker(IServiceScopeFactory scopes, FederationOp
             }
 
             var due = await store.DueExchangesAsync(time.GetUtcNow() - Interval, 16, ct).ConfigureAwait(false);
+            var updates = false;
             foreach (var id in due)
             {
                 using var hold = operations.TryHold(id);
@@ -47,6 +48,7 @@ internal sealed class FederationWorker(IServiceScopeFactory scopes, FederationOp
 
                 try
                 {
+                    updates |= peer.Policy.Roles.Any(role => role.Role == "updates" && role.ReceiveCatalog);
                     await sync.RefreshAsync(peer, ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -58,6 +60,11 @@ internal sealed class FederationWorker(IServiceScopeFactory scopes, FederationOp
                             ct, peer.Policy.Revision).ConfigureAwait(false);
                     }
                 }
+            }
+
+            if (updates)
+            {
+                scope.ServiceProvider.GetService<ReleaseSyncState>()?.Wake();
             }
         }
     }

@@ -230,6 +230,7 @@ public sealed partial class FederationStore
         Guid? source = null, string? linkId = null)
     {
         var peers = _db.Set<FederationPeerEntity>().Where(peer => peer.LinkId != null && peer.PeerKey != null
+            && peer.ExchangeError != "unauthorized"
             && (!source.HasValue || peer.Id == source) && (linkId == null || peer.LinkId == linkId));
         var rows = publicOnly
             ? await _db.Set<FederationPublicReplicaEntity>().AsNoTracking()

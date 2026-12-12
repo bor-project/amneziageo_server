@@ -149,7 +149,35 @@ release is newer, the versions and file metadata match, the remote release is ol
 version has conflicting file metadata. Each catalog considers the eight newest local release tags per
 channel and advertises up to 24 installers total. An advertised installer is the latest candidate for
 its combination. Each server continues serving its own release files.
-A newer remote version is shown for review. The exchange transfers metadata only.
+### Synchronize client installers
+
+In **Updates**, select **Sync now** to check all linked sources that allow catalog reception.
+**Download new releases automatically** starts off. Enable it to copy client installers after scheduled
+catalog checks. Each link also has its own automatic refresh switch. A link set to manual participates
+when you select **Sync now**.
+
+On a standalone recipient with a writable release directory, use the same CLI function.
+
+~~~bash
+federation releases status
+federation releases sync
+federation releases auto
+federation releases manual
+~~~
+
+The last two commands enable or disable automatic downloads for the local release directory.
+The sync command reports the number of files downloaded or skipped and lists conflicts and failed files.
+An automatic run writes its result to the service journal.
+
+For each channel, platform, architecture and variant, the receiver selects the highest version in
+the signed catalogs. It skips newer or identical local copies. Two different hashes for the same
+installer block that release. A manual request and a scheduled run share the same download lock.
+The server can try another mirror with matching metadata if a transfer fails.
+
+A public installer URL receives an anonymous HTTPS request. Other transfers use a signed request
+on the paired link. The receiver checks the file size, SHA-256 and installer format before making the
+release available. It keeps serving the previous release during a transfer. This copies client
+installers only. It leaves the panel version and the clients' installation settings unchanged.
 
 Use `federation remove <peer-id>` to remove a link. The server retains its signing identity,
 peers and recently received catalogs in the private `federation` subdirectory of its data directory
@@ -185,7 +213,9 @@ Use **Check now** or wait for the next scheduled exchange. Public links under
 `api/federation/public/subscriptions/{token}` and `api/federation/public/configs/{token}` return JSON
 metadata. Public data contains no private keys, preshared keys, proxy credentials, or original subscription
 tokens. A public link cannot be used to import a VPN profile or recover a key. Both servers must support
-replica protocol v3 to exchange public detail copies.
+replica protocol v3 to exchange public detail copies. Append `/{memberId}` to a public subscription
+URL for the public fields of one member. The member ID stays the same when profiles change order.
+The response ETag changes with the selected public data. A missing or revoked member returns HTTP 404.
 
 Full subscription links use `api/federation/subscriptions/{token}`. The related direct URL for
 a grouped member is `api/federation/configs/{token}/{memberId}`. A single-profile grant has the direct URL
