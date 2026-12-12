@@ -303,7 +303,8 @@ public sealed class ServiceWatch : BackgroundService
     private async Task<ServiceFacts> FactsAsync(DateTimeOffset now, CancellationToken ct)
     {
         using var scope = _scopes.CreateScope();
-        var configs = await scope.ServiceProvider.GetRequiredService<ConfigStore>().ListAsync(ct).ConfigureAwait(false);
+        var configs = _components?.Roles.Amnezia == false ? [] :
+            await scope.ServiceProvider.GetRequiredService<ConfigStore>().ListAsync(ct).ConfigureAwait(false);
         var subscription = _subscriptions.Current;
         var settings = _resolver.Settings;
         var resolver = new ResolverFacts(
@@ -327,7 +328,7 @@ public sealed class ServiceWatch : BackgroundService
             Updates(),
             _certificates?.Served(configs))
         {
-            Proxies = await ProxiesAsync(scope.ServiceProvider.GetRequiredService<TransportProxyStore>(), ct).ConfigureAwait(false),
+            Proxies = _components?.Roles.Proxy == false ? [] : await ProxiesAsync(scope.ServiceProvider.GetRequiredService<TransportProxyStore>(), ct).ConfigureAwait(false),
             TunnelRunning = _runtime?.Running != false,
             TunnelFirewall = scope.ServiceProvider.GetService<TunnelFirewall>() is { } firewall
                 ? (await firewall.ReadAsync(configs, _resolver, ct, scope.ServiceProvider.GetService<RoutePlans>()?.Held).ConfigureAwait(false)).Checks

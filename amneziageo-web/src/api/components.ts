@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import type { FederationRole } from "./federation"
 import { client } from "./client"
 
 export type ComponentRole = "updates" | "subscriptions" | "configs"
@@ -12,7 +13,7 @@ export interface InstalledComponent {
   autostart: boolean
 }
 
-type ComponentCatalog = Record<ComponentRole, InstalledComponent>
+type ComponentCatalog = Record<ComponentRole, InstalledComponent> & Partial<Record<"proxy" | "amnezia", InstalledComponent>>
 
 const componentKey = ["components"]
 
@@ -36,5 +37,23 @@ export function useChangeComponent(role: ComponentRole) {
         previous === undefined ? previous : { ...previous, [role]: saved })
     },
     onSettled: () => cache.invalidateQueries({ queryKey: componentKey }),
+  })
+}
+
+export function useInstallComponent() {
+  const cache = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ role, installed }: { role: FederationRole; installed: boolean }) =>
+      (await client.put<InstalledComponent>(`/components/${role}/installation`, { installed }, { timeout: 130000 })).data,
+    onMutate: () => cache.cancelQueries({ queryKey: componentKey }),
+    onSuccess: (saved, { role }) => {
+      cache.setQueryData<ComponentCatalog>(componentKey, (previous) =>
+        previous === undefined ? previous : { ...previous, [role]: saved })
+    },
+    onSettled: async () => {
+      await Promise.all([componentKey, ["federation"], ["panel"], ["overview"], ["services"], ["awg"],
+        ["subscription"], ["client-updates"], ["outbounds"], ["configs"], ["proxies"], ["clients"]]
+        .map((queryKey) => cache.invalidateQueries({ queryKey })))
+    },
   })
 }

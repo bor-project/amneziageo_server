@@ -70,6 +70,7 @@ public static class ServiceRegistration
         services.AddSingleton<IHelloFeature, InsideOffer>();
         services.AddSingleton<IHelloFeature, ServicesOffer>();
         services.AddSingleton<IHelloFeature, SubscriptionOffer>();
+        services.AddSingleton<IHelloFeature, LinkedNodesOffer>();
         services.AddSingleton<IHelloFeature, SourcesOffer>();
         services.AddSingleton<IHelloFeature, PresetsOffer>();
         services.AddSingleton<IHelloFeature, DnsOffer>();

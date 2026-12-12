@@ -1,4 +1,6 @@
 using AmneziaGeo.Server.Api.ClientUpdates;
+using AmneziaGeo.Server.Api.Services;
+using AmneziaGeo.Server.Routing.Host;
 using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Api.Updates;
 using AmneziaGeo.Server.Api.Web;
@@ -10,48 +12,83 @@ namespace AmneziaGeo.Server.Api.Components;
 /// Reports components hosted by the panel.
 /// </summary>
 public sealed class LocalComponents(
-    IServiceScopeFactory scopes, PanelHealth health, ClientUpdateState updates, ILogger<LocalComponents> logger)
+    IServiceScopeFactory scopes, PanelHealth health, ClientUpdateState updates, ILogger<LocalComponents> logger,
+    string? dataDirectory = null)
 {
     internal const string FileName = "local-components";
 
-    private readonly string _file = Path.Combine(DataDirectory(health), FileName);
+    private readonly string _file = Path.Combine(dataDirectory ?? DataDirectory(health), FileName);
     private volatile ComponentCatalog _catalog = ComponentCatalog.Empty;
     private ComponentCatalog? _published;
-    private bool _installed;
+    private readonly string _manifest = Path.Combine(dataDirectory ?? DataDirectory(health), "installed-roles.json");
+    private readonly object _publish = new();
+    private volatile LocalRoles _roles = new(true, true, true, true);
+    private EndpointRuntime? _vpn;
+    private FrontOptions? _proxy;
+    private ServicesReport _latest = ServicesReport.None;
 
-    internal ComponentCatalog Catalog => _catalog;
+    internal LocalRoles Roles => _roles;
+
+    internal ComponentCatalog Catalog
+    {
+        get
+        {
+            var status = _vpn?.Status;
+            var state = status is not { Settled: true } ? "unknown" : status.Running ? "running" : "stopped";
+            return _catalog with { Amnezia = Roles.Amnezia ? Embedded(state) : ComponentStatus.Missing };
+        }
+    }
 
     internal async Task LoadAsync(CancellationToken ct)
     {
         using var scope = scopes.CreateScope();
-        _installed = await scope.ServiceProvider.GetRequiredService<PanelStore>()
-            .HasLocalComponentsAsync(ct).ConfigureAwait(false);
-        if (_installed)
+        var services = scope.ServiceProvider;
+        var legacy = await services.GetRequiredService<PanelStore>().HasLocalComponentsAsync(ct).ConfigureAwait(false);
+        _vpn = services.GetRequiredService<EndpointRuntime>();
+        _proxy = services.GetRequiredService<FrontOptions>();
+        var subscriptions = await services.GetRequiredService<SubscriptionStore>().ReadAsync(ct).ConfigureAwait(false);
+        var releases = await services.GetRequiredService<ClientUpdateStore>().ReadAsync(ct).ConfigureAwait(false);
+        Set(LocalRoles.Read(_manifest, new(true, _proxy.Enabled, legacy || subscriptions.IsEnabled, legacy || releases.IsEnabled)));
+        if (!Roles.Amnezia && _vpn.Running)
         {
-            Watch(ServicesReport.None);
-            return;
+            _vpn.Begin(false);
         }
+    }
 
-        try
+    internal void Save(LocalRoles roles) => roles.Write(_manifest);
+
+    internal void Set(LocalRoles roles)
+    {
+        lock (_publish)
         {
-            File.Delete(_file);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            logger.LogWarning(ex, "Local component status could not be removed from {File}", _file);
+            _roles = roles;
+            if (_proxy is not null)
+            {
+                _proxy.Enabled = roles.Proxy;
+            }
+
+            Publish(_latest);
         }
     }
 
     internal void Watch(ServicesReport report)
     {
-        if (!_installed)
+        lock (_publish)
         {
-            return;
+            _latest = report;
+            Publish(report);
         }
+    }
 
-        var subscription = Status(report, ServiceChecks.Subscription);
-        var update = updates.Current.Own ? Status(report, ServiceChecks.Updates) : Embedded("stopped");
-        var catalog = new ComponentCatalog(update, subscription, subscription);
+    private void Publish(ServicesReport report)
+    {
+        var subscription = Roles.Subscriptions ? Status(report, ServiceChecks.Subscription) : ComponentStatus.Missing;
+        var update = !Roles.Updates ? ComponentStatus.Missing :
+            updates.Current.Own ? Status(report, ServiceChecks.Updates) : Embedded("stopped");
+        var catalog = new ComponentCatalog(update, subscription, subscription)
+        {
+            Proxy = Roles.Proxy ? Status(report, ServiceChecks.Proxy) : ComponentStatus.Missing,
+        };
         _catalog = catalog;
         if (_published == catalog)
         {
@@ -63,9 +100,16 @@ public sealed class LocalComponents(
         {
             using (var writer = new StreamWriter(new FileStream(next, FileMode.CreateNew)))
             {
-                writer.WriteLine("updates " + catalog.Updates.State);
-                writer.WriteLine("subscriptions " + catalog.Subscriptions.State);
-                writer.WriteLine("configs " + catalog.Configs.State);
+                if (catalog.Updates.Installed)
+                {
+                    writer.WriteLine("updates " + catalog.Updates.State);
+                }
+
+                if (catalog.Subscriptions.Installed)
+                {
+                    writer.WriteLine("subscriptions " + catalog.Subscriptions.State);
+                    writer.WriteLine("configs " + catalog.Configs.State);
+                }
             }
 
             File.Move(next, _file, overwrite: true);

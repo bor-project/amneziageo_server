@@ -4,6 +4,7 @@ using AmneziaGeo.Server.Core.Tls;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using AmneziaGeo.Server.Api.Web;
+using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Dal;
 using Microsoft.AspNetCore.Connections;
@@ -18,6 +19,7 @@ public sealed class SubscriptionServer : IHostedService, IAsyncDisposable
     private static readonly TimeSpan StopFor = TimeSpan.FromSeconds(5);
 
     private readonly IServiceScopeFactory _scopes;
+    private LocalComponents? _components;
 
     private readonly SubscriptionState _state;
 
@@ -83,6 +85,12 @@ public sealed class SubscriptionServer : IHostedService, IAsyncDisposable
             .ReadAsync(cancellationToken)
             .ConfigureAwait(false);
 
+        _components = scope.ServiceProvider.GetService<LocalComponents>();
+        if (_components?.Roles.Subscriptions == false)
+        {
+            settings = settings with { IsEnabled = false };
+        }
+
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -121,6 +129,11 @@ public sealed class SubscriptionServer : IHostedService, IAsyncDisposable
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            if (_components?.Roles.Subscriptions == false)
+            {
+                settings = settings with { IsEnabled = false };
+            }
+
             var before = _state.Current;
             _state.Current = settings;
             var shared = await SharedAsync(settings.Port, ct).ConfigureAwait(false);

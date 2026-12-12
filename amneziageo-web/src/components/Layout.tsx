@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react"
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom"
+import { useComponents } from "@/api/components"
+import { scopes } from "@/api/scopes"
 import { signOut } from "@/api/auth"
 import { useHealth } from "@/api/health"
 import { usePanel } from "@/api/panel"
@@ -37,6 +39,7 @@ export function Layout() {
   const open = useAppSelector((s) => s.ui.sidebarOpen)
   const user = useAppSelector((s) => s.auth.user)
   const dispatch = useAppDispatch()
+  const components = useComponents(holds(user, scopes.readState)).data
   const { pathname } = useLocation()
   const spots = useSpots()
   const health = useHealth()
@@ -88,6 +91,8 @@ export function Layout() {
 
             <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto">
               {sections
+                .filter(({ to }) => (components?.amnezia?.installed !== false || !["/interfaces", "/clients", "/routing"].includes(to))
+                  && (components?.proxy?.installed !== false || to !== "/proxies"))
                 .filter((section) => section.scopes.some((scope) => holds(user, scope)))
                 .map((section) => (
                   <NavLink

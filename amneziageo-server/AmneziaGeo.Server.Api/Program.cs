@@ -85,6 +85,7 @@ app.UseClientUpdates();
 app.UsePanel();
 app.UseStaticFiles();
 app.UseBearer();
+app.UseInstalledComponents();
 
 app.MapGet(PanelServices.HealthPath, () => new
 {

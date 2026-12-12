@@ -108,6 +108,16 @@ export interface OutboundDraft {
   ruleLinks?: RouteLink[]
 }
 
+export type TunnelSummary = Pick<Outbound, "id" | "name" | "kind" | "isEnabled" | "probe" | "state">
+
+export function useTunnelSummaries() {
+  return useQuery({
+    queryKey: ["outbounds", "inventory"],
+    queryFn: async ({ signal }) => (await client.get<TunnelSummary[]>("/components/tunnels", { signal })).data,
+    refetchInterval: 15000,
+  })
+}
+
 export function useOutbounds() {
   return useQuery({
     queryKey: ["outbounds"],

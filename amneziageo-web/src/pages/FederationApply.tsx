@@ -10,18 +10,18 @@ import { federationPeerPath } from "@/components/federationWords"
 import { FederationRoleFields, LocalServerAddress } from "@/components/FederationRoleFields"
 import { card, field, footer, label, primary, secondary } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
-import { useSpot } from "@/store/spots"
+import { useServerEntry } from "@/components/useServerEntry"
 
 export function FederationApply() {
   const t = useText()
   const language = useLanguage()
-  const back = useSpot("/routing/channels")
+  const { back, role, switchTo, settings } = useServerEntry()
   const navigate = useNavigate()
   const cache = useQueryClient()
   const available = useFederationRoles()
   const [invitation, setInvitation] = useState("")
   const [address, setAddress] = useState(document.baseURI)
-  const [roles, setRoles] = useState<RoleDirection[]>([])
+  const [choice, setRoles] = useState<RoleDirection[] | null>(null)
   const [preview, setPreview] = useState<InvitationPreview | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<unknown>(null)
@@ -29,13 +29,14 @@ export function FederationApply() {
     if (available.data?.includes(one.role)) { return [one] }
     return one.direction === "send" ? [] : [{ ...one, direction: "receive" }]
   }) ?? []
+  const roles = choice ?? offered.filter((item) => item.role === role)
   const selected = roles.filter((one) => offered.some((item) =>
     item.role === one.role && (item.direction === "both" || one.direction === item.direction)))
   useTail([{ label: t("federation.applyInvitation") }])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (pending || invitation.trim() === "" || (preview !== null && selected.length === 0)) { return }
+    if (pending || invitation.trim() === "" || (preview !== null && (selected.length === 0 || !available.isSuccess))) { return }
     setPending(true)
     setError(null)
     try {
@@ -47,7 +48,7 @@ export function FederationApply() {
         cache.setQueryData<FederationPeer[]>(peerKey, (previous) =>
           [...(previous ?? []).filter((item) => item.serverId !== peer.serverId), peer])
         void cache.invalidateQueries({ queryKey: peerKey })
-        navigate(federationPeerPath(peer.serverId), { replace: true })
+        navigate(settings ? `/settings/servers/peers/${encodeURIComponent(peer.serverId)}` : federationPeerPath(peer.serverId), { replace: true })
       }
     } catch (failure) {
       setError(failure)
@@ -57,6 +58,9 @@ export function FederationApply() {
   }
 
   return <form className="mt-4 flex max-w-3xl flex-col gap-4" onSubmit={(event) => void submit(event)} aria-busy={pending}>
+    {preview === null && !pending && <Link className="self-start text-sm text-brand-ink hover:underline" to={switchTo}>
+      {t("federation.createInvitation")}
+    </Link>}
     {preview === null ? (
       <div className={`space-y-2 p-4 ${card}`}>
         <label htmlFor="federation-invitation" className={label}>{t("federation.invitation")}</label>
@@ -84,11 +88,11 @@ export function FederationApply() {
       {preview === null ? <Link to={back} className={secondary}>{t("apiTokens.cancel")}</Link> :
         <button type="button" className={secondary} disabled={pending} onClick={() => {
           setPreview(null)
-          setRoles([])
+          setRoles(null)
           setError(null)
         }}>{t("federation.back")}</button>}
       <button type="submit" className={primary}
-        disabled={pending || invitation.trim() === "" || (preview !== null && selected.length === 0)}>
+        disabled={pending || invitation.trim() === "" || (preview !== null && (selected.length === 0 || !available.isSuccess))}>
         {t(preview === null ? pending ? "federation.inspecting" : "federation.inspect" :
           pending ? "federation.linking" : "federation.link")}
       </button>

@@ -23,7 +23,7 @@ export function ComponentPage({ role }: { role: ComponentRole }) {
   }
 
   if (!component.installed) {
-    return <Navigate to="/settings" replace />
+    return <Navigate to="/settings/servers" replace />
   }
 
   return <ComponentControls key={role} role={role} component={component} queryError={catalog.error} />
@@ -52,7 +52,7 @@ function ComponentControls({
 
   return (
     <div className="mt-4 flex flex-col gap-4">
-      <EditorClose onClose={() => navigate("/settings")} pending={change.isPending} />
+      <EditorClose onClose={() => navigate("/settings/servers")} pending={change.isPending} />
       <section className={`flex flex-wrap items-center justify-between gap-4 p-4 ${card}`}>
         <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2 text-sm">
           <dt className="text-muted">{t("components.state")}</dt>

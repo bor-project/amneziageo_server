@@ -294,6 +294,7 @@ internal static class FederationReplicaEndpoints
 {
     internal static void MapFederationReplicas(this IEndpointRouteBuilder routes)
     {
+        routes.MapLinkedProfiles();
         routes.MapPost("/api/federation/exchange/replicate", AcceptLegacyAsync)
             .WithMetadata(new RequestSizeLimitAttribute(FederationReplicaSync.MaxBodyBytes));
         routes.MapPost("/api/federation/exchange/replicate-v2", AcceptExpandedAsync)

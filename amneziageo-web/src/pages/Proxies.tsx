@@ -1,3 +1,4 @@
+import { AddServer } from "@/components/ServerEntry"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { complaint, reason } from "@/api/auth"
 import { useMoveProxy, useProxies } from "@/api/proxies"
@@ -40,6 +41,7 @@ export function Proxies() {
   return <>
     <RoutingToolbar onAdd={may && proxies.isSuccess ? () => navigate("/proxies/new") : undefined}>
       <Find value={find} onChange={filter} className="min-w-0 flex-[1_1_12rem] sm:max-w-72" />
+      <AddServer role="proxy" />
     </RoutingToolbar>
     <div className={card}>
       {proxies.error !== null && <div className="p-4 text-sm text-alarm">{t(complaint(proxies.error))}</div>}

@@ -226,9 +226,11 @@ public sealed partial class FederationStore
     }
 
     public async Task<FederationReplica?> FindReplicaAsync(
-        byte[] tokenHash, DateTimeOffset cutoff, CancellationToken ct, string? role = null, bool publicOnly = false)
+        byte[] tokenHash, DateTimeOffset cutoff, CancellationToken ct, string? role = null, bool publicOnly = false,
+        Guid? source = null, string? linkId = null)
     {
-        var peers = _db.Set<FederationPeerEntity>().Where(peer => peer.LinkId != null && peer.PeerKey != null);
+        var peers = _db.Set<FederationPeerEntity>().Where(peer => peer.LinkId != null && peer.PeerKey != null
+            && (!source.HasValue || peer.Id == source) && (linkId == null || peer.LinkId == linkId));
         var rows = publicOnly
             ? await _db.Set<FederationPublicReplicaEntity>().AsNoTracking()
                 .Where(row => row.TokenHash == tokenHash && row.ReceivedUtc >= cutoff.UtcDateTime)

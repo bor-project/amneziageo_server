@@ -1,7 +1,9 @@
+import { AddServer } from "@/components/ServerEntry"
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import { complaint, reason } from "@/api/auth"
+import { useComponents } from "@/api/components"
 import { useConfigs } from "@/api/configs"
 import { useFailure } from "@/api/failure"
 import { outside, usePortState } from "@/api/firewall"
@@ -68,11 +70,12 @@ function Editor({ settings, may }: { settings: Subscription; may: boolean }) {
       ? [`${saved.port}/tcp`]
       : []
   const portLabel = `${draft.port}/tcp`
-  const configs = useConfigs().data ?? []
+  const vpn = useComponents().data?.amnezia?.installed
+  const configs = useConfigs(vpn !== false).data ?? []
   const panel = usePanel(may).data
   const where = draft.separate ? draft.port : null
   const shared = !draft.separate || draft.port === panel?.port
-  const socket = draft.isEnabled && shared ? socketFault(t, configs, where, draft.path) : ""
+  const socket = draft.isEnabled && shared ? socketFault(t, vpn === false ? [] : configs, where, draft.path) : ""
   const refused = fault ?? (kept === null && settings.fault.length > 0 ? reason(settings.fault) : null)
 
   function set(change: Partial<SubscriptionDraft>) {
@@ -130,6 +133,7 @@ function Editor({ settings, may }: { settings: Subscription; may: boolean }) {
     <div className="mt-4 flex flex-col gap-4">
       <EditorClose onClose={() => navigate("/settings")} pending={save.isPending} />
       {prompt}
+      <div className="flex justify-end"><AddServer role="subscriptions" /></div>
       <Part title={t("subscription.partServing")}>
         <div className="sm:col-span-2">
           <Switch

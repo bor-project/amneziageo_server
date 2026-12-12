@@ -78,11 +78,13 @@ internal sealed class FederationCatalogs(
         var endpoints = db.TransportProxies.AsNoTracking()
             .Where(item => item.IsEnabled && item.Hosted && item.Host != string.Empty)
             .OrderBy(item => item.Position).ThenBy(item => item.Id)
-            .Select(item => new { item.Id, item.Host, item.Port, item.Transport, item.AllowAnonymous })
-            .AsAsyncEnumerable();
+            .Take(MaxItems)
+            .ToArrayAsync(ct);
+        var proxies = await endpoints.ConfigureAwait(false);
+        var policies = await new TransportProxyStore(db).TargetsAsync(proxies, ct).ConfigureAwait(false);
         var items = new List<FederationCatalogItem>(MaxItems);
         var faults = services?.Faults;
-        await foreach (var endpoint in endpoints.WithCancellation(ct).ConfigureAwait(false))
+        foreach (var endpoint in proxies)
         {
             if (faults?.ContainsKey(-endpoint.Id) == true || FederationCatalogContract.Host(endpoint.Host) is not { } address
                 || !FederationCatalogContract.Port(endpoint.Port) || endpoint.Transport is not ("websocket" or "http" or "xhttp" or "quic"))
@@ -91,7 +93,9 @@ internal sealed class FederationCatalogs(
             }
 
             items.Add(new FederationCatalogItem(endpoint.Id.ToString(CultureInfo.InvariantCulture), address, endpoint.Port,
-                Transport: endpoint.Transport, RequiresAuth: !endpoint.AllowAnonymous));
+                Transport: endpoint.Transport, RequiresAuth: !endpoint.AllowAnonymous,
+                TargetHashes: policies[endpoint.Id] is { Restricted: true } policy
+                    ? [.. policy.Destinations.Select(item => LinkedNodesOffer.Target(item.Host, item.Port))] : ["*"]));
             if (items.Count == MaxItems)
             {
                 break;
@@ -107,7 +111,8 @@ internal sealed class FederationCatalogs(
         {
             try
             {
-                return new FederationCatalog("updates", true, FederationUpdateCatalog.ReadReleases(store, ct));
+                return new FederationCatalog("updates", true, FederationUpdateCatalog.ReadReleases(store, ct),
+                    ServicePort: updates.Current.Port > 0 ? updates.Current.Port : null, ServicePath: updates.Current.Path.Trim('/'));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

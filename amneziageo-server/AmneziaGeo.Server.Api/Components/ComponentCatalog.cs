@@ -22,8 +22,15 @@ internal sealed record ComponentCatalog(ComponentStatus Updates, ComponentStatus
 
     public static readonly ComponentCatalog Empty = new(ComponentStatus.Missing, ComponentStatus.Missing, ComponentStatus.Missing);
 
+    public ComponentStatus Amnezia { get; init; } = ComponentStatus.Missing;
+    public ComponentStatus Proxy { get; init; } = ComponentStatus.Missing;
+
     public ComponentCatalog WithLocal(ComponentCatalog local) => new(
-        PreferStandalone(Updates, local.Updates), PreferStandalone(Subscriptions, local.Subscriptions), PreferStandalone(Configs, local.Configs));
+        PreferStandalone(Updates, local.Updates), PreferStandalone(Subscriptions, local.Subscriptions), PreferStandalone(Configs, local.Configs))
+    {
+        Amnezia = local.Amnezia,
+        Proxy = local.Proxy,
+    };
 
     private static ComponentStatus PreferStandalone(ComponentStatus standalone, ComponentStatus local) =>
         standalone.Installed && standalone.Kind != "local" ? standalone : local;
@@ -35,6 +42,8 @@ internal sealed record ComponentCatalog(ComponentStatus Updates, ComponentStatus
         "updates" => Updates,
         "subscriptions" => Subscriptions,
         "configs" => Configs,
+        "amnezia" => Amnezia,
+        "proxy" => Proxy,
         _ => ComponentStatus.Missing,
     };
 
