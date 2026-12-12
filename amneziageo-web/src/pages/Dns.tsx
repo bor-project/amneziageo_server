@@ -1,3 +1,4 @@
+import { CheckSpinner } from "@/components/CheckSpinner"
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
@@ -11,6 +12,7 @@ import { scopes } from "@/api/scopes"
 import { AppCaption } from "@/components/AppMark"
 import { DnsOutcome, DnsPick, DnsServers } from "@/components/DnsField"
 import { DnsMark } from "@/components/DnsMark"
+import { rechecking, useServices } from "@/api/overview"
 import { DnsRouteFailures } from "@/components/DnsRouteFailures"
 import { clientsOfWords, clientWords, counted, fewNames, lacksServers, levelOf, ruleWords, templateWords } from "@/components/dnsWords"
 import { Box, Count, ListLine, Part, Pick, Shown } from "@/components/fields"
@@ -49,6 +51,7 @@ export function Dns() {
 function Watch({ state, mayReadJournal }: { state: DnsState; mayReadJournal: boolean }) {
   const t = useText()
   const language = useLanguage()
+  const report = useServices(true).data
 
   return (
     <div className="flex flex-col gap-3.5">
@@ -83,8 +86,8 @@ function Watch({ state, mayReadJournal }: { state: DnsState; mayReadJournal: boo
         </Box>
       </div>
 
-      {state.fault.length > 0 && <div className="text-sm text-alarm">{state.fault}</div>}
-      <DnsRouteFailures failures={state.dnsFailures ?? []} mayReadJournal={mayReadJournal} />
+      {state.fault.length > 0 && <div className="text-sm text-alarm">{state.fault} {rechecking(report, "dns") && <CheckSpinner />}</div>}
+      <DnsRouteFailures checking={rechecking(report, "routes")} failures={report?.dnsFailures ?? state.dnsFailures ?? []} mayReadJournal={mayReadJournal} />
     </div>
   )
 }
@@ -102,7 +105,7 @@ function Editor({ settings, may }: { settings: ResolverSettings; may: boolean })
   const report = useDnsConflicts()
   const check = useDnsCheck(kept === null ? null : { dns: draft })
   const findings = kept === null ? findingsOf(report.data, "dns", 0) : (check.data?.findings ?? [])
-  const lines = useDnsCheck({ dns: draft }).data
+  const { data: lines, isFetching: checkingLines } = useDnsCheck({ dns: draft })
   const files = lines === undefined ? undefined : { ...lines, findings: lines.findings.filter((one) => filed.includes(one.code)) }
   const endpoints = (useConfigs().data ?? [])
     .map((one) => `${one.name}: ${one.dns.length > 0 ? one.dns.join(", ") : t("dnsPick.endpointNone")}`)
@@ -148,6 +151,7 @@ function Editor({ settings, may }: { settings: ResolverSettings; may: boolean })
         <div className="flex items-end pb-2.5 text-sm">
           <Need
             findings={findings}
+            checking={kept === null ? report.isFetching : check.isFetching}
             report={report.data}
             state={settings.state}
             on={draft.isEnabled}
@@ -184,7 +188,7 @@ function Editor({ settings, may }: { settings: ResolverSettings; may: boolean })
         ) : (
           <div className="hidden sm:block" />
         )}
-        <DnsOutcome check={files} caption="dnsCheck.lineConfig" view="dns" />
+        <DnsOutcome check={files} checking={checkingLines} caption="dnsCheck.lineConfig" view="dns" />
       </Part>
 
       <Part title={t("dns.memory")}>
@@ -226,12 +230,14 @@ const filed = ["rule-outside", "unseen"]
 // Who needs the resolver, or what stops working or misses the files with the mode picked.
 function Need({
   findings,
+  checking,
   report,
   state,
   on,
   known,
 }: {
   findings: DnsFinding[]
+  checking: boolean
   report: DnsReport | undefined
   state: DnsState
   on: boolean
@@ -255,6 +261,7 @@ function Need({
       <span className={`flex items-center gap-1.5 ${broken ? "text-alarm" : "text-warn"}`}>
         <DnsMark
           findings={findings}
+          checking={checking}
           view="dns"
           title={broken && !on ? t("dnsCheck.offTitle") : undefined}
           everyone={everyone}

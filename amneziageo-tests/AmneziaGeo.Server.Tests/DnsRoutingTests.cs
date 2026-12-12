@@ -926,8 +926,9 @@ public sealed class DnsRoutingTests
         var entry = WithRules(Rule(), criterion, addresses);
         var plan = Plan([entry]);
         var asked = new List<(string Server, uint Mark, string Name)>();
+        var recovered = false;
         using var routes = new DnsRoutes(() => plan, (servers, mark) =>
-            new ProbeBook(() => servers[0] == "9.9.9.9" ? "192.0.2.1" : null,
+            new ProbeBook(() => recovered || servers[0] == "9.9.9.9" ? "192.0.2.1" : null,
                 name => asked.Add((servers[0], mark, name))));
 
         await routes.CheckAppliedAsync(plan, CancellationToken.None).ConfigureAwait(false);
@@ -946,6 +947,15 @@ public sealed class DnsRoutingTests
         var failure = Assert.Single(routes.Failures);
         Assert.Equal(["8.8.8.8:53"], failure.Servers);
         Assert.Equal("error", failure.Severity);
+
+        recovered = true;
+        await routes.CheckAppliedAsync(plan, CancellationToken.None, retryFailures: true).ConfigureAwait(false);
+        Assert.Equal(6, asked.Count);
+        Assert.Empty(routes.Failures);
+        await routes.CheckAppliedAsync(plan, CancellationToken.None, retryFailures: true).ConfigureAwait(false);
+        Assert.Equal(6, asked.Count);
+        await routes.CheckAppliedAsync(plan, CancellationToken.None, force: true).ConfigureAwait(false);
+        Assert.Equal(8, asked.Count);
     }
 
     [Fact]

@@ -4,7 +4,9 @@ import { complaint, reason } from "@/api/auth"
 import { useConfigs } from "@/api/configs"
 import type { Config } from "@/api/configs"
 import { useFailure } from "@/api/failure"
-import { useServices } from "@/api/overview"
+import { CheckSpinner } from "@/components/CheckSpinner"
+import { Glyph } from "@/components/Glyph"
+import { rechecking, useCheckServices, useServices } from "@/api/overview"
 import type { ServiceFault, ServiceHealth } from "@/api/overview"
 import { scopes } from "@/api/scopes"
 import { certificateWhy } from "@/components/certificateWords"
@@ -55,8 +57,10 @@ export function ServiceStatus({ issuesOnly = false }: { issuesOnly?: boolean }) 
   const language = useLanguage()
   const user = useAppSelector((s) => s.auth.user)
   const query = useServices(true)
+  const check = useCheckServices()
   const failed = useFailure(query)
   const report = query.data
+  const busy = check.isPending || !!report?.checking?.length
   const configs = useConfigs().data ?? []
   const reported = report?.services ?? []
   const dnsFailures = report?.dnsFailures ?? []
@@ -66,8 +70,16 @@ export function ServiceStatus({ issuesOnly = false }: { issuesOnly?: boolean }) 
       ? [panelService(report.panelPort, report.checked), ...reported]
       : reported
 
-  if (issuesOnly && services.length === 0 && dnsFailures.length === 0 && failed === null) {
-    return null
+  const refresh = (
+    <button type="button" className="inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs text-brand-ink hover:bg-hover"
+      onClick={() => check.mutate()} disabled={check.isPending} aria-busy={busy}>
+      {busy ? <CheckSpinner /> : <Glyph name="refresh" className="size-3.5" />}
+      {t(busy ? "services.checking" : "services.check")}
+    </button>
+  )
+
+  if (issuesOnly && services.length === 0 && dnsFailures.length === 0 && failed === null && !check.isError) {
+    return <div className="-my-2 flex justify-end">{refresh}</div>
   }
 
   return (
@@ -84,12 +96,16 @@ export function ServiceStatus({ issuesOnly = false }: { issuesOnly?: boolean }) 
               {t("services.issues")}
             </h2>
           )}
-          {report?.checked && (
-            <span className="ml-auto text-xs text-faint">
-              {t("services.checked", { time: new Date(report.checked).toLocaleTimeString(language) })}
-            </span>
-          )}
+          <div className="ml-auto flex items-center gap-2">
+            {report?.checked && (
+              <span className="ml-auto text-xs text-faint">
+                {t("services.checked", { time: new Date(report.checked).toLocaleTimeString(language) })}
+              </span>
+            )}
+            {refresh}
+          </div>
         </div>
+        {check.isError && <div role="alert" className="text-sm text-alarm">{t("services.checkFailed")}</div>}
         {failed !== null && (
           <div className="flex flex-wrap items-baseline justify-between gap-2 py-2 text-sm text-alarm" role="alert">
             <span>{t(complaint(failed))}</span>
@@ -107,6 +123,7 @@ export function ServiceStatus({ issuesOnly = false }: { issuesOnly?: boolean }) 
               <Service
                 key={`${one.kind}:${one.proxyId ?? one.name}`}
                 one={one}
+                checking={check.isPending || rechecking(report, one.kind)}
                 to={serviceTarget(one, configs, (scope) => holds(user, scope), issuesOnly)}
               />
             ))}
@@ -118,7 +135,7 @@ export function ServiceStatus({ issuesOnly = false }: { issuesOnly?: boolean }) 
         )}
         {dnsFailures.length > 0 && (
           <div className="mt-2">
-            <DnsRouteFailures failures={dnsFailures} mayReadJournal={holds(user, scopes.manageAccess)} />
+            <DnsRouteFailures checking={check.isPending || rechecking(report, "routes")} failures={dnsFailures} mayReadJournal={holds(user, scopes.manageAccess)} />
           </div>
         )}
       </div>
@@ -167,7 +184,7 @@ function serviceTarget(one: ServiceHealth, configs: Config[], may: (scope: strin
   }
 }
 
-function Service({ one, to }: { one: ServiceHealth; to: string | null }) {
+function Service({ one, to, checking }: { checking: boolean; one: ServiceHealth; to: string | null }) {
   const t = useText()
   const language = useLanguage()
   const down = one.faults.length > 0
@@ -189,13 +206,13 @@ function Service({ one, to }: { one: ServiceHealth; to: string | null }) {
       {facts !== "" && <span className={`text-muted ${serviceLine}`}>{facts}</span>}
       {down && (
         <div className={`text-alarm ${serviceLine}`}>
-          {serviceDown(one, t, language)}
+          {serviceDown(one, t, language)} {checking && <CheckSpinner />}
           {one.faults.some(needsModule) && <CopyCommand command="sudo amneziageo-server" />}
         </div>
       )}
       {one.notes.map((note) => (
         <span key={note.code + ":" + note.detail} className={`text-warn ${serviceLine}`}>
-          {serviceNote(note, t)}
+          {serviceNote(note, t)} {checking && <CheckSpinner />}
         </span>
       ))}
     </div>

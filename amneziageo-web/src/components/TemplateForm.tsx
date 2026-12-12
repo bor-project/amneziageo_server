@@ -320,7 +320,7 @@ export function TemplateForm({
           <div className="hidden sm:block" />
         )}
         <DnsOutcome
-          check={check.data}
+          check={check.data} checking={check.isFetching}
           caption="dnsCheck.lineTemplate"
           view="template"
           skip={["standins-off", "outside"]}

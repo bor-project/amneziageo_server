@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Api.Auth;
+using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Api.Firewall;
 using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Auth;
@@ -20,7 +21,7 @@ public static class SubscriptionEndpoints
     {
         ArgumentNullException.ThrowIfNull(routes);
 
-        var group = routes.MapGroup("/api/subscription").RequireScope(Scopes.ManageAccess);
+        var group = routes.MapGroup("/api/subscription").RequireScope(Scopes.ManageAccess).Recheck(ServiceChanges.Subscriptions);
         group.MapGet("/", ReadAsync);
         group.MapPut("/", SaveAsync);
         group.MapPost("/open", OpenAsync);

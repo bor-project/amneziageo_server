@@ -1,3 +1,4 @@
+import { CheckSpinner } from "@/components/CheckSpinner"
 import { useState } from "react"
 import type { MouseEvent, ReactNode } from "react"
 import { Link } from "react-router-dom"
@@ -15,12 +16,14 @@ const width = 440
 // The icon of a level with the list of what the findings say behind it.
 export function DnsMark({
   findings,
+  checking,
   view,
   title,
   everyone,
   members,
 }: {
   findings: DnsFinding[]
+  checking?: boolean
   view: DnsView
   title?: string
   everyone?: (subject: DnsSubject) => boolean
@@ -58,6 +61,7 @@ export function DnsMark({
     <span className="inline-flex shrink-0">
       <button type="button" title={hover} aria-label={hover} onClick={toggle} className="flex items-center">
         <LevelIcon level={level} />
+        {checking && <CheckSpinner />}
       </button>
       {spot !== null && (
         <>
@@ -78,11 +82,13 @@ export function DnsMark({
 // The findings of a draft as lines of a form, each with its list behind the icon.
 export function DnsNotes({
   findings,
+  checking,
   view,
   skip = [],
   members,
 }: {
   findings: DnsFinding[]
+  checking?: boolean
   view: DnsView
   skip?: string[]
   members?: number[]
@@ -108,7 +114,7 @@ export function DnsNotes({
                 {said.rows.length > 0 ? <DnsMark findings={[one]} view={view} /> : <LevelIcon level={one.level} />}
               </span>
             )}
-            <span className="min-w-0 whitespace-normal wrap-anywhere">{said.text}</span>
+            <span className="min-w-0 whitespace-normal wrap-anywhere">{said.text} {checking && one.level !== "hint" && <CheckSpinner />}</span>
           </div>
         )
       })}

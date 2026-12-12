@@ -87,6 +87,8 @@ public sealed record ServicesReport(DateTimeOffset? Checked, IReadOnlyList<Servi
     /// </summary>
     public int PanelPort { get; init; }
 
+    public string[] Checking { get; init; } = [];
+
     public IReadOnlyList<DnsRouteFailure> DnsFailures { get; init; } = [];
 }
 

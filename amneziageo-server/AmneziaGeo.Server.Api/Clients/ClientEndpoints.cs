@@ -1,6 +1,7 @@
 using AmneziaGeo.Server.Core.Tls;
 using System.Net;
 using AmneziaGeo.Server.Api.Auth;
+using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Api.Dns;
 using AmneziaGeo.Server.Api.Rules;
 using AmneziaGeo.Server.Api.Subscriptions;
@@ -44,16 +45,16 @@ public static partial class ClientEndpoints
 
             return await next(context).ConfigureAwait(false);
         });
-        changing.MapPost("/", AddAsync);
-        changing.MapPost("/apply", ApplyAsync);
+        changing.MapPost("/", AddAsync).Recheck(ServiceChecks.Resolver);
+        changing.MapPost("/apply", ApplyAsync).Recheck(ServiceChecks.Resolver);
         changing.MapPost("/import", ImportAsync);
-        changing.MapPost("/switch", SwitchAllAsync);
-        changing.MapPost("/remove", RemoveAllAsync);
-        changing.MapPut("/{id:long}", ChangeAsync);
+        changing.MapPost("/switch", SwitchAllAsync).Recheck(ServiceChecks.Resolver);
+        changing.MapPost("/remove", RemoveAllAsync).Recheck(ServiceChecks.Resolver);
+        changing.MapPut("/{id:long}", ChangeAsync).Recheck(ServiceChecks.Resolver);
         changing.MapPost("/{id:long}/limits/reset", ResetLimitsAsync);
         changing.MapPost("/{id:long}/traffic/reset", ResetTrafficAsync);
-        changing.MapPost("/{id:long}/switch", SwitchAsync);
-        changing.MapDelete("/{id:long}", RemoveAsync);
+        changing.MapPost("/{id:long}/switch", SwitchAsync).Recheck(ServiceChecks.Resolver);
+        changing.MapDelete("/{id:long}", RemoveAsync).Recheck(ServiceChecks.Resolver);
 
         return routes;
     }

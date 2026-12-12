@@ -1,6 +1,7 @@
 using AmneziaGeo.Server.Api.Proxies;
 using System.Security.Cryptography;
 using AmneziaGeo.Server.Api.Auth;
+using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Api.Firewall;
 using AmneziaGeo.Server.Api.Dns;
 using AmneziaGeo.Server.Api.Services;
@@ -36,18 +37,18 @@ public static partial class ConfigEndpoints
         writing.MapPost("/cps/quic", QuicProfile);
         writing.MapPost("/preshared", Preshared);
         writing.MapPost("/import", Import);
-        writing.MapPost("/", AddAsync);
-        writing.MapPost("/apply", ApplyAllAsync);
-        writing.MapPost("/{id:long}/apply", ApplyAsync);
-        writing.MapPost("/{id:long}/switch", SwitchAsync);
-        writing.MapPost("/{id:long}/open", OpenAsync);
+        writing.MapPost("/", AddAsync).Recheck(ServiceChanges.Interface);
+        writing.MapPost("/apply", ApplyAllAsync).Recheck(ServiceChanges.Interface);
+        writing.MapPost("/{id:long}/apply", ApplyAsync).Recheck(ServiceChanges.Interface);
+        writing.MapPost("/{id:long}/switch", SwitchAsync).Recheck(ServiceChanges.Interface);
+        writing.MapPost("/{id:long}/open", OpenAsync).Recheck(ServiceChanges.Interface);
         writing.MapPost("/{id:long}/default", DefaultAsync);
-        writing.MapPut("/{id:long}", ChangeAsync);
+        writing.MapPut("/{id:long}", ChangeAsync).Recheck(ServiceChanges.Interface);
         writing.MapPost("/{id:long}/preview", PreviewAsync);
         writing.MapGet("/{id:long}/pending", PendingAsync);
-        writing.MapPost("/{id:long}/pending/apply", ApplyPendingAsync);
+        writing.MapPost("/{id:long}/pending/apply", ApplyPendingAsync).Recheck(ServiceChanges.Interface);
         writing.MapDelete("/{id:long}/pending", CancelPendingAsync);
-        writing.MapDelete("/{id:long}", RemoveAsync);
+        writing.MapDelete("/{id:long}", RemoveAsync).Recheck(ServiceChanges.Interface);
 
         return routes;
     }

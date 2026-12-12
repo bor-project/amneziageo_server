@@ -1,3 +1,4 @@
+import { recheckDns } from "./dns"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
 import type { DnsMode } from "./dns"
@@ -192,12 +193,12 @@ function useRefreshing<TArgs, TResult>(call: (args: TArgs) => Promise<TResult>) 
   return useMutation({
     mutationFn: call,
     onSuccess: async () => {
+      recheckDns(queryClient)
       await queryClient.invalidateQueries({ queryKey: ["templates"] })
       await queryClient.invalidateQueries({ queryKey: ["template-defaults"] })
       await queryClient.invalidateQueries({ queryKey: ["clients"] })
       await queryClient.invalidateQueries({ queryKey: ["presets"] })
       await queryClient.invalidateQueries({ queryKey: ["client-config"] })
-      await queryClient.invalidateQueries({ queryKey: ["dns-conflicts"] })
     },
   })
 }

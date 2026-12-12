@@ -79,15 +79,16 @@ public sealed class DnsRoutes : IDnsUpstream, IDisposable
         string name, IPAddress? client, string? inbound, CancellationToken ct) =>
         CheckAsync(Select(name, client, inbound), name, ct);
 
-    public Task CheckAppliedAsync(RoutePlan plan, CancellationToken ct)
+    public Task CheckAppliedAsync(RoutePlan plan, CancellationToken ct, bool retryFailures = false, bool force = false)
     {
-        if (ReferenceEquals(_checked, plan))
+        if (!force && !retryFailures && ReferenceEquals(_checked, plan))
         {
             return Task.CompletedTask;
         }
 
         var paths = DnsRouting.Applied(plan).Where(one => one.Path is not null).DistinctBy(one => one.Path!.Key).ToArray();
-        var pending = paths.Where(one => !_checkedPaths.Contains(one.Path!.Key)).ToArray();
+        var pending = paths.Where(one => force || !_checkedPaths.Contains(one.Path!.Key)
+            || (retryFailures && _failures.Failed(one.Path!.Key))).ToArray();
         _checkedPaths = paths.Select(one => one.Path!.Key).ToHashSet(StringComparer.Ordinal);
         _checked = plan;
 

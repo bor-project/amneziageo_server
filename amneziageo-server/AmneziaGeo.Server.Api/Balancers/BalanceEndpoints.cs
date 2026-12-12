@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Api.Auth;
+using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Api.Configs;
 using AmneziaGeo.Server.Api.Dns;
 using AmneziaGeo.Server.Api.Rules;
@@ -26,7 +27,7 @@ public static class BalanceEndpoints
         reading.MapGet("/", ListAsync);
         reading.MapGet("/{id:long}", FindAsync);
 
-        var writing = routes.MapGroup("/api/balancers").RequireScope(Scopes.ManageRouting);
+        var writing = routes.MapGroup("/api/balancers").RequireScope(Scopes.ManageRouting).Recheck(ServiceChanges.Routing);
         writing.MapGet("/draft", Draft);
         writing.MapPost("/", AddAsync);
         writing.MapPut("/{id:long}", ChangeAsync);

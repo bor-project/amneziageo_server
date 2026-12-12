@@ -1,3 +1,4 @@
+import { CheckSpinner } from "@/components/CheckSpinner"
 import { complaint } from "@/api/auth"
 import { useOpenPort, useTunnelFirewall } from "@/api/firewall"
 import type { PortOwner, TunnelFirewallCheck } from "@/api/firewall"
@@ -52,6 +53,7 @@ export function TunnelFirewallAccess({
                     inbound: check.interface, source: check.source, destination: check.destination,
                     protocol: check.protocol.toUpperCase(), port: check.port,
                   })}
+                  {status.isFetching && <CheckSpinner />}
                   <CopyCommand command={command} />
                 </li>
               )

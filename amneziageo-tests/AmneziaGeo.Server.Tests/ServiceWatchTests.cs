@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -286,12 +287,47 @@ public class ServiceWatchTests
     }
 
     [Fact]
+    public async Task ConcurrentSavesCoalesceAndLaterSavesStayQueued()
+    {
+        var changes = new ServiceChanges();
+        var first = changes.Request(ServiceChecks.Resolver);
+        Assert.Same(first, changes.Request(ServiceChecks.Endpoint));
+        var batch = await changes.NextAsync(CancellationToken.None).ConfigureAwait(false);
+        Assert.Equal(["dns", "endpoint"], batch.Kinds);
+        var later = changes.Request(ServiceChecks.Resolver);
+        Assert.NotSame(first, later);
+        changes.Complete();
+        batch.Completion.SetResult(true);
+        Assert.True(await first.ConfigureAwait(false));
+        Assert.False(later.IsCompleted);
+        Assert.Equal(["dns"], changes.Checking);
+        var next = await changes.NextAsync(CancellationToken.None).ConfigureAwait(false);
+        changes.Complete();
+        next.Completion.SetResult(true);
+        Assert.True(await later.ConfigureAwait(false));
+        Assert.Empty(changes.Checking);
+    }
+
+    [Fact]
+    public void HealthyServicesWithoutDeadlinesStayIdle()
+    {
+        Assert.Equal(Timeout.InfiniteTimeSpan, ServiceWatch.NextDeadline(ServicesReport.None, Now));
+        var facts = Fine(Awg1) with { Certificates = [new CertificateFacts("test", Now.AddDays(15), string.Empty)] };
+        var report = new ServicesReport(Now, ServiceChecks.Of(facts, Now));
+        Assert.Equal(TimeSpan.FromDays(1) + TimeSpan.FromSeconds(1), ServiceWatch.NextDeadline(report, Now));
+    }
+
+    [Fact]
     public async Task TheWatchSaysWhenAFrontFallsOverAndWhenItWorksAgain()
     {
         using var bench = new Bench(now: Now);
         using var place = new Place();
+        var link = NetworkInterface.GetAllNetworkInterfaces()
+            .OrderByDescending(one => one.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+            .Select(one => one.Name)
+            .First(name => ConfigRules.CheckName(name) is null);
         var endpoint = (await bench.Configs.AddAsync(
-            ConfigDefaults.Fresh("lo") with { Host = "vpn.example.org", Address = ["10.8.0.1/24"], WebSocket = true, ServicesPort = Free() },
+            ConfigDefaults.Fresh(link) with { Host = "vpn.example.org", Address = ["10.8.0.1/24"], WebSocket = true, ServicesPort = Free() },
             CancellationToken.None)).Record!;
         using var front = new TcpListener(IPAddress.Loopback, ConfigServices.Front(endpoint));
         front.Start();
@@ -344,17 +380,23 @@ public class ServiceWatchTests
             Assert.Equal([new ServiceFault(ServiceChecks.FrontFell, "wstunnel ended with code 1")], fallen.Services[1].Faults);
             Assert.Equal(Now.AddSeconds(30), fallen.Services[1].Since);
             Assert.Equal(Now, fallen.Services[0].Since);
-            Assert.Equal("1 of 2 down: endpoint lo (front-fell)\n", written);
+            Assert.Equal($"1 of 2 down: endpoint {link} (front-fell)\n", written);
             Assert.True(again.Services[1].Works);
             Assert.Equal(Now.AddSeconds(60), again.Services[1].Since);
             Assert.Same(again, watch.Report);
             Assert.Equal(
                 [
-                    "Warning the service endpoint lo is down: front-fell (wstunnel ended with code 1)",
-                    "Information the service endpoint lo works again",
+                    $"Warning the service endpoint {link} is down: front-fell (wstunnel ended with code 1)",
+                    $"Information the service endpoint {link} works again",
                 ],
                 heard.Lines);
             Assert.Equal(["ufw status verbose"], tools.Calls);
+            await watch.StartAsync(CancellationToken.None).ConfigureAwait(false);
+            var pending = watch.Changes.Request("manual");
+            Assert.True(await pending.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false));
+            Assert.Empty(watch.Report.Checking);
+            Assert.Equal(["ufw status verbose", "ufw status verbose"], tools.Calls);
+            await watch.StopAsync(CancellationToken.None).ConfigureAwait(false);
         }
         finally
         {

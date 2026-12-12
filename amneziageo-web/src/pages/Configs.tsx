@@ -1,3 +1,4 @@
+import { CheckSpinner } from "@/components/CheckSpinner"
 import { useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { complaint } from "@/api/auth"
@@ -29,7 +30,7 @@ export function Configs() {
   const turn = useSwitchConfig()
   const [faults, setFaults] = useState<Record<number, string>>({})
   const may = holds(user, scopes.manageInterfaces)
-  const report = useDnsConflicts().data
+  const { data: report, isFetching: checkingDns } = useDnsConflicts()
   const find = params.get("find") ?? ""
   const all = configs.data ?? []
   const shown = all.filter((one) => matches(one, find))
@@ -114,7 +115,7 @@ export function Configs() {
                       {t("configs.default").toLowerCase()}
                     </span>
                   )}
-                  <DnsMark findings={findingsOf(report, "config", one.id)} view="config" />
+                  <DnsMark checking={checkingDns} findings={findingsOf(report, "config", one.id)} view="config" />
                 </span>
               ),
             },
@@ -195,7 +196,7 @@ function Closed({ one }: { one: Config }) {
       <span>
         {closed.length === 2
           ? t("configs.closedBoth", { udp: closed[0], tcp: closed[1] })
-          : t("configs.closedOne", { port: closed[0] })}
+          : t("configs.closedOne", { port: closed[0] })} {(udp.isFetching || tcp.isFetching) && <CheckSpinner />}
       </span>
       {able && (
         <button

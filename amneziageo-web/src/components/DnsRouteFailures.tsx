@@ -1,3 +1,4 @@
+import { CheckSpinner } from "@/components/CheckSpinner"
 import { Link } from "react-router-dom"
 import type { DnsRouteFailure } from "@/api/dns"
 import { useText } from "@/i18n"
@@ -11,7 +12,8 @@ const sourceNames: Record<DnsRouteFailure["source"]["kind"], TextKey> = {
   system: "dns.system",
 }
 
-export function DnsRouteFailures({ failures, mayReadJournal }: {
+export function DnsRouteFailures({ failures, mayReadJournal, checking }: {
+  checking: boolean
   failures: DnsRouteFailure[]
   mayReadJournal: boolean
 }) {
@@ -45,7 +47,7 @@ export function DnsRouteFailures({ failures, mayReadJournal }: {
                   <div className="text-xs text-muted">{[path, failure.servers.join(", ")].filter(Boolean).join(" · ")}</div>
                 )}
                 <div className={`text-xs ${tone}`}>
-                  {t(warning ? "dns.routeWarning" : "dns.routeUnavailable")} · {failure.detail}
+                  {t(warning ? "dns.routeWarning" : "dns.routeUnavailable")} · {failure.detail} {checking && <CheckSpinner />}
                 </div>
               </div>
               {to !== null && (

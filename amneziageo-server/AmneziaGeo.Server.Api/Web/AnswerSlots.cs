@@ -34,7 +34,7 @@ public sealed class AnswerSlots : IDisposable
     /// <summary>
     /// Answers a request once a slot is free.
     /// </summary>
-    public async Task AnswerAsync(Func<Task> answer, CancellationToken ct)
+    public async Task AnswerAsync(Func<Task> answer, CancellationToken ct, HttpResponse? events = null)
     {
         ArgumentNullException.ThrowIfNull(answer);
 
@@ -46,13 +46,31 @@ public sealed class AnswerSlots : IDisposable
         }
 
         await _free.WaitAsync(ct).ConfigureAwait(false);
+        var released = 0;
         try
         {
+            events?.OnStarting(() =>
+            {
+                if (events.ContentType?.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    Release();
+                }
+
+                return Task.CompletedTask;
+            });
             await answer().ConfigureAwait(false);
         }
         finally
         {
-            _free.Release();
+            Release();
+        }
+
+        void Release()
+        {
+            if (Interlocked.Exchange(ref released, 1) == 0)
+            {
+                _free.Release();
+            }
         }
     }
 
@@ -77,7 +95,9 @@ public static class AnswerGate
         var slots = app.Services.GetRequiredService<AnswerSlots>();
         app.Use((context, next) => PanelServices.AsksHealth(context.Request.Path, context.Connection.RemoteIpAddress)
             ? next(context)
-            : slots.AnswerAsync(() => next(context), context.RequestAborted));
+            : slots.AnswerAsync(() => next(context), context.RequestAborted,
+                context.Request.Path.Value?.EndsWith("/api/overview/services/events", StringComparison.OrdinalIgnoreCase) == true
+                    ? context.Response : null));
 
         return app;
     }

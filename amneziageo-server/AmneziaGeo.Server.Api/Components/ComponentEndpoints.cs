@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AmneziaGeo.Server.Api.Auth;
+using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Routing.Host;
 
@@ -11,7 +12,7 @@ internal static class ComponentEndpoints
     {
         var group = routes.MapGroup("/api/components").RequireScope(Scopes.ReadState);
         group.MapGet("", ReadAsync);
-        group.MapPost("/{role}/{action}", ChangeAsync).RequireScope(Scopes.ManageAccess);
+        group.MapPost("/{role}/{action}", ChangeAsync).RequireScope(Scopes.ManageAccess).Recheck(ServiceChanges.Components);
 
         return routes;
     }

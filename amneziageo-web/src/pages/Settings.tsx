@@ -197,6 +197,7 @@ function Editor({ settings, may, managesUpdates, part }: { settings: Panel; may:
                 <PortNote
                   port={portLabel}
                   state={port.data?.state}
+                  checking={port.isFetching}
                   ahead={ahead}
                   able={able}
                   manual={manual(t, reach, portLabel, "settings.portClosed")}
