@@ -61,21 +61,21 @@ public sealed class FederationPublicProfileTests
         var recipient = Guid.NewGuid();
         var link = new FederationCredentials("test-link", key.ExportSubjectPublicKeyInfo());
         var sync = new FederationReplicaSync(null!, null!, new FederationSignatures(NullLogger<FederationSignatures>.Instance),
-            null!, null!, TimeProvider.System, NullLogger<FederationReplicaSync>.Instance);
+            null!, null!, TimeProvider.System, NullLogger<FederationReplicaSync>.Instance, null!);
         var hash = Base64Url.EncodeToString(RefreshTokenStore.Fingerprint("test-public-grant"));
         var profile = new FederationPublicProfile(123, Curve25519.Create().PublicKey,
             Curve25519.Create().PublicKey, "vpn.example.test", 443, ["10.0.0.2/32"], ["0.0.0.0/0"], ["1.1.1.1"], 1300, 25);
-        var doc = new FederationReplicaDocument(hash, Role: "configs", PublicProfiles: [profile]);
+        var doc = new FederationReplicaDocument(hash, Role: "amnezia", PublicProfiles: [profile]);
         var wire = new FederationReplicaMessage(3, identity.ServerId, recipient, link.LinkId, 17,
             now, FederationSignatures.NewNonce(), null, [doc]);
         var signed = FederationSignatures.SignDocument(identity, wire);
-        var receive = State("""[{"role":"configs","direction":"receive"}]""");
-        var send = State("""[{"role":"configs","direction":"send"}]""");
+        var receive = State("""[{"role":"amnezia","profiles":true,"direction":"receive"}]""");
+        var send = State("""[{"role":"amnezia","profiles":true,"direction":"send"}]""");
         var updates = State("""[{"role":"updates","direction":"both"}]""");
 
-        Assert.True(FederationReplicaSync.CanSendPublic(send, "configs"));
-        Assert.False(FederationReplicaSync.CanSendOriginals(send, "configs"));
-        Assert.False(FederationReplicaSync.CanSendPublic(receive, "configs"));
+        Assert.True(FederationReplicaSync.CanSendPublic(send, "amnezia"));
+        Assert.False(FederationReplicaSync.CanSendOriginals(send, "amnezia"));
+        Assert.False(FederationReplicaSync.CanSendPublic(receive, "amnezia"));
         Assert.False(FederationReplicaSync.CanSendPublic(updates, "updates"));
         Assert.NotNull(sync.Verify(signed, receive, link, 3, recipient, null, now));
         Assert.Null(sync.Verify(signed, send, link, 3, recipient, null, now));

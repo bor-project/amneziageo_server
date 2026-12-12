@@ -225,6 +225,7 @@ releases a hold with `POST` or `DELETE /sub/<id>/hold`, an `X-Hwid` header and t
 ### Replicate a publication
 
 Link this service under the **Subscriptions** role using the [federation CLI](configurations.md#replicate-with-linked-servers).
-Grant a linked recipient access to a local publication to share all its profiles through one backup
-subscription URL. The recipient tracks updates to the publication and can serve the last accepted copy
-during a temporary outage. The original subscription URL and device hold access remain with the issuer.
+Use `grant-public` to share public details for every profile in a publication. A trusted server
+can only receive these details. Full copies require **Own server** on both ends and a separate
+`grant` for the publication. The recipient tracks updates and can serve the last accepted snapshot
+for up to 24 hours during an outage. The original URL and device hold access remain with the issuer.

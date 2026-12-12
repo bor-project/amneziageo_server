@@ -64,7 +64,7 @@ internal static class FederationRecoveryAdmin
         return Results.Ok(new { issued.Code, issued.ExpiresAt, RecoveryPath = http.Request.PathBase.Add("/api/federation/recovery").Value });
     }
 
-    private static string? AllowedRole(SubscriptionState subscriptions) => subscriptions.Current.IsEnabled ? null : "configs";
+    private static string? AllowedRole(SubscriptionState subscriptions) => subscriptions.Current.IsEnabled ? null : "amnezia";
 
     private static IResult Refuse(int status, string error, string message) =>
         Results.Json(new Failure(error, message), statusCode: status);

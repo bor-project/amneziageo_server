@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using AmneziaGeo.Server.Api.ClientUpdates;
 using AmneziaGeo.Server.Api.Components;
+using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Host;
@@ -16,7 +17,8 @@ internal sealed class FederationCatalogs(
     ClientUpdateState updates,
     SubscriptionState subscriptions,
     ComponentRuntime components,
-    ILogger<FederationCatalogs> logger) : IFederationCatalogSource
+    ILogger<FederationCatalogs> logger,
+    ServiceServer? services = null) : IFederationCatalogSource
 {
     internal const int MaxItems = FederationCatalogContract.MaxItems;
 
@@ -24,7 +26,7 @@ internal sealed class FederationCatalogs(
     {
         var requested = roles.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         var standalone = requested.Contains("updates", StringComparer.Ordinal) && updates.Store is null
-            || requested.Any(role => role is "subscriptions" or "configs") && !LocalSubscription();
+            || requested.Contains("subscriptions", StringComparer.Ordinal) && !LocalSubscription();
         var installed = standalone ? await ComponentsAsync(ct).ConfigureAwait(false) : ComponentCatalog.Empty;
         var catalogs = new List<FederationCatalog>(requested.Length);
         foreach (var role in requested)
@@ -35,7 +37,7 @@ internal sealed class FederationCatalogs(
                 "amnezia" => await ReadVpnAsync(ct).ConfigureAwait(false),
                 "updates" => ReadUpdates(installed.Updates, ct),
                 "subscriptions" => ReadSubscriptionService(role, installed.Subscriptions),
-                "configs" => ReadSubscriptionService(role, installed.Configs),
+                "proxy" => await ReadProxiesAsync(ct).ConfigureAwait(false),
                 _ => throw new ArgumentOutOfRangeException(nameof(roles)),
             });
         }
@@ -69,6 +71,34 @@ internal sealed class FederationCatalogs(
         }
 
         return new FederationCatalog("amnezia", items.Count > 0, [.. items]);
+    }
+
+    private async Task<FederationCatalog> ReadProxiesAsync(CancellationToken ct)
+    {
+        var endpoints = db.TransportProxies.AsNoTracking()
+            .Where(item => item.IsEnabled && item.Hosted && item.Host != string.Empty)
+            .OrderBy(item => item.Position).ThenBy(item => item.Id)
+            .Select(item => new { item.Id, item.Host, item.Port, item.Transport, item.AllowAnonymous })
+            .AsAsyncEnumerable();
+        var items = new List<FederationCatalogItem>(MaxItems);
+        var faults = services?.Faults;
+        await foreach (var endpoint in endpoints.WithCancellation(ct).ConfigureAwait(false))
+        {
+            if (faults?.ContainsKey(-endpoint.Id) == true || FederationCatalogContract.Host(endpoint.Host) is not { } address
+                || !FederationCatalogContract.Port(endpoint.Port) || endpoint.Transport is not ("websocket" or "http" or "xhttp" or "quic"))
+            {
+                continue;
+            }
+
+            items.Add(new FederationCatalogItem(endpoint.Id.ToString(CultureInfo.InvariantCulture), address, endpoint.Port,
+                Transport: endpoint.Transport, RequiresAuth: !endpoint.AllowAnonymous));
+            if (items.Count == MaxItems)
+            {
+                break;
+            }
+        }
+
+        return new FederationCatalog("proxy", items.Count > 0, [.. items]);
     }
 
     private FederationCatalog ReadUpdates(ComponentStatus standalone, CancellationToken ct)

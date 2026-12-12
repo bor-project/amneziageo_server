@@ -32,6 +32,11 @@ internal static class StandaloneFederationCommands
         var pairing = services.GetRequiredService<FederationPairing>();
         var store = services.GetRequiredService<FederationStore>();
         var options = services.GetRequiredService<StandaloneFederationOptions>();
+        if (!FederationProtocol.Known(options.Role))
+        {
+            return Refuse("Configuration exchange is managed by the AmneziaGeo server.");
+        }
+
         switch (args)
         {
             case ["federation", "invite", var address, var direction]:
@@ -41,9 +46,15 @@ internal static class StandaloneFederationCommands
             case ["federation", "inspect", var file]:
                 return Show(await pairing.InspectAsync(new FederationInspectRequest(await ReadFileAsync(file, ct).ConfigureAwait(false)),
                     ct).ConfigureAwait(false), Print);
-            case ["federation", "pair", var address, var direction, var file]:
+            case ["federation", "pair", var address, var direction, var file, .. var requested]:
+                if (requested.Length > 1)
+                {
+                    return Refuse("Specify one component.");
+                }
+
+                var role = requested.Length == 1 ? requested[0] : options.Role;
                 var paired = await pairing.PairAsync(new FederationPairRequest(await ReadFileAsync(file, ct).ConfigureAwait(false),
-                    address, [new FederationRole(options.Role, direction)]), ct, requireSigning: true).ConfigureAwait(false);
+                    address, [new FederationRole(role, direction)]), ct, requireSigning: true).ConfigureAwait(false);
                 return Show(paired, Print);
             case ["federation", "list"]:
                 var sync = services.GetRequiredService<FederationSync>();
@@ -57,27 +68,27 @@ internal static class StandaloneFederationCommands
             case ["federation", "policy", var id, .. var changes] when Guid.TryParse(id, out var peerId):
                 return await PolicyAsync(services, peerId, changes, ct).ConfigureAwait(false);
             case ["federation", "recovery-list", var id]
-                when options.IsEnabled && options.Role is ("subscriptions" or "configs") && Guid.TryParse(id, out var peerId):
+                when options.IsEnabled && options.Role == "subscriptions" && Guid.TryParse(id, out var peerId):
                 var recovery = services.GetRequiredService<FederationRecovery>();
                 Print(await recovery.ListAsync(peerId, ct, options.Role).ConfigureAwait(false));
                 return 0;
             case ["federation", "recovery-approve", var id, var replicaId, var member, var revision, var challenge]
-                when options.IsEnabled && options.Role is ("subscriptions" or "configs") && Guid.TryParse(id, out var peerId):
+                when options.IsEnabled && options.Role == "subscriptions" && Guid.TryParse(id, out var peerId):
                 return await ApproveAsync(services, options.Role, peerId, replicaId, member, revision, challenge, ct).ConfigureAwait(false);
             case ["federation", ("grant" or "grant-public") and var command, var id, var file]
-                when options.Role is ("subscriptions" or "configs") && Guid.TryParse(id, out var peerId):
+                when options.Role == "subscriptions" && Guid.TryParse(id, out var peerId):
                 return await GrantAsync(services, options, peerId, file, ct, command == "grant-public").ConfigureAwait(false);
             case ["federation", ("revoke" or "revoke-public") and var command, var id, var file]
-                when options.Role is ("subscriptions" or "configs") && Guid.TryParse(id, out var peerId):
+                when options.Role == "subscriptions" && Guid.TryParse(id, out var peerId):
                 return await RevokeAsync(services, options.Role, peerId, file, ct, command == "revoke-public").ConfigureAwait(false);
             default:
                 var usage = """
                     federation invite <https-address> <send|receive|both>
                     federation inspect <invitation-file>
-                    federation pair <https-address> <send|receive|both> <invitation-file>
+                    federation pair <https-address> <send|receive|both> <invitation-file> [role]
                     federation list | refresh <peer-id> | remove <peer-id>
                     federation policy <peer-id> [--auto|--manual]
-                    federation policy <peer-id> <role> <send-catalog|receive-catalog|trusted|receive-replicas|serve-replicas|allow-recovery> <on|off>
+                    federation policy <peer-id> <role> <send-catalog|receive-catalog|publish-to-clients|own|receive-replicas|serve-replicas|allow-recovery> <on|off>
                     """;
                 return Refuse(options.Role == "updates" ? usage
                     : usage + "\nfederation grant|grant-public|revoke|revoke-public <peer-id> <publication-id-file>"
@@ -121,7 +132,9 @@ internal static class StandaloneFederationCommands
             }
 
             var policy = EditPolicy(state.Policy, changes);
-            if (policy is null || !policy.IsValidFor(state.Peer.RolesJson))
+            if (policy is null || !policy.IsValidFor(state.Peer.RolesJson)
+                || !await services.GetRequiredService<IFederationAvailability>().AllowsEditAsync(state.Policy, policy, ct)
+                    .ConfigureAwait(false))
             {
                 return Refuse("The setting is invalid for the linked role or direction.");
             }
@@ -155,9 +168,10 @@ internal static class StandaloneFederationCommands
         var enabled = value == "on";
         var edited = setting switch
         {
-            "send-catalog" => selected with { SendCatalog = enabled },
+            "send-catalog" => selected with { SendCatalog = enabled, PublishToClients = enabled && selected.PublishToClients },
+            "publish-to-clients" => selected with { PublishToClients = enabled },
             "receive-catalog" => selected with { ReceiveCatalog = enabled },
-            "trusted" => selected with { Trusted = enabled },
+            "own" => selected with { Own = enabled, AllowRecovery = enabled && selected.AllowRecovery },
             "receive-replicas" => selected with
             {
                 ReceiveReplicas = enabled, ServeReplicas = enabled && selected.ServeReplicas, AllowRecovery = enabled && selected.AllowRecovery,
@@ -202,7 +216,7 @@ internal static class StandaloneFederationCommands
         {
             return Refuse(publicOnly
                 ? "The signed link does not allow sending publications in this direction."
-                : "The signed link does not allow sending originals. Check the role direction and trusted setting.");
+                : "The signed link does not allow sending originals. Check the role direction and ownership setting.");
         }
 
         var id = await ReadFileAsync(file, ct).ConfigureAwait(false);
@@ -213,8 +227,7 @@ internal static class StandaloneFederationCommands
             return Refuse("The enabled local publication was not found.");
         }
 
-        var version = publicOnly ? FederationReplicaSync.PublicVersion : FederationReplicaSync.ExpandedVersion;
-        if (StandaloneFederationSource.Document(string.Empty, publication, version, options.Role, publicOnly) is null)
+        if (StandaloneFederationSource.Document(string.Empty, publication, publicOnly) is null)
         {
             return Refuse("The publication contains an invalid or oversized configuration.");
         }
@@ -230,17 +243,9 @@ internal static class StandaloneFederationCommands
         {
             Console.WriteLine(new Uri(address, $"api/federation/public/{options.Role}/{token}").AbsoluteUri);
         }
-        else if (options.Role == "subscriptions")
-        {
-            Console.WriteLine(new Uri(address, $"api/federation/subscriptions/{token}").AbsoluteUri);
-        }
         else
         {
-            foreach (var member in publication.Configs)
-            {
-                var memberId = member.MemberId.ToString(CultureInfo.InvariantCulture);
-                Console.WriteLine(new Uri(address, $"api/federation/configs/{token}/{memberId}").AbsoluteUri);
-            }
+            Console.WriteLine(new Uri(address, $"api/federation/subscriptions/{token}").AbsoluteUri);
         }
 
         return 0;

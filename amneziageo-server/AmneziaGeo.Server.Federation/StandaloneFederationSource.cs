@@ -11,7 +11,7 @@ internal sealed class StandaloneFederationSource(
     : IFederationCatalogSource, IFederationAvailability, IFederationReplicaSource
 {
     Task<string[]> IFederationAvailability.ReadAsync(CancellationToken ct) =>
-        Task.FromResult<string[]>(options.IsEnabled ? [options.Role] : []);
+        Task.FromResult<string[]>(FederationProtocol.Known(options.Role) ? [options.Role] : []);
 
     Task<FederationCatalog[]> IFederationCatalogSource.ReadAsync(IEnumerable<string> roles, CancellationToken ct) =>
         Task.FromResult(roles.Select(role => role == options.Role && options.IsEnabled
@@ -21,25 +21,24 @@ internal sealed class StandaloneFederationSource(
     public async Task<FederationReplicaDocument[]> BuildAsync(FederationExchangeState state, int version, CancellationToken ct)
     {
         if (state.Credentials is not { } link || !options.IsEnabled
-            || version == FederationReplicaSync.LegacyVersion && options.Role == "configs")
+            || version != FederationReplicaSync.PublicVersion || options.Role != "subscriptions")
         {
             return [];
         }
 
         var full = FederationReplicaSync.CanSendOriginals(state, options.Role);
-        var publicOnly = version == FederationReplicaSync.PublicVersion && FederationReplicaSync.CanSendPublic(state, options.Role);
+        var publicOnly = FederationReplicaSync.CanSendPublic(state, options.Role);
         var rows = await ReadGrantsAsync(state.Peer.Id, link.LinkId, full, publicOnly, ct).ConfigureAwait(false);
         var documents = new List<FederationReplicaDocument>(rows.Length);
         foreach (var grant in rows)
         {
             var publication = await publications.ReadPublicationAsync(grant.PublicationId, ct).ConfigureAwait(false);
-            if (publication is not { IsEnabled: true, Configs.Count: > 0 }
-                || version == FederationReplicaSync.LegacyVersion && publication.Configs.Count != 1)
+            if (publication is not { IsEnabled: true, Configs.Count: > 0 })
             {
                 continue;
             }
 
-            var document = Document(grant.TokenHash, publication, version, options.Role, grant.PublicOnly);
+            var document = Document(grant.TokenHash, publication, grant.PublicOnly);
             if (document is null)
             {
                 throw new InvalidDataException("A federated publication contains an invalid or oversized configuration.");
@@ -67,12 +66,11 @@ internal sealed class StandaloneFederationSource(
     }
 
     internal static FederationReplicaDocument? Document(
-        string tokenHash, SubscriptionPublication publication, int version, string role, bool publicOnly = false)
+        string tokenHash, SubscriptionPublication publication, bool publicOnly)
     {
-        var deliveryRole = role == "configs" ? role : null;
         if (publicOnly)
         {
-            if (version != FederationReplicaSync.PublicVersion || publication.Configs.Count is < 1 or > FederationStore.MaxReplicaMembers)
+            if (publication.Configs.Count is < 1 or > FederationStore.MaxReplicaMembers)
             {
                 return null;
             }
@@ -88,13 +86,13 @@ internal sealed class StandaloneFederationSource(
                 profiles.Add(profile);
             }
 
-            var document = new FederationReplicaDocument(tokenHash, null, Role: deliveryRole, PublicProfiles: [.. profiles]);
+            var document = new FederationReplicaDocument(tokenHash, null, PublicProfiles: [.. profiles]);
             return FederationReplicaSync.ValidPublicDocument(document) ? document : null;
         }
 
         var feed = new ClientFeed(publication.Configs.Select(item => item.Link).ToArray(), 0, 0, 0);
-        var members = version == FederationReplicaSync.LegacyVersion ? null : publication.Configs.Select(item => item.MemberId).ToArray();
+        var members = publication.Configs.Select(item => item.MemberId).ToArray();
         return FederationReplicaFormat.Links(feed.Body, members) is null ? null
-            : new FederationReplicaDocument(tokenHash, feed.Body, members, deliveryRole);
+            : new FederationReplicaDocument(tokenHash, feed.Body, members);
     }
 }

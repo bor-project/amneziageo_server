@@ -31,62 +31,29 @@ public sealed partial class FederationStore
 
                 await RecoveryTickets(peerId, linkId).ExecuteDeleteAsync(ct).ConfigureAwait(false);
                 var incoming = requested.Roles.Where(role => role.ReceiveReplicas).Select(role => role.Role).ToArray();
-                await ReplicaRows(peerId, linkId).Where(row => !incoming.Contains(row.Role)).ExecuteDeleteAsync(ct).ConfigureAwait(false);
+                var originals = requested.Roles.Where(role => role.ReceiveReplicas && role.Own).Select(role => role.Role).ToArray();
+                await ReplicaRows(peerId, linkId).Where(row => !originals.Contains(row.Role)).ExecuteDeleteAsync(ct).ConfigureAwait(false);
                 await PublicReplicaRows(peerId, linkId).Where(row => !incoming.Contains(row.Role)).ExecuteDeleteAsync(ct).ConfigureAwait(false);
                 await RetireGrantsAsync(peerId, linkId, original, requested, ct).ConfigureAwait(false);
                 return true;
             },
             ct);
 
-    public Task PreserveStandaloneTrustAsync(string role, CancellationToken ct) =>
-        _db.AloneAsync(
-            async () =>
-            {
-                if (role is not ("subscriptions" or "configs"))
-                {
-                    return;
-                }
-
-                var ids = await _db.Database.SqlQueryRaw<Guid>(
-                    """
-                    SELECT DISTINCT peer.Id AS Value
-                    FROM FederationPeers AS peer
-                    JOIN FederationPublicationGrants AS grant ON grant.PeerId = peer.Id AND grant.LinkId = peer.LinkId
-                    WHERE peer.PolicyRevision = 0 AND peer.PolicyJson IS NULL AND peer.PeerKey IS NOT NULL
-                    """).ToArrayAsync(ct).ConfigureAwait(false);
-                var peers = await _db.Set<FederationPeerEntity>().AsNoTracking()
-                    .Where(peer => ids.Contains(peer.Id)).ToArrayAsync(ct).ConfigureAwait(false);
-                foreach (var peer in peers)
-                {
-                    var current = ReadPolicy(peer);
-                    if (!current.Roles.Any(paired => paired.Role == role && paired.SendCatalog))
-                    {
-                        continue;
-                    }
-
-                    var roles = current.Roles.Select(paired => paired.Role == role ? paired with { Trusted = true } : paired);
-                    var json = JsonSerializer.Serialize(roles, FederationPeerPolicy.Json);
-                    await Link(peer.Id, peer.LinkId!, 0).Where(row => row.PolicyJson == null)
-                        .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.PolicyJson, json), ct).ConfigureAwait(false);
-                }
-            },
-            ct);
-
     private async Task RetireGrantsAsync(Guid peerId, string linkId, FederationPeerPolicy original, FederationPeerPolicy policy,
         CancellationToken ct)
     {
-        var trusted = policy.Roles.Where(role => role.Trusted).Select(role => role.Role).ToArray();
-        if (!trusted.Contains("subscriptions", StringComparer.Ordinal))
+        var own = policy.Roles.Where(role => role.Own).Select(role => role.Role).ToArray();
+        if (!own.Contains("subscriptions", StringComparer.Ordinal))
         {
             await ReplicaGrants(peerId, linkId).ExecuteDeleteAsync(ct).ConfigureAwait(false);
         }
 
         await _db.Set<FederationReplicaSelectionEntity>()
             .Where(item => item.PeerId == peerId && item.LinkId == linkId
-                && (item.Role == "configs" || item.Role == "subscriptions") && !trusted.Contains(item.Role))
+                && (item.Role == "amnezia" || item.Role == "subscriptions") && !own.Contains(item.Role))
             .ExecuteDeleteAsync(ct).ConfigureAwait(false);
 
-        if (trusted.Length == 0 && original.Roles.Any(role => role.Trusted)
+        if (!own.Contains("subscriptions", StringComparer.Ordinal) && original.Roles.Any(role => role.Role == "subscriptions" && role.Own)
             && await _db.Database.SqlQueryRaw<int>(
                 "SELECT 1 AS Value FROM sqlite_master WHERE type = 'table' AND name = 'FederationPublicationGrants'")
                 .AnyAsync(ct).ConfigureAwait(false))

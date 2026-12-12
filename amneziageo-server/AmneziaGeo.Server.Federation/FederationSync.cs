@@ -10,8 +10,8 @@ internal sealed record FederationExchangeAnswer(
 internal sealed record FederationSyncReply(int Status, FederationSignedMessage? Data = null);
 
 internal sealed class FederationSync(
-    FederationStore store, FederationTransport transport, FederationSignatures signatures, IFederationCatalogSource catalogs,
-    TimeProvider time, ILogger<FederationSync> logger, FederationReplicaSync? replicas = null)
+    FederationStore store, IFederationTransport transport, FederationSignatures signatures, IFederationCatalogSource catalogs,
+    IFederationAvailability availability, TimeProvider time, ILogger<FederationSync> logger, FederationReplicaSync? replicas = null)
 {
     internal static readonly TimeSpan CacheLifetime = TimeSpan.FromHours(24);
 
@@ -34,7 +34,7 @@ internal sealed class FederationSync(
         }
 
         var started = time.GetUtcNow();
-        var error = await ExchangeAsync(state, link, ct).ConfigureAwait(false);
+        var (error, consent) = await ExchangeAsync(state, link, ct).ConfigureAwait(false);
         await store.RecordExchangeAttemptAsync(state.Peer.Id, link.LinkId, started, error, ct, state.Policy.Revision)
             .ConfigureAwait(false);
         if (replicas is not null)
@@ -43,9 +43,9 @@ internal sealed class FederationSync(
             {
                 await replicas.ClearAsync(state.Peer.Id, link.LinkId, started, ct, state.Policy.Revision).ConfigureAwait(false);
             }
-            else
+            else if (error is null)
             {
-                await replicas.RefreshAsync(state, ct).ConfigureAwait(false);
+                await replicas.RefreshAsync(state, ct, consent).ConfigureAwait(false);
             }
         }
 
@@ -83,15 +83,17 @@ internal sealed class FederationSync(
             return new FederationSyncReply(StatusCodes.Status409Conflict);
         }
 
+        var consent = replicas is null ? null : await replicas.AcceptOriginalsAsync(state, ct).ConfigureAwait(false);
         return new FederationSyncReply(StatusCodes.Status200OK,
-            FederationSignatures.Sign(identity, state.Peer.Id, link.LinkId, revision, time.GetUtcNow(), sent, replyTo: message.Nonce));
+            FederationSignatures.Sign(identity, state.Peer.Id, link.LinkId, revision, time.GetUtcNow(), sent,
+                replyTo: message.Nonce, acceptOriginals: consent));
     }
 
-    private async Task<string?> ExchangeAsync(FederationExchangeState state, FederationCredentials link, CancellationToken ct)
+    private async Task<(string? Error, string[]? Consent)> ExchangeAsync(FederationExchangeState state, FederationCredentials link, CancellationToken ct)
     {
         if (FederationProtocol.Address(state.Peer.HttpsAddress) is not { } address)
         {
-            return "invalid";
+            return ("invalid", null);
         }
 
         var roles = Roles(state);
@@ -101,7 +103,7 @@ internal sealed class FederationSync(
             .ConfigureAwait(false);
         if (revision == 0)
         {
-            return "invalid";
+            return ("invalid", null);
         }
 
         var nonce = FederationSignatures.NewNonce();
@@ -110,34 +112,37 @@ internal sealed class FederationSync(
             FederationProtocol.MaxSyncBytes).ConfigureAwait(false);
         if (response?.Status != HttpStatusCode.OK)
         {
-            return response?.Status switch
+            return (response?.Status switch
             {
                 HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized => "unauthorized",
                 HttpStatusCode.Conflict or HttpStatusCode.BadRequest => "invalid",
                 HttpStatusCode.NotFound or HttpStatusCode.ServiceUnavailable => "unavailable",
                 _ => "unreachable",
-            };
+            }, null);
         }
 
         var now = time.GetUtcNow();
         var received = signatures.Verify(response.Data, state, identity.ServerId, now);
         if (received is null || received.ReplyTo != nonce || !MatchesRoles(received.Catalogs, Incoming(roles)))
         {
-            return "invalid";
+            return ("invalid", null);
         }
 
-        await SaveAsync(state, link, received, now, ct).ConfigureAwait(false);
-        return null;
+        return await SaveAsync(state, link, received, now, ct).ConfigureAwait(false)
+            ? (null, received.AcceptOriginals) : ("invalid", null);
     }
 
     private async Task<FederationCatalog[]> ReadOutgoingAsync(
         FederationExchangeState state, FederationRole[] roles, CancellationToken ct)
     {
-        var allowed = state.Policy.Roles.Where(role => role.SendCatalog).Select(role => role.Role).ToHashSet(StringComparer.Ordinal);
+        var installed = await availability.ReadAsync(ct).ConfigureAwait(false);
+        var allowed = state.Policy.Roles.Where(role => role.SendCatalog && installed.Contains(role.Role, StringComparer.Ordinal))
+            .ToDictionary(role => role.Role, StringComparer.Ordinal);
         var outgoing = Outgoing(roles).ToArray();
-        var available = await catalogs.ReadAsync(outgoing.Where(allowed.Contains), ct).ConfigureAwait(false);
-        return [.. outgoing.Select(role => allowed.Contains(role)
-            ? available.SingleOrDefault(item => item.Role == role) ?? new FederationCatalog(role, false, [])
+        var available = await catalogs.ReadAsync(outgoing.Where(allowed.ContainsKey), ct).ConfigureAwait(false);
+        return [.. outgoing.Select(role => allowed.TryGetValue(role, out var permission)
+            && available.SingleOrDefault(item => item.Role == role) is { } catalog
+            ? catalog with { PublishToClients = permission.PublishToClients && catalog.Available }
             : new FederationCatalog(role, false, []))];
     }
 
@@ -168,7 +173,8 @@ internal sealed class FederationSync(
             now, ct, state.Policy.Revision);
 
     private static FederationRole[] Roles(FederationExchangeState state) =>
-        JsonSerializer.Deserialize<FederationRole[]>(state.Peer.RolesJson, FederationProtocol.Json) ?? [];
+        [.. (JsonSerializer.Deserialize<FederationRole[]>(state.Peer.RolesJson, FederationProtocol.Json) ?? [])
+            .Where(role => FederationProtocol.Known(role.Role))];
 
     private static IEnumerable<string> Outgoing(FederationRole[] roles) =>
         roles.Where(role => role.Direction is "send" or "both").Select(role => role.Role);

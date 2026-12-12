@@ -25,14 +25,14 @@ internal sealed class FederationReplicaFeeds(
         }
 
         var replicas = new List<FederationReplicaDocument>();
-        foreach (var role in new[] { "subscriptions", "configs" })
+        foreach (var role in new[] { "subscriptions", "amnezia" })
         {
             if (role == "subscriptions" ? !subscriptions.Current.IsEnabled : version < FederationReplicaSync.ExpandedVersion)
             {
                 continue;
             }
 
-            if (FederationReplicaSync.CanSendOriginals(state, role))
+            if (version == FederationReplicaSync.PublicVersion && FederationReplicaSync.CanSendOriginals(state, role))
             {
                 await AddRoleAsync(replicas, state.Peer.Id, link.LinkId, role, version, ct, publicOnly: false).ConfigureAwait(false);
             }
@@ -89,7 +89,7 @@ internal sealed class FederationReplicaFeeds(
             }
 
             outgoing.Add(new FederationReplicaDocument(hash, body,
-                role == "configs" ? [member.Id] : null, role == "configs" ? role : null));
+                role == "amnezia" ? [member.Id] : null, role == "amnezia" ? role : null));
         }
 
         var current = await store.GetReplicaGrantsAsync(peerId, linkId, ct, role, publicOnly).ConfigureAwait(false);
@@ -175,7 +175,7 @@ internal sealed class FederationReplicaFeeds(
 
     private static FederationReplicaDocument PublicDocument(string hash, string role, FederationPublicProfile[] profiles)
     {
-        var document = new FederationReplicaDocument(hash, Role: role == "configs" ? role : null, PublicProfiles: profiles);
+        var document = new FederationReplicaDocument(hash, Role: role == "amnezia" ? role : null, PublicProfiles: profiles);
         if (!FederationReplicaSync.ValidPublicDocument(document))
         {
             throw new InvalidDataException("A federated public configuration exceeds the export limit.");
@@ -196,7 +196,7 @@ internal sealed class FederationReplicaFeeds(
 
     private static bool EligibleClient(TunnelClient client, ServerConfig endpoint, string role) =>
         client.IsEnabled && endpoint.IsEnabled && client.ConfigId == endpoint.Id
-        && (role == "configs" || ClientRules.IsSubscription(client.SubscriptionId))
+        && (role == "amnezia" || ClientRules.IsSubscription(client.SubscriptionId))
         && EligibleHost(endpoint.Host) && Curve25519.IsKey(endpoint.PublicKey) && endpoint.ListenPort is > 0 and <= 65535;
 
     private static bool RepeatsSecret(string key, TunnelClient client, ServerConfig endpoint) =>

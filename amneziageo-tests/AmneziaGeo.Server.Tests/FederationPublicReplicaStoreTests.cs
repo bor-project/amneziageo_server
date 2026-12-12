@@ -43,12 +43,12 @@ public sealed class FederationPublicReplicaStoreTests
         Assert.Equal(RefreshTokenStore.Fingerprint(publicToken), publicGrant.TokenHash);
         Assert.Null(await store.SetReplicaGrantsAsync(sender, Link, [id], [], ct, publicOnly: true).ConfigureAwait(false));
 
-        await SetTrustAsync(store, sender, true, ct).ConfigureAwait(false);
+        await SetOwnershipAsync(store, sender, true, ct).ConfigureAwait(false);
         var fullToken = Assert.Single((await store.SetReplicaGrantsAsync(sender, Link, [id], [], ct).ConfigureAwait(false))!).Token;
         Assert.NotEqual(publicToken, fullToken);
         var fullGrant = Assert.Single(await store.GetReplicaGrantsAsync(sender, Link, ct).ConfigureAwait(false));
         Assert.False(fullGrant.PublicOnly);
-        await SetTrustAsync(store, sender, false, ct).ConfigureAwait(false);
+        await SetOwnershipAsync(store, sender, false, ct).ConfigureAwait(false);
         Assert.Empty(await store.GetReplicaGrantsAsync(sender, Link, ct).ConfigureAwait(false));
         Assert.Equal(publicGrant.TokenHash,
             Assert.Single(await store.GetReplicaGrantsAsync(sender, Link, ct, publicOnly: true).ConfigureAwait(false)).TokenHash);
@@ -69,7 +69,7 @@ public sealed class FederationPublicReplicaStoreTests
         var store = new FederationStore(db);
         var sender = await AddPeerAsync(store, SubscriptionsBoth, ct).ConfigureAwait(false);
         var clients = await AddClientsAsync(db, FederationStore.MaxReplicaGrants, ct).ConfigureAwait(false);
-        await SetTrustAsync(store, sender, true, ct).ConfigureAwait(false);
+        await SetOwnershipAsync(store, sender, true, ct).ConfigureAwait(false);
 
         var full = clients.Take(8).Select(client => client.Id).ToArray();
         var publicIds = clients.Skip(8).Select(client => client.Id).ToArray();
@@ -110,6 +110,7 @@ public sealed class FederationPublicReplicaStoreTests
         Assert.False(await store.ReceiveReplicasAsync(peer, Link, 1, Now, [publicReplica with { Role = "configs" }], ct, publicVersion: true)
             .ConfigureAwait(false));
         Assert.False(await store.ReceiveReplicasAsync(peer, Link, 1, Now, [publicReplica], ct, extended: true).ConfigureAwait(false));
+        await SetOwnershipAsync(store, peer, true, ct).ConfigureAwait(false);
         Assert.True(await store.ReceiveReplicasAsync(peer, Link, 1, Now, [publicReplica, fullReplica], ct, publicVersion: true)
             .ConfigureAwait(false));
         Assert.Equal(publicReplica, await store.FindReplicaAsync(publicHash, Now, ct, publicOnly: true).ConfigureAwait(false));
@@ -138,7 +139,7 @@ public sealed class FederationPublicReplicaStoreTests
     }
 
     [Fact]
-    public async Task UpgradeAndRollbackPreserveOriginalGrantsAndReanchorPublicGroups()
+    public async Task UpgradeAndRollbackRetireLegacyGrantsAndReanchorPublicGroups()
     {
         using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         var ct = TestContext.Current.CancellationToken;
@@ -153,7 +154,7 @@ public sealed class FederationPublicReplicaStoreTests
             $"UPDATE FederationPeers SET PolicyJson = {previousPolicy} WHERE Id = {sender}", ct).ConfigureAwait(false);
         var clients = await AddClientsAsync(db, 3, ct).ConfigureAwait(false);
         var id = clients[2].Id;
-        var full = Assert.Single((await store.SetReplicaGrantsAsync(sender, Link, [id], [], ct).ConfigureAwait(false))!);
+        Assert.Null(await store.SetReplicaGrantsAsync(sender, Link, [id], [], ct).ConfigureAwait(false));
 
         await migrations.MigrateAsync(cancellationToken: ct).ConfigureAwait(false);
         Assert.False(db.Database.HasPendingModelChanges());
@@ -169,8 +170,7 @@ public sealed class FederationPublicReplicaStoreTests
         Assert.Empty(await store.GetReplicaGroupGrantsAsync(sender, Link, ct).ConfigureAwait(false));
 
         await migrations.MigrateAsync(PreviousMigration, ct).ConfigureAwait(false);
-        var preserved = Assert.Single(await store.GetReplicaGrantsAsync(sender, Link, ct).ConfigureAwait(false));
-        Assert.Equal(RefreshTokenStore.Fingerprint(full.Token), preserved.TokenHash);
+        Assert.Empty(await store.GetReplicaGrantsAsync(sender, Link, ct).ConfigureAwait(false));
         Assert.Empty(await store.GetReplicaGrantsAsync(sender, Link, ct, publicOnly: true).ConfigureAwait(false));
         Assert.Empty(await store.GetReplicaGroupGrantsAsync(sender, Link, ct, publicOnly: true).ConfigureAwait(false));
     }
@@ -186,10 +186,10 @@ public sealed class FederationPublicReplicaStoreTests
         return peer;
     }
 
-    private static async Task SetTrustAsync(FederationStore store, Guid peer, bool trusted, CancellationToken ct)
+    private static async Task SetOwnershipAsync(FederationStore store, Guid peer, bool trusted, CancellationToken ct)
     {
         var state = (await store.FindExchangeAsync(peer, ct).ConfigureAwait(false))!.Policy;
-        Assert.True(await store.SetPeerPolicyAsync(peer, Link, state with { Roles = [state.Roles[0] with { Trusted = trusted }] }, ct)
+        Assert.True(await store.SetPeerPolicyAsync(peer, Link, state with { Roles = [state.Roles[0] with { Own = trusted }] }, ct)
             .ConfigureAwait(false));
     }
 

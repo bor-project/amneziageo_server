@@ -1,7 +1,7 @@
 import { useId, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { complaint } from "@/api/auth"
-import { peerKey, replicationKey, saveFederationPolicy } from "@/api/federation"
+import { useFederationRoles, peerKey, replicationKey, saveFederationPolicy } from "@/api/federation"
 import type { FederationPeer, FederationPolicy, FederationReplicationRole, FederationRole, FederationRolePolicy } from "@/api/federation"
 import { Dialog } from "@/components/Dialog"
 import { federationDirections, federationRoles } from "@/components/federationWords"
@@ -14,7 +14,7 @@ import type { TextKey } from "@/i18n"
 type Permission = Exclude<keyof FederationRolePolicy, "role">
 
 function sharesProfiles(role: FederationRole): role is FederationReplicationRole {
-  return role === "configs" || role === "subscriptions"
+  return role === "amnezia" || role === "subscriptions"
 }
 
 export function FederationPolicyCard({ peer, policy, canShare }: {
@@ -30,6 +30,7 @@ export function FederationPolicyCard({ peer, policy, canShare }: {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<unknown>(null)
 
+  const installed = useFederationRoles().data ?? []
   const edit = draft ?? policy
   const https = window.location.protocol === "https:"
   const canEditCopies = canShare && https
@@ -38,16 +39,18 @@ export function FederationPolicyCard({ peer, policy, canShare }: {
     edit.roles.some((one) => {
       const current = policy.roles.find((item) => item.role === one.role)
       return current === undefined || one.sendCatalog !== current.sendCatalog || one.receiveCatalog !== current.receiveCatalog ||
-        one.trusted !== current.trusted || one.receiveReplicas !== current.receiveReplicas || one.serveReplicas !== current.serveReplicas ||
+        one.own !== current.own || one.publishToClients !== current.publishToClients || one.receiveReplicas !== current.receiveReplicas || one.serveReplicas !== current.serveReplicas ||
         Boolean(one.allowRecovery) !== Boolean(current.allowRecovery)
     })
-  const trustChanges = edit.roles.filter((one) => one.trusted !== (policy.roles.find((item) => item.role === one.role)?.trusted ?? false))
+  const trustChanges = edit.roles.filter((one) => one.own !== (policy.roles.find((item) => item.role === one.role)?.own ?? false))
 
   function change(role: FederationRole, permission: Permission, value: boolean) {
     setDraft({
       ...edit,
       roles: edit.roles.map((one) => {
         if (one.role !== role) { return one }
+        if (permission === "own" && !value) { return { ...one, own: false, allowRecovery: false } }
+        if (permission === "sendCatalog" && !value) { return { ...one, sendCatalog: false, publishToClients: false } }
         if (permission === "receiveReplicas" && !value) {
           return { ...one, receiveReplicas: false, serveReplicas: false, allowRecovery: false }
         }
@@ -113,11 +116,12 @@ export function FederationPolicyCard({ peer, policy, canShare }: {
       </select>
     </div>
     <div className="divide-y divide-line border-t border-line">
-      {peer.roles.map(({ role, direction }) => {
+      {peer.roles.map(({ role, direction, profiles }) => {
         const one = edit.roles.find((item) => item.role === role)
         const send = direction !== "receive"
         const receive = direction !== "send"
-        if (one === undefined) { return null }
+        if (one === undefined || !installed.includes(role)) { return null }
+        const copies = sharesProfiles(role) && (profiles ?? role === "subscriptions")
 
         return <section className="space-y-2 py-3 last:pb-0" key={role} aria-label={t(federationRoles[role])}>
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
@@ -127,11 +131,19 @@ export function FederationPolicyCard({ peer, policy, canShare }: {
           <div className="grid gap-3 sm:grid-cols-2">
             {send && control(one, "sendCatalog", "federation.sendCatalog")}
             {receive && control(one, "receiveCatalog", "federation.receiveCatalog")}
-            {send && sharesProfiles(role) && control(one, "trusted", "federation.trustedServer")}
-            {receive && sharesProfiles(role) && <>
+            {send && control(one, "publishToClients", "federation.publishToClients", !one.sendCatalog)}
+            {copies && <label className="flex flex-wrap items-center gap-2 text-sm text-ink">
+              {t("federation.ownership")}
+              <select className={field} disabled={pending || stale || !canEditCopies} value={one.own ? "own" : "trusted"}
+                onChange={(event) => change(role, "own", event.target.value === "own")}>
+                <option value="trusted">{t("federation.trustedServer")}</option>
+                <option value="own">{t("federation.ownServer")}</option>
+              </select>
+            </label>}
+            {receive && copies && <>
               {control(one, "receiveReplicas", "federation.receiveReplicas")}
               {control(one, "serveReplicas", "federation.serveReplicas", !one.receiveReplicas)}
-              {control(one, "allowRecovery", "federation.allowRecovery", !one.receiveReplicas || !one.serveReplicas)}
+              {one.own && control(one, "allowRecovery", "federation.allowRecovery", !one.receiveReplicas || !one.serveReplicas)}
             </>}
           </div>
         </section>
@@ -156,7 +168,7 @@ export function FederationPolicyCard({ peer, policy, canShare }: {
       <ul className="mt-2 space-y-2">
         {trustChanges.map((one) => <li key={one.role}>
           <span className="font-medium">{t(federationRoles[one.role])}</span>
-          <p>{t(one.trusted ? "federation.trustAllowsKeys" : "federation.trustRevokesGrants")}</p>
+          <p>{t(one.own ? "federation.trustAllowsKeys" : "federation.trustRevokesGrants")}</p>
         </li>)}
       </ul>
     </Dialog>}

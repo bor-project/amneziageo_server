@@ -29,7 +29,8 @@ internal sealed record FederationReplicaDocument(
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record FederationReplicaMessage(
     int ReplicaVersion, Guid SenderId, Guid RecipientId, string LinkId, long Revision,
-    DateTimeOffset SentAt, string Nonce, string? ReplyTo, FederationReplicaDocument[] Replicas);
+    DateTimeOffset SentAt, string Nonce, string? ReplyTo, FederationReplicaDocument[] Replicas,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? AcceptOriginals = null);
 
 internal interface IFederationReplicaSource
 {
@@ -37,8 +38,8 @@ internal interface IFederationReplicaSource
 }
 
 internal sealed class FederationReplicaSync(
-    FederationStore store, FederationTransport transport, FederationSignatures signatures, IFederationReplicaSource source,
-    FederationReplicaProtection protection, TimeProvider time, ILogger<FederationReplicaSync> logger)
+    FederationStore store, IFederationTransport transport, FederationSignatures signatures, IFederationReplicaSource source,
+    FederationReplicaProtection protection, TimeProvider time, ILogger<FederationReplicaSync> logger, IFederationAvailability availability)
 {
     internal static readonly TimeSpan CacheLifetime = TimeSpan.FromHours(24);
     internal const int LegacyVersion = 1;
@@ -48,7 +49,20 @@ internal sealed class FederationReplicaSync(
     internal const int MaxDocumentBytes = 128 * 1024;
     private const int MaxPayloadBytes = (MaxBodyBytes - 512) / 4 * 3;
 
-    internal async Task RefreshAsync(FederationExchangeState state, CancellationToken ct)
+    internal async Task<string[]?> AcceptOriginalsAsync(FederationExchangeState state, CancellationToken ct)
+    {
+        var own = state.Policy.Roles.Where(role => role.Own && role.ReceiveReplicas).Select(role => role.Role).ToArray();
+        if (own.Length == 0)
+        {
+            return null;
+        }
+
+        var installed = await availability.ReadAsync(ct).ConfigureAwait(false);
+        var roles = own.Intersect(installed, StringComparer.Ordinal).ToArray();
+        return roles.Length == 0 ? null : roles;
+    }
+
+    internal async Task RefreshAsync(FederationExchangeState state, CancellationToken ct, string[]? consent)
     {
         if (state.Credentials is not { } link || !Supports(state, PublicVersion)
             || FederationProtocol.Address(state.Peer.HttpsAddress) is not { } address)
@@ -56,7 +70,7 @@ internal sealed class FederationReplicaSync(
             return;
         }
 
-        var status = await RefreshAsync(state, link, address, PublicVersion, ct).ConfigureAwait(false);
+        var status = await RefreshAsync(state, link, address, PublicVersion, ct, consent).ConfigureAwait(false);
         if (status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
         {
             status = await RefreshAsync(state, link, address, ExpandedVersion, ct).ConfigureAwait(false);
@@ -68,11 +82,11 @@ internal sealed class FederationReplicaSync(
     }
 
     private async Task<HttpStatusCode?> RefreshAsync(
-        FederationExchangeState state, FederationCredentials link, Uri address, int version, CancellationToken ct)
+        FederationExchangeState state, FederationCredentials link, Uri address, int version, CancellationToken ct, string[]? consent = null)
     {
         var started = time.GetUtcNow();
         var nonce = FederationSignatures.NewNonce();
-        var request = await PrepareAsync(state, link, version, nonce, null, ct).ConfigureAwait(false);
+        var request = await PrepareAsync(state, link, version, nonce, null, ct, consent).ConfigureAwait(false);
         if (request is null)
         {
             return null;
@@ -121,7 +135,7 @@ internal sealed class FederationReplicaSync(
             return new FederationSyncReply(StatusCodes.Status409Conflict);
         }
 
-        var reply = await PrepareAsync(state, link, version, FederationSignatures.NewNonce(), message.Nonce, ct)
+        var reply = await PrepareAsync(state, link, version, FederationSignatures.NewNonce(), message.Nonce, ct, message.AcceptOriginals)
             .ConfigureAwait(false);
         return reply is null
             ? new FederationSyncReply(StatusCodes.Status503ServiceUnavailable)
@@ -135,9 +149,11 @@ internal sealed class FederationReplicaSync(
         store.ClearReplicasAsync(peerId, linkId, attempt, ct, policyRevision);
 
     private async Task<FederationSignedMessage?> PrepareAsync(FederationExchangeState state, FederationCredentials link,
-        int version, string nonce, string? replyTo, CancellationToken ct)
+        int version, string nonce, string? replyTo, CancellationToken ct, string[]? consent)
     {
-        var documents = await BuildAsync(state, version, ct).ConfigureAwait(false);
+        var installed = await availability.ReadAsync(ct).ConfigureAwait(false);
+        var outgoing = ForDelivery(state, installed, version == PublicVersion ? consent : null);
+        var documents = await BuildAsync(outgoing, version, ct).ConfigureAwait(false);
         if (documents is null)
         {
             return null;
@@ -152,8 +168,8 @@ internal sealed class FederationReplicaSync(
 
         if (!ValidDocuments(documents, version)
             || documents.Any(item => item.IsPublic
-                ? !CanSendPublic(currentLink, item.DeliveryRole)
-                : !CanSendOriginals(currentLink, item.DeliveryRole)))
+                ? !CanSendPublic(outgoing, item.DeliveryRole)
+                : !CanSendOriginals(outgoing, item.DeliveryRole)))
         {
             logger.LogWarning("Invalid federation replica snapshot for {ServerId}", state.Peer.Id);
             return null;
@@ -166,8 +182,10 @@ internal sealed class FederationReplicaSync(
             return null;
         }
 
+        var accept = version == PublicVersion && replyTo is null
+            ? await AcceptOriginalsAsync(state, ct).ConfigureAwait(false) : null;
         var message = new FederationReplicaMessage(version, identity.ServerId, state.Peer.Id, link.LinkId, revision,
-            time.GetUtcNow(), nonce, replyTo, documents);
+            time.GetUtcNow(), nonce, replyTo, documents, accept);
         var payload = JsonSerializer.SerializeToUtf8Bytes(message, FederationProtocol.Json);
         if (payload.Length <= MaxPayloadBytes)
         {
@@ -200,14 +218,20 @@ internal sealed class FederationReplicaSync(
             && message.RecipientId == localId && message.LinkId == link.LinkId && message.ReplyTo == replyTo
             && FederationSignatures.Fresh(message.SentAt, now) && FederationSignatures.ValidNonce(message.Nonce)
             && ValidDocuments(message.Replicas, version)
-            && message.Replicas.All(item => Direction(state, item.DeliveryRole) is "receive" or "both") ? message : null;
+            && FederationSignatures.ValidAcceptance(message.AcceptOriginals)
+            && message.Replicas.All(item => Direction(state, item.DeliveryRole) is ("receive" or "both")
+                && FederationPeerPolicy.SupportsProfiles(state.Peer.RolesJson, item.DeliveryRole)
+                && (item.IsPublic || version == PublicVersion && state.Policy.Roles.Any(role =>
+                    role.Role == item.DeliveryRole && role.Own && role.ReceiveReplicas))) ? message : null;
     }
 
     private async Task<bool> SaveAsync(FederationExchangeState state, FederationCredentials link,
         FederationReplicaMessage message, CancellationToken ct)
     {
         var now = time.GetUtcNow();
-        var allowed = state.Policy.Roles.Where(role => role.ReceiveReplicas).Select(role => role.Role).ToHashSet(StringComparer.Ordinal);
+        var installed = await availability.ReadAsync(ct).ConfigureAwait(false);
+        var allowed = state.Policy.Roles.Where(role => role.ReceiveReplicas && installed.Contains(role.Role, StringComparer.Ordinal))
+            .Select(role => role.Role).ToHashSet(StringComparer.Ordinal);
         var replicas = message.Replicas.Where(item => allowed.Contains(item.DeliveryRole))
             .Select(item => new FederationReplica(Base64Url.DecodeFromChars(item.TokenHash),
                 protection.Protect(item.TokenHash, item.Extended ? JsonSerializer.Serialize(item, FederationProtocol.Json) : item.Body!),
@@ -221,14 +245,26 @@ internal sealed class FederationReplicaSync(
         (JsonSerializer.Deserialize<FederationRole[]>(state.Peer.RolesJson, FederationProtocol.Json) ?? [])
             .FirstOrDefault(item => item.Role == role)?.Direction;
 
+    internal static FederationExchangeState ForDelivery(FederationExchangeState state, string[] installed, string[]? consent) =>
+        state with
+        {
+            Policy = state.Policy with
+            {
+                Roles = [.. state.Policy.Roles.Where(role => installed.Contains(role.Role, StringComparer.Ordinal))
+                    .Select(role => role with { Own = role.Own && consent?.Contains(role.Role, StringComparer.Ordinal) == true })],
+            },
+        };
+
     internal static bool CanSendPublic(FederationExchangeState state, string role) =>
-        role is ("subscriptions" or "configs") && Direction(state, role) is ("send" or "both");
+        FederationPeerPolicy.SupportsProfiles(state.Peer.RolesJson, role) && Direction(state, role) is ("send" or "both")
+        && state.Policy.Roles.Any(item => item.Role == role && item.SendCatalog);
 
     internal static bool CanSendOriginals(FederationExchangeState state, string role) =>
-        CanSendPublic(state, role) && state.Policy.Roles.Any(item => item.Role == role && item.Trusted);
+        CanSendPublic(state, role) && state.Policy.Roles.Any(item => item.Role == role && item.Own);
 
     private static bool Supports(FederationExchangeState state, int version) =>
-        Direction(state) is not null || (version >= ExpandedVersion && Direction(state, "configs") is not null);
+        FederationPeerPolicy.SupportsProfiles(state.Peer.RolesJson, "subscriptions")
+        || version == PublicVersion && FederationPeerPolicy.SupportsProfiles(state.Peer.RolesJson, "amnezia");
 
     internal static bool ValidDocuments(FederationReplicaDocument[]? documents, int version = LegacyVersion) =>
         documents is { Length: <= FederationStore.MaxReplicaGrants * 2 }
@@ -239,11 +275,11 @@ internal sealed class FederationReplicaSync(
     private static bool ValidDocument(FederationReplicaDocument document, int version) =>
         document.IsPublic ? version == PublicVersion && ValidPublicDocument(document)
         : (!document.Extended || version >= ExpandedVersion)
-            && (document.Role is null || (document.Role == "configs" && document.MemberIds is not null))
+            && (document.Role is null || (document.Role == "amnezia" && document.MemberIds is not null))
             && FederationReplicaFormat.Links(document.Body, document.MemberIds) is not null;
 
     internal static bool ValidPublicDocument(FederationReplicaDocument document) =>
-        document is { Body: null, MemberIds: null, Role: null or "configs",
+        document is { Body: null, MemberIds: null, Role: null or "amnezia",
             PublicProfiles: { Length: > 0 and <= FederationStore.MaxReplicaMembers } profiles }
         && profiles.All(profile => profile is not null && profile.Valid())
         && profiles.Select(profile => profile.MemberId).Distinct().Count() == profiles.Length

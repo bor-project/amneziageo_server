@@ -18,9 +18,9 @@ public sealed partial class FederationStore
     public async Task<FederationReplicaGrant[]> GetReplicaGrantsAsync(
         Guid peerId, string linkId, CancellationToken ct, string role = "subscriptions", bool publicOnly = false)
     {
-        if (role == "configs" || (role == "subscriptions" && publicOnly))
+        if (role == "amnezia" || (role == "subscriptions" && publicOnly))
         {
-            var selectionRole = role == "configs" ? role : SubscriptionClientsRole;
+            var selectionRole = role == "amnezia" ? role : SubscriptionClientsRole;
             var selections = await GetReplicaSelectionsAsync(peerId, linkId, selectionRole, ct, publicOnly).ConfigureAwait(false);
             return [.. selections.Select(item => new FederationReplicaGrant(
                 item.AnchorClientId, item.TokenHash, item.SourceTokenHash, item.PublicOnly))];
@@ -148,7 +148,14 @@ public sealed partial class FederationStore
                     return false;
                 }
 
-                var incoming = ReadPolicy(peer).Roles.Where(role => role.ReceiveReplicas).Select(role => role.Role)
+                var roles = ReadPolicy(peer).Roles;
+                if (replicas is not null && replicas.Any(replica => !replica.PublicOnly
+                    && !roles.Any(role => role.Role == replica.Role && role.Own && role.ReceiveReplicas)))
+                {
+                    return false;
+                }
+
+                var incoming = roles.Where(role => role.ReceiveReplicas).Select(role => role.Role)
                     .ToHashSet(StringComparer.Ordinal);
                 var rows = ReplicaRows(peerId, linkId);
                 var publicRows = PublicReplicaRows(peerId, linkId);
@@ -235,7 +242,7 @@ public sealed partial class FederationStore
                 .ToArrayAsync(ct).ConfigureAwait(false);
 
         var allowed = rows.Where(row => ReadRolePolicies(row.RolesJson, row.PolicyJson)
-            .Any(policy => policy.Role == row.Role && policy is { ReceiveReplicas: true, ServeReplicas: true })).Take(2).ToArray();
+            .Any(policy => policy.Role == row.Role && (publicOnly || policy.Own) && policy is { ReceiveReplicas: true, ServeReplicas: true })).Take(2).ToArray();
         return allowed is [var match] && (role is null || match.Role == role)
             ? new FederationReplica(tokenHash, match.Body, match.Role, match.Extended, publicOnly) : null;
     }
@@ -259,9 +266,9 @@ public sealed partial class FederationStore
     }
 
     private static bool CanGrantReplicas(string rolesJson, string? policyJson, string role, bool publicOnly) =>
-        role is ("subscriptions" or "configs") && (publicOnly
+        FederationPeerPolicy.SupportsProfiles(rolesJson, role) && (publicOnly
             ? ReadRolePolicies(rolesJson, null).Any(policy => policy.Role == role && policy.SendCatalog)
-            : ReadRolePolicies(rolesJson, policyJson).Any(policy => policy.Role == role && policy.Trusted));
+            : ReadRolePolicies(rolesJson, policyJson).Any(policy => policy.Role == role && policy.SendCatalog && policy.Own));
 
     private static FederationRolePolicy[] ReadRolePolicies(string rolesJson, string? policyJson) =>
         FederationPeerPolicy.Read(rolesJson, policyJson, 0, true).Roles;
@@ -273,7 +280,7 @@ public sealed partial class FederationStore
         replicas.Count <= MaxReplicaGrants * 2
         && replicas.All(replica => replica.TokenHash.Length == TokenBytes && replica.Body.Length > 0
             && (!replica.PublicOnly || replica.Extended)
-            && (replica.Role == "subscriptions" || replica is { Role: "configs", Extended: true }))
+            && (replica.Role == "subscriptions" || replica is { Role: "amnezia", Extended: true }))
         && replicas.GroupBy(replica => replica.Role).All(role => role.Count() <= MaxReplicaGrants)
         && replicas.Select(replica => Convert.ToHexString(replica.TokenHash)).Distinct(StringComparer.Ordinal).Count() == replicas.Count;
 

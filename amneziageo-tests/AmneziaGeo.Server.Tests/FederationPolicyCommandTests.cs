@@ -48,22 +48,37 @@ public sealed class FederationPolicyCommandTests : IDisposable
             Assert.Equal("updates", role.Role);
             Assert.False(role.SendCatalog);
             Assert.False(role.ReceiveCatalog);
-            Assert.False(role.Trusted);
+            Assert.False(role.Own);
             Assert.Equal(0, await RunPolicyAsync(app, peer, ct, "--auto").ConfigureAwait(false));
             Assert.True((await ReadPolicyAsync(app, peer, ct).ConfigureAwait(false)).AutomaticRefresh);
         }
     }
 
-    [Theory]
-    [InlineData("configs")]
-    [InlineData("subscriptions")]
-    public async Task PublicationCommandsEnforceTrustAndSeparateReceivingFromServing(string role)
+    [Fact]
+    public async Task RetiredConfigurationHostCannotNegotiateAccess()
     {
         var ct = TestContext.Current.CancellationToken;
         var builder = WebApplication.CreateSlimBuilder([]);
-        var publications = role == "configs"
-            ? SubscriptionPublications.ForConfigs(_folder.FullName)
-            : new SubscriptionPublications(_folder.FullName);
+        builder.AddStandaloneFederation(_folder.FullName, "configs", new SubscriptionSettings { IsEnabled = true },
+            new SubscriptionPublications(_folder.FullName));
+        var app = builder.Build();
+        await using (app.ConfigureAwait(false))
+        {
+            await app.PrepareStandaloneFederationAsync(ct).ConfigureAwait(false);
+            app.MapStandaloneFederation();
+            Assert.Equal(2, await StandaloneFederationCommands.RunAsync(app,
+                ["federation", "invite", "https://legacy.example.test/", "both"], ct).ConfigureAwait(false));
+            Assert.Empty(((Microsoft.AspNetCore.Routing.IEndpointRouteBuilder)app).DataSources);
+        }
+    }
+
+    [Fact]
+    public async Task PublicationCommandsRequireOwnershipAndSeparateReceivingFromServing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var builder = WebApplication.CreateSlimBuilder([]);
+        const string role = "subscriptions";
+        var publications = new SubscriptionPublications(_folder.FullName);
         builder.AddStandaloneFederation(_folder.FullName, role, new SubscriptionSettings(), publications);
         var app = builder.Build();
         await using (app.ConfigureAwait(false))
@@ -76,13 +91,17 @@ public sealed class FederationPolicyCommandTests : IDisposable
 
             var grants = app.Services.GetRequiredService<StandaloneFederationGrants>();
             Assert.Null(await grants.MintAsync(peer, link.LinkId, publication, ct).ConfigureAwait(false));
-            Assert.Equal(0, await RunPolicyAsync(app, peer, ct, role, "trusted", "on").ConfigureAwait(false));
+            Assert.Equal(2, await RunPolicyAsync(app, peer, ct, role, "trusted", "on").ConfigureAwait(false));
+            Assert.Equal(2, await RunPolicyAsync(app, peer, ct, role, "allow-recovery", "on").ConfigureAwait(false));
+            Assert.Equal(0, await RunPolicyAsync(app, peer, ct, role, "own", "on").ConfigureAwait(false));
             var token = await grants.MintAsync(peer, link.LinkId, publication, ct).ConfigureAwait(false);
             Assert.NotNull(token);
-            Assert.Equal(0, await RunPolicyAsync(app, peer, ct, role, "trusted", "off").ConfigureAwait(false));
+            Assert.Equal(0, await RunPolicyAsync(app, peer, ct, role, "own", "off").ConfigureAwait(false));
             Assert.Empty(await grants.ReadAsync(peer, link.LinkId, ct).ConfigureAwait(false));
             Assert.Null(await grants.MintAsync(peer, link.LinkId, publication, ct).ConfigureAwait(false));
-            Assert.Equal(0, await RunPolicyAsync(app, peer, ct, role, "trusted", "on").ConfigureAwait(false));
+            Assert.Equal(2, await RunPolicyAsync(app, peer, ct, role, "trusted", "on").ConfigureAwait(false));
+            Assert.Equal(2, await RunPolicyAsync(app, peer, ct, role, "allow-recovery", "on").ConfigureAwait(false));
+            Assert.Equal(0, await RunPolicyAsync(app, peer, ct, role, "own", "on").ConfigureAwait(false));
             Assert.Empty(await grants.ReadAsync(peer, link.LinkId, ct).ConfigureAwait(false));
             var newToken = await grants.MintAsync(peer, link.LinkId, publication, ct).ConfigureAwait(false);
             Assert.NotNull(newToken);
@@ -100,16 +119,13 @@ public sealed class FederationPolicyCommandTests : IDisposable
         }
     }
 
-    [Theory]
-    [InlineData("configs")]
-    [InlineData("subscriptions")]
-    public async Task PublicPublicationGrantsKeepTheirOwnTokensAndNeverExportOriginals(string role)
+    [Fact]
+    public async Task PublicPublicationGrantsKeepTheirOwnTokensAndNeverExportOriginals()
     {
         var ct = TestContext.Current.CancellationToken;
         var builder = WebApplication.CreateSlimBuilder([]);
-        var publications = role == "configs"
-            ? SubscriptionPublications.ForConfigs(_folder.FullName)
-            : new SubscriptionPublications(_folder.FullName);
+        const string role = "subscriptions";
+        var publications = new SubscriptionPublications(_folder.FullName);
         builder.AddStandaloneFederation(_folder.FullName, role, new SubscriptionSettings(), publications);
         var app = builder.Build();
         await using (app.ConfigureAwait(false))
@@ -169,15 +185,12 @@ public sealed class FederationPolicyCommandTests : IDisposable
             Assert.DoesNotContain(publication.Id, serialized);
             Assert.DoesNotContain("irrelevant-text", serialized);
 
-            Assert.Equal(0, await RunPolicyAsync(app, peer, ct, role, "trusted", "on").ConfigureAwait(false));
+            Assert.Equal(0, await RunPolicyAsync(app, peer, ct, role, "own", "on").ConfigureAwait(false));
             var (fullResult, fullOutput) = await CaptureCommandAsync(app, peer, "grant", idFile, ct).ConfigureAwait(false);
             Assert.Equal(0, fullResult);
             Assert.DoesNotContain("/public/", fullOutput);
             state = await ReadStateAsync(app, peer, ct).ConfigureAwait(false);
-            var oldWire = Assert.Single(await source.BuildAsync(state, FederationReplicaSync.ExpandedVersion, ct).ConfigureAwait(false));
-            Assert.NotEqual(tokenHash, oldWire.TokenHash);
-            Assert.NotNull(oldWire.Body);
-            Assert.Null(oldWire.PublicProfiles);
+            Assert.Empty(await source.BuildAsync(state, FederationReplicaSync.ExpandedVersion, ct).ConfigureAwait(false));
             var newWire = await source.BuildAsync(state, FederationReplicaSync.PublicVersion, ct).ConfigureAwait(false);
             Assert.Equal(2, newWire.Length);
             for (var index = 2; index < FederationStore.MaxReplicaGrants; index++)
@@ -188,7 +201,7 @@ public sealed class FederationPolicyCommandTests : IDisposable
 
             Assert.Null(await grants.MintAsync(peer, link.LinkId, "over-limit", ct).ConfigureAwait(false));
             Assert.Null(await grants.MintAsync(peer, link.LinkId, "over-limit", ct, publicOnly: true).ConfigureAwait(false));
-            Assert.Equal(0, await RunPolicyAsync(app, peer, ct, role, "trusted", "off").ConfigureAwait(false));
+            Assert.Equal(0, await RunPolicyAsync(app, peer, ct, role, "own", "off").ConfigureAwait(false));
             state = await ReadStateAsync(app, peer, ct).ConfigureAwait(false);
             Assert.Empty(await grants.ReadAsync(peer, link.LinkId, ct).ConfigureAwait(false));
             var kept = Assert.Single(await source.BuildAsync(state, FederationReplicaSync.PublicVersion, ct).ConfigureAwait(false));

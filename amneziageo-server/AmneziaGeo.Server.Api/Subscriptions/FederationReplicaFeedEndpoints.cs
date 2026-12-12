@@ -31,12 +31,12 @@ internal static class FederationReplicaFeedEndpoints
     private static Task WritePublicConfigAsync(HttpContext context, string token, FederationStore store,
         FederationReplicaProtection protection, SubscriptionState state, TimeProvider time, CancellationToken ct) =>
         FederationReplicaDelivery.WritePublicAsync(context, token, store, protection,
-            state.Current with { Domains = [], IsEnabled = true }, time, "configs", ct);
+            state.Current with { Domains = [], IsEnabled = true }, time, "amnezia", ct);
 
     private static Task WritePublicMemberAsync(HttpContext context, string token, long memberId, FederationStore store,
         FederationReplicaProtection protection, SubscriptionState state, TimeProvider time, CancellationToken ct) =>
         FederationReplicaDelivery.WritePublicAsync(context, token, store, protection,
-            state.Current with { Domains = [], IsEnabled = true }, time, "configs", ct, memberId);
+            state.Current with { Domains = [], IsEnabled = true }, time, "amnezia", ct, memberId);
 
     private static Task WriteOneConfigAsync(HttpContext context, string token, FederationStore store,
         FederationReplicaProtection protection, SubscriptionState state, TimeProvider time, CancellationToken ct) =>
@@ -51,6 +51,6 @@ internal static class FederationReplicaFeedEndpoints
     {
         var settings = state.Current;
         return FederationReplicaDelivery.WriteConfigAsync(context, token, memberId, store, protection,
-            settings with { Domains = [], IsEnabled = true }, time, ct, settings.IsEnabled ? null : "configs");
+            settings with { Domains = [], IsEnabled = true }, time, ct, settings.IsEnabled ? null : "amnezia");
     }
 }

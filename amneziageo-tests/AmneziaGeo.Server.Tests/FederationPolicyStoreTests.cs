@@ -25,12 +25,12 @@ public sealed class FederationPolicyStoreTests
         var initial = (await store.FindExchangeAsync(peer, ct).ConfigureAwait(false))!.Policy;
         var subscription = initial.Roles.Single(role => role.Role == "subscriptions");
         var updates = initial.Roles.Single(role => role.Role == "updates");
-        Assert.Equal(new FederationRolePolicy("subscriptions", true, true, false, true, true), subscription);
+        Assert.Equal(new FederationRolePolicy("subscriptions", true, true, true, true), subscription);
         Assert.Equal(new FederationRolePolicy("updates", false, true, false, false, false), updates);
         Assert.True(initial.AutomaticRefresh);
         Assert.Equal(peer, Assert.Single(await store.DueExchangesAsync(Now, 1, ct).ConfigureAwait(false)));
         Assert.False(await store.SetPeerPolicyAsync(peer, "old-link", initial, ct).ConfigureAwait(false));
-        Assert.False(await store.SetPeerPolicyAsync(peer, Link, initial with { Roles = [subscription, updates with { Trusted = true }] }, ct)
+        Assert.False(await store.SetPeerPolicyAsync(peer, Link, initial with { Roles = [subscription, updates with { Own = true }] }, ct)
             .ConfigureAwait(false));
         Assert.False(await store.SetPeerPolicyAsync(peer, Link, initial with { Roles = [subscription, updates with { SendCatalog = true }] }, ct)
             .ConfigureAwait(false));
@@ -38,6 +38,9 @@ public sealed class FederationPolicyStoreTests
             .ConfigureAwait(false));
         Assert.False(await store.SetPeerPolicyAsync(peer, Link, initial with { Roles = [subscription, subscription] }, ct).ConfigureAwait(false));
 
+        subscription = subscription with { Own = true };
+        Assert.True(await store.SetPeerPolicyAsync(peer, Link, initial with { Roles = [subscription, updates] }, ct).ConfigureAwait(false));
+        initial = (await store.FindExchangeAsync(peer, ct).ConfigureAwait(false))!.Policy;
         var hash = RefreshTokenStore.Fingerprint("incoming");
         var replica = new FederationReplica(hash, "encrypted-profile");
         var received = """[{"role":"subscriptions","available":true,"items":[]},{"role":"updates","available":true,"items":[]}]""";
@@ -48,13 +51,13 @@ public sealed class FederationPolicyStoreTests
         var settings = initial with
         {
             AutomaticRefresh = false,
-            Roles = [subscription with { ReceiveCatalog = false, ServeReplicas = false, Trusted = true }, updates],
+            Roles = [subscription with { ReceiveCatalog = false, ServeReplicas = false, Own = true }, updates],
         };
         Assert.True(await store.SetPeerPolicyAsync(peer, Link, settings, ct).ConfigureAwait(false));
         Assert.False(await store.SetPeerPolicyAsync(peer, Link, settings, ct).ConfigureAwait(false));
         Assert.Empty(await store.DueExchangesAsync(Now, 1, ct).ConfigureAwait(false));
         var state = (await store.FindExchangeAsync(peer, ct).ConfigureAwait(false))!;
-        Assert.Equal(1, state.Policy.Revision);
+        Assert.Equal(2, state.Policy.Revision);
         Assert.Equal("""[{"role":"updates","available":true,"items":[]}]""", state.ReceivedJson);
         Assert.Null(await store.FindReplicaAsync(hash, Now, ct).ConfigureAwait(false));
         await store.ClearReplicasAsync(peer, Link, Now, ct, initial.Revision).ConfigureAwait(false);
@@ -69,12 +72,12 @@ public sealed class FederationPolicyStoreTests
         var deny = state.Policy with { Roles = [subscription with { ReceiveReplicas = false, ServeReplicas = false }, updates] };
         Assert.True(await store.SetPeerPolicyAsync(peer, Link, deny, ct).ConfigureAwait(false));
         Assert.Equal(0, await CountReplicasAsync(db, ct).ConfigureAwait(false));
-        Assert.True(await store.ReceiveReplicasAsync(peer, Link, 2, Now, [replica], ct, policyRevision: 2).ConfigureAwait(false));
+        Assert.False(await store.ReceiveReplicasAsync(peer, Link, 2, Now, [replica], ct, policyRevision: 3).ConfigureAwait(false));
         Assert.Equal(0, await CountReplicasAsync(db, ct).ConfigureAwait(false));
     }
 
     [Fact]
-    public async Task StandaloneUpgradeRetainsOnlyExplicitGrantAndWithdrawalRetiresItsToken()
+    public async Task LegacyVpnLinksCannotGrantAccessToProfiles()
     {
         using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         var ct = TestContext.Current.CancellationToken;
@@ -82,41 +85,14 @@ public sealed class FederationPolicyStoreTests
         using var db = CreateContext(connection);
         await db.Database.MigrateAsync(ct).ConfigureAwait(false);
         var store = new FederationStore(db);
-        var granted = await AddPeerAsync(store, Mixed, ct).ConfigureAwait(false);
-        var other = await AddPeerAsync(store, Mixed, ct).ConfigureAwait(false);
-        await db.Database.ExecuteSqlRawAsync(
-            """
-            CREATE TABLE FederationPublicationGrants (
-                PeerId TEXT NOT NULL REFERENCES FederationPeers(Id) ON DELETE CASCADE,
-                LinkId TEXT NOT NULL,
-                SourceHash BLOB NOT NULL,
-                TokenHash TEXT NOT NULL UNIQUE,
-                PublicationId TEXT NOT NULL,
-                PRIMARY KEY (PeerId, LinkId, SourceHash)
-            ) WITHOUT ROWID;
-            """, ct).ConfigureAwait(false);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            INSERT INTO FederationPublicationGrants (PeerId, LinkId, SourceHash, TokenHash, PublicationId)
-            VALUES ({granted}, {Link}, X'00', 'fingerprint', 'encrypted-identifier'),
-                ({other}, 'obsolete-link', X'01', 'obsolete-fingerprint', 'encrypted-identifier')
-            """, ct).ConfigureAwait(false);
-
-        await store.PreserveStandaloneTrustAsync("configs", ct).ConfigureAwait(false);
-        var initial = (await store.FindExchangeAsync(granted, ct).ConfigureAwait(false))!.Policy;
-        Assert.All(initial.Roles, role => Assert.False(role.Trusted));
-        await store.PreserveStandaloneTrustAsync("subscriptions", ct).ConfigureAwait(false);
-        var current = (await store.FindExchangeAsync(granted, ct).ConfigureAwait(false))!.Policy;
-        Assert.Equal("subscriptions", Assert.Single(current.Roles.Where(role => role.Trusted)).Role);
-        Assert.All((await store.FindExchangeAsync(other, ct).ConfigureAwait(false))!.Policy.Roles, role => Assert.False(role.Trusted));
-
-        Assert.True(await store.SetPeerPolicyAsync(granted, Link, initial, ct).ConfigureAwait(false));
-        await store.PreserveStandaloneTrustAsync("subscriptions", ct).ConfigureAwait(false);
-        Assert.Equal(0, await db.Database.SqlQuery<long>(
-            $"SELECT COUNT(*) AS Value FROM FederationPublicationGrants WHERE PeerId = {granted}")
-            .SingleAsync(ct).ConfigureAwait(false));
-        var retained = (await store.FindExchangeAsync(granted, ct).ConfigureAwait(false))!.Policy;
-        Assert.All(retained.Roles, role => Assert.False(role.Trusted));
+        var peer = await AddPeerAsync(store, """[{"role":"amnezia","direction":"both"}]""", ct).ConfigureAwait(false);
+        var policy = (await store.FindExchangeAsync(peer, ct).ConfigureAwait(false))!.Policy;
+        var role = Assert.Single(policy.Roles);
+        Assert.False(role.ReceiveReplicas);
+        Assert.False(await store.SetPeerPolicyAsync(peer, Link, policy with { Roles = [role with { Own = true }] }, ct)
+            .ConfigureAwait(false));
+        Assert.Null(await store.SetReplicaSelectionsAsync(peer, Link, [], [], [], [], ct, "amnezia", publicOnly: true)
+            .ConfigureAwait(false));
     }
 
     private static AppDbContext CreateContext(SqliteConnection connection) =>

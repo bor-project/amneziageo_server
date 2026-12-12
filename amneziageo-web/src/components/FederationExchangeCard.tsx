@@ -102,7 +102,7 @@ function CatalogItem({ item, role }: { item: FederationCatalogItem, role: Federa
 function catalogEndpoint(item: FederationCatalogItem, role: FederationRole) {
   const { address, port } = item
   if (port == null) { return address }
-  if (!address) { return role === "subscriptions" || role === "configs" ? `HTTPS · ${port}` : null }
+  if (!address) { return role === "subscriptions" ? `HTTPS · ${port}` : null }
   const host = address.includes(":") && !address.includes("://") && !address.startsWith("[") ? `[${address}]` : address
-  return `${host}:${port}`
+  return [item.transport, `${host}:${port}`].filter(Boolean).join(" · ")
 }

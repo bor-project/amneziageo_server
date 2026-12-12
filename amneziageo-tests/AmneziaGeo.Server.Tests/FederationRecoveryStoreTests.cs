@@ -39,8 +39,8 @@ public sealed class FederationRecoveryStoreTests
         Assert.False(state.Policy.Roles[0].AllowRecovery);
 
         var full = Replica("earlier subscription");
-        Assert.True(await store.ReceiveReplicasAsync(peer, Link, 1, Now, [full], ct).ConfigureAwait(false));
-        Assert.NotNull(await store.FindReplicaAsync(full.TokenHash, Now.AddDays(-1), ct).ConfigureAwait(false));
+        Assert.False(await store.ReceiveReplicasAsync(peer, Link, 1, Now, [full], ct).ConfigureAwait(false));
+        Assert.Null(await store.FindReplicaAsync(full.TokenHash, Now.AddDays(-1), ct).ConfigureAwait(false));
         Assert.Null(await store.FindRecoverySourceAsync(peer, full.TokenHash, Now.AddDays(-1), ct).ConfigureAwait(false));
     }
 
@@ -192,7 +192,7 @@ public sealed class FederationRecoveryStoreTests
     {
         var policy = (await store.FindExchangeAsync(peer, ct).ConfigureAwait(false))!.Policy;
         Assert.True(await store.SetPeerPolicyAsync(peer, Link,
-            policy with { Roles = [policy.Roles[0] with { AllowRecovery = allowed }] }, ct).ConfigureAwait(false));
+            policy with { Roles = [policy.Roles[0] with { Own = true, AllowRecovery = allowed }] }, ct).ConfigureAwait(false));
     }
 
     private static FederationReplica Replica(string fixture) => new(Fingerprint(fixture), fixture);

@@ -13,7 +13,8 @@ internal sealed record FederationSignedMessage(Guid SenderId, string Payload, st
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record FederationMessage(
     int Version, Guid SenderId, Guid RecipientId, string LinkId, long Revision,
-    DateTimeOffset SentAt, string Nonce, string? ReplyTo, FederationCatalog[] Catalogs);
+    DateTimeOffset SentAt, string Nonce, string? ReplyTo, FederationCatalog[] Catalogs,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? AcceptOriginals = null);
 
 internal sealed class FederationSignatures(ILogger<FederationSignatures> logger)
 {
@@ -55,10 +56,10 @@ internal sealed class FederationSignatures(ILogger<FederationSignatures> logger)
 
     internal static FederationSignedMessage Sign(
         FederationSigningIdentity identity, Guid recipientId, string linkId, long revision,
-        DateTimeOffset now, FederationCatalog[] catalogs, string? replyTo = null, string? nonce = null)
+        DateTimeOffset now, FederationCatalog[] catalogs, string? replyTo = null, string? nonce = null, string[]? acceptOriginals = null)
     {
         var message = new FederationMessage(1, identity.ServerId, recipientId, linkId, revision, now,
-            nonce ?? NewNonce(), replyTo, catalogs);
+            nonce ?? NewNonce(), replyTo, catalogs, acceptOriginals);
         return SignDocument(identity, message);
     }
 
@@ -70,8 +71,12 @@ internal sealed class FederationSignatures(ILogger<FederationSignatures> logger)
             && message.RecipientId == recipientId && message.LinkId == peer.Credentials!.LinkId
             && Fresh(message.SentAt, now)
             && ValidNonce(message.Nonce) && (message.ReplyTo is null || ValidNonce(message.ReplyTo))
-            && FederationCatalogContract.Valid(message.Catalogs) ? message : null;
+            && ValidAcceptance(message.AcceptOriginals) && FederationCatalogContract.Valid(message.Catalogs) ? message : null;
     }
+
+    internal static bool ValidAcceptance(string[]? roles) => roles is null || roles.Length <= 2
+        && roles.All(role => role is "subscriptions" or "amnezia")
+        && roles.Distinct(StringComparer.Ordinal).Count() == roles.Length;
 
     internal static FederationSignedMessage SignDocument<T>(FederationSigningIdentity identity, T message) =>
         SignBytes(identity, JsonSerializer.SerializeToUtf8Bytes(message, FederationProtocol.Json));

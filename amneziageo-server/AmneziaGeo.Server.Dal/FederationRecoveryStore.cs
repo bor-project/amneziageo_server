@@ -124,7 +124,7 @@ public sealed partial class FederationStore
             .ToArrayAsync(ct).ConfigureAwait(false);
         return [.. rows.Where(row => ReadRolePolicies(row.RolesJson, row.PolicyJson)
                 .Any(role => role.Role == row.Replica.Role
-                    && role is { ReceiveReplicas: true, ServeReplicas: true, AllowRecovery: true }))
+                    && role is { Own: true, ReceiveReplicas: true, ServeReplicas: true, AllowRecovery: true }))
             .Select(row => new FederationRecoverySource(row.Replica.PeerId, row.Replica.LinkId, row.PolicyRevision,
                 row.Replica.TokenHash, row.Replica.Body, row.Replica.Role, row.Replica.Extended, Utc(row.Replica.ReceivedUtc)))];
     }

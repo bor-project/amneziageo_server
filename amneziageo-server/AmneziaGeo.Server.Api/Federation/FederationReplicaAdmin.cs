@@ -42,14 +42,15 @@ internal static class FederationReplicaAdmin
     }
 
     private static async Task<IResult> ReadAsync(
-        Guid serverId, string? role, string? view, HttpContext http, FederationStore store, AppDbContext db, CancellationToken ct)
+        Guid serverId, string? role, string? view, HttpContext http, FederationStore store,
+        IFederationAvailability available, AppDbContext db, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
         var kind = role ?? "subscriptions";
         var publicOnly = view == "public";
         if (!ReplicaRole(kind) || !ReplicaView(view)
             || await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false) is not { Credentials: { } link } state
-            || !CanSend(state, kind, publicOnly))
+            || !CanSend(state, kind, publicOnly) || !await available.HasAsync(kind, ct).ConfigureAwait(false))
         {
             return Results.NotFound();
         }
@@ -76,7 +77,7 @@ internal static class FederationReplicaAdmin
         var rows = await (
             from member in db.Clients.AsNoTracking()
             join endpoint in db.Configs.AsNoTracking() on member.ConfigId equals endpoint.Id
-            where role == "configs" || member.SubscriptionId != "" || selected.Contains(member.Id)
+            where role == "amnezia" || member.SubscriptionId != "" || selected.Contains(member.Id)
             let active = member.IsEnabled && endpoint.IsEnabled && (publicOnly || member.PrivateKey != "")
                 && endpoint.ListenPort > 0 && endpoint.ListenPort <= 65535
             orderby member.Name, endpoint.Name, member.Id
@@ -87,7 +88,7 @@ internal static class FederationReplicaAdmin
             })
             .ToListAsync(ct).ConfigureAwait(false);
         return [.. rows.Select(one => new ReplicaChoiceRow(one.SubscriptionId, new FederationReplicaChoice(
-            one.Id, one.Name, one.InterfaceName, one.Active && (role == "configs" || ClientRules.IsSubscription(one.SubscriptionId))
+            one.Id, one.Name, one.InterfaceName, one.Active && (role == "amnezia" || ClientRules.IsSubscription(one.SubscriptionId))
                 && FederationReplicaFeeds.EligibleHost(one.Host) && Curve25519.IsKey(one.ServerKey)
                 && (!publicOnly || Curve25519.IsKey(one.ClientKey)))))];
     }
@@ -113,7 +114,8 @@ internal static class FederationReplicaAdmin
 
     private static async Task<IResult> SaveAsync(
         Guid serverId, string? role, string? view, FederationReplicaGrantRequest request, HttpContext http, FederationStore store,
-        ClientStore clients, ConfigStore configs, AppDbContext db, FederationOperations operations, CancellationToken ct)
+        ClientStore clients, ConfigStore configs, AppDbContext db, IFederationAvailability available,
+        FederationOperations operations, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
         if (!http.Request.IsHttps)
@@ -140,7 +142,8 @@ internal static class FederationReplicaAdmin
         }
 
         if (await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false) is not { Credentials: { } link } state
-            || !CanSend(state, kind, publicOnly) || FederationProtocol.Address(state.Peer.HttpsAddress) is not { } panel)
+            || !CanSend(state, kind, publicOnly) || !await available.HasAsync(kind, ct).ConfigureAwait(false)
+            || FederationProtocol.Address(state.Peer.HttpsAddress) is not { } panel)
         {
             return Results.NotFound();
         }
@@ -187,8 +190,9 @@ internal static class FederationReplicaAdmin
         }
 
         var prefix = publicOnly ? "api/federation/public" : "api/federation";
+        var resource = kind == "amnezia" ? "configs" : kind;
         var links = created.Clients.Select(one => new FederationReplicaLink(
-            one.ClientId, new Uri(panel, $"{prefix}/{kind}/{one.Token}").AbsoluteUri))
+            one.ClientId, new Uri(panel, $"{prefix}/{resource}/{one.Token}").AbsoluteUri))
             .Concat(created.Groups.Select(one => new FederationReplicaLink(
                 one.AnchorClientId, new Uri(panel, $"{prefix}/subscriptions/{one.Token}").AbsoluteUri, one.Id)))
             .ToArray();
@@ -206,7 +210,7 @@ internal static class FederationReplicaAdmin
             ? FormattableString.Invariant($"ageo-public-replica-grant:{linkId}:{policyRevision}:{role}")
             : FormattableString.Invariant($"ageo-replica-grant:{linkId}:{policyRevision}"))));
 
-    private static bool ReplicaRole(string role) => role is "subscriptions" or "configs";
+    private static bool ReplicaRole(string role) => role is "subscriptions" or "amnezia";
 
     private static bool ReplicaView(string? view) => view is null or "full" or "public";
 
