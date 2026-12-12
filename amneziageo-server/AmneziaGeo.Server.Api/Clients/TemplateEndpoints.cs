@@ -1,5 +1,6 @@
 using AmneziaGeo.Server.Core.Tls;
 using AmneziaGeo.Server.Api.Auth;
+using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Api.Rules;
 using AmneziaGeo.Server.Api.Proxies;
 using AmneziaGeo.Server.Api.Web;
@@ -39,15 +40,15 @@ public static class TemplateEndpoints
         reading.MapGet("/{id:long}", FindAsync);
 
         var writing = routes.MapGroup(prefix).RequireScope(Scopes.ManageClients);
-        writing.MapPost("/", AddAsync);
+        writing.MapPost("/", AddAsync).Recheck(ServiceChecks.Resolver);
         writing.MapPost("/preview", PreviewAsync);
-        writing.MapPut("/{id:long}", ChangeAsync);
-        writing.MapPut("/default/clients", FreeAsync);
-        writing.MapPut("/default", ChangeDefaultAsync);
-        writing.MapPost("/default/reset", ResetDefaultAsync);
-        writing.MapPost("/default/refresh", RefreshDefaultAsync);
-        writing.MapPost("/{id:long}/refresh", RefreshAsync);
-        writing.MapDelete("/{id:long}", RemoveAsync);
+        writing.MapPut("/{id:long}", ChangeAsync).Recheck(ServiceChecks.Resolver);
+        writing.MapPut("/default/clients", FreeAsync).Recheck(ServiceChecks.Resolver);
+        writing.MapPut("/default", ChangeDefaultAsync).Recheck(ServiceChecks.Resolver);
+        writing.MapPost("/default/reset", ResetDefaultAsync).Recheck(ServiceChecks.Resolver);
+        writing.MapPost("/default/refresh", RefreshDefaultAsync).Recheck(ServiceChecks.Resolver);
+        writing.MapPost("/{id:long}/refresh", RefreshAsync).Recheck(ServiceChecks.Resolver);
+        writing.MapDelete("/{id:long}", RemoveAsync).Recheck(ServiceChecks.Resolver);
     }
 
     private static async Task<IResult> ListAsync(TemplateStore store, CancellationToken ct)

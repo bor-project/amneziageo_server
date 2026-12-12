@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Api.Auth;
+using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Awg.Config;
@@ -23,8 +24,8 @@ public static class ClientUpdateEndpoints
 
         var group = routes.MapGroup("/api/client-updates").RequireScope(Scopes.ManageClientUpdates);
         group.MapGet("/", ReadAsync);
-        group.MapPut("/", SaveAsync);
-        group.MapPost("/check", CheckAsync);
+        group.MapPut("/", SaveAsync).Recheck(ServiceChecks.Updates);
+        group.MapPost("/check", CheckAsync).Recheck(ServiceChecks.Updates);
         group.MapGet("/releases", (int page, int size, ClientUpdateServer server, CancellationToken ct) =>
             AnswerAsync(server, async hub => Results.Ok(await hub.ListAsync(page > 0 ? page : 1, size > 0 ? size : 20, ct).ConfigureAwait(false))));
         group.MapPost("/releases", (ReleaseDraft draft, ClientUpdateServer server, CancellationToken ct) =>

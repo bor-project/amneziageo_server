@@ -20,7 +20,6 @@ export function useComponents(enabled = true) {
   return useQuery({
     queryKey: componentKey,
     queryFn: async ({ signal }) => (await client.get<ComponentCatalog>("/components", { signal })).data,
-    refetchInterval: 30000,
     enabled,
   })
 }

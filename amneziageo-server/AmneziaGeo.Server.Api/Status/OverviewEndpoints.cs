@@ -21,6 +21,7 @@ public static class OverviewEndpoints
     public static IServiceCollection AddServiceWatch(this IServiceCollection services)
     {
         services.AddSingleton<ServiceWatch>();
+        services.AddSingleton(provider => provider.GetRequiredService<ServiceWatch>().Changes);
         services.AddHostedService(provider => provider.GetRequiredService<ServiceWatch>());
 
         return services;
@@ -50,7 +51,16 @@ public static class OverviewEndpoints
             .RequireScope(Scopes.ReadState);
         routes
             .MapPost("/api/overview/services", async (ServiceWatch watch, CancellationToken ct) =>
-                Results.Ok(await watch.CheckAsync(ct).ConfigureAwait(false)))
+                await watch.Changes.Request("manual").WaitAsync(ct).ConfigureAwait(false)
+                    ? Results.Ok(watch.Report)
+                    : Results.StatusCode(StatusCodes.Status503ServiceUnavailable))
+            .RequireScope(Scopes.ReadState);
+        routes
+            .MapGet("/api/overview/services/events", (ServiceWatch watch, HttpContext context) =>
+            {
+                context.Response.Headers["X-Accel-Buffering"] = "no";
+                return Results.ServerSentEvents(watch.Changes.Events(context.RequestAborted));
+            })
             .RequireScope(Scopes.ReadState);
 
         return routes;

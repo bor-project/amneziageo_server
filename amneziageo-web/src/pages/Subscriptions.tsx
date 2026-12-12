@@ -193,6 +193,7 @@ function Editor({ settings, may }: { settings: Subscription; may: boolean }) {
                 <PortNote
                   port={portLabel}
                   state={port.data?.state}
+                  checking={port.isFetching}
                   ahead={ahead}
                   able={able}
                   manual={manual(t, reach, portLabel, "settings.portClosed")}

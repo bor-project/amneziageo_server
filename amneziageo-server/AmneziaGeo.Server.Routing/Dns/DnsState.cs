@@ -5,6 +5,10 @@ namespace AmneziaGeo.Server.Routing.Dns;
 /// </summary>
 public sealed class DnsState
 {
+    public event Action? Changed;
+
+    public event Action? FailuresChanged;
+
     private long _questions;
 
     private long _cached;
@@ -138,7 +142,11 @@ public sealed class DnsState
     /// <summary>
     /// Keeps the interfaces whose clients the firewall of the host keeps from the resolver.
     /// </summary>
-    public void Shut(IReadOnlyList<string> keptOut) => Volatile.Write(ref _keptOut, [.. keptOut]);
+    public void Shut(IReadOnlyList<string> keptOut)
+    {
+        Volatile.Write(ref _keptOut, [.. keptOut]);
+        Changed?.Invoke();
+    }
 
     /// <summary>
     /// Marks the resolver as running on the addresses it took.
@@ -149,6 +157,7 @@ public sealed class DnsState
         Volatile.Write(ref _fault, null);
         StartedUtc = at;
         IsRunning = true;
+        Changed?.Invoke();
     }
 
     /// <summary>
@@ -160,12 +169,23 @@ public sealed class DnsState
         Volatile.Write(ref _fault, fault);
         StartedUtc = null;
         IsRunning = false;
+        Changed?.Invoke();
     }
 
     /// <summary>
     /// Sets the source of routed DNS failures.
     /// </summary>
-    public void Observe(DnsFailureReport failures) => Volatile.Write(ref _failures, failures);
+    public void Observe(DnsFailureReport failures)
+    {
+        if (Interlocked.Exchange(ref _failures, failures) is { } previous)
+        {
+            previous.Changed -= OnFailuresChanged;
+        }
+
+        failures.Changed += OnFailuresChanged;
+    }
+
+    private void OnFailuresChanged() => FailuresChanged?.Invoke();
 
     /// <summary>
     /// Counts a question the resolver took.

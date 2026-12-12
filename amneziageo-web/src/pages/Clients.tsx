@@ -39,7 +39,7 @@ export function Clients() {
   const turn = useSwitchClient()
   const turnMany = useSwitchClients()
   const may = holds(user, scopes.manageClients)
-  const report = useDnsConflicts().data
+  const { data: report, isFetching: checkingDns } = useDnsConflicts()
   const picked = Number(params.get("config") ?? 0)
   const kind = params.get("template") ?? ""
   const mayInterfaces = holds(user, scopes.manageInterfaces)
@@ -246,7 +246,7 @@ export function Clients() {
                   >
                     {one.name}
                   </Link>
-                  <DnsMark findings={findingsAbout(report, one.id)} view="client" />
+                  <DnsMark checking={checkingDns} findings={findingsAbout(report, one.id)} view="client" />
                   {one.state.isOnline && <span className="min-w-0 truncate text-xs text-good">{t("clients.online")}</span>}
                   {!one.isEnabled && <span className="min-w-0 truncate text-xs text-muted">{t("clients.off")}</span>}
                 </span>

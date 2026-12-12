@@ -27,7 +27,7 @@ export function Templates() {
   const failed = useFailure(templates)
   const defaults = useTemplateDefaults().data
   const may = holds(user, scopes.manageClients)
-  const report = useDnsConflicts().data
+  const { data: report, isFetching: checkingDns } = useDnsConflicts()
   const presets = usePresets().data ?? []
   const find = params.get("find") ?? ""
   const preset = params.get("preset") ?? ""
@@ -129,7 +129,7 @@ export function Templates() {
                       <span className="truncate">{one.name}</span>
                     )}
                     {one.id >= 0 && (
-                      <DnsMark findings={findingsOf(report, "template", one.id)} view="template" members={one.clientIds} />
+                      <DnsMark checking={checkingDns} findings={findingsOf(report, "template", one.id)} view="template" members={one.clientIds} />
                     )}
                   </span>
                 ),

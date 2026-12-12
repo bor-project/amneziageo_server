@@ -5,6 +5,8 @@ namespace AmneziaGeo.Server.Routing.Dns;
 public sealed class DnsFailureReport(
     Func<RoutePlan?> plan, TimeProvider? time = null, Action<DnsRouteFailure>? record = null)
 {
+    internal event Action? Changed;
+
     internal const int Limit = 256;
 
     private const int Checks = 3;
@@ -80,7 +82,24 @@ public sealed class DnsFailureReport(
                 _observations.Remove(oldest.Key);
             }
 
-            _observations[key] = Observed(matching, number, detail, previous, persistent);
+            var observed = Observed(matching, number, detail, previous, persistent);
+            _observations[key] = observed;
+            if (previous?.Failure?.JournalReference == observed.Failure?.JournalReference
+                && previous?.Failure?.Severity == observed.Failure?.Severity
+                && previous?.Failure?.Detail == observed.Failure?.Detail)
+            {
+                return;
+            }
+        }
+
+        Changed?.Invoke();
+    }
+
+    internal bool Failed(string key)
+    {
+        lock (_sync)
+        {
+            return _observations.TryGetValue(key, out var observation) && observation.Failure is not null;
         }
     }
 

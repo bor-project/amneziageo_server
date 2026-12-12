@@ -284,7 +284,7 @@ export function ClientForm({
           </>
         )}
 
-        <DnsOutcome check={check.data} caption="dnsCheck.lineClient" view="client" />
+        <DnsOutcome check={check.data} checking={check.isFetching} caption="dnsCheck.lineClient" view="client" />
       </Part>
 
       <Part title={t("templates.partProxies")}>

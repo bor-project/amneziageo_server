@@ -1,3 +1,4 @@
+import { CheckSpinner } from "@/components/CheckSpinner"
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
@@ -231,7 +232,7 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
             >
               {check.isPending ? t("clientUpdates.checking") : t("clientUpdates.check")}
             </button>
-            {live && settings.source === address && <ServiceLine settings={settings} />}
+            {live && settings.source === address && <ServiceLine settings={settings} checking={check.isPending || save.isPending} />}
           </div>
 
           <div className="sm:col-span-2">
@@ -335,10 +336,10 @@ function StoreLine({ settings }: { settings: Settings }) {
 }
 
 // Whether the service apart answered when it was last asked, and what it holds.
-function ServiceLine({ settings }: { settings: Settings }) {
+function ServiceLine({ settings, checking }: { settings: Settings; checking: boolean }) {
   const t = useText()
   if (settings.addressFault.length > 0) {
-    return <span className="pb-2 text-sm text-alarm">{`✗ ${t("clientUpdates.silent", { why: settings.addressFault })}`}</span>
+    return <span className="pb-2 text-sm text-alarm">{`✗ ${t("clientUpdates.silent", { why: settings.addressFault })}`} {checking && <CheckSpinner />}</span>
   }
 
   if (settings.status === null) {

@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Api.Auth;
+using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Api.Firewall;
 using AmneziaGeo.Server.Api.Proxies;
 using AmneziaGeo.Server.Api.Updates;
@@ -30,8 +31,8 @@ public static class PanelEndpoints
         reading.MapGet("/proxy-names", ProxyNamesAsync);
 
         var writing = routes.MapGroup("/api/panel").RequireScope(Scopes.ManageAccess);
-        writing.MapPut("/", SaveAsync);
-        writing.MapPost("/open", OpenAsync);
+        writing.MapPut("/", SaveAsync).Recheck(ServiceChanges.Panel);
+        writing.MapPost("/open", OpenAsync).Recheck(ServiceChanges.Panel);
         writing.MapPost("/restart", Restart);
 
         return routes;

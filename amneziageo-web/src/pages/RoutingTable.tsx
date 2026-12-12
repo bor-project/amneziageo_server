@@ -39,7 +39,7 @@ export function RoutingTable() {
   const balancers = useBalancers().data ?? []
   const clients = useClients().data ?? []
   const configs = useConfigs().data ?? []
-  const report = useDnsConflicts().data
+  const { data: report, isFetching: checkingDns } = useDnsConflicts()
   const move = useMoveEntry()
   const place = usePlaceEntry()
   const toggle = useSwitchEntry()
@@ -106,7 +106,7 @@ export function RoutingTable() {
             return <div>
               <div className="flex items-center gap-2 font-semibold text-ink">
                 {may ? <Link to={`/routing/rules/${one.id}/edit`} className="hover:text-brand-ink">{name}</Link> : name}
-                <DnsMark findings={findingsOf(report, "rule", one.id)} view="rule" />
+                <DnsMark checking={checkingDns} findings={findingsOf(report, "rule", one.id)} view="rule" />
               </div>
               {!one.isEnabled && <div className="mt-1 text-xs text-muted">{t("rules.off")}</div>}
               {one.isEnabled && one.state.fault && <div className="mt-1 text-xs text-alarm">{t(reason(one.state.fault))}</div>}

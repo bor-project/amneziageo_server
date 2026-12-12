@@ -1,3 +1,4 @@
+import { CheckSpinner } from "@/components/CheckSpinner"
 import axios from "axios"
 import { complaint } from "@/api/auth"
 import { useOpenPort } from "@/api/firewall"
@@ -17,6 +18,7 @@ const link = "text-xs text-brand-ink hover:text-brand-lit"
 export function PortNote({
   port,
   state,
+  checking,
   ahead = false,
   able,
   manual,
@@ -26,6 +28,7 @@ export function PortNote({
 }: {
   port: string
   state: PortState | undefined
+  checking: boolean
   ahead?: boolean
   able: boolean
   manual: { text: string; command: string }
@@ -56,7 +59,7 @@ export function PortNote({
   if (!able || (owner === null && onStage === undefined)) {
     return (
       <div className="mt-1 text-xs wrap-anywhere text-alarm">
-        {manual.text}
+        {manual.text} {checking && <CheckSpinner />}
         <CopyCommand command={manual.command} />
       </div>
     )
@@ -64,7 +67,7 @@ export function PortNote({
 
   return (
     <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-alarm">
-      <span>{t("ports.closed", { port })}</span>
+      <span>{t("ports.closed", { port })} {checking && <CheckSpinner />}</span>
       {owner !== null ? (
         <button type="button" disabled={open.isPending} onClick={() => open.mutate(owner)} className={button}>
           {open.isPending ? t("ports.opening") : t("ports.open")}

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Net.NetworkInformation;
 using AmneziaGeo.Server.Api.ClientUpdates;
 using AmneziaGeo.Server.Api.Components;
+using AmneziaGeo.Server.Api.Dns;
 using AmneziaGeo.Server.Api.Rules;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Subscriptions;
@@ -28,10 +29,7 @@ public sealed class ServiceWatch : BackgroundService
     /// </summary>
     public const string FileName = "services";
 
-    /// <summary>
-    /// How often the services are checked.
-    /// </summary>
-    public static readonly TimeSpan Period = TimeSpan.FromSeconds(30);
+    internal ServiceChanges Changes { get; } = new();
 
     private static readonly TimeSpan First = TimeSpan.FromSeconds(5);
 
@@ -117,6 +115,10 @@ public sealed class ServiceWatch : BackgroundService
         _options = options;
         _time = time;
         _logger = logger;
+        _resolver.Changed += ResolverChanged;
+        _resolver.FailuresChanged += Changes.Notify;
+        _updates.AddressChanged += UpdatesChanged;
+        _subscriptions.FaultChanged += SubscriptionChanged;
         _file = Path.Combine(Path.GetDirectoryName(health.File) ?? ".", FileName);
     }
 
@@ -127,20 +129,28 @@ public sealed class ServiceWatch : BackgroundService
     {
         get
         {
+            var checking = Changes.Checking;
             var report = _report;
             var failures = _resolver.DnsFailures;
-            return failures.Count == 0 ? report : report with { DnsFailures = failures };
+            return failures.Count == 0 && checking.Length == 0
+                ? report
+                : report with { DnsFailures = failures, Checking = checking };
         }
     }
 
     /// <summary>
     /// Checks the services now and returns what it found.
     /// </summary>
-    public async Task<ServicesReport> CheckAsync(CancellationToken ct)
+    public async Task<ServicesReport> CheckAsync(CancellationToken ct, bool fresh = false)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            if (fresh)
+            {
+                _wallsAt = DateTimeOffset.MinValue;
+            }
+
             var now = _time.GetUtcNow();
             var found = ServiceChecks.Of(await FactsAsync(now, ct).ConfigureAwait(false), now);
             var before = _report;
@@ -149,6 +159,10 @@ public sealed class ServiceWatch : BackgroundService
             _report = report;
             Write(report);
             _components?.Watch(report);
+            if (!fresh)
+            {
+                Changes.Notify();
+            }
 
             return Report;
         }
@@ -163,33 +177,87 @@ public sealed class ServiceWatch : BackgroundService
     /// </summary>
     public override void Dispose()
     {
+        _resolver.Changed -= ResolverChanged;
+        _resolver.FailuresChanged -= Changes.Notify;
+        _updates.AddressChanged -= UpdatesChanged;
+        _subscriptions.FaultChanged -= SubscriptionChanged;
         _gate.Dispose();
         base.Dispose();
     }
 
+    private void ResolverChanged() => _ = Changes.Request(ServiceChecks.Resolver);
+
+    private void SubscriptionChanged() => _ = Changes.Request(ServiceChecks.Subscription);
+
+    private void UpdatesChanged() => _ = Changes.Request(ServiceChecks.Updates);
+
     /// <inheritdoc/>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        try
+        using var initial = _time.CreateTimer(_ => Changes.Request("all"), null, First, Timeout.InfiniteTimeSpan);
+        using var due = _time.CreateTimer(_ => Changes.Request("all"), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        while (!stoppingToken.IsCancellationRequested)
         {
-            await Task.Delay(First, _time, stoppingToken).ConfigureAwait(false);
-            using var timer = new PeriodicTimer(Period, _time);
-            do
+            var (kinds, completion) = await Changes.NextAsync(stoppingToken).ConfigureAwait(false);
+            var success = false;
+            try
             {
-                try
+                using var scope = _scopes.CreateScope();
+                var services = scope.ServiceProvider;
+                var manual = kinds.Contains("manual");
+                if (manual)
                 {
-                    await CheckAsync(stoppingToken).ConfigureAwait(false);
+                    services.GetService<ResolverDoors>()?.Invalidate();
                 }
-                catch (Exception ex) when (ex is InvalidOperationException or IOException)
-                {
-                    _logger.LogWarning(ex, "the services were not checked");
-                }
+
+                var routes = (manual || kinds.Contains("routes")) && services.GetService<DnsHost>() is { } dns
+                    ? dns.RecheckAsync(manual, stoppingToken)
+                    : Task.CompletedTask;
+                var updates = manual && services.GetService<ClientUpdateServer>() is { } remote
+                    ? remote.CheckAsync(stoppingToken)
+                    : Task.CompletedTask;
+                var local = CheckAsync(stoppingToken, fresh: true);
+                await Task.WhenAll(local, routes, updates).ConfigureAwait(false);
+                due.Change(NextDeadline(Report, _time.GetUtcNow()), Timeout.InfiniteTimeSpan);
+                success = true;
             }
-            while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "the services were not checked");
+            }
+            finally
+            {
+                Changes.Complete();
+                completion.TrySetResult(success);
+            }
         }
-        catch (OperationCanceledException)
+    }
+
+    internal static TimeSpan NextDeadline(ServicesReport report, DateTimeOffset now)
+    {
+        var next = Timeout.InfiniteTimeSpan;
+        foreach (var service in report.Services)
         {
+            if (service.Faults.Any(fault => fault.Code == ServiceChecks.FrontFell))
+            {
+                return First;
+            }
+
+            if (service.Until is not { } until || until <= report.Checked)
+            {
+                continue;
+            }
+
+            var days = Math.Clamp((int)(until - now).TotalDays, 0, ServiceChecks.ExpiringDays);
+            var delay = until.AddDays(-days) - now + TimeSpan.FromSeconds(1);
+            delay = TimeSpan.FromSeconds(Math.Clamp(delay.TotalSeconds, 1, TimeSpan.FromDays(45).TotalSeconds));
+            if (next == Timeout.InfiniteTimeSpan || delay < next)
+            {
+                next = delay;
+            }
         }
+
+        return next;
     }
 
     // Keeps the moment a service began or stopped working while it goes on as it was.

@@ -57,7 +57,11 @@ public sealed class DnsHost : BackgroundService
 
     private DnsRoutes? _routes;
 
+    private readonly SemaphoreSlim _checkGate = new(1, 1);
+
     private Task _checking = Task.CompletedTask;
+
+    private int _refreshDoors;
 
     private readonly SemaphoreSlim _poke = new(0, 1);
 
@@ -173,6 +177,7 @@ public sealed class DnsHost : BackgroundService
         _plans.Kept -= Poke;
         _book.Stirred -= RefreshHolders;
         _holders.Stirred -= Poke;
+        _checkGate.Dispose();
         _poke.Dispose();
         _turn.Dispose();
         base.Dispose();
@@ -201,6 +206,24 @@ public sealed class DnsHost : BackgroundService
         }
     }
 
+    internal async Task RecheckAsync(bool manual, CancellationToken ct)
+    {
+        Interlocked.Exchange(ref _refreshDoors, 1);
+        Poke();
+        await _checkGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_routes is { } routes && _plans.Held is { } plan)
+            {
+                await routes.CheckAppliedAsync(plan, ct, retryFailures: true, force: manual).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _checkGate.Release();
+        }
+    }
+
     private void CheckApplied(CancellationToken ct)
     {
         if (_checking.IsCompleted && _routes is { } routes && _plans.Held is { } plan)
@@ -213,7 +236,18 @@ public sealed class DnsHost : BackgroundService
     {
         try
         {
-            await routes.CheckAppliedAsync(plan, ct).ConfigureAwait(false);
+            await _checkGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (ReferenceEquals(_routes, routes) && ReferenceEquals(_plans.Held, plan))
+                {
+                    await routes.CheckAppliedAsync(plan, ct).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                _checkGate.Release();
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -403,7 +437,8 @@ public sealed class DnsHost : BackgroundService
                 await scope.ServiceProvider.GetRequiredService<FirewallApplier>().SettleAsync(ct).ConfigureAwait(false);
             }
 
-            var shut = await KeptOutAsync(scope.ServiceProvider, running, lagging, ct).ConfigureAwait(false);
+            var refresh = Interlocked.Exchange(ref _refreshDoors, 0) != 0;
+            var shut = await KeptOutAsync(scope.ServiceProvider, running, lagging || refresh, ct).ConfigureAwait(false);
             var moved = !shut.SequenceEqual(_state.KeptOut, StringComparer.Ordinal);
             if (moved)
             {

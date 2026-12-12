@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import type { QueryClient } from "@tanstack/react-query"
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ClientDraft } from "./clients"
 import { client } from "./client"
@@ -129,7 +130,7 @@ export interface Resolver extends DnsDraft {
 export function useResolver(poll = true) {
   return useQuery({
     queryKey: ["dns"],
-    queryFn: async () => (await client.get<Resolver>("/dns")).data,
+    queryFn: async ({ signal }) => (await client.get<Resolver>("/dns", { signal })).data,
     refetchInterval: poll ? 5000 : false,
   })
 }
@@ -148,9 +149,8 @@ export function useDnsConflicts() {
 
   return useQuery({
     queryKey: ["dns-conflicts"],
-    queryFn: async () => (await client.get<DnsReport>("/dns/conflicts")).data,
+    queryFn: async ({ signal }) => (await client.get<DnsReport>("/dns/conflicts", { signal })).data,
     enabled: holds(user, scopes.readState),
-    refetchInterval: 10000,
     retry: false,
   })
 }
@@ -162,12 +162,18 @@ export function useDnsCheck(request: DnsCheckRequest | null) {
 
   return useQuery({
     queryKey: ["dns-check", settled],
-    queryFn: async () => (await client.post<DnsCheck>("/dns/check", settled)).data,
+    queryFn: async ({ signal }) => (await client.post<DnsCheck>("/dns/check", settled, { signal })).data,
     enabled: settled !== null && holds(user, scopes.readState),
     placeholderData: keepPreviousData,
     staleTime: 5000,
     retry: false,
   })
+}
+
+export function recheckDns(cache: QueryClient) {
+  void cache.invalidateQueries({ queryKey: ["dns-check"] })
+  void cache.invalidateQueries({ queryKey: ["dns-conflicts"] })
+  void cache.invalidateQueries({ queryKey: ["dns"] })
 }
 
 // The findings that name a setting.
@@ -215,9 +221,8 @@ function useRefreshing<TArgs>(call: (args: TArgs) => Promise<unknown>) {
   return useMutation({
     mutationFn: call,
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["dns"] })
+      recheckDns(queryClient)
       await queryClient.invalidateQueries({ queryKey: ["routing-entries"] })
-      await queryClient.invalidateQueries({ queryKey: ["dns-conflicts"] })
     },
   })
 }

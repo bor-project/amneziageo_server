@@ -323,6 +323,7 @@ export function ConfigForm({
               <PortNote
                 port={udpLabel}
                 state={udp.data?.state}
+                checking={udp.isFetching}
                 ahead={udpAhead}
                 able={able}
                 manual={manual(t, reach, udpLabel, "configs.portClosed")}
@@ -379,6 +380,7 @@ export function ConfigForm({
               <PortNote
                 port={tcpLabel}
                 state={tcp.data?.state}
+                checking={tcp.isFetching}
                 ahead={tcpAhead}
                 able={able}
                 manual={manual(t, reach, tcpLabel, "configs.portClosed")}
@@ -426,7 +428,7 @@ export function ConfigForm({
         />
         <ListLine id="config-dns" caption={t("dnsPick.endpoint")} value={draft.dns} onChange={(dns) => put({ dns })} />
         <div className="hidden sm:block" />
-        <DnsOutcome check={check.data} caption="dnsCheck.lineConfig" view="config">
+        <DnsOutcome check={check.data} checking={check.isFetching} caption="dnsCheck.lineConfig" view="config">
           <DnsServerChoice mode={files} />
         </DnsOutcome>
         <Count id="config-mtu" caption={t("configs.mtu")} value={draft.mtu} onChange={(value) => put({ mtu: value })} />

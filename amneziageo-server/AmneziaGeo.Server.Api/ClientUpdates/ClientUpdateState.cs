@@ -15,7 +15,9 @@ public sealed class ClientUpdateState
 
     private volatile string _detail = string.Empty;
 
-    private volatile string _addressFault = string.Empty;
+    public event Action? AddressChanged;
+
+    private string _addressFault = string.Empty;
 
     private volatile string _pin = string.Empty;
 
@@ -55,8 +57,14 @@ public sealed class ClientUpdateState
     /// </summary>
     public string AddressFault
     {
-        get => _addressFault;
-        set => _addressFault = value;
+        get => Volatile.Read(ref _addressFault);
+        set
+        {
+            if (Interlocked.Exchange(ref _addressFault, value) != value)
+            {
+                AddressChanged?.Invoke();
+            }
+        }
     }
 
     /// <summary>

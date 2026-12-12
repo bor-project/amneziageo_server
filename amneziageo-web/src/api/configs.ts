@@ -1,3 +1,4 @@
+import { recheckDns } from "./dns"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import axios from "axios"
 import type { Text } from "@/i18n"
@@ -282,13 +283,16 @@ function useRefreshing<TArgs, TResult>(call: (args: TArgs) => Promise<TResult>) 
 
   return useMutation({
     mutationFn: call,
+    onSuccess: () => {
+      recheckDns(queryClient)
+      void queryClient.invalidateQueries({ queryKey: ["firewall", "tunnel"] })
+      void queryClient.invalidateQueries({ queryKey: ["firewall", "port"] })
+    },
     onSettled: async () => {
       await queryClient.invalidateQueries({ queryKey: ["configs"] })
       await queryClient.invalidateQueries({ queryKey: ["clients"] })
       await queryClient.invalidateQueries({ queryKey: ["client-config"] })
       await queryClient.invalidateQueries({ queryKey: ["client-info"] })
-      await queryClient.invalidateQueries({ queryKey: ["firewall", "port"] })
-      await queryClient.invalidateQueries({ queryKey: ["dns-conflicts"] })
       await queryClient.invalidateQueries({ queryKey: ["routing-entries"] })
     },
   })
