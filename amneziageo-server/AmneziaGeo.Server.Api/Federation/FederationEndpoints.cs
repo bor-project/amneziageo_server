@@ -42,6 +42,8 @@ internal sealed record FederationRolePolicyRequest(
     string? Role, bool? SendCatalog, bool? ReceiveCatalog, bool? Own, bool? ReceiveReplicas, bool? ServeReplicas,
     bool? AllowRecovery = null, bool? PublishToClients = null);
 
+internal sealed record FederationEnabledRequest(bool? Enabled, DateTimeOffset? PairedAt);
+
 internal static class FederationEndpoints
 {
     internal static void MapFederation(this IEndpointRouteBuilder routes)
@@ -54,6 +56,8 @@ internal static class FederationEndpoints
         admin.MapPost("/peers", PairAsync).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
         admin.MapPut("/peers/{serverId:guid}/policy", UpdatePolicyAsync)
             .WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
+        admin.MapPut("/peers/{serverId:guid}/enabled", SetEnabledAsync);
+        admin.MapPost("/peers/{serverId:guid}/check", CheckAsync);
         admin.MapDelete("/peers/{serverId:guid}", RemoveAsync);
         admin.MapPost("/peers/{serverId:guid}/refresh", RefreshAsync);
 
@@ -165,17 +169,36 @@ internal static class FederationEndpoints
     private static IResult PolicyChanged() =>
         Refuse(409, "federation-policy-changed", "reload the server settings before applying changes");
 
-    private static async Task<IResult> RemoveAsync(
-        Guid serverId, FederationStore store, FederationOperations operations, CancellationToken ct)
+    private static async Task<IResult> SetEnabledAsync(
+        Guid serverId, FederationEnabledRequest request, FederationStore store, FederationSync sync, CancellationToken ct)
     {
-        using var hold = operations.TryHold(serverId);
-        if (hold is null)
+        if (request.Enabled is not { } enabled || request.PairedAt is not { } pairedAt)
         {
-            return Busy();
+            return InvalidPolicy();
         }
 
-        await store.RevokePeerAsync(serverId, ct).ConfigureAwait(false);
-        return Results.NoContent();
+        if (!await store.SetEnabledAsync(serverId, pairedAt, enabled, ct).ConfigureAwait(false))
+        {
+            return PolicyChanged();
+        }
+
+        var state = await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false);
+        return state is null ? Results.NotFound() : Results.Ok(sync.Answer(state));
+    }
+
+    private static async Task<IResult> CheckAsync(Guid serverId, FederationStore store,
+        FederationLinkCheck check, FederationSync sync, CancellationToken ct)
+    {
+        await check.CheckAsync(serverId, ct).ConfigureAwait(false);
+        var state = await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false);
+        return state is null ? Results.NotFound() : Results.Ok(sync.Answer(state));
+    }
+
+    private static async Task<IResult> RemoveAsync(
+        Guid serverId, DateTimeOffset? pairedAt, FederationStore store, CancellationToken ct)
+    {
+        var deleted = await store.RevokePeerAsync(serverId, ct, pairedAt).ConfigureAwait(false);
+        return !deleted && pairedAt.HasValue ? PolicyChanged() : Results.NoContent();
     }
 
     private static async Task<IResult> RefreshAsync(
@@ -191,6 +214,11 @@ internal static class FederationEndpoints
         if (state is null)
         {
             return Results.NotFound();
+        }
+
+        if (state.Link.Status is "disabled" or "remote-disabled" or "revoked")
+        {
+            return PolicyChanged();
         }
 
         if (state.Credentials is null)

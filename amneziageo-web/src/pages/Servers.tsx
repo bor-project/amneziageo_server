@@ -2,16 +2,16 @@ import { useState } from "react"
 import { Link } from "react-router-dom"
 import { complaint } from "@/api/auth"
 import { useComponents, useInstallComponent } from "@/api/components"
-import { useFederationPeers, useServerSummaries } from "@/api/federation"
-import type { FederationRole, ServerSummary } from "@/api/federation"
+import { useServerList } from "@/api/federation"
+import type { FederationRole } from "@/api/federation"
 import { useTunnelSummaries } from "@/api/outbounds"
 import { scopes } from "@/api/scopes"
 import { ComponentStatus } from "@/components/ComponentStatus"
 import { Dialog } from "@/components/Dialog"
-import { federationDirections, federationExchangeStatus, federationRoles } from "@/components/federationWords"
+import { federationDirections, federationRoles } from "@/components/federationWords"
 import { Glyph } from "@/components/Glyph"
 import { ChannelState } from "@/components/RouteStates"
-import { OpenPanel } from "@/components/ServerEntry"
+import { LinkStatus, OpenPanel } from "@/components/ServerEntry"
 import { useMayPair } from "@/components/useServerEntry"
 import { card, chip, danger, primary, secondary } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
@@ -114,27 +114,13 @@ export function LinkedServers({ role }: { role?: FederationRole }) {
         {t(role ? "servers.add" : "action.add")}
       </Link>}
     </div>
-    {mayPair ? <ManagedPeers role={role} /> : <ReadOnlyPeers role={role} />}
+    <PeerRows role={role} manage={mayPair} />
   </section>
 }
 
-function ManagedPeers({ role }: { role?: FederationRole }) {
-  const peers = useFederationPeers()
-  return <PeerRows rows={peers.data} error={peers.error} role={role} manage />
-}
-
-function ReadOnlyPeers({ role }: { role?: FederationRole }) {
-  const peers = useServerSummaries()
-  return <PeerRows rows={peers.data} error={peers.error} role={role} manage={false} />
-}
-
-function PeerRows({ rows: all, error, manage, role }: {
-  rows?: ServerSummary[]
-  error: unknown
-  manage: boolean
-  role?: FederationRole
-}) {
+function PeerRows({ manage, role }: { manage: boolean, role?: FederationRole }) {
   const t = useText()
+  const { data: all, error } = useServerList(manage)
   const rows = role ? all?.filter((peer) => peer.roles.some((item) => item.role === role)) : all
   if (error) { return <p role="alert" className="p-4 text-sm text-alarm">{t(complaint(error))}</p> }
   if (!rows?.length) { return <p className="p-4 text-sm text-muted">{t(rows ? "outbounds.empty" : "apiTokens.loading")}</p> }
@@ -144,9 +130,7 @@ function PeerRows({ rows: all, error, manage, role }: {
         {manage ? <Link className="break-all text-sm font-medium text-ink hover:text-brand-ink"
           to={`/settings/servers/peers/${encodeURIComponent(peer.serverId)}${role ? `?role=${role}` : ""}`}>{peer.address}</Link>
           : <span className="break-all text-sm font-medium text-ink">{peer.address}</span>}
-        <p className={`mt-1 text-xs ${peer.exchange?.error ? "text-alarm" : peer.exchange?.lastSuccessAt ? "text-good" : "text-muted"}`}>
-          {t(federationExchangeStatus(peer.exchange))}
-        </p>
+        <p className="mt-1 text-xs"><LinkStatus peer={peer} /></p>
       </div>
       <div className="flex min-w-0 flex-wrap gap-1">
         {peer.roles.filter((one) => !role || role === one.role).map((one) =>

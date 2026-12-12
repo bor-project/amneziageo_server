@@ -57,11 +57,18 @@ export interface FederationPolicy {
   roles: FederationRolePolicy[]
 }
 
+export interface FederationLink {
+  enabled: boolean
+  status: "pending" | "online" | "offline" | "disabled" | "remote-disabled" | "revoked" | "unsupported"
+  checkedAt: string | null
+}
+
 export interface FederationPeer {
   serverId: string
   address: string
   roles: RoleDirection[]
   pairedAt: string
+  link?: FederationLink
   exchange?: FederationExchange
   policy?: FederationPolicy
 }
@@ -79,25 +86,28 @@ interface CreatedInvitation {
 }
 
 export const peerKey = ["federation", "peers"]
+export const summaryKey = ["federation", "servers"]
 
-export type ServerSummary = Pick<FederationPeer, "address" | "serverId" | "roles"> & {
+export type ServerSummary = Pick<FederationPeer, "address" | "serverId" | "roles" | "link"> & {
   exchange?: Pick<FederationExchange, "enabled" | "lastSuccessAt" | "error">
 }
 
-export function useServerSummaries() {
-  return useQuery({
-    queryKey: ["federation", "servers"],
+const peerQuery = {
+  queryKey: peerKey,
+  queryFn: async ({ signal }: { signal: AbortSignal }) => (await client.get<FederationPeer[]>("/federation/peers", { signal })).data,
+  refetchInterval: 15000,
+}
+
+export function useServerList(manage: boolean) {
+  return useQuery<ServerSummary[]>(manage ? peerQuery : {
+    queryKey: summaryKey,
     queryFn: async ({ signal }) => (await client.get<ServerSummary[]>("/components/peers", { signal })).data,
     refetchInterval: 15000,
   })
 }
 
 export function useFederationPeers() {
-  return useQuery({
-    queryKey: peerKey,
-    queryFn: async ({ signal }) => (await client.get<FederationPeer[]>("/federation/peers", { signal })).data,
-    refetchInterval: 15000,
-  })
+  return useQuery(peerQuery)
 }
 
 export function useFederationRoles() {
@@ -127,8 +137,16 @@ export async function saveFederationPolicy(serverId: string, pairedAt: string, p
   return (await client.put<FederationPeer>(`/federation/peers/${encodeURIComponent(serverId)}/policy`, { ...policy, pairedAt })).data
 }
 
-export async function removeFederationPeer(serverId: string) {
-  await client.delete(`/federation/peers/${encodeURIComponent(serverId)}`)
+export async function checkFederationPeer(serverId: string) {
+  return (await client.post<FederationPeer>(`/federation/peers/${encodeURIComponent(serverId)}/check`)).data
+}
+
+export async function enableFederationPeer(serverId: string, pairedAt: string, enabled: boolean) {
+  return (await client.put<FederationPeer>(`/federation/peers/${encodeURIComponent(serverId)}/enabled`, { enabled, pairedAt })).data
+}
+
+export async function removeFederationPeer(serverId: string, pairedAt: string) {
+  await client.delete(`/federation/peers/${encodeURIComponent(serverId)}`, { params: { pairedAt } })
 }
 
 export interface FederationReplicaChoice {

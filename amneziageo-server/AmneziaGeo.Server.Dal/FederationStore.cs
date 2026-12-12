@@ -94,7 +94,7 @@ public sealed partial class FederationStore
             async () =>
             {
                 var invite = await Invitations(token, now).AsNoTracking().SingleOrDefaultAsync(ct).ConfigureAwait(false);
-                if (invite is null)
+                if (invite is null || await IsRevokedAsync(peerId, credentials, ct).ConfigureAwait(false))
                 {
                     return FederationAcceptResult.InvalidInvitation;
                 }
@@ -123,6 +123,11 @@ public sealed partial class FederationStore
         _db.AloneAsync(
             async () =>
             {
+                if (await IsRevokedAsync(peerId, credentials, ct).ConfigureAwait(false))
+                {
+                    return false;
+                }
+
                 var peer = await FindPeerRowAsync(peerId, ct).ConfigureAwait(false);
                 if (peer is not null && (!Matches(peer, httpsAddress, rolesJson) || !CanPair(peer, credentials)))
                 {
@@ -147,10 +152,23 @@ public sealed partial class FederationStore
         return [.. peers.Select(View)];
     }
 
-    public Task<bool> RevokePeerAsync(Guid peerId, CancellationToken ct) =>
+    public Task<bool> RevokePeerAsync(Guid peerId, CancellationToken ct, DateTimeOffset? pairedAt = null) =>
         _db.AloneAsync(
             async () =>
             {
+                var peer = await FindPeerRowAsync(peerId, ct).ConfigureAwait(false);
+                if (peer is null || pairedAt.HasValue && peer.PairedUtc != pairedAt.Value.UtcDateTime)
+                {
+                    return false;
+                }
+
+                if (peer.LinkId is { } id && peer.PeerKey is { } key)
+                {
+                    await _db.Database.ExecuteSqlInterpolatedAsync(
+                        $"INSERT OR IGNORE INTO FederationRevocations (PeerId, LinkId, PeerKey) VALUES ({peerId}, {id}, {key})",
+                        ct).ConfigureAwait(false);
+                }
+
                 await _db.Set<FederationInvitationEntity>().Where(invite => invite.AcceptedPeerId == peerId)
                     .ExecuteDeleteAsync(ct).ConfigureAwait(false);
                 var count = await _db.Set<FederationPeerEntity>().Where(peer => peer.Id == peerId)
@@ -169,6 +187,10 @@ public sealed partial class FederationStore
         var expires = now.UtcDateTime;
         return _db.Set<FederationInvitationEntity>().Where(invite => invite.TokenHash == hash && invite.ExpiresUtc > expires);
     }
+
+    private Task<bool> IsRevokedAsync(Guid peerId, FederationCredentials? credentials, CancellationToken ct) =>
+        credentials is null ? Task.FromResult(false) : _db.Set<FederationRevocationEntity>()
+            .AnyAsync(row => row.PeerId == peerId && row.LinkId == credentials.LinkId, ct);
 
     private Task<FederationPeerEntity?> FindPeerRowAsync(Guid peerId, CancellationToken ct) =>
         _db.Set<FederationPeerEntity>().AsNoTracking().SingleOrDefaultAsync(peer => peer.Id == peerId, ct);

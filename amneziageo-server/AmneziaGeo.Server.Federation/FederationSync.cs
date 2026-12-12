@@ -22,8 +22,8 @@ internal sealed class FederationSync(
             && state.ReceivedJson is { } json && state.LastSuccessAt >= time.GetUtcNow() - CacheLifetime
                 ? ReadCatalogs(json) : [];
         return new FederationPeerAnswer(state.Peer.Id, state.Peer.HttpsAddress, state.Peer.PairedUtc, roles,
-            new FederationExchangeAnswer(state.Credentials is not null, state.LastAttemptAt, state.LastSuccessAt, state.Error,
-                FilterReceived(state, received)), state.Policy);
+            new FederationExchangeAnswer(state.Credentials is not null || state.Link.Status is "disabled" or "remote-disabled" or "revoked", state.LastAttemptAt, state.LastSuccessAt, state.Error,
+                FilterReceived(state, received)), state.Policy) { Link = state.Link };
     }
 
     internal async Task<FederationExchangeState?> RefreshAsync(FederationExchangeState state, CancellationToken ct)

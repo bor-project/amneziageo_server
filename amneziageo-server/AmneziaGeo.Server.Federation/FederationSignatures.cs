@@ -90,9 +90,14 @@ internal sealed class FederationSignatures(ILogger<FederationSignatures> logger)
     }
 
     internal T? VerifyDocument<T>(FederationSignedMessage? signed, FederationExchangeState peer, int maxPayloadBytes)
+        where T : class =>
+        peer.Credentials is { } link && signed?.SenderId == peer.Peer.Id
+            ? VerifyDocument<T>(signed, link.PeerKey, maxPayloadBytes) : null;
+
+    internal T? VerifyDocument<T>(FederationSignedMessage? signed, byte[] key, int maxPayloadBytes)
         where T : class
     {
-        if (peer.Credentials is not { } link || signed is null || signed.SenderId != peer.Peer.Id
+        if (signed is null
             || signed.Payload is not { Length: > 0 } || signed.Payload.Length > (maxPayloadBytes * 4 + 2) / 3
             || signed.Signature is not { Length: 86 } || !UrlCharacters(signed.Payload) || !UrlCharacters(signed.Signature))
         {
@@ -104,8 +109,8 @@ internal sealed class FederationSignatures(ILogger<FederationSignatures> logger)
             var bytes = Base64Url.DecodeFromChars(signed.Payload);
             var signature = Base64Url.DecodeFromChars(signed.Signature);
             using var verifier = ECDsa.Create();
-            verifier.ImportSubjectPublicKeyInfo(link.PeerKey, out var read);
-            if (read != link.PeerKey.Length || bytes.Length > maxPayloadBytes
+            verifier.ImportSubjectPublicKeyInfo(key, out var read);
+            if (read != key.Length || bytes.Length > maxPayloadBytes
                 || !verifier.VerifyData(bytes, signature, HashAlgorithmName.SHA256,
                     DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
             {

@@ -19,7 +19,7 @@ internal sealed record LinkedNodes(int Version, Guid Issuer, string SigningKey, 
 internal sealed record LinkedAccess(Guid Server, string Role, string Address, string Baseline, FederationSignedMessage Pass);
 internal sealed record LinkedAccessList(long Revision, LinkedAccess[] Entries);
 
-internal sealed record LinkedOffers(LinkedNodes Catalog, LinkedAccessList Access);
+internal sealed record LinkedOffers(LinkedNodes Catalog, LinkedAccessList Access, LinkedVpnList Vpn);
 
 internal sealed class LinkedNodesOffer(IServiceScopeFactory scopes, TimeProvider time, ILogger<LinkedNodesOffer> logger) : IHelloFeature
 {
@@ -40,6 +40,7 @@ internal sealed class LinkedNodesOffer(IServiceScopeFactory scopes, TimeProvider
             var identity = await store.GetSigningIdentityAsync(ct).ConfigureAwait(false);
             var nodes = new List<LinkedNode>();
             var access = new List<LinkedAccess>();
+            var vpn = new List<LinkedVpnEntry>();
             var client = peer.Client;
             var baseline = default(string);
             var subscription = LinkedProfileAccess.Subscription(identity.ServerId, client.SubscriptionId);
@@ -62,7 +63,18 @@ internal sealed class LinkedNodesOffer(IServiceScopeFactory scopes, TimeProvider
                     var key = Base64Url.EncodeToString(link.PeerKey);
                     foreach (var catalog in sync.Answer(state).Exchange.Catalogs)
                     {
-                        nodes.AddRange(Published(state, catalog, origin, peer, expires));
+                        var published = Published(state, catalog, origin, peer, expires).ToArray();
+                        if (catalog.Role == "amnezia" && published.Length > 0)
+                        {
+                            var prepared = await LinkedVpn.ReadAsync(provider, state, published, client.PublicKey, now, logger, ct)
+                                .ConfigureAwait(false);
+                            if (prepared is not null)
+                            {
+                                vpn.Add(prepared);
+                            }
+                        }
+
+                        nodes.AddRange(published);
                     }
 
                     foreach (var policy in state.Policy.Roles.Where(item => item.PublishToClients && item.SendCatalog
@@ -105,7 +117,7 @@ internal sealed class LinkedNodesOffer(IServiceScopeFactory scopes, TimeProvider
                 item.Id == "profile" && entry.Server == item.Server && entry.Role == item.Role)).ToArray();
             return new LinkedOffers(new LinkedNodes(1, identity.ServerId, FederationSignatures.PublicKey(identity), subscription,
                 client.Id, peer.Endpoint.Id, client.PublicKey, peer.Endpoint.PublicKey, now.UtcTicks, catalogNodes),
-                new LinkedAccessList(now.UtcTicks, permissions));
+                new LinkedAccessList(now.UtcTicks, permissions), LinkedVpn.List(now.UtcTicks, catalogNodes, vpn));
         }
         catch (Exception ex) when (ex is not OperationCanceledException && !ct.IsCancellationRequested)
         {

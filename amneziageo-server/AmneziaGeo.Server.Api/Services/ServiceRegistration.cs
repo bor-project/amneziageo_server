@@ -71,6 +71,7 @@ public static class ServiceRegistration
         services.AddSingleton<IHelloFeature, ServicesOffer>();
         services.AddSingleton<IHelloFeature, SubscriptionOffer>();
         services.AddSingleton<IHelloFeature, LinkedNodesOffer>();
+        services.AddScoped<LinkedVpnTransport>();
         services.AddSingleton<IHelloFeature, SourcesOffer>();
         services.AddSingleton<IHelloFeature, PresetsOffer>();
         services.AddSingleton<IHelloFeature, DnsOffer>();

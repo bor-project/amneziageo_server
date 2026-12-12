@@ -258,6 +258,7 @@ internal static class FederationExchangeEndpoints
             http.Response.Headers.CacheControl = "no-store";
             return (await pairing.AcceptAsync(request, Token(http), requireSigning, ct).ConfigureAwait(false)).Answer();
         }).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
+        exchange.MapPost("/check", CheckAsync).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
         exchange.MapPost("/sync", SyncAsync).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxSyncBytes));
         if (routes.ServiceProvider.GetService<IServiceProviderIsService>()?.IsService(typeof(FederationUpdateTransfer)) == true)
         {
@@ -270,6 +271,14 @@ internal static class FederationExchangeEndpoints
     {
         http.Response.Headers.CacheControl = "no-store";
         return (await pairing.OfferAsync(Token(http), ct).ConfigureAwait(false)).Answer();
+    }
+
+    private static async Task<IResult> CheckAsync(
+        FederationProbe request, HttpContext http, [FromServices] FederationLinkCheck check, CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        return http.Request.IsHttps && await check.ReplyAsync(request, ct).ConfigureAwait(false) is { } reply
+            ? Results.Ok(reply) : Results.StatusCode(StatusCodes.Status403Forbidden);
     }
 
     private static async Task<IResult> SyncAsync(

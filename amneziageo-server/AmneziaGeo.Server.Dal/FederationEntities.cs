@@ -20,8 +20,25 @@ internal sealed class FederationInvitationEntity
     public Guid? AcceptedPeerId { get; set; }
 }
 
+internal sealed class FederationRevocationEntity
+{
+    public required string LinkId { get; set; }
+
+    public Guid PeerId { get; set; }
+
+    public required byte[] PeerKey { get; set; }
+}
+
 internal sealed class FederationPeerEntity
 {
+    public bool Disabled { get; set; }
+
+    public string? RemoteBlock { get; set; }
+
+    public string? CheckResult { get; set; }
+
+    public DateTime? CheckedUtc { get; set; }
+
     public Guid Id { get; set; }
 
     public required string HttpsAddress { get; set; }

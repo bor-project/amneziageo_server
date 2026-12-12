@@ -100,6 +100,7 @@ internal static class StandaloneFederation
         builder.Services.AddScoped<FederationStore>();
         builder.Services.AddScoped<FederationPairing>();
         builder.Services.AddScoped<FederationSync>();
+        builder.Services.AddScoped<FederationLinkCheck>();
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddSingleton<IFederationTransport, FederationTransport>();
         builder.Services.AddSingleton<FederationOperations>();
@@ -108,6 +109,7 @@ internal static class StandaloneFederation
         if (options.IsEnabled && FederationProtocol.Known(options.Role))
         {
             builder.Services.AddHostedService<FederationWorker>();
+            builder.Services.AddHostedService<FederationCheckWorker>();
         }
     }
 

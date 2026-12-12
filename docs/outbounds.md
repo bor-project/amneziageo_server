@@ -46,6 +46,20 @@ using the same panel addresses, roles and directions. Removing a peer revokes it
 with this panel. If a database restore rolls back the exchange counters, remove the link from both panels
 and pair them with a fresh invitation.
 
+### Check or pause a link
+
+Open the linked server on either side to check its status. A signed reachability check runs independently
+of catalog exchange, including for a one-way link. A successful check confirms that the peer responded.
+The last exchange shows when its catalog was received.
+
+Disable a link to pause exchange while retaining its settings. Each side controls its own switch.
+After the remote administrator re-enables exchange, the next successful check clears the remote pause.
+Removing a link also works while the peer is offline. When it checks again, it sees the revocation.
+Use a new invitation to pair the servers again.
+
+On a standalone server, use `federation check <peer-id>`, `federation disable <peer-id>`,
+`federation enable <peer-id>` or `federation remove <peer-id>`.
+
 ### Set access and behavior
 
 Open the linked server and edit **Access and exchange settings**. Each server applies its own settings within
@@ -241,6 +255,28 @@ key to revoke its VPN access.
 Received copies cannot be granted onward. Update, proxy and previous VPN-only links do not exchange subscriptions or
 configuration exports. Manual import of a full mirror link is available now. Automatic selection of a backup
 URL by the client is tracked separately.
+
+## Prepare a backup VPN node for a client
+
+1. On the primary server A, open **Clients**, edit the client and copy its **Public key**.
+2. On the backup server B, add a client on an active interface. Enter that public key and choose an unused
+   tunnel address on B. Leave the key field blank only when creating an unrelated client with a new key pair.
+3. Link the two servers with **AmneziaGeo** installed on both. B must send its catalog to A.
+   On B enable **Send catalog** and **Publish to clients**, then select the new client under **Public details**.
+   On A enable **Receive catalog**, **Receive copies** and **Serve copies to clients**.
+4. Run **Check now** and refresh the client's hello on A before testing a primary outage.
+
+The client receives a signed public profile for B in the encrypted hello from A. Only an enabled peer with
+the same client public key, a matching interface and a current grant qualifies. The client keeps its private
+key locally. When connecting to B it proves that key again and requests B's current transport settings
+over a separate encrypted hello. The public copy contains neither the preshared key nor the header key.
+
+B must accept HTTPS on the TCP port matching its UDP endpoint and present a certificate trusted by
+the client for that hostname. When the services port differs, the compatibility listener still needs
+that TCP port free. A private UDP endpoint, a stopped interface, an expired copy or a revoked grant
+prevents new connections through this mechanism. A disconnected primary can be unavailable for the
+remaining lifetime of the signed profile, up to 24 hours. Removing the public grant on B stops new
+transport requests. Disable the peer on B as well to withdraw VPN access from an already configured device.
 
 ## Recover a configuration on a replacement device
 

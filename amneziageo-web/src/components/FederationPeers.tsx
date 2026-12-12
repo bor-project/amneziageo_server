@@ -1,13 +1,14 @@
 import { Link } from "react-router-dom"
 import { complaint } from "@/api/auth"
-import { useFederationPeers } from "@/api/federation"
-import { federationDirections, federationExchangeStatus, federationPeerPath, federationRoles } from "@/components/federationWords"
+import { useServerList } from "@/api/federation"
+import { LinkStatus } from "@/components/ServerEntry"
+import { federationDirections, federationPeerPath, federationRoles } from "@/components/federationWords"
 import { card, chip } from "@/components/styles"
 import { useText } from "@/i18n"
 
-export function FederationPeers({ find }: { find: string }) {
+export function FederationPeers({ find, manage }: { find: string, manage: boolean }) {
   const t = useText()
-  const peers = useFederationPeers()
+  const peers = useServerList(manage)
   const shown = peers.data?.filter((peer) => peer.address.toLowerCase().includes(find.trim().toLowerCase())) ?? []
 
   return <>
@@ -17,12 +18,10 @@ export function FederationPeers({ find }: { find: string }) {
       <ul className="divide-y divide-line">
         {shown.map((peer) => <li key={peer.serverId} className="flex flex-col gap-2 p-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <Link to={federationPeerPath(peer.serverId)} className="font-semibold text-ink [overflow-wrap:anywhere] hover:text-brand-ink">
+            {manage ? <Link to={federationPeerPath(peer.serverId)} className="font-semibold text-ink [overflow-wrap:anywhere] hover:text-brand-ink">
               {peer.address}
-            </Link>
-            <div className={`mt-1 text-xs ${peer.exchange?.error ? "text-alarm" : peer.exchange?.lastSuccessAt ? "text-good" : "text-muted"}`}>
-              {t(federationExchangeStatus(peer.exchange))}
-            </div>
+            </Link> : <span className="font-semibold text-ink [overflow-wrap:anywhere]">{peer.address}</span>}
+            <div className="mt-1 text-xs"><LinkStatus peer={peer} /></div>
           </div>
           <div className="flex flex-wrap gap-1">
             {peer.roles.map((one) => <span key={one.role} className={chip} title={t(federationDirections[one.direction])}>

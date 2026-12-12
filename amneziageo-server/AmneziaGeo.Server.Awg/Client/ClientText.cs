@@ -48,7 +48,11 @@ public static class ClientText
             Line(text, "MTU", Number(mtu));
         }
 
-        Obfuscation(text, config.Obfuscation);
+        foreach (var field in ObfuscationFields(config.Obfuscation))
+        {
+            Line(text, field.Key, field.Value);
+        }
+
         if (ConfigServices.Moved(config))
         {
             Line(text, "# AmneziaGeo Services", Number(config.ServicesPort));
@@ -281,47 +285,59 @@ public static class ClientText
     private static List<AwgAllowedIp> Ranges(IEnumerable<string> texts) =>
         [.. texts.Select(text => AwgAllowedIp.TryParse(text, out var range) ? range : null).OfType<AwgAllowedIp>()];
 
-    private static void Obfuscation(StringBuilder text, ObfuscationSettings obfuscation)
+    public static IReadOnlyDictionary<string, string> ObfuscationFields(ObfuscationSettings obfuscation)
     {
-        Size(text, "Jc", obfuscation.Jc);
-        Size(text, "Jmin", obfuscation.Jmin);
-        Size(text, "Jmax", obfuscation.Jmax);
-        Size(text, "S1", obfuscation.S1);
-        Size(text, "S2", obfuscation.S2);
-        Size(text, "S3", obfuscation.S3);
-        Size(text, "S4", obfuscation.S4);
-        Line(text, "H1", obfuscation.H1);
-        Line(text, "H2", obfuscation.H2);
-        Line(text, "H3", obfuscation.H3);
-        Line(text, "H4", obfuscation.H4);
-        Line(text, "I1", obfuscation.I1);
-        Line(text, "I2", obfuscation.I2);
-        Line(text, "I3", obfuscation.I3);
-        Line(text, "I4", obfuscation.I4);
-        Line(text, "I5", obfuscation.I5);
-        Line(text, "HeaderProtectionKey", obfuscation.HeaderProtectionKey);
-        Line(text, "ContentPaddingAddition", obfuscation.ContentPaddingAddition);
-        Line(text, "RekeyAfterTime", obfuscation.RekeyAfterTime);
-        Line(text, "RekeyTimeout", obfuscation.RekeyTimeout);
-        Line(text, "RejectAfterTime", obfuscation.RejectAfterTime);
-        Line(text, "KeepaliveTimeout", obfuscation.KeepaliveTimeout);
-        Line(text, "MaxHandshakeAttempts", obfuscation.MaxHandshakeAttempts);
+        ArgumentNullException.ThrowIfNull(obfuscation);
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+        Size("Jc", obfuscation.Jc);
+        Size("Jmin", obfuscation.Jmin);
+        Size("Jmax", obfuscation.Jmax);
+        Size("S1", obfuscation.S1);
+        Size("S2", obfuscation.S2);
+        Size("S3", obfuscation.S3);
+        Size("S4", obfuscation.S4);
+        Add("H1", obfuscation.H1);
+        Add("H2", obfuscation.H2);
+        Add("H3", obfuscation.H3);
+        Add("H4", obfuscation.H4);
+        Add("I1", obfuscation.I1);
+        Add("I2", obfuscation.I2);
+        Add("I3", obfuscation.I3);
+        Add("I4", obfuscation.I4);
+        Add("I5", obfuscation.I5);
+        Add("HeaderProtectionKey", obfuscation.HeaderProtectionKey);
+        Add("ContentPaddingAddition", obfuscation.ContentPaddingAddition);
+        Add("RekeyAfterTime", obfuscation.RekeyAfterTime);
+        Add("RekeyTimeout", obfuscation.RekeyTimeout);
+        Add("RejectAfterTime", obfuscation.RejectAfterTime);
+        Add("KeepaliveTimeout", obfuscation.KeepaliveTimeout);
+        Add("MaxHandshakeAttempts", obfuscation.MaxHandshakeAttempts);
         if (obfuscation.RandomTrailers)
         {
-            Line(text, "RandomTrailers", "on");
+            Add("RandomTrailers", "on");
         }
 
         if (obfuscation.DisableCookies)
         {
-            Line(text, "DisableCookies", "on");
+            Add("DisableCookies", "on");
         }
-    }
 
-    private static void Size(StringBuilder text, string key, int value)
-    {
-        if (value > 0)
+        return fields;
+
+        void Size(string name, int value)
         {
-            Line(text, key, Number(value));
+            if (value > 0)
+            {
+                Add(name, Number(value));
+            }
+        }
+
+        void Add(string name, string? value)
+        {
+            if (!string.IsNullOrEmpty(value))
+            {
+                fields.Add(name, value);
+            }
         }
     }
 

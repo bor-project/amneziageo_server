@@ -74,6 +74,28 @@ internal static class StandaloneFederationCommands
                 var peers = await store.ListExchangeAsync(ct).ConfigureAwait(false);
                 Print(Compare(services, [.. peers.Select(sync.Answer)], ct));
                 return 0;
+            case ["federation", ("enable" or "disable" or "check") and var command, var id] when Guid.TryParse(id, out var peerId):
+                if (await store.FindPeerAsync(peerId, ct).ConfigureAwait(false) is not { } peer)
+                {
+                    return Refuse("The linked server was not found.");
+                }
+
+                if (command == "check")
+                {
+                    await services.GetRequiredService<FederationLinkCheck>().CheckAsync(peerId, ct).ConfigureAwait(false);
+                }
+                else if (!await store.SetEnabledAsync(peerId, peer.PairedUtc, command == "enable", ct).ConfigureAwait(false))
+                {
+                    return Refuse("The link was changed or revoked.");
+                }
+
+                if (await store.FindExchangeAsync(peerId, ct).ConfigureAwait(false) is not { } current)
+                {
+                    return Refuse("The linked server was not found.");
+                }
+
+                Print(services.GetRequiredService<FederationSync>().Answer(current));
+                return 0;
             case ["federation", "remove", var id] when Guid.TryParse(id, out var peerId):
                 return await store.RevokePeerAsync(peerId, ct).ConfigureAwait(false) ? 0 : Refuse("The linked server was not found.");
             case ["federation", "refresh", var id] when Guid.TryParse(id, out var peerId):
@@ -100,6 +122,7 @@ internal static class StandaloneFederationCommands
                     federation inspect <invitation-file>
                     federation pair <https-address> <send|receive|both> <invitation-file> [role]
                     federation list | refresh <peer-id> | remove <peer-id>
+                    federation check <peer-id> | enable <peer-id> | disable <peer-id>
                     federation policy <peer-id> [--auto|--manual]
                     federation policy <peer-id> <role> <send-catalog|receive-catalog|publish-to-clients|own|receive-replicas|serve-replicas|allow-recovery> <on|off>
                     """;

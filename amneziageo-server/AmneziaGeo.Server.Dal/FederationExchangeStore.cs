@@ -11,6 +11,8 @@ public sealed record FederationExchangeState(
     FederationPeer Peer, FederationCredentials? Credentials, DateTimeOffset? LastAttemptAt,
     DateTimeOffset? LastSuccessAt, string? Error, string? ReceivedJson)
 {
+    public FederationLinkState Link { get; init; } = new(true, "pending", null);
+
     private readonly FederationPeerPolicy? _policy;
 
     public FederationPeerPolicy Policy
@@ -64,7 +66,7 @@ public sealed partial class FederationStore
 
     public Task<Guid[]> DueExchangesAsync(DateTimeOffset cutoff, int limit, CancellationToken ct) =>
         _db.Set<FederationPeerEntity>()
-            .Where(row => row.AutomaticRefresh && row.LinkId != null && row.PeerKey != null
+            .Where(row => !row.Disabled && row.RemoteBlock == null && row.AutomaticRefresh && row.LinkId != null && row.PeerKey != null
                 && (row.LastAttemptUtc == null || row.LastAttemptUtc <= cutoff.UtcDateTime))
             .OrderBy(row => row.LastAttemptUtc).ThenBy(row => row.Id)
             .Select(row => row.Id).Take(limit).ToArrayAsync(ct);
@@ -102,14 +104,15 @@ public sealed partial class FederationStore
         _db.Set<FederationIdentityEntity>().AsNoTracking().SingleAsync(row => row.Id == IdentityRowId, ct);
 
     private IQueryable<FederationPeerEntity> Link(Guid peerId, string linkId, long? policyRevision = null) =>
-        _db.Set<FederationPeerEntity>().Where(row => row.Id == peerId && row.LinkId == linkId && row.PeerKey != null
+        _db.Set<FederationPeerEntity>().Where(row => !row.Disabled && row.RemoteBlock == null && row.Id == peerId && row.LinkId == linkId && row.PeerKey != null
             && (!policyRevision.HasValue || row.PolicyRevision == policyRevision));
 
     private static FederationExchangeState ExchangeView(FederationPeerEntity row) =>
-        new(View(row), row.LinkId is { } id && row.PeerKey is { } key ? new FederationCredentials(id, key) : null,
+        new(View(row), !row.Disabled && row.RemoteBlock is null && row.LinkId is { } id && row.PeerKey is { } key ? new FederationCredentials(id, key) : null,
             row.LastAttemptUtc is { } attempt ? Utc(attempt) : null, row.LastSuccessUtc is { } success ? Utc(success) : null,
             row.ExchangeError, row.ReceivedJson)
         {
             Policy = ReadPolicy(row),
+            Link = LinkState(row),
         };
 }
