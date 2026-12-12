@@ -14,6 +14,16 @@ var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
 var options = builder.Configuration.GetSection("Configs");
 var directory = options["Directory"] ?? "/var/lib/amneziageo-configs";
 var publications = SubscriptionPublications.ForConfigs(directory);
+try
+{
+    await publications.CheckOwnerAsync(CancellationToken.None).ConfigureAwait(false);
+}
+catch (InvalidDataException ex)
+{
+    Console.Error.WriteLine(ex);
+    return 2;
+}
+
 if (args.Length != 0 && args[0] != "federation")
 {
     return await PublicationCommands.RunAsync(publications, args).ConfigureAwait(false);
@@ -32,7 +42,7 @@ var settings = new SubscriptionSettings
 };
 if (args.Length > 0)
 {
-    builder.AddStandaloneFederation(directory, "configs", settings, publications);
+    builder.AddStandaloneFederation(directory, "subscriptions", settings, publications);
     var commands = builder.Build();
     await using (commands.ConfigureAwait(false))
     {
@@ -66,11 +76,11 @@ var chain = new X509Certificate2Collection(certificates.OfType<X509Certificate2>
 
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.None);
 builder.Services.AddSingleton<ISubscriptionSource>(publications);
-builder.AddStandaloneFederation(directory, "configs", settings, publications);
+builder.AddStandaloneFederation(directory, "subscriptions", settings, publications);
 builder.WebHost.ConfigureKestrel(kestrel =>
 {
     kestrel.AddServerHeader = false;
-    kestrel.Limits.MaxRequestBodySize = 0;
+    kestrel.Limits.MaxRequestBodySize = 4096;
     foreach (var address in ListenAddresses(settings.Listen))
     {
         kestrel.Listen(address, settings.Port, listener => listener.UseHttps(https =>

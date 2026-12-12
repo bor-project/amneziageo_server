@@ -36,6 +36,17 @@ public sealed class ComponentRuntimeTests
         Assert.Equal(ComponentCatalog.Empty, local.WithLocal(ComponentCatalog.Empty));
     }
 
+    [Fact]
+    public void UsesLegacyListenerOnlyWhenSubscriptionsAreMissing()
+    {
+        var legacy = new ComponentStatus(true, "docker", "stopped", true);
+        var local = LocalComponents.Embedded("running");
+        var catalog = ComponentCatalog.Empty with { Configs = legacy };
+        Assert.Equal(legacy, catalog.WithLocal(ComponentCatalog.Empty).Subscriptions);
+        Assert.Equal(local, catalog.WithLocal(ComponentCatalog.Empty with { Subscriptions = local }).Subscriptions);
+        Assert.Equal(legacy, catalog.WithLocal(ComponentCatalog.Empty with { Subscriptions = local }).Configs);
+    }
+
     [Theory]
     [InlineData("{}")]
     [InlineData("null")]

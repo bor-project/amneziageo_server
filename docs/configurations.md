@@ -1,12 +1,16 @@
-# Standalone configuration server
+# Legacy configuration delivery
 
 The legacy configuration server serves published VPN profiles over HTTPS from its own SQLite database. The operator
 creates or exports profiles in the panel, prepares a publication, and imports it with the local command. The
 server stores each accepted version and reads the latest one on each request. It can run independently of the
 VPN, panel, subscriptions server, and updates server.
 
-Use the [component installer](install.md#install-standalone-components) to install the role as a
-native package or Docker service.
+For new installations, select [Subscriptions](install.md#install-standalone-components). AmneziaGeo
+creates VPN profiles. The subscriptions service delivers groups and individual profiles. Existing
+`amneziageo-configs` installations keep their service name, HTTPS listener, original files and URLs.
+To update one, select `role=components`, `components=configs` and the existing package or Docker mode.
+Use the release channel containing the compatibility update. This operation does not install a VPN.
+If both listeners exist, update the legacy listener separately.
 
 ## Build and run
 
@@ -94,9 +98,17 @@ discovery, automatic refresh, and device holds. The VPN endpoint answers hello a
 ## Replicate with linked servers
 
 The **AmneziaGeo** role shares selected VPN configurations through **Routing → Linked servers**.
-The standalone configuration host still serves its local publications. It no longer pairs or exchanges
-replicas. Its previous links grant no access to the profiles on the AmneziaGeo server. Create a fresh
-invitation between the panels for configuration sharing.
+The compatibility host keeps the original `Configs__*` settings and individual profile URLs. For new
+links it uses the **Subscriptions** role. Run the commands below with `AmneziaGeo.Server.Configs.Host`
+and its original data directory on that host. Old `configs` links grant no new permissions. Pair the
+subscriptions role explicitly. An old trusted link permits no private recovery. Only an explicitly
+owned node may receive private copies.
+
+Keep owner publications in `configs.db` or `subscriptions.db` and link state in `federation/exchange.db`.
+If the service reports ambiguous ownership, stop it and keep the original files together with their
+SQLite sidecars. Restore the separately verified stores to their respective paths, then retry startup.
+Do not import a replica as a local publication. Migration invalidates legacy private downloads and
+recovery tickets. Repeating startup retains current owner publications and their versions.
 
 For a group of profiles published on a standalone **Subscriptions** server, run the CLI as the
 service account with the same environment and data directory as the HTTPS process. Each node needs

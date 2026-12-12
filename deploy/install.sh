@@ -492,13 +492,13 @@ list() {
 configure_proxy() {
   local choice=$proxy_choice file=/etc/amneziageo-server/server.env
   if [ -z "$choice" ]; then
-    if grep -q '^Proxy__Enabled=false$' "$file"; then choice=off
+    if grep -q '^Proxy__Enabled=false$' "$file"; then choice=external
     elif [ -L "$base/previous" ] || [ -L "$base/current" ]; then choice=on
     else choice=off; fi
   fi
   if [ "$choice" = on ]; then
     bash "$here/proxy-install.sh"
-  elif systemctl list-unit-files amneziageo-proxy.service --no-legend | grep -q '^amneziageo-proxy.service'; then
+  elif [ "$choice" = off ] && systemctl list-unit-files amneziageo-proxy.service --no-legend | grep -q '^amneziageo-proxy.service'; then
     bash "$here/proxy-install.sh" --disable
   fi
   sed '/^Proxy__Enabled=/d; /^Proxy__Isolated=/d' "$file" > "$file.next"
@@ -530,6 +530,7 @@ while [ $# -gt 0 ]; do
     --list) mode=list ;;
     --force) force=1 ;;
     --with-proxy) proxy_choice=on ;;
+    --external-proxy) proxy_choice=external ;;
     --without-proxy) proxy_choice=off ;;
     --proxy-only) mode=proxy_only ;;
     *) usage ;;

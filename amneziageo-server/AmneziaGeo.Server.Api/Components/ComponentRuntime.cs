@@ -37,9 +37,10 @@ internal sealed partial class ComponentRuntime
         var statuses = await Task.WhenAll(
             InspectAsync(engine, "updates", ct),
             InspectAsync(engine, "subscriptions", ct),
-            InspectAsync(engine, "configs", ct)).ConfigureAwait(false);
+            InspectAsync(engine, "configs", ct),
+            InspectAsync(engine, "proxy", ct)).ConfigureAwait(false);
 
-        return new ComponentCatalog(statuses[0].Status, statuses[1].Status, statuses[2].Status)
+        return new ComponentCatalog(statuses[0].Status, statuses[1].Status, statuses[2].Status) { Proxy = statuses[3].Status }
             .WithLocal(_local.Catalog);
     }
 
@@ -97,6 +98,12 @@ internal sealed partial class ComponentRuntime
     {
         using var engine = new DockerEngine(_socket);
         var held = await InspectAsync(engine, role, CancellationToken.None).ConfigureAwait(false);
+        if (!held.Status.Installed && role == "subscriptions" && !_local.Roles.Subscriptions)
+        {
+            role = "configs";
+            held = await InspectAsync(engine, role, CancellationToken.None).ConfigureAwait(false);
+        }
+
         if (!held.Status.Installed)
         {
             return _local.Catalog.Of(role);

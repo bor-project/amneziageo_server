@@ -90,7 +90,7 @@ internal static class StandaloneFederationCommands
                     federation policy <peer-id> [--auto|--manual]
                     federation policy <peer-id> <role> <send-catalog|receive-catalog|publish-to-clients|own|receive-replicas|serve-replicas|allow-recovery> <on|off>
                     """;
-                return Refuse(options.Role == "updates" ? usage
+                return Refuse(options.Role != "subscriptions" ? usage
                     : usage + "\nfederation grant|grant-public|revoke|revoke-public <peer-id> <publication-id-file>"
                         + "\nfederation recovery-list <peer-id>"
                         + "\nfederation recovery-approve <peer-id> <replica-id> <member-id|single> <revision> <challenge>");

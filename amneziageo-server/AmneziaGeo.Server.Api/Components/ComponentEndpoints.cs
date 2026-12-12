@@ -103,6 +103,11 @@ internal static class ComponentEndpoints
         }
 
         var caller = http.Caller()!;
+        if (role == "proxy" && !caller.Holds(Scopes.ManageProxies))
+        {
+            return Refuse("forbidden", "the account does not hold " + Scopes.ManageProxies, StatusCodes.Status403Forbidden);
+        }
+
         if (role == "updates" && !caller.Holds(Scopes.ManageClientUpdates))
         {
             return Refuse("forbidden", "the account does not hold " + Scopes.ManageClientUpdates, StatusCodes.Status403Forbidden);

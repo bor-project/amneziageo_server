@@ -10,12 +10,13 @@ public sealed class MenuComponentsTests
     [Theory]
     [InlineData("updates", "updates")]
     [InlineData("subscriptions", "subscriptions")]
-    [InlineData("configs", "configs")]
+    [InlineData("configs", "subscriptions")]
     [InlineData("subscriptions,updates", "updates subscriptions")]
-    [InlineData("configs,updates", "updates configs")]
-    [InlineData("configs,subscriptions", "subscriptions configs")]
-    [InlineData("configs,subscriptions,updates", "updates subscriptions configs")]
-    [InlineData("all", "updates subscriptions configs")]
+    [InlineData("configs,updates", "updates subscriptions")]
+    [InlineData("configs,subscriptions", "subscriptions")]
+    [InlineData("configs,subscriptions,updates", "updates subscriptions")]
+    [InlineData("proxy", "proxy")]
+    [InlineData("updates,proxy,subscriptions", "updates subscriptions proxy")]
     public async Task InstallsEachSelectionInBothModes(string selection, string roles)
     {
         Skip.IfNot(OperatingSystem.IsLinux());
@@ -41,7 +42,7 @@ public sealed class MenuComponentsTests
             string.Empty).ConfigureAwait(false);
 
         Assert.Equal(0, exit);
-        Assert.Contains("install package stable updates subscriptions configs\n", told, StringComparison.Ordinal);
+        Assert.Contains("install package stable updates subscriptions proxy\n", told, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -92,7 +93,7 @@ public sealed class MenuComponentsTests
     }
 
     [Theory]
-    [InlineData("package", 0, "install package stable subscriptions configs")]
+    [InlineData("package", 0, "install package stable subscriptions proxy")]
     [InlineData("docker", 1, "updates is already installed as docker")]
     public async Task PreservesInstalledRolesAndRejectsReplacingTheirBackend(string installed, int expected, string line)
     {
@@ -125,7 +126,9 @@ public sealed class MenuComponentsTests
         Assert.Equal(
             "{\"updates\":{\"installed\":false,\"kind\":\"none\",\"state\":\"not installed\",\"autostart\":false}," +
             "\"subscriptions\":{\"installed\":true,\"kind\":\"package\",\"state\":\"running\",\"autostart\":false}," +
-            "\"configs\":{\"installed\":true,\"kind\":\"docker\",\"state\":\"stopped\",\"autostart\":false}}\n",
+            "\"configs\":{\"installed\":true,\"kind\":\"docker\",\"state\":\"stopped\",\"autostart\":false}," +
+            "\"amnezia\":{\"installed\":true,\"kind\":\"docker\",\"state\":\"stopped\",\"autostart\":false}," +
+            "\"proxy\":{\"installed\":true,\"kind\":\"docker\",\"state\":\"stopped\",\"autostart\":false}}\n",
             told);
     }
 
@@ -159,7 +162,7 @@ public sealed class MenuComponentsTests
             Assert.Equal(panel != "none", told.Contains(". DNS for Clients", StringComparison.Ordinal));
             Assert.Equal(updates, told.Contains(". Client Updates Service (stopped)", StringComparison.Ordinal));
             Assert.Equal(subscriptions, told.Contains(". Subscriptions Server (running)", StringComparison.Ordinal));
-            Assert.Equal(configs, told.Contains(". Configurations Server (stopped)", StringComparison.Ordinal));
+            Assert.Equal(configs, told.Contains(". Legacy Subscriptions (stopped)", StringComparison.Ordinal));
         }
     }
 
@@ -181,7 +184,7 @@ public sealed class MenuComponentsTests
         Assert.Contains("state: running, docker", told, StringComparison.Ordinal);
         Assert.Contains("logs configs docker\n", told, StringComparison.Ordinal);
         Assert.Contains("service stop configs\n", told, StringComparison.Ordinal);
-        Assert.EndsWith("Configurations Server (stopped)          │\n╚───────────────────────────────────────────────╝\n",
+        Assert.EndsWith("Legacy Subscriptions (stopped)           │\n╚───────────────────────────────────────────────╝\n",
             told, StringComparison.Ordinal);
     }
 
@@ -230,6 +233,6 @@ public sealed class MenuComponentsTests
         Assert.Contains($"\"updates\":{{\"installed\":true,\"kind\":\"docker\",\"state\":\"{expected}\",\"autostart\":false}}",
             told, StringComparison.Ordinal);
         Assert.Contains($"Client Updates Service ({expected})", told, StringComparison.Ordinal);
-        Assert.Contains($"Configurations Server ({expected})", told, StringComparison.Ordinal);
+        Assert.Contains($"Legacy Subscriptions ({expected})", told, StringComparison.Ordinal);
     }
 }

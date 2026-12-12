@@ -4,7 +4,7 @@
 component_docker_install() (
   local role=$1 image_ref=$2 service base etc data work had_compose='' running='' policy=no owner container=''
   case $role in
-    subscriptions | configs) ;;
+    subscriptions | configs | proxy) ;;
     *) printf 'unknown Docker component: %s\n' "$role" >&2; return 2 ;;
   esac
   if [ "$(id -u)" != 0 ]; then
@@ -16,6 +16,17 @@ component_docker_install() (
     return 2
   fi
 
+  local env_name=$role extra="" runtime=""
+  if [ "$role" = proxy ]; then
+    env_name=service
+    extra='    entrypoint: ["tini", "--", "/opt/amneziageo-server/AmneziaGeo.Server.Proxy.Host", "serve"]
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /run/amneziageo-proxy/control.sock && test -s /var/lib/amneziageo-proxy/status.json"]
+      interval: 5s
+      timeout: 3s
+      retries: 5'
+    runtime='      - /run/amneziageo-proxy:mode=0700'
+  fi
   service=amneziageo-$role
   base=/opt/$service
   etc=/etc/$service
@@ -79,15 +90,17 @@ services:
   $role:
     image: \${AMNEZIAGEO_COMPONENT_IMAGE:?set the installed image}
     container_name: $service
+$extra
     network_mode: host
     env_file:
-      - $etc/$role.env
+      - $etc/$env_name.env
     volumes:
       - $data:/var/lib/$service
       - $etc:/etc/$service:ro
     read_only: true
     tmpfs:
       - /tmp
+$runtime
     cap_drop: [ALL]
     cap_add: [NET_BIND_SERVICE]
     security_opt: ["no-new-privileges:true"]

@@ -1,6 +1,8 @@
 using AmneziaGeo.Server.Dal;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace AmneziaGeo.Server.Tests;
 
@@ -93,6 +95,63 @@ public sealed class FederationPolicyStoreTests
             .ConfigureAwait(false));
         Assert.Null(await store.SetReplicaSelectionsAsync(peer, Link, [], [], [], [], ct, "amnezia", publicOnly: true)
             .ConfigureAwait(false));
+    }
+
+    [Fact]
+    public async Task MigrationDistinguishesOwnershipFromLegacyTrustAndRevokesCopies()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        using var db = CreateContext(connection);
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261212163000_FederationOwnership", ct).ConfigureAwait(false);
+        var store = new FederationStore(db);
+        var peer = await AddPeerAsync(store, """[{"role":"subscriptions","direction":"both"},{"role":"configs","direction":"both"}]""", ct)
+            .ConfigureAwait(false);
+        var old = """[{"role":"subscriptions","sendCatalog":true,"receiveCatalog":true,"receiveReplicas":true,"serveReplicas":true,"trusted":true,"allowRecovery":true}]""";
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE FederationPeers SET PolicyJson = {old}, ReceivedJson = '[]' WHERE Id = {peer};
+            INSERT INTO FederationReplicas (PeerId, LinkId, Role, TokenHash, Body, ReceivedUtc, Extended)
+            VALUES ({peer}, {Link}, 'subscriptions', randomblob(32), 'old', CURRENT_TIMESTAMP, 1);
+            """, ct).ConfigureAwait(false);
+        await migrator.MigrateAsync(cancellationToken: ct).ConfigureAwait(false);
+        await migrator.MigrateAsync(cancellationToken: ct).ConfigureAwait(false);
+        db.ChangeTracker.Clear();
+        var result = await store.FindExchangeAsync(peer, ct).ConfigureAwait(false);
+        Assert.Null(result!.ReceivedJson);
+        var role = Assert.Single(result.Policy.Roles);
+        Assert.True(role.ReceiveCatalog);
+        Assert.False(role.Own);
+        Assert.False(role.AllowRecovery);
+        Assert.Equal(0, await CountReplicasAsync(db, ct).ConfigureAwait(false));
+    }
+
+    [Fact]
+    public async Task KeepsReplicaWithExplicitOwnershipOnRetry()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        using var db = CreateContext(connection);
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261212163000_FederationOwnership", ct).ConfigureAwait(false);
+        var store = new FederationStore(db);
+        var peer = await AddPeerAsync(store, """[{"role":"subscriptions","direction":"both"}]""", ct).ConfigureAwait(false);
+        var policy = (await store.FindExchangeAsync(peer, ct).ConfigureAwait(false))!.Policy;
+        var role = Assert.Single(policy.Roles) with { Own = true };
+        Assert.True(await store.SetPeerPolicyAsync(peer, Link, policy with { Roles = [role] }, ct).ConfigureAwait(false));
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO FederationReplicas (PeerId, LinkId, Role, TokenHash, Body, ReceivedUtc, Extended)
+            VALUES ({peer}, {Link}, 'subscriptions', randomblob(32), 'current', CURRENT_TIMESTAMP, 1);
+            """, ct).ConfigureAwait(false);
+
+        await migrator.MigrateAsync(cancellationToken: ct).ConfigureAwait(false);
+        await migrator.MigrateAsync(cancellationToken: ct).ConfigureAwait(false);
+        db.ChangeTracker.Clear();
+        var result = await store.FindExchangeAsync(peer, ct).ConfigureAwait(false);
+        Assert.True(Assert.Single(result!.Policy.Roles).Own);
+        Assert.Equal(1, await CountReplicasAsync(db, ct).ConfigureAwait(false));
     }
 
     private static AppDbContext CreateContext(SqliteConnection connection) =>

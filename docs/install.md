@@ -66,12 +66,12 @@ every key the installation runs without a question:
 | Key | Answer |
 |---|---|
 | `role` | `panel`, `updates`, `full` or `components` |
-| `components` | `all` or a comma-separated selection of `updates`, `subscriptions` and `configs` when `role=components` |
+| `components` | `all` or a comma-separated selection of `amnezia`, `updates`, `subscriptions` and `proxy` when `role=components` |
 | `upgrade` | `yes` upgrades the system first |
 | `kind` | `package` or `docker` |
 | `channel` | `stable` or `test` |
 | `restore` | a backup to put the panel on, empty for a fresh panel |
-| `routing_defaults` | `yes` adds the bundled address groups and client routing presets when installing the proxy component; `no` leaves both collections empty |
+| `routing_defaults` | `yes` adds the bundled address groups and client routing presets when installing AmneziaGeo; `no` leaves both collections empty |
 | `bbr` | `yes` turns BBR on |
 | `docker_dir` | the directory of `compose.yaml` of a container, new or empty, `/opt/amneziageo-docker` by default |
 | `host_menu` | `yes` puts the menu on the host of a container as `/usr/local/bin/amneziageo-server`, `no` leaves it in the container alone |
@@ -152,7 +152,7 @@ Package services enabled during installation start through systemd. Check only t
 | Independent proxy service | `amneziageo-proxy` | `systemctl is-active amneziageo-proxy` |
 | Independent client updates server | `amneziageo-updates` | `systemctl is-active amneziageo-updates` |
 | Independent subscriptions server | `amneziageo-subscriptions` | `systemctl is-active amneziageo-subscriptions` |
-| Independent configurations server | `amneziageo-configs` | `systemctl is-active amneziageo-configs` |
+| Legacy subscriptions listener | `amneziageo-configs` | `systemctl is-active amneziageo-configs` |
 
 The VPN service raises its configured enabled interfaces and routing itself; do not also start `awg-quick`
 for those same interfaces. A proxy hosted inside the panel follows the panel service. The independent proxy
@@ -219,41 +219,41 @@ Any other command goes to the console of the panel, as in `amneziageo-server use
 
 ## Install standalone components
 
-From the same installer, choose **All standalone components** for the updates, subscriptions, and
-configurations servers, or **Selected standalone components** to install any nonempty subset. Use
-native packages or Docker on the host. The installer verifies the release manifest, checks the packages
-against it, and selects Docker images by digest.
+Choose **Full installation** for AmneziaGeo, updates, subscriptions and proxy. **Selected components**
+accepts any nonempty selection. AmneziaGeo provides VPN interfaces, clients, configuration generation
+and routing. Without `amnezia`, the other services can run on a host without VPN or the panel.
 
-For unattended installation, save these answers in a file and run
-`amneziageo-server install --answers components.txt`.
+For unattended installation, save these answers and run `amneziageo-server install --answers components.txt`.
 
 ```text
 role=components
-components=subscriptions,configs
+components=subscriptions,proxy
 kind=package
 channel=stable
 license=yes
 go=yes
 ```
 
-Set `role=full` for all three and omit `components`. Set `kind=docker` to install with Docker Compose.
-Run the same command with another selection to add roles. Already installed roles keep their data,
-settings, and service state. To change the installation mode of a role, move its data and settings explicitly.
+Use `role=full` to select all four roles. Set `kind=docker` for Compose. When the selection includes
+`amnezia`, also supply the panel answers above. The panel hosts the selected local services. Native
+installations use the proxy daemon for isolated processes. Update distribution stays off until enabled.
+The installer preserves existing standalone roles. Repeating the selection keeps their data and startup settings.
 
-| Role | Default HTTPS port | Persistent data |
+| Role | Default port | Persistent data |
 | --- | --- | --- |
+| `amnezia` | 8443 (panel) | `/var/lib/amneziageo-server` |
 | `updates` | 8445 or the next available port | `/var/lib/amneziageo-updates` |
-| `subscriptions` | 2096 (loopback) | `/var/lib/amneziageo-subscriptions` |
-| `configs` | 2097 (loopback) | `/var/lib/amneziageo-configs` |
+| `subscriptions` | 2096 or the next available port (loopback) | `/var/lib/amneziageo-subscriptions` |
+| `proxy` | Per listener | `/var/lib/amneziageo-proxy` |
 
 Run `amneziageo-server` to see the installed roles and their current state. A stopped role remains in the
 menu. Open a role to start or stop it or view its logs. **Install** is available for adding roles.
-Open **Settings → Components** in the panel to see installed roles, their installation type and runtime state.
+Open **Settings → Servers** in the panel to see installed roles, their installation type and runtime state.
 Administrators can start or stop standalone roles from their pages.
 Run the terminal menu on the Docker host. The web panel in Docker manages Docker roles through
 its existing Docker socket. Use the host terminal menu to manage native services on a mixed host.
 
-Fresh services are installed stopped with autostart off. The updates server keeps its management token and
+Fresh standalone subscriptions and updates start disabled. The native proxy starts with an empty catalog. Start its Docker service from the menu. The updates server keeps its management token and
 web path in `/etc/amneziageo-updates/token` and `/etc/amneziageo-updates/web-path`. Start or stop one role
 and check the state as root.
 
@@ -263,12 +263,12 @@ amneziageo-server components stop subscriptions
 amneziageo-server components status --json
 ```
 
-The status object has keys `updates`, `subscriptions` and `configs`. Each has `installed` and
+The status object reports `amnezia`, `updates`, `subscriptions` and `proxy`. The `configs` field remains for older callers. Each has `installed` and
 `autostart` booleans, a `kind` of `package`, `docker`, `local` or `none`, and a `state` of
 `running`, `stopped`, `unknown` or `not installed`. An installed Docker role reports `unknown` when the
 engine cannot report its state or the container is paused or transitioning.
 
-The subscriptions and configurations servers generate a self-signed certificate for local access. Edit
+The subscriptions server generates a self-signed certificate for local access. Edit
 `/etc/amneziageo-<role>/<role>.env` to set the listen address, port and PEM certificate for clients.
 For Docker, put the certificate and key in that role's mounted `/etc/amneziageo-<role>` directory.
 With native packages, the service account `amneziageo-<role>` needs read access to its TLS files.
@@ -278,7 +278,7 @@ and [configurations server](configurations.md) guides for publication commands.
 ### Upgrade an existing panel
 
 On its first start after an upgrade, an existing panel registers its embedded update, subscription,
-and configuration services as local components. Keep the existing database and release directory
+and proxy services according to the existing settings. Keep the existing database and release directory
 in place. Clients continue to use their existing URLs, TLS settings and access credentials.
 A standalone server already installed on the host keeps its own service, data and address and remains
 the managed instance for its role.
@@ -286,14 +286,18 @@ the managed instance for its role.
 A local component uses the panel's startup policy. Its component page links to the existing settings.
 Subscription and configuration delivery for legacy URLs share the subscription listener. The panel
 records the local registration once in its database, including when a legacy database is restored.
-A fresh panel has no migrated roles.
+On a new host the old `configs` selection requests subscriptions. On an existing `amneziageo-configs`
+host, use `role=components` and `components=configs` with its existing installation mode to update
+the [legacy listener](configurations.md). Selecting `subscriptions` alone reuses the legacy listener
+if no other subscription service exists. Neither operation moves the data or changes the TLS settings
+and URLs. When both listeners exist, their stores and service controls remain separate.
 
 ## The client updates server alone
 
 The second answer of the first question, `2. Client updates server` (`role=updates` in a file of answers), puts on a
 host of its own the server the releases of the client lie on: the apps download them from it, the panels name it to
 their apps with the source `Address` and change its releases with its token. It takes no AmneziaWG, no forwarding
-and no panel. The **All standalone components** and **Selected standalone components** choices can add
+and no panel. The **Selected components** choice can add
 standalone roles to a panel host or to an existing standalone installation.
 The look over the host is shorter, and the questions are the terms of use, a package or a container, the short
 command of the menu, the upgrade of the system, the channel, the name of the server for a certificate of Let's

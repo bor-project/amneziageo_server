@@ -26,16 +26,18 @@ internal sealed record ComponentCatalog(ComponentStatus Updates, ComponentStatus
     public ComponentStatus Proxy { get; init; } = ComponentStatus.Missing;
 
     public ComponentCatalog WithLocal(ComponentCatalog local) => new(
-        PreferStandalone(Updates, local.Updates), PreferStandalone(Subscriptions, local.Subscriptions), PreferStandalone(Configs, local.Configs))
+        PreferStandalone(Updates, local.Updates), PreferStandalone(Subscriptions, local.Subscriptions.Installed
+            ? local.Subscriptions : PreferStandalone(Configs, ComponentStatus.Missing)),
+        PreferStandalone(Configs, local.Configs))
     {
         Amnezia = local.Amnezia,
-        Proxy = local.Proxy,
+        Proxy = PreferStandalone(Proxy, local.Proxy),
     };
 
     private static ComponentStatus PreferStandalone(ComponentStatus standalone, ComponentStatus local) =>
         standalone.Installed && standalone.Kind != "local" ? standalone : local;
 
-    public static bool Known(string role) => role is "updates" or "subscriptions" or "configs";
+    public static bool Known(string role) => role is "updates" or "subscriptions" or "configs" or "proxy";
 
     public ComponentStatus Of(string role) => role switch
     {
@@ -50,7 +52,8 @@ internal sealed record ComponentCatalog(ComponentStatus Updates, ComponentStatus
     public static ComponentCatalog Parse(string text)
     {
         var catalog = JsonSerializer.Deserialize<ComponentCatalog>(text, Json);
-        if (catalog is null || !catalog.Updates.Valid() || !catalog.Subscriptions.Valid() || !catalog.Configs.Valid())
+        if (catalog is null || !catalog.Updates.Valid() || !catalog.Subscriptions.Valid() || !catalog.Configs.Valid()
+            || !catalog.Proxy.Valid() || !catalog.Amnezia.Valid())
         {
             throw new JsonException("Invalid component catalog");
         }
