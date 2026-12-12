@@ -372,6 +372,12 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
             entity.HasIndex(invite => invite.AcceptedPeerId);
         });
 
+        builder.Entity<FederationRevocationEntity>(entity =>
+        {
+            entity.ToTable("FederationRevocations");
+            entity.HasKey(row => new { row.PeerId, row.LinkId });
+        });
+
         builder.Entity<FederationPeerEntity>(entity =>
         {
             entity.ToTable("FederationPeers");

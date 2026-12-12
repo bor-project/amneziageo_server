@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { CopyField } from "@/components/CopyField"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
 import { InboundAccessFields } from "@/components/InboundAccessFields"
@@ -59,6 +60,11 @@ export function ClientForm({
   const others = (useClients().data ?? []).filter((one) => one.id !== self)
   const templates = useTemplates()
   const [values, setDraft] = useState(start)
+  const [publicKey, setPublicKey] = useState("")
+  const supplied = self === undefined ? publicKey.trim() : ""
+  const keyFault = supplied.length === 0 ? ""
+    : !/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(supplied) || /^A{43}=$/.test(supplied) ? t("error.badClientKey")
+    : others.some((client) => client.publicKey === supplied) ? t("error.clientKeyTaken") : ""
   const defaults = useDefaultTemplate()
   const { installed, embedded } = useInstallation()
   const subscriptions = installed("subscriptions")
@@ -125,7 +131,7 @@ export function ClientForm({
   const everyone = rules.filter((one) => one.clients.length === 0 && !elsewhere(one))
   const retry = accessFault || error !== null && error !== undefined && complaint(error) === "inbound.notApplied"
   const edited =
-    retry || !same(draft, start) ||
+    retry || supplied.length > 0 || !same(draft, start) ||
     limits.changed ||
     shown !== base ||
     listed !== start.address.join(", ") ||
@@ -138,6 +144,7 @@ export function ClientForm({
     draft.name.trim().length > 0 &&
     !clash &&
     !misnamed &&
+    !keyFault &&
     (limitsOn || allowed !== null) &&
     limits.valid &&
     draft.configId > 0 &&
@@ -221,6 +228,22 @@ export function ClientForm({
           onChange={(presharedKey) => put({ presharedKey })}
           after={<Regenerate title={t("clients.generate")} onClick={() => put({ presharedKey: randomKey() })} />}
         />
+
+        {self === undefined ? (
+          <Line
+            id="client-public"
+            caption={t("configs.public")}
+            value={publicKey}
+            placeholder={t("clients.generatePair")}
+            fault={keyFault}
+            onChange={setPublicKey}
+            wide
+          />
+        ) : (
+          <div className="min-w-0 sm:col-span-2">
+            <CopyField title={t("configs.public")} value={start.publicKey} />
+          </div>
+        )}
 
         {legacy ? (
           <Line id="client-address" caption={t("clients.address")} value={listed} onChange={setText} wide />
@@ -409,6 +432,7 @@ export function ClientForm({
           onClick={() => onSave({
             ...draft,
             name: draft.name.trim(),
+            ...(supplied ? { publicKey: supplied, privateKey: "" } : {}),
             address: addresses(),
             dailyLimit: limitsOn ? start.dailyLimit : (allowed ?? start.dailyLimit),
             limits: overrideLimits ? limits.value : start.limits,

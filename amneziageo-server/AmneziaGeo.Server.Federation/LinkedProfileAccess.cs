@@ -34,23 +34,33 @@ internal static class LinkedProfileAccess
     internal static FederationPublicProfile Sign(FederationSigningIdentity identity, string role, ServerConfig endpoint,
         TunnelClient client, FederationPublicProfile profile, long revision)
     {
+        var stamp = Stamp(identity.ServerId, role, endpoint, client, profile, revision);
+        return profile with { Proof = FederationSignatures.SignDocument(identity, stamp) };
+    }
+
+    internal static ProfileStamp Stamp(Guid issuer, string role, ServerConfig endpoint, TunnelClient client,
+        FederationPublicProfile profile, long revision)
+    {
         var digest = Digest(profile);
         var shared = PeerToken.Shared(endpoint.PrivateKey, client.PublicKey);
         var binding = HMACSHA256.HashData(shared, Encoding.UTF8.GetBytes("profile-keys-v1:" + ClientText.Preshared(endpoint, client)));
         CryptographicOperations.ZeroMemory(shared);
-        var stamp = new ProfileStamp("profile-v1", identity.ServerId, Subscription(identity.ServerId, client.SubscriptionId),
+        return new ProfileStamp("profile-v1", issuer, Subscription(issuer, client.SubscriptionId),
             client.Id, endpoint.Id, revision, role, digest, Convert.ToHexStringLower(binding));
-        return profile with { Proof = FederationSignatures.SignDocument(identity, stamp) };
     }
 
     internal static bool ValidProof(FederationPublicProfile profile, string role, FederationExchangeState state,
+        FederationSignatures signatures, DateTimeOffset now) =>
+        VerifiedStamp(profile, role, state, signatures, now) is not null;
+
+    internal static ProfileStamp? VerifiedStamp(FederationPublicProfile profile, string role, FederationExchangeState state,
         FederationSignatures signatures, DateTimeOffset now) =>
         signatures.VerifyDocument<ProfileStamp>(profile.Proof, state, 2048) is { Purpose: "profile-v1", Vpn: > 0 } stamp
         && stamp.Issuer == state.Peer.Id && stamp.Role == role && stamp.Member == profile.MemberId
         && stamp.Revision >= (now - FederationSync.CacheLifetime).UtcTicks
         && stamp.Revision <= (now + FederationSignatures.MessageLifetime).UtcTicks
         && FederationCatalogContract.FileDigest(stamp.Subscription) && FederationCatalogContract.FileDigest(stamp.Binding)
-        && stamp.Digest == Digest(profile with { Proof = null });
+        && stamp.Digest == Digest(profile with { Proof = null }) ? stamp : null;
 
     internal static void MapLinkedProfiles(this IEndpointRouteBuilder routes)
     {

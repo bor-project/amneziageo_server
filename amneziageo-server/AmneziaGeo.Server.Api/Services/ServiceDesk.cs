@@ -201,7 +201,28 @@ public sealed class ServiceDesk
             return;
         }
 
-        var client = await HeardAsync(request, proven, ct).ConfigureAwait(false);
+        var words = Says(request, proven.Shared);
+        if (words?.VpnTransport is { } transport)
+        {
+            using var scope = _scopes.CreateScope();
+            var service = scope.ServiceProvider.GetRequiredService<LinkedVpnTransport>();
+            var remote = new HelloPeer(proven.Client!, proven.Endpoint!, proven.Template, context);
+            var result = await service.ReadAsync(remote, transport, ct).ConfigureAwait(false);
+            if (result is null)
+            {
+                await RefuseAsync(context, StatusCodes.Status403Forbidden, new HelloFailure("vpn-unavailable", "VPN node unavailable"))
+                    .ConfigureAwait(false);
+                return;
+            }
+
+            await ReplyAsync(new SortedDictionary<string, object>(StringComparer.Ordinal)
+            {
+                [LinkedVpnTransport.Feature] = result,
+            }).ConfigureAwait(false);
+            return;
+        }
+
+        var client = await HeardAsync(words, proven, ct).ConfigureAwait(false);
         var peer = new HelloPeer(client, proven.Endpoint!, proven.Template, context);
         var offered = new SortedDictionary<string, object>(StringComparer.Ordinal);
         foreach (var feature in _features)
@@ -211,6 +232,11 @@ public sealed class ServiceDesk
                 if (arguments is LinkedOffers linked)
                 {
                     offered[feature.Name] = linked.Catalog;
+                    if (linked.Vpn.Entries.Length > 0)
+                    {
+                        offered[LinkedVpn.Feature] = linked.Vpn;
+                    }
+
                     if (linked.Access.Entries.Length > 0)
                     {
                         offered["linkedProfileAccess"] = linked.Access;
@@ -223,19 +249,21 @@ public sealed class ServiceDesk
             }
         }
 
-        var body = JsonSerializer.SerializeToUtf8Bytes(
-            new FeatureResponse(FeatureNames.Server, Version(), peer.Client.Name, offered),
-            _json);
-        context.Response.Headers.CacheControl = "no-store";
-        await WriteAsync(context, StatusCodes.Status200OK, PeerToken.Seal(proven.Shared, Trim(request.Nonce), body))
-            .ConfigureAwait(false);
+        await ReplyAsync(offered).ConfigureAwait(false);
+
+        Task ReplyAsync(SortedDictionary<string, object> features)
+        {
+            var body = JsonSerializer.SerializeToUtf8Bytes(
+                new FeatureResponse(FeatureNames.Server, Version(), proven.Client!.Name, features), _json);
+            context.Response.Headers.CacheControl = "no-store";
+            return WriteAsync(context, StatusCodes.Status200OK, PeerToken.Seal(proven.Shared, Trim(request.Nonce), body));
+        }
     }
 
     // Keeps whether the application of a client takes the signal to disconnect, as its hello says.
-    private async Task<TunnelClient> HeardAsync(HelloRequest request, Proven proven, CancellationToken ct)
+    private async Task<TunnelClient> HeardAsync(Said? words, Proven proven, CancellationToken ct)
     {
         var client = proven.Client!;
-        var words = Says(request, proven.Shared);
         _routing?.Note(client, words?.TakesRoutingSignal == true);
         var refused = words is { Disconnect: false };
         if (client.DisconnectRefused == refused)
@@ -682,7 +710,8 @@ public sealed class ServiceDesk
         }
 
         var shared = PeerToken.Shared(endpoint.PrivateKey, client.PublicKey);
-        if (!PeerToken.Holds(shared, key, request.Time, nonce, Trim(request.Proof)))
+        if (CryptographicOperations.FixedTimeEquals(shared, new byte[Curve25519.KeySize])
+            || !PeerToken.Holds(shared, key, request.Time, nonce, Trim(request.Proof)))
         {
             return Proven.No(new HelloFailure("bad-proof", "the token does not come from the key of that peer"));
         }
@@ -841,7 +870,7 @@ public sealed class ServiceDesk
     }
 
     // What an application says about itself with its hello.
-    private sealed record Said(bool? Disconnect, bool TakesRoutingSignal);
+    private sealed record Said(bool? Disconnect, bool TakesRoutingSignal, VpnTransportRequest? VpnTransport = null);
 
     // The client behind a token and what it shares with its endpoint, or why the token was refused.
     private sealed record Proven(

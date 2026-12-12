@@ -25,7 +25,7 @@ public sealed class FederationRecoveryStoreTests
         var migrator = db.GetService<IMigrator>();
         await migrator.MigrateAsync("20261206200000_FederationPublicReplicas", ct).ConfigureAwait(false);
         var store = new FederationStore(db);
-        var peer = await AddPeerAsync(store, SubscriptionReceive, ct).ConfigureAwait(false);
+        var peer = await FederationLegacyData.PeerAsync(db, SubscriptionReceive, Link, ct).ConfigureAwait(false);
         var previousPolicy = """
             [{"role":"subscriptions","sendCatalog":false,"receiveCatalog":true,"trusted":false,"receiveReplicas":true,"serveReplicas":true}]
             """;

@@ -894,6 +894,18 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(true);
 
+                    b.Property<string>("CheckResult")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("CheckedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Disabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("RemoteBlock")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ExchangeError")
                         .HasColumnType("TEXT");
 
@@ -946,6 +958,23 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("FederationPeers", (string)null);
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationRevocationEntity", b =>
+                {
+                    b.Property<Guid>("PeerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LinkId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("PeerKey")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.HasKey("PeerId", "LinkId");
+
+                    b.ToTable("FederationRevocations", (string)null);
                 });
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationPublicReplicaEntity", b =>

@@ -16,7 +16,8 @@ internal static class ServerInventory
             ServerId = state.Peer.Id,
             Address = new Uri(state.Peer.HttpsAddress).Authority,
             Roles = FederationSync.Roles(state),
-            Exchange = new { Enabled = state.Credentials is not null, state.LastSuccessAt, state.Error },
+            state.Link,
+            Exchange = new { Enabled = state.Link.Status != "unsupported" || state.Credentials is not null, state.LastSuccessAt, state.Error },
         }).ToArray());
     }
 

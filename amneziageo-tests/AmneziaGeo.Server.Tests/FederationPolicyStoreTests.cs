@@ -107,7 +107,7 @@ public sealed class FederationPolicyStoreTests
         var migrator = db.GetService<IMigrator>();
         await migrator.MigrateAsync("20261212163000_FederationOwnership", ct).ConfigureAwait(false);
         var store = new FederationStore(db);
-        var peer = await AddPeerAsync(store, """[{"role":"subscriptions","direction":"both"},{"role":"configs","direction":"both"}]""", ct)
+        var peer = await FederationLegacyData.PeerAsync(db, """[{"role":"subscriptions","direction":"both"},{"role":"configs","direction":"both"}]""", Link, ct)
             .ConfigureAwait(false);
         var old = """[{"role":"subscriptions","sendCatalog":true,"receiveCatalog":true,"receiveReplicas":true,"serveReplicas":true,"trusted":true,"allowRecovery":true}]""";
         await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -137,10 +137,11 @@ public sealed class FederationPolicyStoreTests
         var migrator = db.GetService<IMigrator>();
         await migrator.MigrateAsync("20261212163000_FederationOwnership", ct).ConfigureAwait(false);
         var store = new FederationStore(db);
-        var peer = await AddPeerAsync(store, """[{"role":"subscriptions","direction":"both"}]""", ct).ConfigureAwait(false);
-        var policy = (await store.FindExchangeAsync(peer, ct).ConfigureAwait(false))!.Policy;
-        var role = Assert.Single(policy.Roles) with { Own = true };
-        Assert.True(await store.SetPeerPolicyAsync(peer, Link, policy with { Roles = [role] }, ct).ConfigureAwait(false));
+        var peer = await FederationLegacyData.PeerAsync(db, """[{"role":"subscriptions","direction":"both"}]""", Link, ct).ConfigureAwait(false);
+        var role = new FederationRolePolicy("subscriptions", true, true, true, true, Own: true);
+        var policy = System.Text.Json.JsonSerializer.Serialize(new[] { role }, System.Text.Json.JsonSerializerOptions.Web);
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE FederationPeers SET PolicyJson = {policy} WHERE Id = {peer}", ct).ConfigureAwait(false);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO FederationReplicas (PeerId, LinkId, Role, TokenHash, Body, ReceivedUtc, Extended)
             VALUES ({peer}, {Link}, 'subscriptions', randomblob(32), 'current', CURRENT_TIMESTAMP, 1);

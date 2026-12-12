@@ -1,4 +1,12 @@
+import type { ServerSummary } from "@/api/federation"
+import { federationLinkState } from "@/components/federationWords"
 import { useText } from "@/i18n"
+
+export function LinkStatus({ peer }: { peer: ServerSummary }) {
+  const t = useText()
+  const state = federationLinkState(peer)
+  return <span className={state.color}>{t(state.text)}</span>
+}
 
 export function OpenPanel({ address }: { address: string }) {
   const t = useText()

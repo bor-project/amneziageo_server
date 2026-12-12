@@ -64,7 +64,7 @@ export function Directions() {
         </div>}>
         <Find value={find} onChange={filter} className="min-w-0 flex-[1_1_12rem] sm:max-w-72" />
       </RoutingToolbar>
-      {mayPair && <FederationPeers find={find} />}
+      <FederationPeers find={find} manage={mayPair} />
       <div className={card}>
         {failed !== null && <div className={alarmLine}>{t(complaint(failed))}</div>}
         {outbounds.isPending && <div className="p-4 text-muted">{t("outbounds.loading")}</div>}

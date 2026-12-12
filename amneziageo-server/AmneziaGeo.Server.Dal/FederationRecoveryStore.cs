@@ -116,7 +116,8 @@ public sealed partial class FederationStore
     private async Task<FederationRecoverySource[]> ReadRecoverySourcesAsync(
         IQueryable<FederationReplicaEntity> sources, CancellationToken ct)
     {
-        var peers = _db.Set<FederationPeerEntity>().Where(row => row.LinkId != null && row.PeerKey != null
+        var peers = _db.Set<FederationPeerEntity>().Where(row => !row.Disabled && row.RemoteBlock == null
+            && row.LinkId != null && row.PeerKey != null
             && row.ExchangeError != "unauthorized");
         var rows = await sources.AsNoTracking().Join(peers,
                 row => new { Id = row.PeerId, LinkId = (string?)row.LinkId }, peer => new { peer.Id, peer.LinkId },

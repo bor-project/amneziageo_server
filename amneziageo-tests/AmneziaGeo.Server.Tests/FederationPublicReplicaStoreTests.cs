@@ -148,16 +148,16 @@ public sealed class FederationPublicReplicaStoreTests
         var migrations = db.GetService<IMigrator>();
         await migrations.MigrateAsync(PreviousMigration, ct).ConfigureAwait(false);
         var store = new FederationStore(db);
-        var sender = await AddPeerAsync(store, SubscriptionsBoth, ct).ConfigureAwait(false);
+        var sender = await FederationLegacyData.PeerAsync(db, SubscriptionsBoth, Link, ct).ConfigureAwait(false);
         const string previousPolicy = """[{"role":"subscriptions","sendCatalog":true,"receiveCatalog":true,"trusted":true,"receiveReplicas":true,"serveReplicas":true}]""";
         await db.Database.ExecuteSqlInterpolatedAsync(
             $"UPDATE FederationPeers SET PolicyJson = {previousPolicy} WHERE Id = {sender}", ct).ConfigureAwait(false);
         var clients = await AddClientsAsync(db, 3, ct).ConfigureAwait(false);
         var id = clients[2].Id;
-        Assert.Null(await store.SetReplicaGrantsAsync(sender, Link, [id], [], ct).ConfigureAwait(false));
 
         await migrations.MigrateAsync(cancellationToken: ct).ConfigureAwait(false);
         Assert.False(db.Database.HasPendingModelChanges());
+        Assert.Null(await store.SetReplicaGrantsAsync(sender, Link, [id], [], ct).ConfigureAwait(false));
         var group = Group(clients[0], clients);
         Assert.Single((await store.SetReplicaSelectionsAsync(sender, Link, [id], [], [group], [], ct, publicOnly: true)
             .ConfigureAwait(false))!.Groups);
@@ -170,9 +170,10 @@ public sealed class FederationPublicReplicaStoreTests
         Assert.Empty(await store.GetReplicaGroupGrantsAsync(sender, Link, ct).ConfigureAwait(false));
 
         await migrations.MigrateAsync(PreviousMigration, ct).ConfigureAwait(false);
-        Assert.Empty(await store.GetReplicaGrantsAsync(sender, Link, ct).ConfigureAwait(false));
-        Assert.Empty(await store.GetReplicaGrantsAsync(sender, Link, ct, publicOnly: true).ConfigureAwait(false));
-        Assert.Empty(await store.GetReplicaGroupGrantsAsync(sender, Link, ct, publicOnly: true).ConfigureAwait(false));
+        Assert.Equal(0, await db.Database.SqlQueryRaw<long>(
+            "SELECT COUNT(*) AS Value FROM FederationReplicaGrants").SingleAsync(ct).ConfigureAwait(false));
+        Assert.Equal(0, await db.Database.SqlQueryRaw<long>(
+            "SELECT COUNT(*) AS Value FROM FederationReplicaSelections").SingleAsync(ct).ConfigureAwait(false));
     }
 
     private static AppDbContext CreateContext(SqliteConnection connection) =>
