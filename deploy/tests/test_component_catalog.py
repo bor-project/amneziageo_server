@@ -73,7 +73,7 @@ esac
 
     def mark_local(self, path=None):
         target = self.metadata if path is None else path
-        target.write_text("updates stopped\nsubscriptions running\nconfigs running\n")
+        target.write_text("amnezia running\nproxy stopped\nupdates stopped\nsubscriptions running\nconfigs running\n")
 
     def test_existing_panel_reports_local_roles(self):
         self.mark_local()

@@ -57,15 +57,42 @@ internal static class StandaloneFederation
         builder.Services.AddSingleton<IFederationCatalogSource>(services => services.GetRequiredService<StandaloneUpdateCatalog>());
     }
 
-    private static StandaloneFederationOptions OpenStandaloneExchange(string directory, string role, bool enabled)
+    internal static StandaloneFederationOptions OpenStandaloneExchange(string directory, string role, bool enabled)
     {
         var state = Path.Combine(Path.GetFullPath(directory), "federation");
         var database = Path.Combine(state, "exchange.db");
+        if (new FileInfo(database).LinkTarget is not null)
+        {
+            throw new InvalidDataException("The exchange database must be a regular file.");
+        }
+
         PrepareFiles(state, database);
+        VerifyExchange(database);
         return new StandaloneFederationOptions(role, enabled, database);
     }
 
-    private static void AddStandaloneExchange(this WebApplicationBuilder builder, StandaloneFederationOptions options)
+    private static void VerifyExchange(string database)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = database,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false,
+        }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT 1 FROM sqlite_schema WHERE name = 'SubscriptionVersions' COLLATE NOCASE
+                OR (type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '__EFMigrationsLock' AND NOT EXISTS
+                    (SELECT 1 FROM sqlite_schema WHERE name = '__EFMigrationsHistory')) LIMIT 1
+            """;
+        if (command.ExecuteScalar() is not null)
+        {
+            throw new InvalidDataException("Unidentified exchange database. Separate local publications from replicas before retrying.");
+        }
+    }
+
+    internal static void AddStandaloneExchange(this WebApplicationBuilder builder, StandaloneFederationOptions options)
     {
         builder.Services.AddSingleton(options);
         builder.Services.AddDbContext<AppDbContext>(db => db.UseSqlite(options.ConnectionString));

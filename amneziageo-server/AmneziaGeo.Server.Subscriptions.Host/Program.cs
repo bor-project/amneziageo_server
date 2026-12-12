@@ -15,6 +15,16 @@ var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
 var options = builder.Configuration.GetSection("Subscriptions");
 var directory = options["Directory"] ?? "/var/lib/amneziageo-subscriptions";
 var publications = new SubscriptionPublications(directory);
+try
+{
+    await publications.CheckOwnerAsync(CancellationToken.None).ConfigureAwait(false);
+}
+catch (InvalidDataException ex)
+{
+    Console.Error.WriteLine(ex);
+    return 2;
+}
+
 
 if (args is ["publish", var file])
 {

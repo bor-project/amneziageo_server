@@ -14,6 +14,31 @@ The standalone service accepts TCP connections directly from its catalog and req
 
 `proxy-install.sh --rollback` selects the previous proxy release. `--disable` stops the service without deleting configuration. `--remove` unregisters the service while keeping configurations and releases. Read logs with `journalctl -u amneziageo-proxy.service` and health from `/var/lib/amneziageo-proxy/status.json`. Invalid catalog updates stop their listeners and report `invalid-proxy-catalog`.
 
+## Linked proxy servers
+
+Select `role=components` and `components=proxy` in the installer answers. Both package and Docker
+use the signed server artifact. Docker starts the proxy executable with its own directories and
+control socket. It needs no Docker socket or network administration capability.
+
+To enable signed catalog exchange, set `Federation__Port`, `Federation__Listen` (default `127.0.0.1`),
+`Federation__Certificate` and `Federation__CertificateKey` in `/etc/amneziageo-proxy/service.env`.
+Use a free HTTPS port, a PEM chain trusted by the peer and its private key. Restart the service
+after changing these values. For private peers, set `Federation__AllowedPrivateAddresses__0` to the
+peer IP and increment the index for additional addresses. Use the same environment for CLI commands.
+
+```bash
+umask 077
+amneziageo-proxy federation invite https://edge.example.net:9443/ send > invitation.txt
+amneziageo-proxy federation list
+amneziageo-proxy federation policy "$peer_id" proxy publish-to-clients on
+amneziageo-proxy federation refresh "$peer_id"
+```
+
+Apply the invitation at the receiving server before listing peers. Use `both` only for two proxy
+servers. The signed catalog carries live addresses, transports, authentication requirements and
+destination hashes. Credentials remain private. A standalone node has no local VPN destinations,
+so a local-only proxy offers no paths to a remote VPN. Use `federation remove <peer-id>` to revoke a link.
+
 ## Catalog and remote hosts
 
 Open **Proxies** from the sidebar. The public host, port and path are published to clients. The Server port is the local listener for a hosted proxy and defaults to the public port. Set a different listener when a reverse proxy, such as Nginx, accepts the public connection. Select WebSocket, HTTP or QUIC. HTTP selects GET or POST. All transports require TLS; QUIC uses TLS 1.3. The editor has no cleartext option. Certificate trust/name or an explicitly configured SHA-256 pin is required. The existing certificate files and renewal mechanism apply. HTTP GET uses the AmneziaGeo mark.

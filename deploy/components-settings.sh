@@ -3,7 +3,15 @@
 component_prepare_config() (
   local component_role=$1 settings_dir=$2 prefix port config_work
   case $component_role in
-    subscriptions) prefix=Subscriptions; port=2096 ;;
+    subscriptions) prefix=Subscriptions; port=${AMNEZIAGEO_COMPONENT_PORT:-2096} ;;
+    proxy)
+      umask 077
+      mkdir -p "$settings_dir" || exit 1
+      if [ ! -e "$settings_dir/proxies.json" ]; then
+        printf '%s\n' '{"version":1,"proxies":[]}' > "$settings_dir/proxies.json" || exit 1
+      fi
+      touch "$settings_dir/service.env"
+      exit $? ;;
     configs) prefix=Configs; port=2097 ;;
     *) return 2 ;;
   esac
@@ -12,6 +20,10 @@ component_prepare_config() (
     return 0
   fi
 
+  if [[ ! $port =~ ^[1-9][0-9]{0,4}$ ]] || [ "$port" -gt 65535 ]; then
+    printf 'invalid component port\n' >&2
+    exit 1
+  fi
   umask 077
   mkdir -p -- "$settings_dir" || exit 1
   config_work=$(mktemp -d "$settings_dir/.install.XXXXXXXX") || exit 1

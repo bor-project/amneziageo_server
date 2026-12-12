@@ -327,6 +327,32 @@ public sealed class SubscriptionPublicationsTests
         return (context.Response, Encoding.UTF8.GetString(output.ToArray()));
     }
 
+    [Fact]
+    public async Task LegacyConfigVersionsStayLocalAndRefuseMixedStorage()
+    {
+        using var directory = new PublicationDirectory();
+        var store = SubscriptionPublications.ForConfigs(directory.Path);
+        var (original, _) = Sample();
+        Assert.True(await store.PublishAsync(original, Ct).ConfigureAwait(false));
+        var reopened = SubscriptionPublications.ForConfigs(directory.Path);
+        await reopened.CheckOwnerAsync(Ct).ConfigureAwait(false);
+        Assert.Equal(original.Configs, (await reopened.ReadPublicationAsync(Id, Ct).ConfigureAwait(false))!.Configs);
+        var database = Path.Combine(directory.Path, "configs.db");
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={database};Pooling=false");
+        await connection.OpenAsync(Ct).ConfigureAwait(false);
+        using var command = connection.CreateCommand();
+        command.CommandText = "CREATE TABLE FederationReplicas (Body TEXT)";
+        await command.ExecuteNonQueryAsync(Ct).ConfigureAwait(false);
+        await Assert.ThrowsAsync<InvalidDataException>(() => reopened.CheckOwnerAsync(Ct)).ConfigureAwait(false);
+        await Assert.ThrowsAsync<InvalidDataException>(() => reopened.ReadAsync(Id, Host, Ct)).ConfigureAwait(false);
+        await Assert.ThrowsAsync<InvalidDataException>(() => reopened.PublishAsync(original, Ct)).ConfigureAwait(false);
+        command.CommandText = "DROP TABLE FederationReplicas";
+        await command.ExecuteNonQueryAsync(Ct).ConfigureAwait(false);
+        await reopened.CheckOwnerAsync(Ct).ConfigureAwait(false);
+        Assert.Equal(original.Version, (await reopened.ReadPublicationAsync(Id, Ct).ConfigureAwait(false))!.Version);
+        Assert.False(File.Exists(Path.Combine(directory.Path, "subscriptions.db")));
+    }
+
     private sealed class PublicationDirectory : IDisposable
     {
         private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("ag919-subscriptions-");

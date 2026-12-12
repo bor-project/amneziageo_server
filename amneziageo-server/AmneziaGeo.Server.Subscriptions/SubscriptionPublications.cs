@@ -62,6 +62,7 @@ public sealed class SubscriptionPublications : ISubscriptionSource
         Prepare();
         using var connection = Connection();
         await connection.OpenAsync(ct).ConfigureAwait(false);
+        await VerifyOwnerStoreAsync(connection, ct).ConfigureAwait(false);
         using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -130,6 +131,7 @@ public sealed class SubscriptionPublications : ISubscriptionSource
         CheckPermissions();
         using var connection = Connection();
         await connection.OpenAsync(ct).ConfigureAwait(false);
+        await VerifyOwnerStoreAsync(connection, ct).ConfigureAwait(false);
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT 1 FROM sqlite_schema WHERE name = 'SubscriptionVersions' AND type = 'table';";
         if (await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is null)
@@ -143,6 +145,32 @@ public sealed class SubscriptionPublications : ISubscriptionSource
         command.Parameters.AddWithValue("$id", id);
         var text = await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
         return text is null ? null : JsonSerializer.Deserialize<SubscriptionPublication>(text, Web);
+    }
+
+    public async Task CheckOwnerAsync(CancellationToken ct)
+    {
+        if (!File.Exists(_file))
+        {
+            return;
+        }
+
+        CheckPermissions();
+        using var connection = Connection();
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await VerifyOwnerStoreAsync(connection, ct).ConfigureAwait(false);
+    }
+
+    private static async Task VerifyOwnerStoreAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND type <> 'index'
+                AND (name <> 'SubscriptionVersions' OR type <> 'table') LIMIT 1
+            """;
+        if (await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is not null)
+        {
+            throw new InvalidDataException("Unknown publication ownership. Separate local publications from replicas before retrying.");
+        }
     }
 
     private SqliteConnection Connection() => new(new SqliteConnectionStringBuilder
@@ -186,6 +214,11 @@ public sealed class SubscriptionPublications : ISubscriptionSource
 
     private void CheckPermissions()
     {
+        if (new FileInfo(_file).LinkTarget is not null)
+        {
+            throw new InvalidDataException("The publication database must be a regular file owned by this service.");
+        }
+
         if (OperatingSystem.IsWindows())
         {
             return;

@@ -90,6 +90,7 @@ public sealed class LocalComponents(
             Proxy = Roles.Proxy ? Status(report, ServiceChecks.Proxy) : ComponentStatus.Missing,
         };
         _catalog = catalog;
+        catalog = Catalog;
         if (_published == catalog)
         {
             return;
@@ -100,6 +101,16 @@ public sealed class LocalComponents(
         {
             using (var writer = new StreamWriter(new FileStream(next, FileMode.CreateNew)))
             {
+                if (Roles.Amnezia)
+                {
+                    writer.WriteLine("amnezia " + Catalog.Amnezia.State);
+                }
+
+                if (catalog.Proxy.Installed)
+                {
+                    writer.WriteLine("proxy " + catalog.Proxy.State);
+                }
+
                 if (catalog.Updates.Installed)
                 {
                     writer.WriteLine("updates " + catalog.Updates.State);

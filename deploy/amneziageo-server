@@ -1394,7 +1394,13 @@ install_package() {
   fi
 
   rc=0
-  tar -xzf "$work/$file" -C "$work" && "$work/amneziageo-server/install.sh" || rc=$?
+  local -a proxy_args=()
+  if [ "$(component_kind proxy)" != none ]; then
+    proxy_args=(--external-proxy)
+  elif [ -z "${given[restore]:-}" ] && [[ ,${given[components]:-all}, = *,proxy,* || ${given[components]:-all} = all ]]; then
+    proxy_args=(--with-proxy)
+  fi
+  tar -xzf "$work/$file" -C "$work" && panel_components && "$work/amneziageo-server/install.sh" "${proxy_args[@]}" || rc=$?
   rm -rf "$work"
   return $rc
 }
@@ -1415,7 +1421,8 @@ install_container() (
     docker load -i "$work/$file" && docker tag "amneziageo-server-test:$version" "$image:$version" || return 1
   fi
 
-  mkdir -p "$docker_dir" "$data" "$etc" "$endpoints"
+  mkdir -p "$docker_dir" "$data" "$etc" "$endpoints" || return 1
+  panel_components || return 1
   printf 'AMNEZIAGEO_TAG=%s\n' "$version" > "$docker_dir/.env"
   write_compose
   if [ "$channel" = test ]; then
@@ -2407,7 +2414,7 @@ routing_defaults_available() {
   local components=${given[components]:-${given[role]:-panel}}
   components=${components//,/ }
   case " $components " in
-    *" proxy "* | ' all ' | ' panel ')
+    *" amnezia "* | *" vpn "* | ' all ' | ' panel ')
       return 0 ;;
   esac
 
@@ -3000,8 +3007,8 @@ ask_role() {
   if [ -z "${given[role]+set}" ]; then
     say "  1. Panel"
     say "  2. Client updates server"
-    say "  3. All standalone components"
-    say "  4. Selected standalone components"
+    say "  3. Full installation (AmneziaGeo, updates, subscriptions, proxy)"
+    say "  4. Selected components"
   fi
 
   answer role "What to install" 1
@@ -3010,6 +3017,9 @@ ask_role() {
     2 | updates) given[role]=updates ;;
     3 | full) given[role]=full ;;
     4 | components) given[role]=components ;;
+    amnezia | proxy | subscriptions | configs)
+      given[components]=${given[role]}
+      given[role]=components ;;
     *) bad "choose panel, updates, full or components"; return 1 ;;
   esac
 }
@@ -3157,6 +3167,33 @@ install_host_run() {
   else
     install_panel
   fi
+}
+
+# Records the embedded roles before the first panel startup.
+panel_components() {
+  local role selection proxy=false subscriptions=false updates=false staged
+  selection=$(component_selection "${given[components]:-all}") || return 1
+  while read -r role; do
+    case $role in
+      amnezia) continue ;;
+      proxy | subscriptions | updates)
+        if [ "$(component_kind "$(component_service_name "$role")")" = none ]; then
+          case $role in
+            proxy) proxy=true ;;
+            subscriptions) subscriptions=true ;;
+            updates) updates=true ;;
+          esac
+        fi ;;
+    esac
+  done <<< "$selection"
+
+  if [ -e "$data/server.db" ] || [ -e "$data/installed-roles.json" ] || [ -n "${given[restore]:-}" ]; then
+    return 0
+  fi
+  mkdir -p "$data" || return 1
+  staged=$(mktemp "$data/.roles.XXXXXXXX") || return 1
+  printf '{"Amnezia":true,"Proxy":%s,"Subscriptions":%s,"Updates":%s}\n' "$proxy" "$subscriptions" "$updates" > "$staged" &&
+    mv -T -- "$staged" "$data/installed-roles.json" || { rm -f -- "$staged"; return 1; }
 }
 
 # Looks the host over, asks everything first, then puts the panel on as a package or a container, fresh or on the
@@ -5450,6 +5487,8 @@ component_kind() {
   local name=amneziageo-$1
   if [ "$1" = updates ]; then
     updates_kind
+  elif [ "$1" = amnezia ]; then
+    printf none
   elif [ -L "/opt/$name/current" ] && [ -f "/etc/systemd/system/$name.service" ]; then
     printf package
   elif [ -f "/opt/$name/compose.yaml" ]; then
@@ -5463,7 +5502,7 @@ component_kind() {
 component_local_setting() {
   local role=$1 backend dir file
   case $role in
-    updates | subscriptions | configs) ;;
+    amnezia | updates | subscriptions | configs | proxy) ;;
     *) return 1 ;;
   esac
 
@@ -5512,13 +5551,13 @@ component_local_state() {
 # Checks whether the host has a standalone role.
 has_standalone_components() {
   [ "$(updates_kind)" != none ] || [ "$(component_kind subscriptions)" != none ] ||
-    [ "$(component_kind configs)" != none ]
+    [ "$(component_kind configs)" != none ] || [ "$(component_kind proxy)" != none ]
 }
 
 # Retains component management when refreshing an older command.
 component_menu_compatible() {
   local incoming=$1 held=${2:-$self} feature
-  for feature in components_main component_management_menu managed_component_kind; do
+  for feature in components_main component_management_menu managed_component_kind panel_components; do
     if grep -qs "^$feature() {" "$held" && ! grep -qs "^$feature() {" "$incoming"; then
       return 1
     fi
@@ -5552,9 +5591,21 @@ component_state() {
   esac
 }
 
+# Locates the subscription listener of a previous installation.
+component_service_name() {
+  if [ "$1" = subscriptions ] && [ "$(managed_component_kind subscriptions)" = none ] &&
+      [ "$(component_kind configs)" != none ]; then
+    printf configs
+  else
+    printf '%s' "$1"
+  fi
+}
+
 # Prints installation and runtime state of one role.
 component_status() {
-  local component=$1 backend name=amneziageo-$1 installed=true autostart=false policy
+  local component backend name installed=true autostart=false policy
+  component=$(component_service_name "$1")
+  name=amneziageo-$component
   backend=$(managed_component_kind "$component")
   if [ "$component" = updates ] && [ "$backend" != local ]; then
     updates_component_status
@@ -5585,8 +5636,8 @@ component_status() {
 components_main() {
   local action=${1:-} component=${2:-}
   if [ "$#" -eq 2 ] && [ "$action" = status ] && [ "$component" = --json ]; then
-    printf '{"updates":%s,"subscriptions":%s,"configs":%s}\n' \
-      "$(component_status updates)" "$(component_status subscriptions)" "$(component_status configs)"
+    printf '{"updates":%s,"subscriptions":%s,"configs":%s,"amnezia":%s,"proxy":%s}\n' \
+      "$(component_status updates)" "$(component_status subscriptions)" "$(component_status configs)" "$(component_status amnezia)" "$(component_status proxy)"
     return
   fi
 
@@ -5596,10 +5647,11 @@ components_main() {
   fi
 
   case $action:$component in
-    start:updates | stop:updates | start:subscriptions | stop:subscriptions | start:configs | stop:configs) ;;
+    start:updates | stop:updates | start:subscriptions | stop:subscriptions | start:configs | stop:configs | start:proxy | stop:proxy) ;;
     *) usage; return 1 ;;
   esac
 
+  component=$(component_service_name "$component")
   if [ "$(managed_component_kind "$component")" = local ]; then
     bad "manage the $component component in the panel settings"
     return 1
@@ -5639,34 +5691,35 @@ component_service() (
 component_selection() {
   local input=$1 item option
   local -a parts
-  local -A selected=()
+  local -A selected=() seen_roles=()
 
   if [ "$input" = all ]; then
-    printf '%s\n' updates subscriptions configs
+    printf '%s\n' amnezia updates subscriptions proxy
     return
   fi
 
   if [[ ! $input =~ ^[a-z]+(,[a-z]+)*$ ]]; then
-    bad "enter updates, subscriptions, configs or a comma-separated selection"
+    bad "enter amnezia, updates, subscriptions, proxy or a comma-separated selection"
     return 1
   fi
 
   IFS=, read -r -a parts <<< "$input"
   for item in "${parts[@]}"; do
-    case $item in
-      updates | subscriptions | configs) ;;
-      *) bad "unknown component: $item"; return 1 ;;
-    esac
-
-    if [ -n "${selected[$item]+set}" ]; then
+    if [ -n "${seen_roles[$item]+set}" ]; then
       bad "the $item component was selected twice"
       return 1
     fi
+    seen_roles[$item]=1
+    case $item in
+      amnezia | updates | subscriptions | proxy) ;;
+      configs) item=subscriptions ;;
+      *) bad "unknown component: $item"; return 1 ;;
+    esac
 
     selected[$item]=1
   done
 
-  for option in updates subscriptions configs; do
+  for option in amnezia updates subscriptions proxy; do
     if [ -n "${selected[$option]+set}" ]; then
       printf '%s\n' "$option"
     fi
@@ -5698,18 +5751,19 @@ try:
         print("installer", helper["name"], helper["sha256"])
 
     for role in components:
-        entry = manifest[role]
+        product = "server" if role == "proxy" else role
+        entry = manifest if role == "proxy" else manifest[role]
         if mode in ("package", "test-docker"):
             extension = "docker.tar.gz" if mode == "test-docker" else "tar.gz"
             packages = "dockerPackages" if mode == "test-docker" else "packages"
-            filename = f"amneziageo-{role}-{version}-linux-{arch}.{extension}"
+            filename = f"amneziageo-{product}-{version}-linux-{arch}.{extension}"
             matches = [item for item in entry[packages] if item["name"] == filename and item["arch"] == arch]
             if len(matches) != 1 or not digest(matches[0]["sha256"]):
                 sys.exit(f"invalid {role} package in the component release")
             print(role, filename, matches[0]["sha256"])
         else:
             image = entry["image"]
-            pattern = f"ghcr\\.io/bor-project/amneziageo-{role}@sha256:[a-f0-9]{{64}}"
+            pattern = f"ghcr\\.io/bor-project/amneziageo-{product}@sha256:[a-f0-9]{{64}}"
             if not isinstance(image, str) or not re.fullmatch(pattern, image):
                 sys.exit(f"invalid {role} image in the component release")
             print(role, image, "-")
@@ -5730,7 +5784,7 @@ component_fetch() {
 
 # Installs the management command.
 install_component_menu() {
-  if [ -f "$self" ] && grep -qs '^component_management_menu() {' "$self"; then
+  if [ -f "$self" ] && grep -qs '^panel_components() {' "$self"; then
     return 0
   fi
 
@@ -5797,6 +5851,7 @@ components_apply() (
       component_fetch "$tag" "$artifact" "$hash" "$work" || return 1
       tar --no-same-owner -xzf "$work/$artifact" -C "$work" || return 1
       artifact=$work/amneziageo-$component
+      if [ "$component" = proxy ]; then artifact=$work/amneziageo-server; fi
       if [ ! -f "$artifact/install.sh" ] || ! bash -n "$artifact/install.sh"; then
         bad "the $component package has no usable installer"
         return 1
@@ -5805,6 +5860,7 @@ components_apply() (
       component_fetch "$tag" "$artifact" "$hash" "$work" || return 1
       docker load -i "$work/$artifact" || return 1
       artifact=amneziageo-$component-test:$version
+      if [ "$component" = proxy ]; then artifact=amneziageo-server-test:$version; fi
       docker image inspect "$artifact" > /dev/null 2>&1 || return 1
       if [ "$component" = updates ]; then
         docker tag "$artifact" "$updates_image:$version" || return 1
@@ -5827,10 +5883,12 @@ components_apply() (
     artifact=${artifacts[$component]}
     if [ "$component" = updates ]; then
       install_component_updates "$mode" "$artifact" "$version" "$channel" || return 1
+    elif [ "$mode:$component" = package:proxy ]; then
+      bash "$artifact/install.sh" --proxy-only || return 1
     elif [ "$mode" = package ]; then
-      bash "$artifact/install.sh" "$component" || return 1
+      AMNEZIAGEO_COMPONENT_PORT=$(free_port 2096 tcp) bash "$artifact/install.sh" "$component" || return 1
     else
-      component_docker_install "$component" "$artifact" || return 1
+      AMNEZIAGEO_COMPONENT_PORT=$(free_port 2096 tcp) component_docker_install "$component" "$artifact" || return 1
     fi
 
     good "installed $component ($mode)"
@@ -5845,13 +5903,18 @@ install_components() {
     bad "run component installation on the Docker host"
     return 1
   fi
+  answer components "Components (amnezia,updates,subscriptions,proxy or all)" ""
+  selected=$(component_selection "${given[components]}") || return 1
+  if grep -qx amnezia <<< "$selected" && [ "$(kind)" = none ]; then
+    given[components]=${selected//$'\n'/,}
+    given[role]=panel
+    install_panel
+    return
+  fi
   if [ -n "${given[restore]:-}" ]; then
     bad "a panel backup can only be restored with the panel installation"
     return 1
   fi
-
-  answer components "Components (updates,subscriptions,configs or all)" ""
-  selected=$(component_selection "${given[components]}") || return 1
   answer kind "Install as (package or docker)" package
   case ${given[kind]} in
     1 | package) given[kind]=package ;;
@@ -5860,11 +5923,25 @@ install_components() {
   esac
 
   while read -r component; do
-    backend=$(component_kind "$component")
-    if [ "$backend" = none ]; then
+    if [ "$component" = amnezia ]; then
+      backend=$(kind)
+    else
+      if [ "$component" = subscriptions ] && [[ ,${given[components]}, = *,configs,* ]] &&
+          [ "$(component_kind configs)" != none ]; then
+        component=configs
+      fi
+      backend=$(managed_component_kind "$(component_service_name "$component")")
+    fi
+    if [ "$backend" = local ]; then
+      say "$component is already installed in the panel"
+    elif [ "$backend" = none ]; then
       pending+=("$component")
     elif [ "$backend" = "${given[kind]}" ]; then
-      say "$component is already installed ($backend)"
+      if [ "$component" = configs ]; then
+        pending+=(configs)
+      else
+        say "$component is already installed ($backend)"
+      fi
     else
       bad "$component is already installed as $backend"
       return 1
@@ -6447,7 +6524,8 @@ component_title() {
   case $1 in
     updates) printf 'Client Updates Service' ;;
     subscriptions) printf 'Subscriptions Server' ;;
-    configs) printf 'Configurations Server' ;;
+    configs) printf 'Legacy Subscriptions' ;;
+    proxy) printf 'Proxy Server' ;;
   esac
 }
 
@@ -6513,11 +6591,12 @@ component_management_menu() {
 
 # Draws the menu of a host with standalone components.
 standalone_menu() {
-  local choice updates subscriptions configs
+  local choice updates subscriptions configs proxy
   while true; do
     updates=$(component_kind updates)
     subscriptions=$(component_kind subscriptions)
     configs=$(component_kind configs)
+    proxy=$(component_kind proxy)
 
     printf '\n%s\n' '╔───────────────────────────────────────────────╗'
     row "AmneziaGeo Server Components"
@@ -6527,6 +6606,7 @@ standalone_menu() {
     component_entry 2 updates "$updates"
     component_entry 3 subscriptions "$subscriptions"
     component_entry 4 configs "$configs"
+    component_entry 5 proxy "$proxy"
     printf '%s\n' '╚───────────────────────────────────────────────╝'
     choice=$(ask "Choose:") || return 0
     case $choice in
@@ -6542,6 +6622,7 @@ standalone_menu() {
       2) component_management_menu updates ;;
       3) component_management_menu subscriptions ;;
       4) component_management_menu configs ;;
+      5) component_management_menu proxy ;;
       "") ;;
       *) bad "there is no item $choice" ;;
     esac
@@ -6600,11 +6681,12 @@ status_block() {
 
 # Draws the menu and runs the item chosen until the menu is left.
 menu() {
-  local choice hold updates subscriptions configs
+  local choice hold updates subscriptions configs proxy
   while true; do
     updates=$(managed_component_kind updates)
     subscriptions=$(managed_component_kind subscriptions)
     configs=$(managed_component_kind configs)
+    proxy=$(managed_component_kind proxy)
 
     printf '\n%s\n' '╔───────────────────────────────────────────────╗'
     row "AmneziaGeo Server Management"
@@ -6646,11 +6728,12 @@ menu() {
     rule
     entry 28 "Update Geo Files"
     entry 29 "DNS for Clients"
-    if [ "$updates" != none ] || [ "$subscriptions" != none ] || [ "$configs" != none ]; then
+    if [ "$updates" != none ] || [ "$subscriptions" != none ] || [ "$configs" != none ] || [ "$proxy" != none ]; then
       rule
       component_entry 30 updates "$updates"
       component_entry 31 subscriptions "$subscriptions"
       component_entry 32 configs "$configs"
+      component_entry 33 proxy "$proxy"
     fi
 
     printf '%s\n' '╚───────────────────────────────────────────────╝'
@@ -6691,6 +6774,7 @@ menu() {
       30) component_management_menu updates && hold= ;;
       31) component_management_menu subscriptions && hold= ;;
       32) component_management_menu configs && hold= ;;
+      33) component_management_menu proxy && hold= ;;
       "") hold= ;;
       *) bad "there is no item $choice" ;;
     esac
@@ -6707,10 +6791,10 @@ usage() {
 usage:
   amneziageo-server                    open the menu
   amneziageo-server install [--restore <file>] [--answers <file>] [--resume]
-                                       install the panel or standalone components; read saved answers
+                                       install full or selected components; read saved answers
   amneziageo-server components status --json
                                        read installation and runtime state of all roles
-  amneziageo-server components start | stop <updates|subscriptions|configs>
+  amneziageo-server components start | stop <updates|subscriptions|proxy>
                                        start or stop one standalone role
   amneziageo-server install --resume   continue the unfinished installation with its saved answers
   amneziageo-server restore <file>     put a backup downloaded from a panel in place of the database
