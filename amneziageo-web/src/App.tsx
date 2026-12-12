@@ -66,6 +66,7 @@ import { Proxies } from "@/pages/Proxies"
 import { ProxyPage, ProxyRemove } from "@/pages/ProxyPage"
 import { ProxyTokenPage, ProxyTokenRemove } from "@/pages/ProxyTokenPage"
 import { PanelCertificates, PanelNames, PanelServer } from "@/pages/Settings"
+import { Servers } from "@/pages/Servers"
 import { SettingsCatalog } from "@/pages/SettingsCatalog"
 import { Subscriptions } from "@/pages/Subscriptions"
 import { TemplatePage } from "@/pages/TemplatePage"
@@ -201,6 +202,14 @@ const router = createBrowserRouter(
             </Route>
             <Route element={<RequireScope scope={scopes.readState} />}>
               <Route path="services" element={<ServiceStatus />} />
+              <Route path="servers" element={<Servers />} />
+              <Route element={<RequireScope scope={scopes.manageAccess} />}>
+                <Route element={<RequireScope scope={scopes.manageRouting} />}>
+                  <Route path="servers/new" element={<FederationInvite />} />
+                  <Route path="servers/apply" element={<FederationApply />} />
+                  <Route path="servers/peers/:serverId" element={<FederationPeerPage />} />
+                </Route>
+              </Route>
               {settingsComponents.map(({ to, component }) => (
                 <Route key={component} path={to.slice("/settings/".length)} element={<ComponentPage role={component} />} />
               ))}

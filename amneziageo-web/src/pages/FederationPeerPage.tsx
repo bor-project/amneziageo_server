@@ -16,13 +16,14 @@ import { card, danger, footer, label, secondary, toolRisky } from "@/components/
 import { useLanguage, useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
 import { useAppSelector } from "@/store/hooks"
-import { useSpot } from "@/store/spots"
+import { OpenPanel } from "@/components/ServerEntry"
+import { useServerEntry } from "@/components/useServerEntry"
 
 export function FederationPeerPage() {
   const t = useText()
   const language = useLanguage()
   const canShare = holds(useAppSelector((state) => state.auth.user), scopes.manageClients)
-  const back = useSpot("/routing/channels")
+  const { back } = useServerEntry()
   const { serverId } = useParams()
   const navigate = useNavigate()
   const cache = useQueryClient()
@@ -65,7 +66,9 @@ export function FederationPeerPage() {
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
         <div className="sm:col-span-2">
           <dt className={label}>{t("federation.remoteAddress")}</dt>
-          <dd className="mt-1 break-all text-ink">{peer.address}</dd>
+          <dd className="mt-1 flex flex-wrap items-center justify-between gap-2 break-all text-ink">
+            {peer.address} <OpenPanel address={peer.address} />
+          </dd>
         </div>
         <div>
           <dt className={label}>{t("apiTokens.state")}</dt>

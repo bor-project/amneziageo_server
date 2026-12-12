@@ -123,8 +123,9 @@ export interface SingleKey {
   key: string
 }
 
-export function useConfigs() {
+export function useConfigs(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ["configs"],
     queryFn: async () => (await client.get<Config[]>("/configs")).data,
   })

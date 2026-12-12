@@ -140,10 +140,39 @@ internal sealed class FederationSync(
             .ToDictionary(role => role.Role, StringComparer.Ordinal);
         var outgoing = Outgoing(roles).ToArray();
         var available = await catalogs.ReadAsync(outgoing.Where(allowed.ContainsKey), ct).ConfigureAwait(false);
-        return [.. outgoing.Select(role => allowed.TryGetValue(role, out var permission)
+        var result = outgoing.Select(role => allowed.TryGetValue(role, out var permission)
             && available.SingleOrDefault(item => item.Role == role) is { } catalog
             ? catalog with { PublishToClients = permission.PublishToClients && catalog.Available }
-            : new FederationCatalog(role, false, []))];
+            : new FederationCatalog(role, false, [])).ToArray();
+        return ForExchange(result);
+    }
+
+    internal static FederationCatalog[] ForExchange(FederationCatalog[] catalogs)
+    {
+        var index = Array.FindIndex(catalogs, item => item.Role == "proxy");
+        if (index >= 0)
+        {
+            var proxy = catalogs[index];
+            var remaining = FederationSignatures.MaxPayloadBytes - 1024;
+            if (proxy.PublishToClients)
+            {
+                remaining -= JsonSerializer.SerializeToUtf8Bytes(catalogs, FederationProtocol.Json).Length;
+            }
+
+            var items = proxy.Items.ToArray();
+            for (var i = items.Length - 1; i >= 0; i--)
+            {
+                if (items[i].TargetHashes is { } targets && (!proxy.PublishToClients || remaining < 0))
+                {
+                    items[i] = items[i] with { TargetHashes = null };
+                    remaining += JsonSerializer.SerializeToUtf8Bytes(targets, FederationProtocol.Json).Length;
+                }
+            }
+
+            catalogs[index] = proxy with { Items = items };
+        }
+
+        return [.. catalogs.Select(item => item.PublishToClients ? item : item with { ServicePort = null, ServicePath = null })];
     }
 
     private static FederationCatalog[] FilterReceived(FederationExchangeState state, FederationCatalog[] received)
@@ -172,7 +201,7 @@ internal sealed class FederationSync(
             JsonSerializer.Serialize(FilterReceived(state, message.Catalogs), FederationProtocol.Json),
             now, ct, state.Policy.Revision);
 
-    private static FederationRole[] Roles(FederationExchangeState state) =>
+    internal static FederationRole[] Roles(FederationExchangeState state) =>
         [.. (JsonSerializer.Deserialize<FederationRole[]>(state.Peer.RolesJson, FederationProtocol.Json) ?? [])
             .Where(role => FederationProtocol.Known(role.Role))];
 

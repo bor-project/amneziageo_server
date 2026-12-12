@@ -80,6 +80,18 @@ interface CreatedInvitation {
 
 export const peerKey = ["federation", "peers"]
 
+export type ServerSummary = Pick<FederationPeer, "address" | "serverId" | "roles"> & {
+  exchange?: Pick<FederationExchange, "enabled" | "lastSuccessAt" | "error">
+}
+
+export function useServerSummaries() {
+  return useQuery({
+    queryKey: ["federation", "servers"],
+    queryFn: async ({ signal }) => (await client.get<ServerSummary[]>("/components/peers", { signal })).data,
+    refetchInterval: 15000,
+  })
+}
+
 export function useFederationPeers() {
   return useQuery({
     queryKey: peerKey,

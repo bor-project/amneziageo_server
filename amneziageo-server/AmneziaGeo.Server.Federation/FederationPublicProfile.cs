@@ -19,6 +19,9 @@ internal sealed record FederationPublicProfile(
     int Mtu,
     int Keepalive)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FederationSignedMessage? Proof { get; init; }
+
     internal static FederationPublicProfile? FromLink(long memberId, string link) =>
         FederationReplicaFormat.PublicProfile(memberId, link);
 

@@ -4,7 +4,7 @@ using AmneziaGeo.Server.Routing.Host;
 
 namespace AmneziaGeo.Server.Api.Components;
 
-internal sealed class ComponentRuntime
+internal sealed partial class ComponentRuntime
 {
     private const string Command = "/usr/local/bin/amneziageo-server";
     private static readonly TimeSpan StopLimit = TimeSpan.FromSeconds(10);

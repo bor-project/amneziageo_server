@@ -208,7 +208,18 @@ public sealed class ServiceDesk
         {
             if (await feature.OfferAsync(peer, ct).ConfigureAwait(false) is { } arguments)
             {
-                offered[feature.Name] = arguments;
+                if (arguments is LinkedOffers linked)
+                {
+                    offered[feature.Name] = linked.Catalog;
+                    if (linked.Access.Entries.Length > 0)
+                    {
+                        offered["linkedProfileAccess"] = linked.Access;
+                    }
+                }
+                else
+                {
+                    offered[feature.Name] = arguments;
+                }
             }
         }
 

@@ -14,7 +14,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AmneziaGeo.Server.Tests;
 
-public sealed class FederationNodesTests
+public sealed partial class FederationNodesTests
 {
     [Theory]
     [InlineData("amnezia")]
@@ -174,6 +174,9 @@ public sealed class FederationNodesTests
         IFederationTransport, IDisposable
     {
         private readonly AppDbContext _db = new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite("Data Source=:memory:").Options);
+        public FederationReplicaProtection Protection { get; }
+        public FederationSync Sync => _sync;
+        public AppDbContext Database => _db;
         private readonly FederationSync _sync;
         private readonly FederationReplicaSync _replicas;
         private Node _remote = null!;
@@ -199,6 +202,7 @@ public sealed class FederationNodesTests
             var signatures = new FederationSignatures(NullLogger<FederationSignatures>.Instance);
             var protection = new FederationReplicaProtection(new EphemeralDataProtectionProvider(),
                 NullLogger<FederationReplicaProtection>.Instance);
+            Protection = protection;
             Recovery = new FederationRecovery(Store, protection, TimeProvider.System, NullLogger<FederationRecovery>.Instance, this);
             _replicas = new FederationReplicaSync(Store, this, signatures, this, protection, TimeProvider.System,
                 NullLogger<FederationReplicaSync>.Instance, this);

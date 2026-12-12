@@ -30,6 +30,7 @@ export function useSetAwg() {
     onSettled: async (_state, error) => {
       await Promise.all([
         error && queries.invalidateQueries({ queryKey: key }),
+        queries.invalidateQueries({ queryKey: ["components"] }),
         queries.invalidateQueries({ queryKey: ["overview"] }),
         queries.invalidateQueries({ queryKey: ["services"] }),
         queries.invalidateQueries({ queryKey: ["configs"] }),

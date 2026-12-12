@@ -93,6 +93,7 @@ export const settingsBlocks: { label: TextKey; items: Item[] }[][] = [
       label: "settings.serverServices",
       items: [
         { to: "/settings/server", label: "tab.server", icon: "server", scope: scopes.manageAccess },
+        { to: "/settings/servers", label: "servers.title", icon: "server", scope: scopes.readState },
         { to: "/settings/services", label: "services.title", icon: "pulse", scope: scopes.readState },
         { to: "/settings/certificates", label: "tab.certificates", icon: "lock", scope: scopes.manageAccess },
         { to: "/settings/diagnostics", label: "tab.diagnostics", icon: "pulse", scope: scopes.manageAccess },
@@ -125,11 +126,10 @@ export const settingsBlocks: { label: TextKey; items: Item[] }[][] = [
           scope: [scopes.manageAccess, scopes.manageClientUpdates], only: "clientUpdates" },
       ],
     },
-    { label: "components.title", items: settingsComponents },
   ],
 ]
 
-export const settings = settingsBlocks.flat().flatMap((group) => group.items)
+export const settings = [...settingsBlocks.flat().flatMap((group) => group.items), ...settingsComponents]
 
 export const sections: Section[] = [
   { to: "/", label: "nav.overview", icon: "home", scopes: [scopes.readState] },

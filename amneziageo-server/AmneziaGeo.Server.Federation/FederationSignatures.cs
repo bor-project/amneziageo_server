@@ -20,7 +20,7 @@ internal sealed class FederationSignatures(ILogger<FederationSignatures> logger)
 {
     internal static readonly TimeSpan MessageLifetime = TimeSpan.FromMinutes(3);
 
-    private const int MaxPayloadBytes = 45 * 1024;
+    internal const int MaxPayloadBytes = 45 * 1024;
     private const string Curve = "1.2.840.10045.3.1.7";
 
     internal static string LinkId(string invitationToken) =>

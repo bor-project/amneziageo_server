@@ -1,6 +1,7 @@
 using System.Text.Json;
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Api.Status;
+using AmneziaGeo.Server.Api.Proxies;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Routing.Host;
 
@@ -8,10 +9,29 @@ namespace AmneziaGeo.Server.Api.Components;
 
 internal static class ComponentEndpoints
 {
+    public static void UseInstalledComponents(this WebApplication app) =>
+        app.Use(async (http, next) =>
+        {
+            if (http.Request.Path.StartsWithSegments("/api")
+                && !http.RequestServices.GetRequiredService<LocalComponents>().Roles.Allows(http.Request.Path))
+            {
+                await Results.Json(new Failure("component-missing", "the component is not installed"),
+                    statusCode: StatusCodes.Status404NotFound).ExecuteAsync(http).ConfigureAwait(false);
+                return;
+            }
+
+            await next(http).ConfigureAwait(false);
+        });
+
     public static IEndpointRouteBuilder MapComponents(this IEndpointRouteBuilder routes)
     {
         var group = routes.MapGroup("/api/components").RequireScope(Scopes.ReadState);
         group.MapGet("", ReadAsync);
+        group.MapGet("/peers", ServerInventory.PeersAsync);
+        group.MapGet("/tunnels", ServerInventory.TunnelsAsync);
+        group.MapPut("/{role}/installation", InstallAsync)
+            .RequireScope(Scopes.ManageAccess).RequireScope(Scopes.ManageUpdates)
+            .AddEndpointFilter<UdpChangesFilter>().Recheck(ServiceChanges.Components);
         group.MapPost("/{role}/{action}", ChangeAsync).RequireScope(Scopes.ManageAccess).Recheck(ServiceChanges.Components);
 
         return routes;
@@ -28,6 +48,49 @@ internal static class ComponentEndpoints
             logger.LogWarning(ex, "Component status is unavailable");
 
             return Refuse("components-unavailable", "component status is unavailable", StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    internal sealed record Installation(bool? Installed);
+
+    internal static string[]? RequiredScopes(string role) => role switch
+    {
+        "amnezia" => [Scopes.ManageInterfaces, Scopes.ManageClients, Scopes.ManageRouting],
+        "proxy" => [Scopes.ManageProxies],
+        "subscriptions" => [],
+        "updates" => [Scopes.ManageClientUpdates],
+        _ => null,
+    };
+
+    private static async Task<IResult> InstallAsync(
+        string role, Installation request, HttpContext http, ComponentRuntime runtime, ILogger<ComponentRuntime> logger, CancellationToken ct)
+    {
+        if (RequiredScopes(role) is not { } required || request.Installed is not { } installed)
+        {
+            return Refuse("component-missing", "invalid component or installation state", StatusCodes.Status400BadRequest);
+        }
+
+        var caller = http.Caller()!;
+        if (!required.All(scope => caller.Holds(scope)))
+        {
+            return Refuse("forbidden", "insufficient component permissions", StatusCodes.Status403Forbidden);
+        }
+
+        try
+        {
+            var status = await runtime.InstallAsync(role, installed, http.RequestServices, ct).ConfigureAwait(false);
+            logger.LogInformation("Local component {Role} installed={Installed} by {User}", role, installed, caller.Name);
+            return Results.Ok(status);
+        }
+        catch (ComponentChangeException ex)
+        {
+            logger.LogWarning(ex, "Component installation failed for {Role}", role);
+            return Refuse("component-change-failed", "the installation could not be changed", StatusCodes.Status409Conflict);
+        }
+        catch (Exception ex) when (Unavailable(ex, ct) || ex is UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Component installation is unavailable for {Role}", role);
+            return Refuse("components-unavailable", "component control is unavailable", StatusCodes.Status503ServiceUnavailable);
         }
     }
 

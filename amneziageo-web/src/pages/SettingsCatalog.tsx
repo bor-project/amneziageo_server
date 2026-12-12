@@ -2,7 +2,6 @@ import { Link } from "react-router-dom"
 import { complaint } from "@/api/auth"
 import { useComponents } from "@/api/components"
 import { scopes } from "@/api/scopes"
-import { ComponentStatus } from "@/components/ComponentStatus"
 import { Caret, Glyph } from "@/components/Glyph"
 import { settingsBlocks } from "@/components/menu"
 import { card } from "@/components/styles"
@@ -22,7 +21,9 @@ export function SettingsCatalog() {
       .map(({ label, items }) => ({
         label,
         items: items.filter((item) =>
-          holds(user, item.scope) && (item.component === undefined || catalog.data?.[item.component]?.installed)),
+          holds(user, item.scope)
+          && (item.to !== "/settings/subscriptions" || catalog.data?.subscriptions?.installed !== false)
+          && (item.to !== "/settings/client-updates" || catalog.data?.updates?.installed !== false)),
       }))
       .filter(({ items }) => items.length > 0))
     .filter((block) => block.length > 0)
@@ -50,13 +51,6 @@ export function SettingsCatalog() {
                     >
                       <Glyph name={item.icon} className="size-[18px] shrink-0 text-muted" />
                       <span className="min-w-0 flex-1">{t(item.label)}</span>
-                      {item.component !== undefined && (
-                        <span className="text-xs">
-                          <ComponentStatus state={catalog.error === null
-                            ? catalog.data?.[item.component]?.state ?? "unknown"
-                            : "unknown"} />
-                        </span>
-                      )}
                       <Caret open={false} />
                     </Link>
                   </li>

@@ -1,3 +1,4 @@
+import { AddServer } from "@/components/ServerEntry"
 import { CheckSpinner } from "@/components/CheckSpinner"
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
@@ -13,6 +14,7 @@ import {
   useSaveClientUpdates,
 } from "@/api/clientUpdates"
 import type { ClientUpdateDraft, ClientUpdateSource, ClientUpdates as Settings } from "@/api/clientUpdates"
+import { useComponents } from "@/api/components"
 import { useConfigs } from "@/api/configs"
 import { useFailure } from "@/api/failure"
 import { scopes } from "@/api/scopes"
@@ -59,10 +61,11 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
   const saved = draftOf(settings)
   const draft = kept ?? saved
   const owned = draft.source === own
-  const configs = useConfigs().data ?? []
+  const vpn = useComponents().data?.amnezia?.installed
+  const configs = useConfigs(vpn !== false).data ?? []
   const port = draft.port > 0 ? draft.port : settings.panelPort
   const socket =
-    draft.isEnabled && owned ? socketFault(t, configs, port === settings.panelPort ? null : port, draft.path) : ""
+    draft.isEnabled && owned ? socketFault(t, vpn === false ? [] : configs, port === settings.panelPort ? null : port, draft.path) : ""
   const tokenMissing = !owned && saved.source !== address && draft.token.length === 0
   const refused = fault ?? (kept === null && settings.fault.length > 0 ? reason(settings.fault) : null)
   const live = kept === null && settings.isEnabled
@@ -112,6 +115,7 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
     <div className="mt-4 flex flex-col gap-4">
       <EditorClose onClose={() => navigate("/settings")} pending={save.isPending} />
       {prompt}
+      <div className="flex justify-end"><AddServer role="updates" /></div>
       <Part title={t("clientUpdates.partServing")}>
         <div className="sm:col-span-2">
           <Switch

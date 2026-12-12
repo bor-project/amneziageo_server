@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using AmneziaGeo.Server.Api.Web;
+using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Updates;
@@ -26,6 +27,7 @@ public sealed class ClientUpdateServer : IHostedService, IAsyncDisposable
     private static readonly TimeSpan CheckFor = TimeSpan.FromSeconds(15);
 
     private readonly IServiceScopeFactory _scopes;
+    private LocalComponents? _components;
 
     private readonly ClientUpdateState _state;
 
@@ -107,6 +109,12 @@ public sealed class ClientUpdateServer : IHostedService, IAsyncDisposable
         using var scope = _scopes.CreateScope();
         var settings = await scope.ServiceProvider.GetRequiredService<ClientUpdateStore>().ReadAsync(cancellationToken).ConfigureAwait(false);
 
+        _components = scope.ServiceProvider.GetService<LocalComponents>();
+        if (_components?.Roles.Updates == false)
+        {
+            settings = settings with { IsEnabled = false };
+        }
+
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -148,6 +156,11 @@ public sealed class ClientUpdateServer : IHostedService, IAsyncDisposable
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            if (_components?.Roles.Updates == false)
+            {
+                settings = settings with { IsEnabled = false };
+            }
+
             var before = _state.Current;
             _state.Current = settings;
             var shared = await SharedAsync(settings.PortOr(_panel.Port), ct).ConfigureAwait(false);

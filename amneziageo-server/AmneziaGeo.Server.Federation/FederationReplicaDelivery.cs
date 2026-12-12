@@ -67,7 +67,7 @@ internal static class FederationReplicaDelivery
             profiles = [profile];
         }
 
-        await context.Response.WriteAsJsonAsync(new FederationPublicAnswer("public", role, profiles),
+        await context.Response.WriteAsJsonAsync(new FederationPublicAnswer("public", role, [.. profiles.Select(item => item with { Proof = null })]),
             FederationProtocol.Json, ct).ConfigureAwait(false);
     }
 

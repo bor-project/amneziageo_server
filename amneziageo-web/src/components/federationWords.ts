@@ -21,7 +21,7 @@ const exchangeErrors = new Map<string, TextKey>([
   ["unreachable", "federation.exchangeUnreachable"],
 ])
 
-export function federationExchangeStatus(exchange: FederationExchange | undefined): TextKey {
+export function federationExchangeStatus(exchange: Pick<FederationExchange, "enabled" | "lastSuccessAt" | "error"> | undefined): TextKey {
   if (!exchange?.enabled) { return "federation.exchangeLegacy" }
   if (exchange.error) { return exchangeErrors.get(exchange.error) ?? "federation.exchangeUnavailable" }
   return exchange.lastSuccessAt ? "federation.exchangeReady" : "outbounds.notChecked"

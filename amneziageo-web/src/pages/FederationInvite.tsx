@@ -8,15 +8,18 @@ import { useTail } from "@/components/crumbs"
 import { FederationRoleFields, LocalServerAddress } from "@/components/FederationRoleFields"
 import { card, field, footer, label, primary, secondary } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
-import { useSpot } from "@/store/spots"
+import { useServerEntry } from "@/components/useServerEntry"
 
 export function FederationInvite() {
   const t = useText()
   const language = useLanguage()
-  const back = useSpot("/routing/channels")
+  const { back, role, switchTo } = useServerEntry()
   const available = useFederationRoles()
   const [address, setAddress] = useState(document.baseURI)
-  const [roles, setRoles] = useState<RoleDirection[]>([])
+  const [choice, setRoles] = useState<RoleDirection[] | null>(null)
+  const offered: RoleDirection[] = (available.data ?? []).map((item) => ({ role: item, direction: "both" }))
+  const roles = (choice ?? offered.filter((item) => item.role === role))
+    .filter((item) => available.data?.includes(item.role))
   const [created, setCreated] = useState<Awaited<ReturnType<typeof createInvitation>> | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<unknown>(null)
@@ -70,12 +73,15 @@ export function FederationInvite() {
   }
 
   return <form className="mt-4 flex max-w-3xl flex-col gap-4" onSubmit={(event) => void submit(event)} aria-busy={pending}>
+    {!pending && <Link className="self-start text-sm text-brand-ink hover:underline" to={switchTo}>
+      {t("federation.applyInvitation")}
+    </Link>}
     <div className={`space-y-4 p-4 ${card}`}>
       <LocalServerAddress value={address} onChange={setAddress} disabled={pending} />
       {available.isPending && <div role="status" className="text-sm text-muted">{t("apiTokens.loading")}</div>}
       {available.error && <div role="alert" className="text-sm text-alarm">{t(complaint(available.error))}</div>}
       {available.data && <FederationRoleFields disabled={pending}
-        offered={available.data.map((role) => ({ role, direction: "both" }))}
+        offered={offered}
         roles={roles} onChange={setRoles} />}
     </div>
     {error !== null && <div role="alert" className="text-sm text-alarm">{t(complaint(error))}</div>}

@@ -214,7 +214,7 @@ internal sealed class FederationAvailability(ComponentRuntime components, LocalC
     ILogger<FederationAvailability> logger) : IFederationAvailability
 {
     public async Task<bool> HasAsync(string role, CancellationToken ct) =>
-        role == "amnezia" || role == "subscriptions" && local.Catalog.Subscriptions.Installed
+        role == "amnezia" && local.Roles.Amnezia || role == "subscriptions" && local.Catalog.Subscriptions.Installed
         || (await ReadAsync(ct).ConfigureAwait(false)).Contains(role, StringComparer.Ordinal);
 
     public async Task<string[]> ReadAsync(CancellationToken ct)
@@ -229,7 +229,7 @@ internal sealed class FederationAvailability(ComponentRuntime components, LocalC
 
             return
             [
-                "amnezia",
+                .. local.Roles.Amnezia ? new[] { "amnezia" } : [],
                 .. catalog.Updates.Installed ? new[] { "updates" } : [],
                 .. catalog.Subscriptions.Installed ? new[] { "subscriptions" } : [],
                 .. proxy.Enabled ? new[] { "proxy" } : [],
@@ -239,7 +239,13 @@ internal sealed class FederationAvailability(ComponentRuntime components, LocalC
             || ex is OperationCanceledException && !ct.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Federation component status is unavailable");
-            return proxy.Enabled ? ["amnezia", "proxy"] : ["amnezia"];
+            return
+            [
+                .. local.Roles.Amnezia ? new[] { "amnezia" } : [],
+                .. proxy.Enabled ? new[] { "proxy" } : [],
+                .. local.Roles.Subscriptions ? new[] { "subscriptions" } : [],
+                .. local.Roles.Updates ? new[] { "updates" } : [],
+            ];
         }
     }
 

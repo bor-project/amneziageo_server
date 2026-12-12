@@ -58,8 +58,8 @@ export function Directions() {
             </span>}
             actions={[
               { label: t("federation.importConfig"), onPick: () => navigate("/routing/channels/new") },
-              { label: t("federation.applyInvitation"), onPick: () => navigate("/routing/channels/invitations/apply") },
-              { label: t("federation.createInvitation"), onPick: () => navigate("/routing/channels/invitations/new") },
+              { label: t("federation.applyInvitation"), onPick: () => navigate("/routing/channels/invitations/apply?role=amnezia") },
+              { label: t("federation.createInvitation"), onPick: () => navigate("/routing/channels/invitations/new?role=amnezia") },
             ]} />
         </div>}>
         <Find value={find} onChange={filter} className="min-w-0 flex-[1_1_12rem] sm:max-w-72" />

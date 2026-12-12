@@ -9,7 +9,9 @@ namespace AmneziaGeo.Server.Api.Federation;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record FederationCatalog(string Role, bool Available, FederationCatalogItem[] Items,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PublishToClients = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PublishToClients = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ServicePort = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ServicePath = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record FederationCatalogItem(
@@ -23,7 +25,8 @@ internal sealed record FederationCatalogItem(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Sha256 = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Bytes = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Transport = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? RequiresAuth = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? RequiresAuth = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? TargetHashes = null);
 
 internal static class FederationCatalogContract
 {
@@ -35,6 +38,9 @@ internal static class FederationCatalogContract
 
     private static bool ValidRole(FederationCatalog? catalog) => catalog is not null
         && FederationProtocol.Known(catalog.Role)
+        && (catalog.ServicePort is null || catalog.Role == "updates" && Port(catalog.ServicePort))
+        && (catalog.ServicePath is null || catalog.Role == "updates" && catalog.ServicePath.Length <= 256
+            && catalog.ServicePath.All(value => char.IsAsciiLetterOrDigit(value) || value is '/' or '-' or '_'))
         && catalog.Items is { Length: <= MaxItems }
         && (catalog.Available || catalog.Items.Length == 0)
         && (catalog.Role != "subscriptions" || catalog.Items.Length <= 1)
@@ -44,6 +50,12 @@ internal static class FederationCatalogContract
     private static bool ValidItem(string role, FederationCatalogItem? item)
     {
         if (item?.Id is not { Length: > 0 and <= 128 })
+        {
+            return false;
+        }
+
+        if (item.TargetHashes is { } targets && (role != "proxy" || targets.Length > 64
+            || targets.Any(value => value != "*" && !FileDigest(value))))
         {
             return false;
         }
