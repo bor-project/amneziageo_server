@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace AmneziaGeo.Server.Api.Federation;
@@ -13,6 +14,9 @@ internal interface IFederationTransport
     Task<FederationReply<T>?> CallAsync<T>(
         Uri panel, string action, string? token, object? body, CancellationToken ct,
         int maxResponseBytes = FederationProtocol.MaxBodyBytes);
+
+    Task<bool> DownloadAsync(HttpRequestMessage request, FederationCatalogItem item, Stream destination, CancellationToken ct) =>
+        Task.FromResult(false);
 }
 
 internal sealed class FederationTransport(IConfiguration configuration, ILogger<FederationTransport> logger) : IFederationTransport
@@ -27,14 +31,7 @@ internal sealed class FederationTransport(IConfiguration configuration, ILogger<
     {
         try
         {
-            using var handler = new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false,
-                UseCookies = false,
-                UseProxy = false,
-                ConnectTimeout = Deadline,
-                ConnectCallback = ConnectAsync,
-            };
+            using var handler = Handler();
             using var client = new HttpClient(handler)
             {
                 Timeout = Deadline,
@@ -63,6 +60,78 @@ internal sealed class FederationTransport(IConfiguration configuration, ILogger<
         {
             logger.LogDebug(ex, "Federation request failed for {Host}:{Port}", panel.IdnHost, panel.Port);
             return null;
+        }
+    }
+
+    private SocketsHttpHandler Handler() => new()
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        UseProxy = false,
+        ConnectTimeout = Deadline,
+        ConnectCallback = ConnectAsync,
+    };
+
+    public async Task<bool> DownloadAsync(HttpRequestMessage request, FederationCatalogItem item, Stream destination, CancellationToken ct)
+    {
+        if (request.RequestUri is not { Scheme: "https", UserInfo.Length: 0 } address)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var handler = Handler();
+            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromMinutes(30));
+            using var reply = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
+            if (reply.StatusCode != HttpStatusCode.OK || reply.Content.Headers.ContentEncoding.Count > 0
+                || reply.Content.Headers.ContentLength is { } size && size != item.Bytes)
+            {
+                return false;
+            }
+
+            var source = await reply.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
+            return await CopyVerifiedAsync(source, destination, item, limit.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested
+            && ex is HttpRequestException or SocketException or IOException or OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Release download failed for {Host}:{Port}", address.IdnHost, address.Port);
+            return false;
+        }
+    }
+
+    internal static async Task<bool> CopyVerifiedAsync(Stream source, Stream destination, FederationCatalogItem item, CancellationToken ct)
+    {
+        if (item.Bytes is not { } expected || !FederationCatalogContract.FileBytes(expected)
+            || item.Sha256 is not { } digest || !FederationCatalogContract.FileDigest(digest))
+        {
+            return false;
+        }
+
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var buffer = new byte[64 * 1024];
+        var remaining = expected;
+        while (true)
+        {
+            idle.CancelAfter(TimeSpan.FromSeconds(45));
+            var count = await source.ReadAsync(buffer, idle.Token).ConfigureAwait(false);
+            if (count == 0)
+            {
+                return remaining == 0 && CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(digest));
+            }
+
+            if (count > remaining)
+            {
+                return false;
+            }
+
+            remaining -= count;
+            hash.AppendData(buffer, 0, count);
+            await destination.WriteAsync(buffer.AsMemory(0, count), ct).ConfigureAwait(false);
         }
     }
 

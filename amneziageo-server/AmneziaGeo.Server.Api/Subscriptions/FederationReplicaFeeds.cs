@@ -91,7 +91,7 @@ internal sealed class FederationReplicaFeeds(
             }
 
             outgoing.Add(new FederationReplicaDocument(hash, body,
-                role == "amnezia" ? [member.Id] : null, role == "amnezia" ? role : null));
+                [member.Id], role == "amnezia" ? role : null));
         }
 
         var current = await store.GetReplicaGrantsAsync(peerId, linkId, ct, role, publicOnly).ConfigureAwait(false);

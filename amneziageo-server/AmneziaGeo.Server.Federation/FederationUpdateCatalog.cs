@@ -61,7 +61,7 @@ internal static class FederationUpdateCatalog
         }
     }
 
-    private static string CompareVersion(Installer? current, Installer offered)
+    internal static string CompareVersion(Installer? current, Installer offered)
     {
         if (current is null)
         {
@@ -78,7 +78,7 @@ internal static class FederationUpdateCatalog
         };
     }
 
-    private static Installer? InstallerOf(FederationCatalogItem item)
+    internal static Installer? InstallerOf(FederationCatalogItem item)
     {
         var separator = item.Id.IndexOf(':', StringComparison.Ordinal);
         return separator > 0 && ReleaseTag.TryParse(item.Id[..separator], out var tag)
@@ -86,7 +86,7 @@ internal static class FederationUpdateCatalog
                 ? new Installer(tag, slot, item) : null;
     }
 
-    private sealed record Installer(ReleaseTag Tag, ReleaseSlot Slot, FederationCatalogItem Item)
+    internal sealed record Installer(ReleaseTag Tag, ReleaseSlot Slot, FederationCatalogItem Item)
     {
         internal (string Channel, string Platform, string Architecture, string Variant) Key =>
             (Tag.Channel, Slot.Platform, Slot.Arch, Slot.Variant);

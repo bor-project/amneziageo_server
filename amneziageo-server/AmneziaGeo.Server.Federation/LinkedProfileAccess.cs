@@ -16,6 +16,7 @@ namespace AmneziaGeo.Server.Api.Federation;
 internal sealed record ProfilePass(string Purpose, Guid Issuer, Guid Recipient, string Link, string Role, string Grant,
     string Subscription, long Member, long Vpn, string ClientKey, string ServerKey, long Expires, string Address);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record ProfileStamp(string Purpose, Guid Issuer, string Subscription, long Member, long Vpn,
     long Revision, string Role, string Digest, string Binding);
 
@@ -41,6 +42,15 @@ internal static class LinkedProfileAccess
             client.Id, endpoint.Id, revision, role, digest, Convert.ToHexStringLower(binding));
         return profile with { Proof = FederationSignatures.SignDocument(identity, stamp) };
     }
+
+    internal static bool ValidProof(FederationPublicProfile profile, string role, FederationExchangeState state,
+        FederationSignatures signatures, DateTimeOffset now) =>
+        signatures.VerifyDocument<ProfileStamp>(profile.Proof, state, 2048) is { Purpose: "profile-v1", Vpn: > 0 } stamp
+        && stamp.Issuer == state.Peer.Id && stamp.Role == role && stamp.Member == profile.MemberId
+        && stamp.Revision >= (now - FederationSync.CacheLifetime).UtcTicks
+        && stamp.Revision <= (now + FederationSignatures.MessageLifetime).UtcTicks
+        && FederationCatalogContract.FileDigest(stamp.Subscription) && FederationCatalogContract.FileDigest(stamp.Binding)
+        && stamp.Digest == Digest(profile with { Proof = null });
 
     internal static void MapLinkedProfiles(this IEndpointRouteBuilder routes)
     {

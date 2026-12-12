@@ -142,6 +142,7 @@ export function useSaveClientUpdates() {
     mutationFn: async (draft: ClientUpdateDraft) => (await client.put<ClientUpdates>("/client-updates", sent(draft))).data,
     onSuccess: async (saved) => {
       queryClient.setQueryData(["client-updates"], saved)
+      await queryClient.invalidateQueries({ queryKey: ["client-updates", "sync"] })
       await queryClient.invalidateQueries({ queryKey: ["client-releases"] })
       await queryClient.invalidateQueries({ queryKey: ["services"] })
     },

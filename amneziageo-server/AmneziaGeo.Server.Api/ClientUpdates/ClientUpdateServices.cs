@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Updates;
 
@@ -16,6 +17,11 @@ public static class ClientUpdateServices
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddSingleton<ClientUpdateState>();
+        services.AddReleaseSynchronization(provider =>
+        {
+            var state = provider.GetRequiredService<ClientUpdateState>();
+            return () => state.Current is { IsEnabled: true, Own: true } && state.Fault.Length == 0 ? state.Store : null;
+        });
         services.AddSingleton<ClientUpdateServer>();
         services.AddHostedService(provider => provider.GetRequiredService<ClientUpdateServer>());
 

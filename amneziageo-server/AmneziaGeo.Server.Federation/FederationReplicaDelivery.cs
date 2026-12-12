@@ -67,8 +67,11 @@ internal static class FederationReplicaDelivery
             profiles = [profile];
         }
 
-        await context.Response.WriteAsJsonAsync(new FederationPublicAnswer("public", role, [.. profiles.Select(item => item with { Proof = null })]),
-            FederationProtocol.Json, ct).ConfigureAwait(false);
+        var answer = new FederationPublicAnswer("public", role, [.. profiles.Select(item => item with { Proof = null })]);
+        var json = JsonSerializer.Serialize(answer, FederationProtocol.Json);
+        context.Response.Headers.ETag = "\"" + SubscriptionAnswer.Revision(json) + "\"";
+        context.Response.ContentType = "application/json; charset=utf-8";
+        await context.Response.WriteAsync(json, ct).ConfigureAwait(false);
     }
 
     private static async Task<FederationReplicaDocument?> ReadAsync(
@@ -110,7 +113,7 @@ internal static class FederationReplicaDelivery
 
         if (!replica.Extended)
         {
-            return replica.Role == "subscriptions" ? new FederationReplicaDocument(encoded, body) : null;
+            return !replica.PublicOnly && replica.Role == "subscriptions" && FederationReplicaFormat.ValidBody(body) ? new FederationReplicaDocument(encoded, body) : null;
         }
 
         try

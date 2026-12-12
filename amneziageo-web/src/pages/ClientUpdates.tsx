@@ -17,6 +17,7 @@ import { useConfigs } from "@/api/configs"
 import { useFailure } from "@/api/failure"
 import { scopes } from "@/api/scopes"
 import { ReleaseList } from "@/components/ReleaseList"
+import { ReleaseSync } from "@/components/ReleaseSync"
 import { Count, Flag, Line, Part, Regenerate, Shown, Switch } from "@/components/fields"
 import { socketFault } from "@/components/ports"
 import { footer, label, note, primary, secondary } from "@/components/styles"
@@ -244,6 +245,10 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
             />
           </div>
         </Part>
+      )}
+
+      {settings.isEnabled && settings.source === own && owned && draft.isEnabled && (
+        <ReleaseSync disabled={!may || !live || save.isPending} />
       )}
 
       <Part title={t("clientUpdates.additionalSources")}>
