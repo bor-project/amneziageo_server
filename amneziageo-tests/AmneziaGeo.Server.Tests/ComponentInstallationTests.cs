@@ -135,6 +135,78 @@ public sealed class ComponentInstallationTests
     }
 
     [Fact]
+    public async Task InstalledUpdatesStayOffUntilEnabledAndKeepTheSavedChoice()
+    {
+        using var bench = new Bench();
+        var directory = Directory.CreateTempSubdirectory("roles-");
+        try
+        {
+            new LocalRoles(true, true, true, true).Write(Path.Combine(directory.FullName, "installed-roles.json"));
+            var folder = Path.Combine(directory.FullName, "releases");
+            var request = new ClientUpdateRequest(true, "own", null, null, folder, 0, "downloads", true);
+            await using (var app = await StartAsync(bench, directory, monitor: true).ConfigureAwait(false))
+            {
+                using var api = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+                var local = app.Services.GetRequiredService<LocalComponents>();
+                var watch = app.Services.GetRequiredService<ServiceWatch>();
+                var settings = await api.GetFromJsonAsync<ClientUpdateResponse>("/api/client-updates").ConfigureAwait(false);
+                Assert.NotNull(settings);
+                Assert.False(settings.IsEnabled);
+                Assert.Empty(settings.Url);
+                Assert.Null(app.Services.GetRequiredService<ClientUpdateServer>().Hub);
+                Assert.Equal(LocalComponents.Embedded("stopped"), local.Catalog.Updates);
+                Assert.Contains("updates stopped", File.ReadAllLines(Path.Combine(directory.FullName, LocalComponents.FileName)));
+                using var off = await api.GetAsync("/downloads/status").ConfigureAwait(false);
+                Assert.Equal(HttpStatusCode.NotFound, off.StatusCode);
+                api.DefaultRequestHeaders.Add("X-View", "read");
+                using var denied = await api.PutAsJsonAsync("/api/client-updates", request).ConfigureAwait(false);
+                Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+                Assert.False(Directory.Exists(folder));
+                api.DefaultRequestHeaders.Remove("X-View");
+
+                using var enabled = await api.PutAsJsonAsync("/api/client-updates", request).ConfigureAwait(false);
+                enabled.EnsureSuccessStatusCode();
+                await watch.CheckAsync(default).ConfigureAwait(false);
+                Assert.Equal("running", local.Catalog.Updates.State);
+                Assert.NotNull(app.Services.GetRequiredService<ClientUpdateServer>().Hub);
+                var saved = await enabled.Content.ReadFromJsonAsync<ClientUpdateResponse>().ConfigureAwait(false);
+                Assert.NotNull(saved);
+                api.DefaultRequestHeaders.Authorization = new("Bearer", saved.Token);
+                using var active = await api.GetAsync("/downloads/status").ConfigureAwait(false);
+                Assert.Equal(HttpStatusCode.OK, active.StatusCode);
+            }
+
+            await using (var restarted = await StartAsync(bench, directory, monitor: true).ConfigureAwait(false))
+            {
+                using var api = new HttpClient { BaseAddress = new Uri(restarted.Urls.Single()) };
+                var local = restarted.Services.GetRequiredService<LocalComponents>();
+                Assert.NotNull(restarted.Services.GetRequiredService<ClientUpdateServer>().Hub);
+                Assert.NotEqual("stopped", local.Catalog.Updates.State);
+                var watch = restarted.Services.GetRequiredService<ServiceWatch>();
+                await watch.CheckAsync(default).ConfigureAwait(false);
+                Assert.Equal("running", local.Catalog.Updates.State);
+                await ChangeAsync(api, "updates", false).ConfigureAwait(false);
+                Assert.False(local.Catalog.Updates.Installed);
+                await ChangeAsync(api, "updates", true).ConfigureAwait(false);
+                Assert.NotEqual("stopped", local.Catalog.Updates.State);
+                Assert.NotNull(restarted.Services.GetRequiredService<ClientUpdateServer>().Hub);
+                using var disabled = await api.PutAsJsonAsync("/api/client-updates", request with { IsEnabled = false }).ConfigureAwait(false);
+                disabled.EnsureSuccessStatusCode();
+                using var off = await api.GetAsync("/downloads/status").ConfigureAwait(false);
+                Assert.Equal(HttpStatusCode.NotFound, off.StatusCode);
+            }
+
+            await using var stopped = await StartAsync(bench, directory).ConfigureAwait(false);
+            Assert.Equal("stopped", stopped.Services.GetRequiredService<LocalComponents>().Catalog.Updates.State);
+            Assert.Null(stopped.Services.GetRequiredService<ClientUpdateServer>().Hub);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ChangesOnlyLocalRolesAndRetainsTheirStateAcrossRestarts()
     {
         using var bench = new Bench();
@@ -157,6 +229,11 @@ public sealed class ComponentInstallationTests
                     api.DefaultRequestHeaders.Remove("X-View");
                     await ChangeAsync(api, role, true).ConfigureAwait(false);
                     Assert.True(saved.Catalog.Of(role).Installed);
+                    if (role == "updates")
+                    {
+                        Assert.Equal("stopped", saved.Catalog.Updates.State);
+                    }
+
                     await ChangeAsync(api, role, false).ConfigureAwait(false);
                     Assert.False(saved.Catalog.Of(role).Installed);
                 }
@@ -279,7 +356,9 @@ public sealed class ComponentInstallationTests
 
                 await next(context).ConfigureAwait(false);
             });
+            app.UseClientUpdates();
             app.UseInstalledComponents();
+            app.MapClientUpdates();
             app.MapComponents();
             app.MapAwg();
             if (monitor)

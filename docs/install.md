@@ -237,7 +237,13 @@ go=yes
 Use `role=full` to select all four roles. Set `kind=docker` for Compose. When the selection includes
 `amnezia`, also supply the panel answers above. The panel hosts the selected local services. Native
 installations use the proxy daemon for isolated processes. Update distribution stays off until enabled.
-The installer preserves existing standalone roles. Repeating the selection keeps their data and startup settings.
+To enable it, open **Updates**, turn on **Hand out updates to clients** and click **Save**.
+**Default source for clients** sets the client's preferred source. It does not start distribution.
+If **Updates** is missing, install the update server under **Settings → Servers** on this server.
+For a standalone service on the panel host, use **Start** on the **Updates** page.
+
+Upgrading the panel preserves the saved choice. Repeating the installation keeps the data and startup
+settings of existing standalone roles.
 
 | Role | Default port | Persistent data |
 | --- | --- | --- |

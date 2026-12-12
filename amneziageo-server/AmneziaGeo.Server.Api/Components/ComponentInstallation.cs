@@ -4,6 +4,7 @@ using AmneziaGeo.Server.Api.Firewall;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Api.Subscriptions;
+using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Host;
 using AmneziaGeo.Server.Routing.Firewall;
@@ -30,6 +31,9 @@ internal sealed partial class ComponentRuntime
 
             var before = _local.Roles;
             var after = before.With(role, installed);
+            var savedUpdates = role == "updates"
+                ? await services.GetRequiredService<ClientUpdateStore>().ReadAsync(ct).ConfigureAwait(false)
+                : null;
             var vpnRunning = services.GetRequiredService<EndpointRuntime>().Running;
             var firewall = services.GetRequiredService<FirewallApplier>();
             var plan = await firewall.PlanAsync(ct).ConfigureAwait(false);
@@ -38,8 +42,8 @@ internal sealed partial class ComponentRuntime
             ct.ThrowIfCancellationRequested();
             try
             {
-                _local.Set(after);
-                await ApplyAsync(services, role, installed, stopping).ConfigureAwait(false);
+                _local.Set(after, savedUpdates);
+                await ApplyAsync(services, role, installed, savedUpdates, stopping).ConfigureAwait(false);
                 changedPlan = await firewall.PlanAsync(stopping).ConfigureAwait(false);
                 var result = await firewall.SettleAsync(plan, stopping).ConfigureAwait(false);
                 if (!result.IsDone)
@@ -53,10 +57,10 @@ internal sealed partial class ComponentRuntime
             {
                 var log = services.GetRequiredService<ILogger<ComponentRuntime>>();
                 log.LogWarning(ex, "Local component {Role} could not be changed", role);
-                _local.Set(before);
+                _local.Set(before, savedUpdates);
                 try
                 {
-                    await ApplyAsync(services, role, vpnRunning, stopping).ConfigureAwait(false);
+                    await ApplyAsync(services, role, vpnRunning, savedUpdates, stopping).ConfigureAwait(false);
                     await firewall.SettleAsync(changedPlan, stopping).ConfigureAwait(false);
                 }
                 catch (Exception rollback)
@@ -76,7 +80,8 @@ internal sealed partial class ComponentRuntime
         }
     }
 
-    private static async Task ApplyAsync(IServiceProvider services, string role, bool vpnRunning, CancellationToken ct)
+    private static async Task ApplyAsync(IServiceProvider services, string role, bool vpnRunning,
+        ClientUpdateSettings? savedUpdates, CancellationToken ct)
     {
         if (role == "amnezia")
         {
@@ -114,10 +119,9 @@ internal sealed partial class ComponentRuntime
             var saved = await services.GetRequiredService<SubscriptionStore>().ReadAsync(ct).ConfigureAwait(false);
             Check(await subscriptions.ApplyAsync(saved, ct).ConfigureAwait(false));
         }
-        else
+        else if (savedUpdates is not null)
         {
-            var saved = await services.GetRequiredService<ClientUpdateStore>().ReadAsync(ct).ConfigureAwait(false);
-            Check(await releases.ApplyAsync(saved, ct).ConfigureAwait(false));
+            Check(await releases.ApplyAsync(savedUpdates, ct).ConfigureAwait(false));
         }
 
         await endpoints.SettleAsync(ct).ConfigureAwait(false);
