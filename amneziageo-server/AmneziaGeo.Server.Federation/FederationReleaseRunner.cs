@@ -47,7 +47,7 @@ internal sealed class FederationReleaseRunner(FederationStore store, FederationS
             return null;
         }
 
-        var peers = await SourcesAsync(false, ct).ConfigureAwait(false);
+        var peers = await SourcesAsync(ct).ConfigureAwait(false);
         var names = peers.Select(peer => new Uri(peer.Peer.HttpsAddress).Authority).Distinct().ToArray();
         return new ReleaseSyncStatus(Automatic(local), names, state.Running, state.Last(local));
     }
@@ -87,7 +87,7 @@ internal sealed class FederationReleaseRunner(FederationStore store, FederationS
 
         try
         {
-            var peers = await SourcesAsync(scheduled, ct).ConfigureAwait(false);
+            var peers = await SourcesAsync(ct).ConfigureAwait(false);
             if (peers.Length == 0)
             {
                 return;
@@ -103,7 +103,7 @@ internal sealed class FederationReleaseRunner(FederationStore store, FederationS
             }
 
             var result = await FederationReleaseSync.RunAsync(local, ReadAsync, DownloadAsync, logger, ct).ConfigureAwait(false);
-            var current = await SourcesAsync(scheduled, ct).ConfigureAwait(false);
+            var current = await SourcesAsync(ct).ConfigureAwait(false);
             if (current.Length > 0 && current.All(peer => peer.Error is not null))
             {
                 var errors = current.Select(peer => new Uri(peer.Peer.HttpsAddress).Authority).Distinct().ToArray();
@@ -126,7 +126,7 @@ internal sealed class FederationReleaseRunner(FederationStore store, FederationS
                 return [];
             }
 
-            var sources = await SourcesAsync(scheduled, token).ConfigureAwait(false);
+            var sources = await SourcesAsync(token).ConfigureAwait(false);
             return [.. sources.Select(peer => new FederationReleaseSource(peer.Peer.Id,
                 sync.Answer(peer).Exchange.Catalogs.SingleOrDefault(item => item is { Role: "updates", Available: true })?.Items ?? []))];
         }
@@ -141,10 +141,10 @@ internal sealed class FederationReleaseRunner(FederationStore store, FederationS
         }
     }
 
-    private async Task<FederationExchangeState[]> SourcesAsync(bool scheduled, CancellationToken ct)
+    private async Task<FederationExchangeState[]> SourcesAsync(CancellationToken ct)
     {
         var peers = await store.ListExchangeAsync(ct).ConfigureAwait(false);
-        return [.. peers.Where(peer => peer.Credentials is not null && (!scheduled || peer.Policy.AutomaticRefresh)
+        return [.. peers.Where(peer => peer.Credentials is not null
             && peer.Policy.Roles.Any(role => role.Role == "updates" && role.ReceiveCatalog)
             && FederationProtocol.Address(peer.Peer.HttpsAddress) is not null)];
     }
@@ -154,14 +154,14 @@ internal sealed class FederationReleaseRunner(FederationStore store, FederationS
         using var hold = await operations.HoldAsync(id, ct).ConfigureAwait(false);
         if (await store.FindExchangeAsync(id, ct).ConfigureAwait(false) is not { Credentials: { } link } peer
             || !peer.Policy.Roles.Any(role => role.Role == "updates" && role.ReceiveCatalog)
-            || scheduled && (!peer.Policy.AutomaticRefresh || peer.LastAttemptAt >= cutoff))
+            || scheduled && peer.LastAttemptAt >= cutoff)
         {
             return;
         }
 
         try
         {
-            await sync.RefreshAsync(peer, ct).ConfigureAwait(false);
+            await sync.RefreshAsync(peer, ct, scheduled).ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

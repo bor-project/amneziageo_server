@@ -59,10 +59,10 @@ export function Sectioned({
     }
   }, [dispatch, listed, pathname, search])
 
-  useCrumbs(crumbs)
+  const page = listed || now === undefined ? undefined : tail[0]
+  useCrumbs(page?.parent ? [page.parent] : crumbs)
 
-  const named = listed || now === undefined ? null : (tail[0]?.label ?? null)
-  const heading = named ?? (now === undefined || tabList ? t(title) : t(now.label))
+  const heading = page?.heading ?? page?.label ?? (now === undefined || tabList ? t(title) : t(now.label))
 
   return (
     <div>

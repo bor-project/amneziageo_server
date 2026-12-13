@@ -13,11 +13,15 @@ public sealed record FederationExchangeState(
 {
     public FederationLinkState Link { get; init; } = new(true, "pending", null);
 
+    public string? PolicyLinkId { get; init; }
+
+    public FederationServiceResult[] Services { get; init; } = [];
+
     private readonly FederationPeerPolicy? _policy;
 
     public FederationPeerPolicy Policy
     {
-        get => _policy ?? FederationPeerPolicy.Read(Peer.RolesJson, null, 0, true);
+        get => _policy ?? FederationPeerPolicy.Read(Peer.RolesJson, null, 0);
         init => _policy = value;
     }
 }
@@ -65,9 +69,8 @@ public sealed partial class FederationStore
     }
 
     public Task<Guid[]> DueExchangesAsync(DateTimeOffset cutoff, int limit, CancellationToken ct) =>
-        _db.Set<FederationPeerEntity>()
-            .Where(row => !row.Disabled && row.RemoteBlock == null && row.AutomaticRefresh && row.LinkId != null && row.PeerKey != null
-                && (row.LastAttemptUtc == null || row.LastAttemptUtc <= cutoff.UtcDateTime))
+        ConsumerLinks()
+            .Where(row => row.RemoteBlock == null && (row.LastAttemptUtc == null || row.LastAttemptUtc <= cutoff.UtcDateTime))
             .OrderBy(row => row.LastAttemptUtc).ThenBy(row => row.Id)
             .Select(row => row.Id).Take(limit).ToArrayAsync(ct);
 
@@ -96,7 +99,8 @@ public sealed partial class FederationStore
     public Task RecordExchangeAttemptAsync(
         Guid peerId, string linkId, DateTimeOffset attempt, string? error, CancellationToken ct, long? policyRevision = null) =>
         Link(peerId, linkId, policyRevision).ExecuteUpdateAsync(setters => setters.SetProperty(row => row.LastAttemptUtc, attempt.UtcDateTime)
-            .SetProperty(row => row.ExchangeError, error)
+            .SetProperty(row => row.ExchangeError, row => error == "invalid" && row.LastSuccessUtc > attempt.UtcDateTime
+                ? row.ExchangeError : error)
             .SetProperty(row => row.ReceivedJson, row => error == "unauthorized" && row.LastSuccessUtc <= attempt.UtcDateTime
                 ? null : row.ReceivedJson), ct);
 
@@ -107,12 +111,23 @@ public sealed partial class FederationStore
         _db.Set<FederationPeerEntity>().Where(row => !row.Disabled && row.RemoteBlock == null && row.Id == peerId && row.LinkId == linkId && row.PeerKey != null
             && (!policyRevision.HasValue || row.PolicyRevision == policyRevision));
 
-    private static FederationExchangeState ExchangeView(FederationPeerEntity row) =>
-        new(View(row), !row.Disabled && row.RemoteBlock is null && row.LinkId is { } id && row.PeerKey is { } key ? new FederationCredentials(id, key) : null,
+    private FederationExchangeState ExchangeView(FederationPeerEntity row)
+    {
+        var policy = ReadPolicy(row);
+        var link = LinkState(row);
+        if (!policy.AutomaticRefresh && link.Status == "online" && link.CheckedAt < _time.GetUtcNow().AddMinutes(-2))
+        {
+            link = link with { Status = "stale" };
+        }
+
+        return new FederationExchangeState(View(row), !row.Disabled && row.RemoteBlock is null && row.LinkId is { } id && row.PeerKey is { } key ? new FederationCredentials(id, key) : null,
             row.LastAttemptUtc is { } attempt ? Utc(attempt) : null, row.LastSuccessUtc is { } success ? Utc(success) : null,
             row.ExchangeError, row.ReceivedJson)
         {
-            Policy = ReadPolicy(row),
-            Link = LinkState(row),
+            PolicyLinkId = row.PeerKey is not null && row.RemoteBlock != "revoked" ? row.LinkId : null,
+            Services = ReadServices(row),
+            Policy = row.Disabled ? policy.WithoutDirections() : policy,
+            Link = link,
         };
+    }
 }

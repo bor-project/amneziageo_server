@@ -949,6 +949,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<long>("SendRevision")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("ServicesJson")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.ToTable("FederationPeers", (string)null);

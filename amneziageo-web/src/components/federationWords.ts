@@ -1,4 +1,4 @@
-import type { FederationDirection, FederationExchange, FederationLink, FederationRole, ServerSummary } from "@/api/federation"
+import type { FederationDirection, FederationExchange, FederationLink, FederationPeer, FederationRole, RoleDirection, ServerSummary } from "@/api/federation"
 import type { TextKey } from "@/i18n"
 
 export const federationRoles: Record<FederationRole, TextKey> = {
@@ -19,6 +19,8 @@ const exchangeErrors = new Map<string, TextKey>([
   ["invalid", "federation.exchangeInvalid"],
   ["unavailable", "federation.exchangeUnavailable"],
   ["unreachable", "federation.exchangeUnreachable"],
+  ["service-unavailable", "federation.serviceUnavailable"],
+  ["replica-failed", "federation.copiesFailed"],
 ])
 
 export function federationExchangeStatus(exchange: Pick<FederationExchange, "enabled" | "lastSuccessAt" | "error"> | undefined): TextKey {
@@ -27,9 +29,38 @@ export function federationExchangeStatus(exchange: Pick<FederationExchange, "ena
   return exchange.lastSuccessAt ? "federation.exchangeReady" : "outbounds.notChecked"
 }
 
+export function federationServiceResult(peer: FederationPeer, { role, direction, profiles }: RoleDirection) {
+  const service = peer.services?.find((item) => item.role === role)
+  const settings = peer.policy?.roles.find((item) => item.role === role)
+  const receiving = direction !== "send" && (settings?.receiveEnabled ?? settings?.receiveCatalog ?? true)
+  const sending = direction !== "receive" && (settings?.sendCatalog ?? true)
+  if (!receiving && !sending) {
+    return {
+      lastSuccessAt: null, error: null, summary: "federation.syncOff" as const,
+      catalog: undefined, subscriptions: null, profiles: null,
+    }
+  }
+  const catalog = receiving ? peer.exchange?.catalogs.find((item) => item.role === role) : undefined
+  const copies = receiving && (role === "amnezia" || role === "subscriptions") && (profiles ?? role === "subscriptions")
+  const failure = service?.error ?? (catalog?.available === false ? "service-unavailable" : null)
+  const error: TextKey | null = failure === "unreachable" ? "federation.serviceUnreachable"
+    : failure ? exchangeErrors.get(failure) ?? "federation.exchangeUnavailable" : null
+  const lastSuccessAt = service?.lastSuccessAt
+  const summary: TextKey = receiving
+    ? catalog?.available || lastSuccessAt ? "federation.catalogReceived" : "federation.waiting"
+    : lastSuccessAt ? "federation.catalogSent" : "federation.waitingRequest"
+
+  return {
+    lastSuccessAt, error, summary, catalog,
+    subscriptions: copies && role === "subscriptions" ? service?.subscriptions : null,
+    profiles: copies ? service?.profiles : null,
+  }
+}
+
 const linkLabels: Record<FederationLink["status"], TextKey> = {
   pending: "outbounds.notChecked",
   online: "federation.online",
+  stale: "federation.stale",
   offline: "federation.exchangeUnreachable",
   disabled: "federation.disabled",
   "remote-disabled": "federation.remoteDisabled",

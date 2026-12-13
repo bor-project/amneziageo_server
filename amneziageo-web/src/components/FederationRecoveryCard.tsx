@@ -16,7 +16,7 @@ interface RecoveryApproval {
   challenge: string
 }
 
-export function FederationRecoveryCard({ serverId }: { serverId: string }) {
+export function FederationRecoveryCard({ serverId, role }: { serverId: string, role?: FederationRecoveryOption["role"] }) {
   const t = useText()
   const language = useLanguage()
   const id = useId()
@@ -30,7 +30,7 @@ export function FederationRecoveryCard({ serverId }: { serverId: string }) {
   const [error, setError] = useState<unknown>(null)
 
   const recoveryPage = new URL("api/federation/recovery", document.baseURI)
-  const stored = options.data ?? []
+  const stored = (options.data ?? []).filter((item) => !role || item.role === role)
   const selected = stored.find((item) => optionKey(item) === picked)
   const term = filter.trim().toLocaleLowerCase()
   const choices = stored.filter((item) => item === selected || !term || profileLabel(item).toLocaleLowerCase().includes(term))

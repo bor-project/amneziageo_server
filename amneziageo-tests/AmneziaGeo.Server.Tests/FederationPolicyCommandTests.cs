@@ -22,7 +22,7 @@ public sealed class FederationPolicyCommandTests : IDisposable
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("amneziageo-standalone-policy-");
 
     [Fact]
-    public async Task UpdatesCommandsPersistRefreshAndDirectionSettings()
+    public async Task UpdatesProviderAllowsOnlyOutgoingSettings()
     {
         var ct = TestContext.Current.CancellationToken;
         var builder = WebApplication.CreateSlimBuilder([]);
@@ -50,7 +50,10 @@ public sealed class FederationPolicyCommandTests : IDisposable
             Assert.False(role.ReceiveCatalog);
             Assert.False(role.Own);
             Assert.Equal(0, await RunPolicyAsync(app, peer, ct, "--auto").ConfigureAwait(false));
-            Assert.True((await ReadPolicyAsync(app, peer, ct).ConfigureAwait(false)).AutomaticRefresh);
+            Assert.False((await ReadPolicyAsync(app, peer, ct).ConfigureAwait(false)).AutomaticRefresh);
+            Assert.Equal(2, await RunPolicyAsync(app, peer, ct, "updates", "receive", "on").ConfigureAwait(false));
+            Assert.Equal(0, await RunPolicyAsync(app, peer, ct, "updates", "send", "on").ConfigureAwait(false));
+            Assert.True(Assert.Single((await ReadPolicyAsync(app, peer, ct).ConfigureAwait(false)).Roles).SendCatalog);
         }
     }
 
@@ -73,7 +76,7 @@ public sealed class FederationPolicyCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task PublicationCommandsRequireOwnershipAndSeparateReceivingFromServing()
+    public async Task PublicationCommandsRequireOwnershipAndFollowThePairedDirection()
     {
         var ct = TestContext.Current.CancellationToken;
         var builder = WebApplication.CreateSlimBuilder([]);
@@ -107,15 +110,19 @@ public sealed class FederationPolicyCommandTests : IDisposable
             Assert.NotNull(newToken);
             Assert.NotEqual(token, newToken);
 
-            Assert.Equal(0, await RunPolicyAsync(app, peer, ct, role, "receive-replicas", "off").ConfigureAwait(false));
-            var settings = Assert.Single((await ReadPolicyAsync(app, peer, ct).ConfigureAwait(false)).Roles);
-            Assert.False(settings.ReceiveReplicas);
-            Assert.False(settings.ServeReplicas);
-            Assert.Equal(2, await RunPolicyAsync(app, peer, ct, role, "serve-replicas", "on").ConfigureAwait(false));
+            Assert.Equal(2, await RunPolicyAsync(app, peer, ct, "--manual").ConfigureAwait(false));
+            Assert.Equal(2, await RunPolicyAsync(app, peer, ct, role, "receive-catalog", "off").ConfigureAwait(false));
+            Assert.Equal(2, await RunPolicyAsync(app, peer, ct, role, "receive-replicas", "off").ConfigureAwait(false));
+            Assert.Equal(2, await RunPolicyAsync(app, peer, ct, role, "serve-replicas", "off").ConfigureAwait(false));
+            var state = await ReadPolicyAsync(app, peer, ct).ConfigureAwait(false);
+            Assert.True(state.AutomaticRefresh);
+            var settings = Assert.Single(state.Roles);
+            Assert.True(settings.ReceiveCatalog);
+            Assert.True(settings.ReceiveReplicas);
+            Assert.True(settings.ServeReplicas);
             Assert.Equal(0, await RunPolicyAsync(app, peer, ct, role, "receive-replicas", "on").ConfigureAwait(false));
-            Assert.False(Assert.Single((await ReadPolicyAsync(app, peer, ct).ConfigureAwait(false)).Roles).ServeReplicas);
             Assert.Equal(0, await RunPolicyAsync(app, peer, ct, role, "serve-replicas", "on").ConfigureAwait(false));
-            Assert.True(Assert.Single((await ReadPolicyAsync(app, peer, ct).ConfigureAwait(false)).Roles).ServeReplicas);
+            Assert.Equal(state.Revision, (await ReadPolicyAsync(app, peer, ct).ConfigureAwait(false)).Revision);
         }
     }
 
@@ -253,7 +260,7 @@ public sealed class FederationPolicyCommandTests : IDisposable
         var data = document.RootElement;
         Assert.Equal(peer, data.GetProperty("serverId").GetGuid());
         Assert.True(data.GetProperty("exchange").GetProperty("enabled").GetBoolean());
-        Assert.True(data.GetProperty("policy").GetProperty("automaticRefresh").GetBoolean());
+        Assert.False(data.GetProperty("policy").GetProperty("automaticRefresh").GetBoolean());
         Assert.False(data.TryGetProperty("peerKey", out _));
         Assert.False(data.TryGetProperty("linkId", out _));
     }

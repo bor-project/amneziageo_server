@@ -43,6 +43,7 @@ export interface FederationExchange {
 export interface FederationRolePolicy {
   role: FederationRole
   sendCatalog: boolean
+  receiveEnabled?: boolean | null
   receiveCatalog: boolean
   own: boolean
   publishToClients: boolean
@@ -59,8 +60,16 @@ export interface FederationPolicy {
 
 export interface FederationLink {
   enabled: boolean
-  status: "pending" | "online" | "offline" | "disabled" | "remote-disabled" | "revoked" | "unsupported"
+  status: "pending" | "online" | "stale" | "offline" | "disabled" | "remote-disabled" | "revoked" | "unsupported"
   checkedAt: string | null
+}
+
+export interface FederationService {
+  role: FederationRole
+  lastSuccessAt: string | null
+  error: string | null
+  subscriptions: number | null
+  profiles: number | null
 }
 
 export interface FederationPeer {
@@ -70,6 +79,7 @@ export interface FederationPeer {
   pairedAt: string
   link?: FederationLink
   exchange?: FederationExchange
+  services?: FederationService[]
   policy?: FederationPolicy
 }
 
@@ -129,20 +139,12 @@ export async function applyInvitation(invitation: string, address: string, roles
   return (await client.post<FederationPeer>("/federation/peers", { invitation, address, roles })).data
 }
 
-export async function refreshFederationPeer(serverId: string) {
-  return (await client.post<FederationPeer>(`/federation/peers/${encodeURIComponent(serverId)}/refresh`)).data
-}
-
 export async function saveFederationPolicy(serverId: string, pairedAt: string, policy: FederationPolicy) {
   return (await client.put<FederationPeer>(`/federation/peers/${encodeURIComponent(serverId)}/policy`, { ...policy, pairedAt })).data
 }
 
 export async function checkFederationPeer(serverId: string) {
-  return (await client.post<FederationPeer>(`/federation/peers/${encodeURIComponent(serverId)}/check`)).data
-}
-
-export async function enableFederationPeer(serverId: string, pairedAt: string, enabled: boolean) {
-  return (await client.put<FederationPeer>(`/federation/peers/${encodeURIComponent(serverId)}/enabled`, { enabled, pairedAt })).data
+  return (await client.post<FederationPeer>(`/federation/peers/${encodeURIComponent(serverId)}/check`, null, { timeout: 45000 })).data
 }
 
 export async function removeFederationPeer(serverId: string, pairedAt: string) {

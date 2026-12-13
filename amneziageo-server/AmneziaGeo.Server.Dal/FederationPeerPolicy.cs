@@ -3,7 +3,8 @@ using System.Text.Json;
 namespace AmneziaGeo.Server.Dal;
 
 public sealed record FederationRolePolicy(string Role, bool SendCatalog, bool ReceiveCatalog,
-    bool ReceiveReplicas, bool ServeReplicas, bool Own = false, bool AllowRecovery = false, bool PublishToClients = false);
+    bool ReceiveReplicas, bool ServeReplicas, bool Own = false, bool AllowRecovery = false, bool PublishToClients = false,
+    bool? ReceiveEnabled = null);
 
 public sealed record FederationPeerPolicy(long Revision, bool AutomaticRefresh, FederationRolePolicy[] Roles)
 {
@@ -20,9 +21,10 @@ public sealed record FederationPeerPolicy(long Revision, bool AutomaticRefresh, 
         && requested.All(role => role is not null && paired.Any(limit => Fits(role, limit)))
         && requested.Select(role => role.Role).Distinct(StringComparer.Ordinal).Count() == requested.Length;
 
-    internal static FederationPeerPolicy Read(string rolesJson, string? policyJson, long revision, bool automaticRefresh)
+    internal static FederationPeerPolicy Read(string rolesJson, string? policyJson, long revision)
     {
         var paired = PairedRoles(rolesJson);
+        var automaticRefresh = paired.Any(role => role.Receive);
         if (policyJson is null)
         {
             return new FederationPeerPolicy(revision, automaticRefresh, [.. paired.Select(role =>
@@ -36,8 +38,46 @@ public sealed record FederationPeerPolicy(long Revision, bool AutomaticRefresh, 
             Roles = [.. policy.Roles.Where(role => role.Role != "configs")
                 .Select(role => role.Own ? role : role with { AllowRecovery = false })],
         };
-        return policy.IsValidFor(paired) ? policy : new FederationPeerPolicy(revision, false, []);
+        return policy.IsValidFor(paired) ? policy.ApplyDirections(paired) : new FederationPeerPolicy(revision, false, []);
     }
+
+    public FederationPeerPolicy? ForDirections(string rolesJson)
+    {
+        var paired = PairedRoles(rolesJson);
+        return IsValidFor(paired) ? ApplyDirections(paired) : null;
+    }
+
+    private FederationPeerPolicy ApplyDirections(PairedRole[] paired)
+    {
+        var roles = Roles.Select(role =>
+        {
+            var limit = paired.Single(item => item.Role == role.Role);
+            var receive = limit.Receive && role.ReceiveEnabled != false;
+            return role with
+            {
+                ReceiveCatalog = receive,
+                ReceiveReplicas = receive && limit.Profiles,
+                ServeReplicas = receive && limit.Profiles,
+                AllowRecovery = receive && role.AllowRecovery,
+            };
+        }).ToArray();
+        return this with { AutomaticRefresh = roles.Any(role => role.ReceiveCatalog), Roles = roles };
+    }
+
+    internal FederationPeerPolicy WithoutDirections() => this with
+    {
+        AutomaticRefresh = false,
+        Roles = [.. Roles.Select(role => role with
+        {
+            SendCatalog = false,
+            ReceiveEnabled = false,
+            ReceiveCatalog = false,
+            ReceiveReplicas = false,
+            ServeReplicas = false,
+            AllowRecovery = false,
+            PublishToClients = false,
+        })],
+    };
 
     private sealed record PairedRole(string Role, bool Send, bool Receive, bool Profiles)
     {
@@ -46,12 +86,14 @@ public sealed record FederationPeerPolicy(long Revision, bool AutomaticRefresh, 
 
     private static bool Fits(FederationRolePolicy role, PairedRole limit) => role.Role == limit.Role
         && (!role.SendCatalog || limit.Send)
+        && (role.ReceiveEnabled != true || limit.Receive)
         && (!role.ReceiveCatalog || limit.Receive)
         && (!role.PublishToClients || role.SendCatalog)
         && (!role.Own || limit.Profiles)
         && (!role.ReceiveReplicas || limit.ReceiveReplicas)
         && (!role.ServeReplicas || role.ReceiveReplicas)
-        && (!role.AllowRecovery || role.Own && role.ReceiveReplicas && role.ServeReplicas && limit.ReceiveReplicas);
+        && (!role.AllowRecovery || role.Own && limit.ReceiveReplicas
+            && (role.ReceiveEnabled == true || role.ReceiveReplicas && role.ServeReplicas));
 
     private static PairedRole[] PairedRoles(string rolesJson)
     {

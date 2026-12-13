@@ -65,6 +65,8 @@ internal sealed class FederationPeerEntity
 
     public long ReplicaReceiveRevision { get; set; }
 
+    public string? ServicesJson { get; set; }
+
     public string? ReceivedJson { get; set; }
 
     public DateTime? LastAttemptUtc { get; set; }

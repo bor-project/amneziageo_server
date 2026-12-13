@@ -62,10 +62,12 @@ internal sealed class StandaloneFederationGrants(StandaloneFederationOptions opt
                         AND json_extract(r.value, '$.role') = $role
                         AND json_extract(r.value, '$.direction') IN ('send', 'both')
                         AND $role = 'subscriptions' AND COALESCE(json_extract(r.value, '$.profiles'), 1) = 1
-                        AND ($public = 1 OR EXISTS (
+                        AND p.Disabled = 0 AND p.RemoteBlock IS NULL
+                        AND (($public = 1 AND p.PolicyJson IS NULL) OR EXISTS (
                             SELECT 1 FROM json_each(p.PolicyJson) AS policy
                             WHERE json_extract(policy.value, '$.role') = $role
-                                AND json_extract(policy.value, '$.own') = 1)))
+                                AND json_extract(policy.value, '$.sendCatalog') = 1
+                                AND ($public = 1 OR json_extract(policy.value, '$.own') = 1))))
                     AND (SELECT COUNT(*) FROM {FullGrants} WHERE PeerId = $peer AND LinkId = $link)
                         + (SELECT COUNT(*) FROM {PublicGrants} WHERE PeerId = $peer AND LinkId = $link) < $limit
                     AND NOT EXISTS (SELECT 1 FROM {Table(!publicOnly)} WHERE TokenHash = $hash)
