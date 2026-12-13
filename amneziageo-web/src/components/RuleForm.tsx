@@ -1,8 +1,8 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
 import { Link } from "react-router-dom"
-import { complaint } from "@/api/auth"
 import { useRoutingEntries } from "@/api/routingEntries"
 import type { EntryReturn } from "@/components/routingReturn"
 import type { TrafficRuleDraft } from "@/api/trafficRules"
@@ -72,7 +72,7 @@ export function RuleForm({ start, self, returning, pending, error, onSave, onCan
         {uses.length === 0 && returning === undefined && <div className="text-sm text-muted">{t("routing.addressUnused")}</div>}
       </div>
     </Part>
-    {error != null && <div className="text-sm text-alarm">{t(complaint(error))}</div>}
+    {error != null && <div className="text-sm text-alarm"><RequestProblem error={error} /></div>}
     <div className={footer}>
       {onRemove && <button type="button" className={`mr-auto ${danger}`} onClick={onRemove}>{t("rules.remove")}</button>}
       <button type="button" className={secondary} onClick={onCancel} disabled={!edited || pending}>{t("rules.cancel")}</button>

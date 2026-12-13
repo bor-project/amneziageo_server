@@ -13,8 +13,8 @@ const serviceTitles: Record<string, TextKey> = {
 }
 
 export function serviceTitle(one: ServiceHealth, t: Text): string {
-  const name = serviceTitles[one.kind]
-  return name ? t(name, { name: one.name }) : one.kind
+  const name = Object.hasOwn(serviceTitles, one.kind) ? serviceTitles[one.kind] : undefined
+  return name ? t(name, { name: one.name }) : t("services.title")
 }
 
 export function serviceInstalled(kind: string, installed: (role: FederationRole) => boolean): boolean {

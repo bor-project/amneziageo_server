@@ -1,7 +1,7 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { Dialog } from "@/components/Dialog"
 import { LinkedProxy } from "@/components/LinkedProxy"
-import { complaint } from "@/api/auth"
 import { useBalancers } from "@/api/balancers"
 import { useClients } from "@/api/clients"
 import { useConfigs } from "@/api/configs"
@@ -207,7 +207,7 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
 
     {criterion !== undefined && <CriterionDns criterion={criterion} entry={draft} isDefault={isDefault}
       skipRequired={skipRequired} onChange={(criterion) => put({ criterion })} />}
-    {error != null && <div className="text-sm text-alarm">{t(complaint(error))}</div>}
+    {error != null && <div className="text-sm text-alarm"><RequestProblem error={error} /></div>}
     <div className={footer}>
       {onReset && <button type="button" className={`mr-auto ${secondary}`} disabled={pending} onClick={() => setResetOpen(true)}>{t("routing.resetRule")}</button>}
       {!isDefault && onRemove && <button type="button" className={`mr-auto ${danger}`} onClick={onRemove}>{t("rules.remove")}</button>}

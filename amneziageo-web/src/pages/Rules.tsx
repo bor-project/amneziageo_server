@@ -1,5 +1,5 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
-import { complaint } from "@/api/auth"
 import { useFailure } from "@/api/failure"
 import { useRoutingEntries } from "@/api/routingEntries"
 import { scopes } from "@/api/scopes"
@@ -36,7 +36,7 @@ export function Rules() {
       actions={may ? <RestoreRoutingDefaults part="rules" /> : undefined}>
       <Find value={find} onChange={filter} className="w-full wide:w-72" />
     </RoutingToolbar>
-    {failed !== null && <div className={alarmLine}>{t(complaint(failed))}</div>}
+    {failed !== null && <div className={alarmLine}><RequestProblem error={failed} /></div>}
     {rules.isPending && <div className="p-4 text-sm text-muted">{t("rules.loading")}</div>}
     <div className="flex flex-col gap-3">
       {shown.map((one) => {

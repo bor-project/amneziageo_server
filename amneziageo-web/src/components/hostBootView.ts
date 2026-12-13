@@ -125,7 +125,30 @@ export function bootAlert(t: Text, report: HostBoot | undefined, administrator: 
 }
 
 export function bootIssue(t: Text, code: string): string {
-  return Object.hasOwn(issues, code) ? t(issues[code]) : t("hostBoot.issue.unknown", { code })
+  return Object.hasOwn(issues, code) ? t(issues[code]) : t("hostBoot.issue.unknown")
+}
+
+export function bootAdvice(t: Text, report: HostBoot, mayRepair: boolean) {
+  const { state, current, next, target, reasons, error } = report
+  const uncertain = state === "unknown" || state === "unavailable"
+  if (!uncertain && state !== "bootRisk" && state !== "vpnRisk" && !error) {
+    return null
+  }
+
+  const message = uncertain
+    ? reasons.includes("container") ? "hostBoot.outside" : reasons.includes("missingTool") ? "hostBoot.noTool" : "hostBoot.uncertain"
+    : mayRepair && repairAvailable(report) ? "hostBoot.plan" : "hostBoot.help"
+  const kernels = [
+    [t("hostBoot.current"), current], [t("hostBoot.next"), next], [t("hostBoot.target"), target !== next ? target : ""],
+  ].filter(([, value]) => /^\d+\.\d+\.\d+[\w.+~-]{0,80}$/.test(value))
+  const issues = [...new Set([...reasons, error].filter((code) => code && code !== "fallback").map((code) => bootIssue(t, code)))]
+  const text = [
+    t(bootNotice(report).heading),
+    ...kernels.map(([label, version]) => label + " " + version),
+    ...issues,
+    reasons.includes("container") ? t("hostBoot.hostOnly") + " sudo amneziageo-server boot-check" : t("hostBoot.alert.recheck"),
+  ]
+  return { message: t(message), text: text.join("\n") }
 }
 
 export function bootStep(t: Text, code: string): string {

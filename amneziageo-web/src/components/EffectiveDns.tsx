@@ -27,7 +27,7 @@ export function EffectiveDns({ rule, entry }: { rule: DnsFields; entry: Pick<Ent
   const groups = system ? [] : balancers.data
   if (defaults.data === undefined || servers === undefined || groups === undefined) {
     const error = defaults.error || (!system && (outbounds.error || balancers.error))
-    return <span className="text-muted">{t(error ? "error.failed" : "page.loading")}</span>
+    return <span className="text-muted">{t(error ? "routing.dnsLookupFailed" : "page.loading")}</span>
   }
   const policy = dnsPolicy({ ...rule, dnsMode: rule.dnsMode }, entry, servers, groups, defaults.data.servers)
   return <DnsPolicyView policy={policy} />

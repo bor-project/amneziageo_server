@@ -1,6 +1,6 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { CheckSpinner } from "@/components/CheckSpinner"
-import axios from "axios"
-import { complaint } from "@/api/auth"
+import { AdminDetails } from "@/components/AdminDetails"
 import { useOpenPort } from "@/api/firewall"
 import type { PortOwner, PortState } from "@/api/firewall"
 import { CopyCommand } from "@/components/CopyCommand"
@@ -59,8 +59,8 @@ export function PortNote({
   if (!able || (owner === null && onStage === undefined)) {
     return (
       <div className="mt-1 text-xs wrap-anywhere text-alarm">
-        {manual.text} {checking && <CheckSpinner />}
-        <CopyCommand command={manual.command} />
+        {t("ports.manual")} {t("admin.send")} {checking && <CheckSpinner />}
+        <AdminDetails text={manual.text}><CopyCommand command={manual.command} /></AdminDetails>
       </div>
     )
   }
@@ -77,17 +77,9 @@ export function PortNote({
           {t("ports.openOnSave")}
         </button>
       )}
-      {open.isError && <span title={said(open.error)}>{t(complaint(open.error))}</span>}
+      {open.isError && <span><RequestProblem error={open.error} /></span>}
     </div>
   )
-}
-
-function said(error: unknown): string | undefined {
-  if (!axios.isAxiosError(error)) {
-    return undefined
-  }
-
-  return (error.response?.data as { message?: string } | undefined)?.message
 }
 
 // Asks whether the ports the panel held open before a port moved are closed as the form is saved.

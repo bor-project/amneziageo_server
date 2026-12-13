@@ -1,9 +1,10 @@
-import { complaint } from "@/api/auth"
+import { RequestProblem } from "@/components/RequestProblem"
 import { useReleaseSync } from "@/api/releaseSync"
+import { AdminDetails } from "@/components/AdminDetails"
 import { CheckSpinner } from "@/components/CheckSpinner"
 import { Part, Switch } from "@/components/fields"
 import { Glyph } from "@/components/Glyph"
-import { releaseSyncState } from "@/components/releaseSyncState"
+import { releaseSyncState, syncAdvice } from "@/components/releaseSyncState"
 import { chip, label, secondary, tool } from "@/components/styles"
 import { useText } from "@/i18n"
 
@@ -48,37 +49,32 @@ export function ReleaseSync({ disabled }: { disabled: boolean }) {
           </div>
         </>
       )}
-      {last && (
+      {state && last && (
         <div role="status" className="flex min-w-0 flex-col gap-1 border-t border-line pt-3 text-sm sm:col-span-2">
           <span className="text-ink-soft">{t("clientUpdates.syncResult", {
             downloaded: last.downloaded, skipped: last.skipped,
           })}</span>
           {last.conflicts > 0 && (
-            <SyncFault title={t("clientUpdates.syncConflict", { count: last.conflicts })} ids={last.conflictIds} />
+            <div className="text-alarm">
+              {t("clientUpdates.syncConflict", { count: last.conflicts })}
+              <AdminDetails text={syncAdvice(t("clientUpdates.syncConflictAdmin"), last.conflictIds, state.sources)} />
+            </div>
           )}
           {last.failed > 0 && (
-            <SyncFault title={t("clientUpdates.syncFailed", { count: last.failed })} ids={last.failedIds} />
+            <div className="text-alarm">
+              {t("clientUpdates.syncFailed", { count: last.failed })}
+              <AdminDetails text={syncAdvice(t("clientUpdates.syncFailedAdmin"), last.failedIds, state.sources)} />
+            </div>
           )}
         </div>
       )}
       {error && (
         <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-alarm sm:col-span-2">
-          {t(complaint(error))}
+          <RequestProblem error={error} />
           {status.isError && <button type="button" className={tool} disabled={status.isFetching}
             onClick={() => void status.refetch()}>{t("diagnostics.refresh")}</button>}
         </div>
       )}
     </Part>
-  )
-}
-
-function SyncFault({ title, ids }: { title: string; ids: string[] }) {
-  return (
-    <div className="text-alarm">
-      {title}
-      <ul className="text-xs">
-        {[...new Set(ids)].map((id) => <li className="break-all" key={id}>{id}</li>)}
-      </ul>
-    </div>
   )
 }

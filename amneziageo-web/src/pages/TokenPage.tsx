@@ -1,8 +1,8 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { maxTokenDays, useMintApiToken } from "@/api/apiTokens"
 import type { MintedApiToken } from "@/api/apiTokens"
-import { complaint } from "@/api/auth"
 import { useRoles } from "@/api/roles"
 import { TokenSecret } from "@/components/TokenSecret"
 import { useTail } from "@/components/crumbs"
@@ -65,7 +65,7 @@ export function TokenPage() {
         />
       </Part>
 
-      {mint.error !== null && <div className="text-sm text-alarm">{t(complaint(mint.error))}</div>}
+      {mint.error !== null && <div className="text-sm text-alarm"><RequestProblem error={mint.error} /></div>}
 
       <div className={footer}>
         <button type="button" onClick={() => { mint.reset(); setName(""); setPicked(null); setDays("") }} disabled={!edited || mint.isPending} className={secondary}>

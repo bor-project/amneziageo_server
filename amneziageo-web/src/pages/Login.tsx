@@ -1,3 +1,4 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import type { FormEvent } from "react"
 import { Navigate } from "react-router-dom"
@@ -78,7 +79,7 @@ export function Login() {
           />
 
           {error && (
-            <div className="mt-4 rounded bg-alarm-soft px-3 py-2 text-sm text-alarm">{t(error)}</div>
+            <div className="mt-4 rounded bg-alarm-soft px-3 py-2 text-sm text-alarm"><RequestProblem word={error} /></div>
           )}
 
           <button

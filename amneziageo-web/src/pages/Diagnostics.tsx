@@ -1,13 +1,14 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { Fragment } from "react"
-import { useSearchParams } from "react-router-dom"
+import { Link, useSearchParams } from "react-router-dom"
 import { useEmbedded, useInstallation } from "@/api/components"
 import { scopes } from "@/api/scopes"
-import { complaint } from "@/api/auth"
 import { useJournal, useJournalSettings, useSaveJournalSettings, useVersions } from "@/api/diagnostics"
 import { tunnelAddressConflictText } from "@/api/tunnelAddressConflict"
 import type { JournalEntry } from "@/api/diagnostics"
 import { useHealth } from "@/api/health"
 import { useOverview } from "@/api/overview"
+import { AdminDetails } from "@/components/AdminDetails"
 import { CheckSpinner } from "@/components/CheckSpinner"
 import { diagnosticLink, diagnosticTab, diagnosticTabs } from "@/components/diagnosticTabs"
 import { HostBootStatus } from "@/components/HostBootStatus"
@@ -91,7 +92,7 @@ function RecordingLevel() {
         {levels.map((level) => <option key={level}>{level}</option>)}
       </select>
       {(settings.isError || save.isError) && (
-        <span className="text-sm text-alarm" role="alert">{t(complaint(save.error ?? settings.error))}</span>
+        <span className="text-sm text-alarm" role="alert"><RequestProblem error={save.error ?? settings.error} /></span>
       )}
     </div>
   )
@@ -104,7 +105,9 @@ function Versions() {
   const showTunnel = embedded("amnezia") && holds(user, scopes.readState)
   const health = useHealth()
   const tunnel = useOverview(showTunnel).data?.tunnel
-  const known = useVersions().data
+  const versions = useVersions()
+  const known = versions.data
+  const mayEdit = showTunnel && holds(user, scopes.manageRouting)
   const conflicts = embedded("amnezia") ? known?.addressConflicts ?? [] : []
   const rows: [string, string][] = [[t("diagnostics.panel"), health.data?.version ?? ""]]
   if (showTunnel) {
@@ -123,6 +126,7 @@ function Versions() {
     <>
       <div className={`px-4 py-3 ${card}`}>
         <div className="text-sm font-semibold text-ink-soft">{t("diagnostics.versions")}</div>
+        {versions.isError && <p role="alert" className="mt-2 text-sm text-alarm">{t("diagnostics.versionFailed")}</p>}
         <div className="mt-2 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm">
           {rows.map(([caption, value]) => (
             <Fragment key={caption}>
@@ -135,11 +139,17 @@ function Versions() {
 
       {conflicts.length > 0 && <div className={`px-4 py-3 ${card}`}>
         <div className="text-sm font-semibold text-ink-soft">{t("diagnostics.addressConflicts")}</div>
-        <ul className="mt-2 space-y-1 text-sm text-alarm">
+        <p role="alert" className="mt-2 text-sm text-alarm">
+          {t("diagnostics.overlap")} {t(mayEdit ? "diagnostics.checkRoutes" : "diagnostics.askAdmin")}
+        </p>
+        <AdminDetails text={[t("diagnostics.resolve"), ...conflicts
+          .filter(({ range, otherRange }) => [range, otherRange].every((value) => /^[\da-f:.]+(?:\/\d{1,3})?$/i.test(value)))
+          .map(({ range, otherRange }) => range + " / " + otherRange)].join("\n")}>
           {conflicts.map((conflict, index) => (
-            <li key={index}>{tunnelAddressConflictText(t, conflict)}</li>
+            <span className="block wrap-anywhere" key={index}>{tunnelAddressConflictText(t, conflict)}</span>
           ))}
-        </ul>
+        </AdminDetails>
+        {mayEdit && <Link className="text-sm text-brand-ink hover:underline" to="/routing/channels">{t("routing.linkedServers")}</Link>}
       </div>}
     </>
   )
@@ -209,7 +219,7 @@ function Events({ reference, showAll }: { reference: string | null; showAll: () 
           : <button type="button" onClick={showAll} className={secondary}>{t("diagnostics.allEntries")}</button>}
       </div>
 
-      {journal.isError && <div className="px-4 py-6 text-sm text-alarm" role="alert">{t(complaint(journal.error))}</div>}
+      {journal.isError && <div className="px-4 py-6 text-sm text-alarm" role="alert"><RequestProblem error={journal.error} /></div>}
       {journal.data?.length === 0 && (
         <div className="px-4 py-6 text-sm text-muted">{t(reference !== null ? "diagnostics.entryMissing" : level ? "diagnostics.noMatch" : "diagnostics.empty")}</div>
       )}

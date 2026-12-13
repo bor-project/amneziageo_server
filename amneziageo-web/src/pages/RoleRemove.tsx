@@ -1,6 +1,6 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { useApiTokens } from "@/api/apiTokens"
-import { complaint } from "@/api/auth"
 import { useRemoveRole, useRoles } from "@/api/roles"
 import { useUsers } from "@/api/users"
 import { useTail } from "@/components/crumbs"
@@ -42,7 +42,7 @@ export function RoleRemove() {
         </div>
       </div>
 
-      {remove.error !== null && <div className="text-sm text-alarm">{t(complaint(remove.error))}</div>}
+      {remove.error !== null && <div className="text-sm text-alarm"><RequestProblem error={remove.error} /></div>}
 
       <div className="flex justify-end gap-2">
         <Link to={back} className={`flex h-10 items-center ${secondary}`}>

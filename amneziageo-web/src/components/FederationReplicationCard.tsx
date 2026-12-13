@@ -1,5 +1,5 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useId, useRef, useState } from "react"
-import { complaint } from "@/api/auth"
 import type { FederationReplication } from "@/api/federation"
 import { alignSubscriptions, selection } from "@/components/replicaTree"
 import { SubscriptionTree } from "@/components/SubscriptionTree"
@@ -71,7 +71,7 @@ export function FederationReplicationCard(props: Copy & {
   return <section className={`min-w-0 space-y-3 p-4 ${card}`} aria-labelledby={heading} aria-busy={pending}>
     <h2 id={heading} className="text-sm font-semibold text-ink">{t(title)}</h2>
     {!ready && <p role={error ? "alert" : "status"} className={error ? "text-sm text-alarm" : "text-sm text-muted"}>
-      {t(error ? complaint(error) : "apiTokens.loading")}
+      {error ? <RequestProblem error={error} /> : t("apiTokens.loading")}
     </p>}
     {ready && current && <>
       <fieldset className="min-w-0 space-y-2" disabled={pending}>

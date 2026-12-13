@@ -1,6 +1,6 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { kindKey } from "@/components/routeKind"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
-import { complaint } from "@/api/auth"
 import { useFailure } from "@/api/failure"
 import { useMoveOutbound, useOutbounds } from "@/api/outbounds"
 import { useRoutingEntries } from "@/api/routingEntries"
@@ -55,7 +55,7 @@ export function Directions() {
       </RoutingToolbar>
       <FederationPeers find={find} manage={mayPair} />
       <div className={card}>
-        {failed !== null && <div className={alarmLine}>{t(complaint(failed))}</div>}
+        {failed !== null && <div className={alarmLine}><RequestProblem error={failed} /></div>}
         {outbounds.isPending && <div className="p-4 text-muted">{t("outbounds.loading")}</div>}
         <Rows name="routing-linked-servers" items={shown} keyOf={(one) => one.id}
           drag={may && find === "" ? {
@@ -105,7 +105,7 @@ export function Directions() {
           ]}
         />
       </div>
-      {move.error && <div className="mt-2 text-sm text-alarm">{t(complaint(move.error))}</div>}
+      {move.error && <div className="mt-2 text-sm text-alarm"><RequestProblem error={move.error} /></div>}
     </>
   )
 }

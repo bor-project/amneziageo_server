@@ -1,3 +1,5 @@
+import { RequestProblem } from "@/components/RequestProblem"
+import { AdminDetails } from "@/components/AdminDetails"
 import { CheckSpinner } from "@/components/CheckSpinner"
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
@@ -36,7 +38,7 @@ export function Dns() {
     <div className="mt-4 flex flex-col gap-4">
       {resolver.isPending && failed === null && <div className="text-sm text-muted">{t("page.loading")}</div>}
       {failed !== null && resolver.data === undefined && (
-        <div className="text-sm text-alarm">{t(complaint(failed))}</div>
+        <div className="text-sm text-alarm"><RequestProblem error={failed} /></div>
       )}
       {resolver.data && (
         <>
@@ -86,7 +88,13 @@ function Watch({ state, mayReadJournal }: { state: DnsState; mayReadJournal: boo
         </Box>
       </div>
 
-      {state.fault.length > 0 && <div className="text-sm text-alarm">{state.fault} {rechecking(report, "dns") && <CheckSpinner />}</div>}
+      {state.fault.length > 0 && (
+        <div role="alert" className="text-sm text-alarm">
+          {t(state.isRunning ? "dns.mappingFault" : "dns.serviceFault")} {t("dns.askAdmin")}
+          {rechecking(report, "dns") && <CheckSpinner />}
+          <AdminDetails text={t(state.isRunning ? "dns.mappingCheck" : "dns.serviceCheck") + " " + t("dns.routeVerify")} />
+        </div>
+      )}
       <DnsRouteFailures checking={rechecking(report, "routes")} failures={report?.dnsFailures ?? state.dnsFailures ?? []} mayReadJournal={mayReadJournal} />
     </div>
   )
@@ -160,7 +168,7 @@ function Editor({ settings, may }: { settings: ResolverSettings; may: boolean })
         </div>
         {trouble?.kind === "kept" && (
           <div className="sm:col-span-2">
-            <ResolverTrouble trouble={trouble} kept="dns.troubleKept" />
+            <ResolverTrouble trouble={trouble} />
           </div>
         )}
         <Count id="dns-port" caption={t("dns.port")} value={draft.port} onChange={(v) => set({ port: v })} />
@@ -203,7 +211,7 @@ function Editor({ settings, may }: { settings: ResolverSettings; may: boolean })
         <Count id="dns-max" caption={t("dns.maxTtl")} value={draft.maxTtl} onChange={(v) => set({ maxTtl: v })} />
       </Part>
 
-      {fault && <div className="text-sm text-alarm">{t(fault)}</div>}
+      {fault && <div className="text-sm text-alarm"><RequestProblem word={fault} /></div>}
 
       {may && kept !== null && (
         <div className={footer}>

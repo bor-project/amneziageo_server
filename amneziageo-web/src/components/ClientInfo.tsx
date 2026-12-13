@@ -1,14 +1,16 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import type { Inbound } from "@/api/clients"
 import { accessText } from "@/api/inboundAccess"
 import type { ReactNode } from "react"
 import { Link } from "react-router-dom"
-import { complaint } from "@/api/auth"
 import { useClientInfo, useClientStatistics, useResetClientTraffic } from "@/api/clientInfo"
 import type { ClientInformation } from "@/api/clientInfo"
 import { useFailure } from "@/api/failure"
 import { scopes } from "@/api/scopes"
 import { card, danger, fieldBox, label, secondary, toolRisky } from "@/components/styles"
+import { AccessFault } from "@/components/AccessFault"
+import { LimitWarning } from "@/components/ClientLimits"
 import { Dialog } from "@/components/Dialog"
 import { bytes, rate, span } from "@/format"
 import { useLanguage, useText } from "@/i18n"
@@ -51,17 +53,17 @@ export function ClientInfo({ id }: { id: number }) {
   const yes = (value: boolean) => t(value ? "action.yes" : "action.no")
 
   if (!data) {
-    return <div className="mt-4 text-sm text-muted" role={failed ? "alert" : undefined}>{failed ? t(complaint(failed)) : t("page.loading")}</div>
+    return <div className="mt-4 text-sm text-muted" role={failed ? "alert" : undefined}>{failed ? <RequestProblem error={failed} /> : t("page.loading")}</div>
   }
 
   const connection = data.connection
   const traffic = data.traffic
   const config = data.configuration
-  const reason = connection.reason === null ? null : (reasonWords[connection.reason] ? t(reasonWords[connection.reason]) : connection.reason)
+  const reason = connection.reason === null ? null : t(Object.hasOwn(reasonWords, connection.reason) ? reasonWords[connection.reason] : "error.clientStateUnknown")
 
   return (
     <div className="mt-4 flex min-w-0 flex-col gap-4" data-testid="client-info">
-      {failed !== null && <div role="alert" className="text-sm text-alarm">{t(complaint(failed))}</div>}
+      {failed !== null && <div role="alert" className="text-sm text-alarm"><RequestProblem error={failed} /></div>}
       <Section title={t("clientInfo.connection")} name="connection">
         <Facts>
           <Fact title={t("clientInfo.enabled")}>{yes(data.isEnabled)}</Fact>
@@ -109,7 +111,7 @@ export function ClientInfo({ id }: { id: number }) {
         )}
       </Section>
 
-      <Limits limits={data.limits} />
+      <Limits limits={data.limits} id={id} />
 
       <Section title={t("clientInfo.configuration")} name="configuration">
         <Facts>
@@ -161,12 +163,12 @@ function ResetTraffic({ id, name }: { id: number; name: string }) {
       <button type="button" className={danger} disabled={reset.isPending}
         onClick={() => reset.mutate(id, { onSuccess: () => setAsking(false) })}>{t("clientInfo.resetTraffic")}</button>
     </>}>
-      {reset.error !== null ? <span role="alert" className="text-alarm">{t(complaint(reset.error))}</span> : undefined}
+      {reset.error !== null ? <span role="alert" className="text-alarm"><RequestProblem error={reset.error} /></span> : undefined}
     </Dialog>}
   </>
 }
 
-function Limits({ limits }: { limits: ClientInformation["limits"] }) {
+function Limits({ limits, id }: { limits: ClientInformation["limits"]; id: number }) {
   const t = useText()
   const language = useLanguage()
   const state = limits.status
@@ -196,8 +198,7 @@ function Limits({ limits }: { limits: ClientInformation["limits"] }) {
         </>}
         {!enabled && limits.legacyDailyLimit > 0 && <Fact title={t("clientInfo.legacyDailyLimit")}>{bytes(t, limits.legacyDailyLimit)}</Fact>}
       </Facts>
-      {state && !state.applied && <div className="mt-3 text-sm text-warn">{t("trafficLimits.notApplied")}</div>}
-      {state?.error && <div className="mt-2 break-words text-sm text-alarm">{state.error}</div>}
+      {state && (!state.applied || state.error) && <LimitWarning id={id} />}
     </Section>
   )
 }
@@ -249,8 +250,8 @@ function Statistics({ id, state }: { id: number; state: ClientInformation["stati
           {data && Date.parse(data.bindingSince) > Date.parse(data.from) && <Fact title={t("clientInfo.dataSince")} hint={t("clientInfo.dataSinceHint")}>{new Date(data.bindingSince).toLocaleString(language)}</Fact>}
           {summary && summary.total > 0 && <Fact title={t("access.count")}>{summary.total.toLocaleString(language)}</Fact>}
         </Facts>
-        {fault && <div role="alert" className="mt-3 break-words text-sm text-alarm">{fault}</div>}
-        {query.error && <div role="alert" className="mt-3 text-sm text-alarm">{t(complaint(query.error))}</div>}
+        {fault && <div className="mt-3"><AccessFault fault={fault} /></div>}
+        {query.error && <div role="alert" className="mt-3 text-sm text-alarm"><RequestProblem error={query.error} /></div>}
         {query.isPending && valid && <Empty>{t("page.loading")}</Empty>}
         {summary?.total === 0 && <Empty>{t("clientInfo.noHistory")}</Empty>}
         {summary && summary.total > 0 && <>

@@ -1,5 +1,5 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useId, useState } from "react"
-import { complaint } from "@/api/auth"
 import { useFailure } from "@/api/failure"
 import { busy, useDeleteUpdateBackup, useRollbackUpdateBackup, useUpdate, useUpdateBackups } from "@/api/update"
 import type { UpdateBackup } from "@/api/update"
@@ -62,7 +62,7 @@ export function UpdateBackupCard({ manage }: { manage: boolean }) {
     <section aria-labelledby={heading} aria-busy={waiting} className={`p-4 ${card}`}>
       <h2 id={heading} className="text-sm font-medium text-ink">{t("update.backups.title")}</h2>
 
-      {error && <p role="alert" className="mt-3 text-sm text-alarm">{t(complaint(error))}</p>}
+      {error && <p role="alert" className="mt-3 text-sm text-alarm"><RequestProblem error={error} /></p>}
       {waiting && (
         <p role="status" className="mt-3 text-sm text-muted">
           {t(rollback.isPending ? "update.backups.starting" : "update.backups.deleting")}

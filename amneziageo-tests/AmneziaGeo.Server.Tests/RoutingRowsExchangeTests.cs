@@ -165,6 +165,10 @@ public class RoutingRowsExchangeTests
         Assert.Equal(row.Rules, Assert.Single(plan.Doc.Entries).Rules);
         var answer = await RoutingImport.ApplyAsync(plan, bench.Rules, bench.Presets, bench.Geo, default).ConfigureAwait(false);
         Assert.Single(answer.Refused);
+        var issue = Assert.Single(answer.Issues);
+        Assert.Equal("routing entry", issue.Kind);
+        Assert.Equal(row.Name, issue.Name);
+        Assert.Equal("duplicate-traffic-rule", issue.Code);
         Assert.Empty(await bench.Rules.TableAsync(default).ConfigureAwait(false));
     }
 

@@ -1,12 +1,11 @@
-import { CheckSpinner } from "@/components/CheckSpinner"
-import { complaint } from "@/api/auth"
+import { RequestProblem } from "@/components/RequestProblem"
+import { useEffect, useRef } from "react"
+import { useLocation } from "react-router-dom"
+import { FirewallWarnings } from "@/components/FirewallWarning"
 import { useOpenPort, useTunnelFirewall } from "@/api/firewall"
-import type { PortOwner, TunnelFirewallCheck } from "@/api/firewall"
-import { CopyCommand } from "@/components/CopyCommand"
+import type { PortOwner } from "@/api/firewall"
 import { secondary } from "@/components/styles"
 import { useText } from "@/i18n"
-import type { TextKey } from "@/i18n"
-import { shellWord } from "@/shell"
 
 export function TunnelFirewallAccess({
   id, owner, available, managed, staged, onStage,
@@ -22,12 +21,21 @@ export function TunnelFirewallAccess({
   const status = useTunnelFirewall(id)
   const open = useOpenPort()
   const blocked = status.data?.checks.filter((check) => check.state === "closed" || check.state === "no-user-allow") ?? []
-  if (!available && blocked.length === 0) {
+  const area = useRef<HTMLDivElement>(null)
+  const { hash } = useLocation()
+  const visible = available || blocked.length > 0 || status.isError
+  useEffect(() => {
+    if (hash === "#vpn-firewall" && visible) {
+      area.current?.focus()
+      area.current?.scrollIntoView({ block: "center" })
+    }
+  }, [hash, visible])
+  if (!visible) {
     return null
   }
 
   return (
-    <div className="space-y-2 sm:col-span-2">
+    <div ref={area} id="vpn-firewall" tabIndex={-1} className="space-y-2 sm:col-span-2">
       <div className="text-sm font-medium">{t("ports.vpnAccess")}</div>
       {(staged || managed) && (
         <div className="text-sm text-muted">{t(staged ? "ports.vpnOnSave" : "ports.vpnManaged")}</div>
@@ -39,45 +47,15 @@ export function TunnelFirewallAccess({
           {t(staged ? "ports.dontOpen" : open.isPending ? "ports.opening" : owner === null ? "ports.vpnOpenOnSave" : "ports.vpnOpen")}
         </button>
       )}
-      {open.isError && <div role="alert" className="text-sm text-alarm">{t(complaint(open.error))}</div>}
-      {blocked.length > 0 && (
-        <div>
-          <div className="mb-1 text-xs text-muted">{t("ports.vpnRuleHint")}</div>
-          <ul className="space-y-2 text-sm text-warn">
-            {blocked.map((check) => {
-              const command = commandFor(check)
-
-              return (
-                <li key={command} className="wrap-anywhere">
-                  {t(warningOf(check), {
-                    inbound: check.interface, source: check.source, destination: check.destination,
-                    protocol: check.protocol.toUpperCase(), port: check.port,
-                  })}
-                  {status.isFetching && <CheckSpinner />}
-                  <CopyCommand command={command} />
-                </li>
-              )
-            })}
-          </ul>
+      {open.isError && <div role="alert" className="text-sm text-alarm"><RequestProblem error={open.error} /></div>}
+      {status.isError && (
+        <div role="alert" className="text-sm text-alarm">
+          {t("ports.tunnelCheckFailed")} <button type="button" className="text-brand-ink hover:underline"
+            disabled={status.isFetching} onClick={() => void status.refetch()}>{t("ports.retry")}</button>
         </div>
       )}
+      <FirewallWarnings checks={blocked} checking={status.isFetching} allow={available && !managed ? owner ? "now" : "save" : undefined}
+        staged={staged} commands />
     </div>
   )
-}
-
-function warningOf(check: TunnelFirewallCheck): TextKey {
-  if (check.kind === "dns") {
-    return check.state === "closed" ? "ports.vpnDnsBlocked" : "ports.vpnDnsMissing"
-  }
-
-  return check.state === "closed" ? "ports.vpnForwardBlocked" : "ports.vpnForwardMissing"
-}
-
-function commandFor(check: TunnelFirewallCheck) {
-  const inbound = shellWord(check.interface)
-  const source = shellWord(check.source)
-  const destination = shellWord(check.destination)
-  return check.kind === "dns"
-    ? ["sudo", "ufw", "allow", "in", "on", inbound, "from", source, "to", destination, "port", check.port, "proto", shellWord(check.protocol)].join(" ")
-    : ["sudo", "ufw", "route", "allow", "in", "on", inbound, "out", "on", destination, "from", source].join(" ")
 }

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using AmneziaGeo.Server.Api.Dns;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Geo;
@@ -1035,7 +1036,10 @@ public sealed class DnsRoutingTests
 
         Assert.True(body.IsRunning);
         Assert.Empty(body.Fault);
-        Assert.Equal("error", Assert.Single(body.DnsFailures).Severity);
+        var failure = Assert.Single(body.DnsFailures);
+        Assert.Equal("error", failure.Severity);
+        var response = JsonSerializer.SerializeToElement(failure, JsonSerializerOptions.Web);
+        Assert.Equal("no-rule-dns", response.GetProperty("code").GetString());
         state.Stopped("port is taken");
         var stopped = DnsAnswers.Resolver(Settings, state, dns, plan).State;
         Assert.Equal("port is taken", stopped.Fault);

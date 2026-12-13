@@ -18,7 +18,7 @@ public sealed record DnsRouteFailure(
     string Severity,
     Guid? JournalReference)
 {
-    [JsonIgnore]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Code { get; init; }
 }
 

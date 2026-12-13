@@ -1,6 +1,7 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
-import { complaint, reason } from "@/api/auth"
+import { reason } from "@/api/auth"
 import { useBalancers } from "@/api/balancers"
 import { useClients } from "@/api/clients"
 import { useConfigs } from "@/api/configs"
@@ -93,7 +94,7 @@ export function RoutingTable() {
       <Find value={find} onChange={(value) => filter("find", value)} className="min-w-0 flex-[1_1_12rem] sm:max-w-64" />
     </RoutingToolbar>
     <div className={card}>
-      {failed !== null && <div className={alarmLine}>{t(complaint(failed))}</div>}
+      {failed !== null && <div className={alarmLine}><RequestProblem error={failed} /></div>}
       {entries.isPending && <div className="p-4 text-sm text-muted">{t("rules.loading")}</div>}
       {entries.data !== undefined && <Rows name="routing-entry-order" items={shown} keyOf={(one) => one.id}
         drag={may && find === "" && client === "" && inbound === "" && rule === "" ? { title: t("rules.drag"),
@@ -169,15 +170,15 @@ export function RoutingTable() {
           </div> },
         ]} />}
     </div>
-    {(move.error ?? place.error ?? toggle.error) != null && <div className="mt-2 text-sm text-alarm">{t(complaint(move.error ?? place.error ?? toggle.error))}</div>}
-    {!resetOpen && defaults.error !== null && <div className="mt-2 text-sm text-alarm">{t(complaint(defaults.error))}</div>}
+    {(move.error ?? place.error ?? toggle.error) != null && <div className="mt-2 text-sm text-alarm"><RequestProblem error={move.error ?? place.error ?? toggle.error} /></div>}
+    {!resetOpen && defaults.error !== null && <div className="mt-2 text-sm text-alarm"><RequestProblem error={defaults.error} /></div>}
     {resetOpen && <Dialog title={t("routing.resetDefaults")} onClose={() => { if (!defaults.isPending) setResetOpen(false) }} actions={<>
       <button type="button" className={secondary} disabled={defaults.isPending} onClick={() => setResetOpen(false)}>{t("rules.cancel")}</button>
       <button type="button" className={danger} disabled={defaults.isPending}
         onClick={() => void defaults.mutateAsync("reset").then(() => setResetOpen(false)).catch(() => undefined)}>{t("routing.resetDefaults")}</button>
     </>}>
       {t("routing.resetDefaultsQuestion")}
-      {defaults.error !== null && <div className="mt-2 text-alarm">{t(complaint(defaults.error))}</div>}
+      {defaults.error !== null && <div className="mt-2 text-alarm"><RequestProblem error={defaults.error} /></div>}
     </Dialog>}
     <details className="mt-5 border-t border-line pt-3"><summary className="w-fit cursor-pointer text-sm text-brand-ink">{t("tab.test")}</summary><RouteTest /></details>
     <RoutingExchange may={may} />

@@ -87,6 +87,7 @@ export interface DnsRouteFailure {
   }
   outbound: string | null
   servers: string[]
+  code?: string
   detail: string
   severity: "warning" | "error"
   journalReference: string | null

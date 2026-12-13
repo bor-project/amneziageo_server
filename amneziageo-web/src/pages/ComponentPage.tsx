@@ -1,10 +1,10 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import type { ReactNode } from "react"
 import { useChangeComponent, useComponents, useEmbedded } from "@/api/components"
 import type { ComponentRole, ComponentState, InstalledComponent } from "@/api/components"
 import { scopes } from "@/api/scopes"
 import { ComponentStatus } from "@/components/ComponentStatus"
 import { LinkedServers } from "./Servers"
-import { complaint } from "@/api/auth"
 import { Glyph } from "@/components/Glyph"
 import { card, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
@@ -81,7 +81,7 @@ function ComponentControls({
           </button>
         )}
       </section>
-      {fault !== null && <div className="text-sm text-alarm" role="alert">{t(complaint(fault))}</div>}
+      {fault !== null && <div className="text-sm text-alarm" role="alert"><RequestProblem error={fault} /></div>}
     </>
   )
 }

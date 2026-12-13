@@ -1,5 +1,7 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useEffect, useRef, useState } from "react"
-import axios from "axios"
+import { AdminDetails } from "@/components/AdminDetails"
+import { updateBlocker, updateCheck } from "@/components/updateAdvice"
 import { complaint } from "@/api/auth"
 import { useInstalled } from "@/api/components"
 import { useAwg, useSetAwg } from "@/api/awg"
@@ -48,7 +50,7 @@ export function Dashboard() {
       <div className="flex flex-col gap-4">
         <h1 className="text-2xl leading-10 font-semibold tracking-[-0.02em]">{t("nav.overview")}</h1>
         {failed !== null ? (
-          <div className="text-sm text-alarm">{t(complaint(failed))}</div>
+          <div className="text-sm text-alarm"><RequestProblem error={failed} /></div>
         ) : (
           <div className="text-sm text-muted">{t("page.loading")}</div>
         )}
@@ -68,7 +70,7 @@ export function Dashboard() {
   return (
     <div className="flex flex-col gap-4">
       <h1 className="text-2xl leading-10 font-semibold tracking-[-0.02em]">{t("nav.overview")}</h1>
-      {failed !== null && <div className="text-sm text-alarm">{t(complaint(failed))}</div>}
+      {failed !== null && <div className="text-sm text-alarm"><RequestProblem error={failed} /></div>}
 
       <Head data={data} version={health.data?.version} />
 
@@ -284,11 +286,11 @@ function Backup() {
         </div>
       )}
 
-      {backup.isError && <div className="text-sm text-alarm">{t(complaint(backup.error))}</div>}
+      {backup.isError && <div className="text-sm text-alarm"><RequestProblem error={backup.error} /></div>}
       {restore.isError && (
         <div className="text-sm text-alarm">
-          {t(complaint(restore.error))}
-          {told(restore.error).length > 0 && <div className="mt-0.5 text-xs text-muted">{told(restore.error)}</div>}
+          <RequestProblem error={restore.error} />
+          {complaint(restore.error) === "error.backupElsewhere" && <AdminDetails text={t("backup.admin")} />}
         </div>
       )}
 
@@ -312,17 +314,6 @@ function Backup() {
       )}
     </div>
   )
-}
-
-// Returns what the panel said about a refused backup.
-function told(error: unknown): string {
-  if (!axios.isAxiosError(error)) {
-    return ""
-  }
-
-  const said = (error.response?.data as { error?: string; message?: string } | undefined) ?? {}
-
-  return said.error === "backup-elsewhere" ? (said.message ?? "") : ""
 }
 
 function Head({ data, version }: { data: Overview; version?: string }) {
@@ -413,8 +404,8 @@ function AwgControl() {
         </>
       )}
 
-      {change.isError && <span className="text-alarm" role="alert">{t(complaint(change.error))}</span>}
-      {failed !== null && !change.isError && <span className="text-alarm" role="alert">{t(complaint(failed))}</span>}
+      {change.isError && <span className="text-alarm" role="alert"><RequestProblem error={change.error} /></span>}
+      {failed !== null && !change.isError && <span className="text-alarm" role="alert"><RequestProblem error={failed} /></span>}
 
       {confirm && (
         <Dialog
@@ -463,8 +454,7 @@ function Update() {
   }
 
   const latest = state.latest
-  const why =
-    fault === "error.updateBlocked" && state.blocker !== "" ? t(`update.blocker.${state.blocker}` as TextKey) : undefined
+  const problem = state.fault && updateCheck(t, state.fault.error, may)
 
   async function go(version: string) {
     setFault(null)
@@ -496,16 +486,18 @@ function Update() {
       )}
 
       {fault !== null && (
-        <span className="text-alarm" title={why}>
-          {t(fault)}
+        <span role="alert" className="min-w-0 text-alarm">
+          <RequestProblem word={fault} />
+          {fault === "error.updateBlocked" && <AdminDetails text={updateBlocker(t, state.blocker)} />}
         </span>
       )}
 
-      {check.isError && <span className="text-alarm">{t(complaint(check.error))}</span>}
+      {check.isError && <span className="text-alarm"><RequestProblem error={check.error} /></span>}
 
-      {state.fault && (
-        <span className="text-alarm" title={state.fault.message}>
-          {t("update.fault")}
+      {problem && !check.isError && (
+        <span role="alert" className="min-w-0 text-alarm">
+          {problem.message}
+          <AdminDetails text={problem.advice} />
         </span>
       )}
 
@@ -539,10 +531,16 @@ function Failed() {
 
   return (
     <div className="mt-3 flex items-start gap-2 border-t border-line pt-3 text-sm">
-      <details className="min-w-0 flex-1">
-        <summary className="cursor-pointer text-alarm">{t(run.rollback ? "update.rollbackFailed" : "update.failed", { version: run.to })}</summary>
-        <pre className="mt-2 max-h-64 overflow-auto text-xs whitespace-pre-wrap text-muted">{run.log.join("\n")}</pre>
-      </details>
+      <div className="min-w-0 flex-1">
+        <p role="alert" className="text-alarm">{t(run.rollback ? "update.rollbackFailed" : "update.failed", { version: run.to })}</p>
+        <AdminDetails text={t("update.inspect")} />
+        {run.log.length > 0 && (
+          <details>
+            <summary className="cursor-pointer text-muted">{t("update.log")}</summary>
+            <pre className="mt-2 max-h-64 overflow-auto text-xs whitespace-pre-wrap text-muted">{run.log.join("\n")}</pre>
+          </details>
+        )}
+      </div>
 
       {may && (
         <button

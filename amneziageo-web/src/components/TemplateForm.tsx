@@ -1,7 +1,7 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useLayoutEffect, useState } from "react"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
-import { complaint } from "@/api/auth"
 import { useEmbedded } from "@/api/components"
 import { useClients } from "@/api/clients"
 import { useDnsCheck, useResolver } from "@/api/dns"
@@ -202,7 +202,7 @@ export function TemplateForm({
               orderLabels={[t("templates.proxyEarlier"), t("templates.proxyLater")]}
               onChange={(keys) => put({ proxyIds: keys.map(Number) })}
             />
-            {proxies.error !== null && <div className="mt-2 text-sm text-alarm">{t(complaint(proxies.error))}</div>}
+            {proxies.error !== null && <div className="mt-2 text-sm text-alarm"><RequestProblem error={proxies.error} /></div>}
           </div>
         </Part>
       )}
@@ -267,7 +267,7 @@ export function TemplateForm({
         )}
 
         {preview.error !== null && (
-          <div className="text-xs text-alarm sm:col-span-2">{t(complaint(preview.error))}</div>
+          <div className="text-xs text-alarm sm:col-span-2"><RequestProblem error={preview.error} /></div>
         )}
 
         <div className="sm:col-span-2">
@@ -277,7 +277,7 @@ export function TemplateForm({
             value={draft.standIns}
             onChange={stand}
           />
-          {routesByName && <ResolverTrouble trouble={troubleOf(resolver)} kept="templates.troubleKept" />}
+          {routesByName && !readOnly && <ResolverTrouble trouble={troubleOf(resolver)} />}
         </div>
 
         <div className="sm:col-span-2">
@@ -351,8 +351,9 @@ export function TemplateForm({
       </Part>
 
       </fieldset>
+      {routesByName && readOnly && <ResolverTrouble trouble={troubleOf(resolver)} />}
 
-      {error !== null && error !== undefined && <div className="text-sm text-alarm">{t(complaint(error))}</div>}
+      {error !== null && error !== undefined && <div className="text-sm text-alarm"><RequestProblem error={error} /></div>}
 
       <div className={footer}>
         {activity ? (

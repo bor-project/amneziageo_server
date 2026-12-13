@@ -184,7 +184,6 @@ export function useImportConfig() {
 
 export interface Downed {
   error: string
-  message: string
   id: number
 }
 
@@ -197,8 +196,8 @@ export function downedOf(error: unknown): Downed | null {
 
   const said = error.response?.data as Partial<Downed> | undefined
 
-  return said !== undefined && downs.includes(said.error ?? "") && typeof said.id === "number"
-    ? { error: said.error ?? "", message: said.message ?? "", id: said.id }
+  return said?.error && downs.includes(said.error) && typeof said.id === "number"
+    ? { error: said.error, id: said.id }
     : null
 }
 
@@ -213,17 +212,6 @@ export function failure(t: Text, error: unknown): string {
     const overlap = error.response.data.conflict as ConfigSubnetOverlap | undefined
     if (overlap) return subnetOverlapText(t, overlap)
   }
-  if (axios.isAxiosError(error) && error.response?.data?.error === "config-change-pending") return t("error.configChangePending")
-  if (axios.isAxiosError(error) && error.response?.data?.error === "config-change-stale") return t("error.configChangeStale")
-  const downed = downedOf(error)
-  if (downed?.error === "raise-failed") {
-    return t("error.raiseFailed", { reason: downed.message })
-  }
-
-  if (downed?.error === "websocket-down") {
-    return t("error.webSocketDown", { reason: downed.message })
-  }
-
   return tunnelFault(t, error)
 }
 

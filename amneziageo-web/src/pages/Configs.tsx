@@ -1,7 +1,7 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { CheckSpinner } from "@/components/CheckSpinner"
 import { useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
-import { complaint } from "@/api/auth"
 import { useClients } from "@/api/clients"
 import { failure, useConfigs, useSwitchConfig } from "@/api/configs"
 import { findingsOf, useDnsConflicts } from "@/api/dns"
@@ -13,6 +13,7 @@ import { DnsMark } from "@/components/DnsMark"
 import { RowActions } from "@/components/RowActions"
 import { Rows } from "@/components/Rows"
 import { Find, Knob } from "@/components/fields"
+import { AdminDetails } from "@/components/AdminDetails"
 import { useOpening } from "@/components/opening"
 import { alarmBar, alarmLine, card } from "@/components/styles"
 import { useText } from "@/i18n"
@@ -64,7 +65,7 @@ export function Configs() {
         <div className="px-4 py-6 text-sm text-muted">{t("configs.loading")}</div>
       )}
       {failed !== null && (
-        <div className={all.length === 0 ? alarmLine : alarmBar}>{t(complaint(failed))}</div>
+        <div className={all.length === 0 ? alarmLine : alarmBar}><RequestProblem error={failed} /></div>
       )}
       {configs.isSuccess && all.length === 0 && (
         <div className="px-4 py-6 text-sm text-muted">{t("configs.empty")}</div>
@@ -198,6 +199,8 @@ function Closed({ one }: { one: Config }) {
           ? t("configs.closedBoth", { udp: closed[0], tcp: closed[1] })
           : t("configs.closedOne", { port: closed[0] })} {(udp.isFetching || tcp.isFetching) && <CheckSpinner />}
       </span>
+      {!able && <span>{t("admin.send")}
+        <AdminDetails text={t("configs.portClosed", { port: closed.join(", ") })} /></span>}
       {able && (
         <button
           type="button"
@@ -208,7 +211,7 @@ function Closed({ one }: { one: Config }) {
           {open.isPending ? t("ports.opening") : t("ports.open")}
         </button>
       )}
-      {open.isError && <span>{t(complaint(open.error))}</span>}
+      {open.isError && <span><RequestProblem error={open.error} /></span>}
     </span>
   )
 }

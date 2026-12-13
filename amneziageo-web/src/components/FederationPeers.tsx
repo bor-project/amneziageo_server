@@ -1,5 +1,5 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { Link, useSearchParams } from "react-router-dom"
-import { complaint } from "@/api/auth"
 import { useServerList } from "@/api/federation"
 import type { FederationDirection, FederationRole, RoleDirection, ServerSummary } from "@/api/federation"
 import { Find, Pick } from "@/components/fields"
@@ -22,7 +22,7 @@ export function FederationPeers({ find, manage }: { find: string, manage: boolea
   const shown = peers.data?.filter((peer) => peer.address.toLowerCase().includes(find.trim().toLowerCase())) ?? []
 
   return <>
-    {peers.error && <div role="alert" className="mb-4 text-sm text-alarm">{t(complaint(peers.error))}</div>}
+    {peers.error && <div role="alert" className="mb-4 text-sm text-alarm"><RequestProblem error={peers.error} /></div>}
     {shown.length > 0 && <section aria-label={t("federation.title")} className={`mb-4 ${card}`}>
       <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink">{t("federation.title")}</h2>
       <PeerTable peers={shown} manage={manage} routing />
@@ -34,7 +34,7 @@ export function PeerRows({ manage, role }: { manage: boolean, role?: FederationR
   const t = useText()
   const { data: all, error } = useServerList(manage)
   const peers = role ? all?.filter((peer) => peer.roles.some((item) => item.role === role)) : all
-  if (error) { return <p role="alert" className="p-4 text-sm text-alarm">{t(complaint(error))}</p> }
+  if (error) { return <p role="alert" className="p-4 text-sm text-alarm"><RequestProblem error={error} /></p> }
   if (!peers?.length) { return <p className="p-4 text-sm text-muted">{t(peers ? "outbounds.empty" : "apiTokens.loading")}</p> }
   return <PeerTable peers={peers} manage={manage} role={role} />
 }

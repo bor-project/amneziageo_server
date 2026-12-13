@@ -1,5 +1,5 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
-import { complaint } from "@/api/auth"
 import { useRoutingEntries } from "@/api/routingEntries"
 import { useRemoveTrafficRule, useTrafficRules } from "@/api/trafficRules"
 import { useTail } from "@/components/crumbs"
@@ -32,7 +32,7 @@ export function RuleRemove() {
         {entries.map((one) => <Link key={one.id} to={`/routing/rules/${one.id}/edit`} className="text-brand-ink">{one.name}</Link>)}
       </div>}
     </div>
-    {remove.error != null && <div className="text-sm text-alarm">{t(complaint(remove.error))}</div>}
+    {remove.error != null && <div className="text-sm text-alarm"><RequestProblem error={remove.error} /></div>}
     <div className="flex justify-end gap-2">
       <Link to={back} className={`flex h-10 items-center ${secondary}`}>{t("action.backToList")}</Link>
       <button type="button" className={danger} disabled={remove.isPending || entries.length > 0}

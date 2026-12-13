@@ -90,7 +90,7 @@ export function ClientConfig({ id, editable }: { id: number; editable: boolean }
   }
 
   function why(code: string, detail: string): string {
-    return certificateWhy(code, detail, t, language) ?? code
+    return certificateWhy(code, detail, t, language) ?? t("services.certificateUntrusted")
   }
 
   function note(kind: Kind) {

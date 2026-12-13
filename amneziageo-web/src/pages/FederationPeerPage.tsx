@@ -1,3 +1,4 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useRef, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
@@ -115,7 +116,7 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
     <article className={`@container divide-y divide-line ${card}`}>
       <PeerRow title={t("clientInfo.connection")} icon="server">
         <Address address={peer.address} />
-        {!removeOpen && change.error && <p role="alert" className="text-sm text-alarm">{t(complaint(change.error))}</p>}
+        {!removeOpen && change.error && <p role="alert" className="text-sm text-alarm"><RequestProblem error={change.error} /></p>}
         <PeerFields>
           <div>
             <div className="flex min-h-5 flex-wrap items-center justify-between gap-x-2 text-xs text-muted">
@@ -199,7 +200,7 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
     </>}>
       <p className="break-all">{peer.address}</p>
       {peer.roles.length > 1 && <p className="mt-2">{t("federation.removeAll")}</p>}
-      {change.error && <p role="alert" className="mt-2 text-alarm">{t(complaint(change.error))}</p>}
+      {change.error && <p role="alert" className="mt-2 text-alarm"><RequestProblem error={change.error} /></p>}
     </Dialog>}
   </div>
 }

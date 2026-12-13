@@ -1,3 +1,4 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
@@ -52,7 +53,7 @@ function Settings({ part }: { part: Side }) {
 
   if (panel.data === undefined) {
     return failed !== null ? (
-      <div className="mt-4 text-sm text-alarm">{t(complaint(failed))}</div>
+      <div className="mt-4 text-sm text-alarm"><RequestProblem error={failed} /></div>
     ) : (
       <div className="mt-4 text-sm text-muted">{t("page.loading")}</div>
     )
@@ -246,7 +247,7 @@ function Editor({ settings, may, managesUpdates, part }: { settings: Panel; may:
               value={update.data.channel}
               disabled={!managesUpdates || selectChannel.isPending || busy(update.data)}
               onChange={(channel) => selectChannel.mutate(channel as UpdateChannel)}
-              note={updateFault !== null && <span className="text-alarm">{t(complaint(updateFault))}</span>}
+              note={updateFault !== null && <span className="text-alarm"><RequestProblem error={updateFault} /></span>}
             >
               <option value="stable">{t("channel.stable")}</option>
               <option value="beta">{t("channel.beta")}</option>
@@ -341,7 +342,7 @@ function Editor({ settings, may, managesUpdates, part }: { settings: Panel; may:
         </>
       )}
 
-      {fault !== null && <div className="text-sm text-alarm">{t(fault)}</div>}
+      {fault !== null && <div className="text-sm text-alarm"><RequestProblem word={fault} /></div>}
 
       <div className={footer}>
         <button

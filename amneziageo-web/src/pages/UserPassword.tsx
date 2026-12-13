@@ -1,6 +1,6 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { useNavigate, useParams } from "react-router-dom"
-import { complaint } from "@/api/auth"
 import { fresh, useSetPassword } from "@/api/users"
 import { useTail } from "@/components/crumbs"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
@@ -58,7 +58,7 @@ export function UserPassword() {
         </div>
       </Part>
 
-      {set.error !== null && <div className="text-sm text-alarm">{t(complaint(set.error))}</div>}
+      {set.error !== null && <div className="text-sm text-alarm"><RequestProblem error={set.error} /></div>}
 
       <div className={footer}>
         <button type="button" onClick={cancel} disabled={!edited || set.isPending} className={secondary}>

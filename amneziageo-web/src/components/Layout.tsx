@@ -1,9 +1,10 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useQuery } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { useInstallation } from "@/api/components"
 import { scopes } from "@/api/scopes"
-import { complaint, signOut, whoAmI } from "@/api/auth"
+import { signOut, whoAmI } from "@/api/auth"
 import { useHealth } from "@/api/health"
 import { usePanel } from "@/api/panel"
 import { queryClient } from "@/api/queryClient"
@@ -196,7 +197,7 @@ function AvailablePage() {
   }
   if (!applicable(needs, catalog)) {
     if (catalog.error) {
-      return <p role="alert" className="text-sm text-alarm">{t(complaint(catalog.error))}</p>
+      return <p role="alert" className="text-sm text-alarm"><RequestProblem error={catalog.error} /></p>
     }
     return <Navigate to={item || !holds(user, scopes.readState) ? "/settings" : "/settings/servers"} replace />
   }

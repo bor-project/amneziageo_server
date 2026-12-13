@@ -1,6 +1,6 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import type { Obfuscation, useQuicProfile } from "@/api/configs"
 import { useRef } from "react"
-import { complaint } from "@/api/auth"
 import { Count, Flag, Hinted, Line, Pick, Regenerate } from "@/components/fields"
 import { headerProtectionChange } from "@/components/headerProtection"
 import { useText } from "@/i18n"
@@ -195,7 +195,7 @@ function CpsFields({ id, cover, profile, onChange }: {
         disabled={profile.isPending}
         onChange={(value) => void select(value)}
         note={profile.isError
-          ? <div role="alert" className="mt-1 text-xs text-alarm">{t(complaint(profile.error))}</div>
+          ? <div role="alert" className="mt-1 text-xs text-alarm"><RequestProblem error={profile.error} /></div>
           : undefined}
         wide
       >

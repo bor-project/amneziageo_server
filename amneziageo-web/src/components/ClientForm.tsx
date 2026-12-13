@@ -1,3 +1,4 @@
+import { RequestDetails, RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { CopyField } from "@/components/CopyField"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
@@ -340,7 +341,7 @@ export function ClientForm({
               orderLabels={[t("templates.proxyEarlier"), t("templates.proxyLater")]}
               onChange={proxyIds === null ? undefined : (keys) => put({ proxyIds: keys.map(Number) })}
             />
-            {proxies.error !== null && <div className="mt-2 text-sm text-alarm">{t(complaint(proxies.error))}</div>}
+            {proxies.error !== null && <div className="mt-2 text-sm text-alarm"><RequestProblem error={proxies.error} /></div>}
           </div>
         </Part>
       )}
@@ -377,7 +378,7 @@ export function ClientForm({
           faults={limits.faults}
           readOnly={limitsLoading}
         />
-        {draft.templateId === null && defaults.error !== null && <div className="text-sm text-alarm sm:col-span-2">{t(complaint(defaults.error))}</div>}
+        {draft.templateId === null && defaults.error !== null && <div className="text-sm text-alarm sm:col-span-2"><RequestProblem error={defaults.error} /></div>}
         {!limitsOn && (
           <Line
             id="client-limit"
@@ -415,7 +416,9 @@ export function ClientForm({
       </Part>
 
       {(accessFault || error !== null && error !== undefined) && (
-        <div role="alert" className="text-sm text-alarm">{error !== null && error !== undefined ? tunnelFault(t, error) : t("inbound.notApplied")}</div>
+        <div role="alert" className="text-sm text-alarm">{error !== null && error !== undefined ? tunnelFault(t, error) : t("inbound.notApplied")}
+          <RequestDetails error={error} code={accessFault && !error ? "inbound-access-not-applied" : undefined} />
+        </div>
       )}
 
       <div className={footer}>

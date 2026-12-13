@@ -1,7 +1,7 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
-import { complaint } from "@/api/auth"
 import { usePresets } from "@/api/presets"
 import type { PresetDraft } from "@/api/presets"
 import { useDefaultTemplate, useTemplates } from "@/api/templates"
@@ -173,7 +173,7 @@ export function PresetForm({
         </div>
       </Part>
 
-      {error !== null && error !== undefined && <div className="text-sm text-alarm">{t(complaint(error))}</div>}
+      {error !== null && error !== undefined && <div className="text-sm text-alarm"><RequestProblem error={error} /></div>}
 
       <div className={footer}>
         {onRemove !== undefined && (

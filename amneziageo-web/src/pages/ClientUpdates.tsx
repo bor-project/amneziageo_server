@@ -1,3 +1,4 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { CheckSpinner } from "@/components/CheckSpinner"
 import { useState } from "react"
 import { useEditorExit } from "@/components/EditorExit"
@@ -16,11 +17,13 @@ import { useEmbedded } from "@/api/components"
 import { useConfigs } from "@/api/configs"
 import { useFailure } from "@/api/failure"
 import { scopes } from "@/api/scopes"
+import { AdminDetails } from "@/components/AdminDetails"
+import { ReleaseStorage } from "@/components/ReleaseStorage"
 import { ReleaseList } from "@/components/ReleaseList"
 import { ReleaseSync } from "@/components/ReleaseSync"
 import { Count, Flag, Line, Part, Regenerate, Shown, Switch } from "@/components/fields"
 import { socketFault } from "@/components/ports"
-import { footer, label, note, primary, secondary } from "@/components/styles"
+import { footer, label, primary, secondary } from "@/components/styles"
 import { bytes } from "@/format"
 import { useText } from "@/i18n"
 import type { TextKey } from "@/i18n"
@@ -39,7 +42,7 @@ export function ClientUpdates() {
 
   if (updates.data === undefined) {
     return failed !== null ? (
-      <div className="mt-4 text-sm text-alarm">{t(complaint(failed))}</div>
+      <div className="mt-4 text-sm text-alarm"><RequestProblem error={failed} /></div>
     ) : (
       <div className="mt-4 text-sm text-muted">{t("page.loading")}</div>
     )
@@ -68,6 +71,8 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
   const tokenMissing = !owned && saved.source !== address && draft.token.length === 0
   const refused = fault ?? (kept === null && settings.fault.length > 0 ? reason(settings.fault) : null)
   const live = kept === null && settings.isEnabled
+  const problem = refused === "error.updatesDirectory" ? "clientUpdates.storageAdmin"
+    : refused === "error.updatesFailed" ? "clientUpdates.startAdmin" : null
 
   function set(change: Partial<ClientUpdateDraft>) {
     const next = { ...draft, ...change }
@@ -153,7 +158,7 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
               placeholder={settings.defaultDirectory}
               onChange={(directory) => set({ directory })}
             />
-            {live && settings.source === own && <StoreLine settings={settings} />}
+            {live && settings.status && !problem && <ReleaseStorage status={settings.status} />}
           </div>
 
           <Count
@@ -228,12 +233,14 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
             <button
               type="button"
               className={secondary}
-              disabled={!live || settings.source !== address || check.isPending}
-              onClick={() => void check.mutateAsync()}
+              disabled={!may || !live || settings.source !== address || check.isPending}
+              onClick={() => check.mutate()}
             >
               {check.isPending ? t("clientUpdates.checking") : t("clientUpdates.check")}
             </button>
-            {live && settings.source === address && <ServiceLine settings={settings} checking={check.isPending || save.isPending} />}
+            {live && settings.source === address && (check.isError
+              ? <div role="alert" className="text-sm text-alarm"><RequestProblem error={check.error} /></div>
+              : <ServiceLine settings={settings} checking={check.isPending || save.isPending} />)}
           </div>
 
           <div className="sm:col-span-2">
@@ -290,9 +297,9 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
       </Part>
 
       {refused !== null && (
-        <div className="text-sm text-alarm">
+        <div role="alert" className="text-sm text-alarm">
           {t(refused)}
-          {kept === null && settings.detail.length > 0 && <span className="text-muted"> ({settings.detail})</span>}
+          {problem && <AdminDetails text={t(problem)} />}
         </div>
       )}
 
@@ -319,36 +326,25 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
   )
 }
 
-// The room and the access of the directory of the store of the panel.
-function StoreLine({ settings }: { settings: Settings }) {
-  const t = useText()
-  const status = settings.status
-  if (status === null) {
-    return null
-  }
-
-  if (!status.writable) {
-    return <div className="mt-1 text-xs text-alarm">{`✗ ${status.fault}`}</div>
-  }
-
-  return (
-    <div className={note}>
-      {`${t("clientUpdates.free", { size: bytes(t, status.freeBytes) })} · `}
-      <span className="text-good">✓</span>
-      {` ${t("clientUpdates.writable")}`}
-    </div>
-  )
-}
-
 // Whether the service apart answered when it was last asked, and what it holds.
 function ServiceLine({ settings, checking }: { settings: Settings; checking: boolean }) {
   const t = useText()
   if (settings.addressFault.length > 0) {
-    return <span className="pb-2 text-sm text-alarm">{`✗ ${t("clientUpdates.silent", { why: settings.addressFault })}`} {checking && <CheckSpinner />}</span>
+    const denied = settings.addressFault === "the service did not take the token"
+    return (
+      <div role="alert" className="min-w-0 pb-2 text-sm text-alarm">
+        {t(denied ? "clientUpdates.denied" : "clientUpdates.silent")} {checking && <CheckSpinner />}
+        {!denied && <AdminDetails text={t("clientUpdates.remoteAdmin")} />}
+      </div>
+    )
   }
 
   if (settings.status === null) {
     return null
+  }
+
+  if (!settings.status.writable) {
+    return <ReleaseStorage status={settings.status} />
   }
 
   return (

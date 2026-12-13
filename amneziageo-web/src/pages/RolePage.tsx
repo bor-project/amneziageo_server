@@ -1,7 +1,7 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { Navigate, useNavigate, useParams } from "react-router-dom"
 import { useApiTokens } from "@/api/apiTokens"
-import { complaint } from "@/api/auth"
 import { useAddRole, useChangeRole, useRoles } from "@/api/roles"
 import { useUsers } from "@/api/users"
 import { useTail } from "@/components/crumbs"
@@ -76,7 +76,7 @@ function NewRole() {
         </div>
       </Part>
 
-      {add.error !== null && <div className="text-sm text-alarm">{t(complaint(add.error))}</div>}
+      {add.error !== null && <div className="text-sm text-alarm"><RequestProblem error={add.error} /></div>}
 
       <div className={footer}>
         <button type="button" onClick={cancel} disabled={!edited || add.isPending} className={secondary}>
@@ -181,7 +181,7 @@ function HeldRole({ name }: { name: string }) {
         </div>
       </Part>
 
-      {change.error !== null && <div className="text-sm text-alarm">{t(complaint(change.error))}</div>}
+      {change.error !== null && <div className="text-sm text-alarm"><RequestProblem error={change.error} /></div>}
 
       <div className={footer}>
         {!builtin && (

@@ -1,6 +1,6 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
-import { complaint } from "@/api/auth"
 import { useRoles } from "@/api/roles"
 import { fresh, useAddUser, useChangeUser, useUsers } from "@/api/users"
 import { useTail } from "@/components/crumbs"
@@ -117,7 +117,7 @@ function NewUser() {
         )}
       </Part>
 
-      {add.error !== null && <div className="text-sm text-alarm">{t(complaint(add.error))}</div>}
+      {add.error !== null && <div className="text-sm text-alarm"><RequestProblem error={add.error} /></div>}
 
       <div className={footer}>
         <button type="button" onClick={cancel} disabled={!edited || add.isPending} className={secondary}>
@@ -238,7 +238,7 @@ function HeldUser({ name }: { name: string }) {
         )}
       </Part>
 
-      {change.error !== null && <div className="text-sm text-alarm">{t(complaint(change.error))}</div>}
+      {change.error !== null && <div className="text-sm text-alarm"><RequestProblem error={change.error} /></div>}
 
       <div className={footer}>
         <button

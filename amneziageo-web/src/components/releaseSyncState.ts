@@ -15,3 +15,11 @@ export function releaseSyncState(status: SyncStatus, pending: SyncAction | undef
     last: running ? null : status.last,
   }
 }
+
+const installer = /^v\d+(\.\d+){3}(-(beta|test)\.\d+)?:amneziageo[-_.\da-z]+\.(apk|deb|exe)$/i
+const authority = /^(?:[a-z\d.-]+|\[[a-f\d:]+\])(?::\d{1,5})?$/i
+
+export function syncAdvice(advice: string, ids: string[], sources: string[]) {
+  const details = ids.filter((id) => installer.test(id) || (sources.includes(id) && authority.test(id)))
+  return [advice, ...new Set(details)].join("\n")
+}

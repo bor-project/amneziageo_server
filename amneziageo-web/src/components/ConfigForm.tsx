@@ -1,3 +1,4 @@
+import { RequestDetails } from "@/components/RequestProblem"
 import { useRef, useState } from "react"
 import { TunnelFirewallAccess } from "@/components/TunnelFirewallAccess"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
@@ -335,7 +336,7 @@ export function ConfigForm({
         )}
       </Part>
 
-      {proxy.length > 0 && <div className="text-sm text-alarm">{proxy}</div>}
+      {proxy.length > 0 && <div className="text-sm text-alarm">{proxy}<RequestDetails error={error} code={faultOf} /></div>}
 
       <Part title={t("configs.clients")}>
         {self !== undefined && (
@@ -494,7 +495,7 @@ export function ConfigForm({
         </Part>
       )}
 
-      {said.length > 0 && proxy.length === 0 && <div className="text-sm text-alarm">{said}</div>}
+      {said.length > 0 && proxy.length === 0 && <div className="text-sm text-alarm">{said}<RequestDetails error={error} code={faultOf} /></div>}
 
       <div className={footer}>
         {onRemove !== undefined && (

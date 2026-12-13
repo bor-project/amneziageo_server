@@ -1,5 +1,5 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
-import { complaint } from "@/api/auth"
 import { usePresets, useRemovePreset } from "@/api/presets"
 import { useDefaultTemplate, useTemplates } from "@/api/templates"
 import { useTail } from "@/components/crumbs"
@@ -50,7 +50,7 @@ export function PresetRemove() {
         )}
       </div>
 
-      {remove.error !== null && <div className="text-sm text-alarm">{t(complaint(remove.error))}</div>}
+      {remove.error !== null && <div className="text-sm text-alarm"><RequestProblem error={remove.error} /></div>}
 
       <div className="flex justify-end gap-2">
         <Link to={back} className={`flex h-10 items-center ${secondary}`}>

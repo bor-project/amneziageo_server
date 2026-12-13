@@ -1,5 +1,5 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { Link } from "react-router-dom"
-import { complaint } from "@/api/auth"
 import { useInstallation } from "@/api/components"
 import { Caret, Glyph } from "@/components/Glyph"
 import { applicable, settingsBlocks } from "@/components/menu"
@@ -28,7 +28,7 @@ export function SettingsCatalog() {
     <div className="mt-4 grid gap-4 sm:grid-cols-2">
       {catalog.error !== null && (
         <div className="text-sm text-alarm sm:col-span-2" role="alert">
-          {t(complaint(catalog.error))}
+          <RequestProblem error={catalog.error} />
         </div>
       )}
       {blocks.map((block) => (

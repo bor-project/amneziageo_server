@@ -1,3 +1,4 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
@@ -19,7 +20,7 @@ import {
   slotsOf,
   useClientRelease,
 } from "@/api/clientUpdates"
-import type { FileFault, ReleaseChannel, ReleaseDetails, ReleaseSlot } from "@/api/clientUpdates"
+import type { ReleaseChannel, ReleaseDetails, ReleaseSlot } from "@/api/clientUpdates"
 import { useFailure } from "@/api/failure"
 import { useTail } from "@/components/crumbs"
 import { useEditorExit } from "@/components/EditorExit"
@@ -27,19 +28,11 @@ import { Line, Part, Pick, Shown } from "@/components/fields"
 import { card, fieldBox, footer, primary, quiet, secondary } from "@/components/styles"
 import { bytes } from "@/format"
 import { useText } from "@/i18n"
-import type { Text, TextKey } from "@/i18n"
+import type { Text } from "@/i18n"
+import { releaseFileProblem } from "@/components/updateAdvice"
 import { useSpot } from "@/store/spots"
 
 const archiveKey = "archive"
-
-const faultWords: Record<string, TextKey> = {
-  format: "releases.notFormat",
-  arch: "releases.builtFor",
-  package: "releases.packageIs",
-  control: "releases.noControl",
-  libraries: "releases.noLibraries",
-  unreadable: "releases.unreadable",
-}
 
 export function ClientReleasePage() {
   const t = useText()
@@ -49,7 +42,7 @@ export function ClientReleasePage() {
 
   if (tag !== undefined && release.data === undefined) {
     return failed !== null ? (
-      <div className="mt-4 text-sm text-alarm">{t(complaint(failed))}</div>
+      <div className="mt-4 text-sm text-alarm"><RequestProblem error={failed} /></div>
     ) : (
       <div className="mt-4 text-sm text-muted">{t("releases.loading")}</div>
     )
@@ -428,7 +421,7 @@ function State({
 }
 
 function nameFault(t: Text, slot: ReleaseSlot, file: File | undefined): string | null {
-  return file === undefined || file.name === slot.name ? null : t("releases.badName", { name: file.name })
+  return file === undefined || file.name === slot.name ? null : t("releases.badName", { name: slot.name })
 }
 
 function fromFault(t: Text, slot: ReleaseSlot, from: string | undefined): string | null {
@@ -441,16 +434,10 @@ function fromFault(t: Text, slot: ReleaseSlot, from: string | undefined): string
 function refusal(t: Text, error: unknown): string {
   const file = fileFault(error)
   if (file !== null) {
-    return faultText(t, file)
+    return releaseFileProblem(t, file)
   }
 
   return t(complaint(error))
-}
-
-function faultText(t: Text, file: FileFault): string {
-  const word = faultWords[file.reason]
-
-  return word ? t(word, { found: file.found, wanted: file.wanted }) : t("error.badReleaseFile")
 }
 
 // What changes about a release that is there: its channel, its description and where its patches start.

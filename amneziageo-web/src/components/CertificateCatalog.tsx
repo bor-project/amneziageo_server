@@ -1,3 +1,4 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import type { ReactNode } from "react"
 import axios from "axios"
@@ -61,7 +62,7 @@ export function CertificateCatalog({ panelPort }: { panelPort: number }) {
           <button type="button" className={tool} onClick={() => open({ kind: "files" })}>{t("certificate.addFiles")}</button>
           <button type="button" className={tool} onClick={() => open({ kind: "issue" })}>{t("certificate.issue")}</button>
         </div>
-        {failure !== null && <p className="text-sm text-alarm sm:col-span-2" role="alert">{t(complaint(failure))}</p>}
+        {failure !== null && <p className="text-sm text-alarm sm:col-span-2" role="alert"><RequestProblem error={failure} /></p>}
         {catalog.isPending && <p className="text-sm text-muted sm:col-span-2">{t("page.loading")}</p>}
         {catalog.isSuccess && certificates.length === 0 && <p className="text-sm text-muted sm:col-span-2">{t("certificate.emptyCatalog")}</p>}
         {certificates.length > 0 && (
@@ -361,7 +362,7 @@ function CertificateDetailsDialog({ item, close }: { item: CatalogCertificate; c
     <Dialog title={item.name} onClose={close} actions={
       <button type="button" className={secondary} onClick={close}>{t("certificate.close")}</button>
     }>
-      {failure !== null && <p className="text-sm text-alarm" role="alert">{t(complaint(failure))}</p>}
+      {failure !== null && <p className="text-sm text-alarm" role="alert"><RequestProblem error={failure} /></p>}
       {details.isPending && <p className="text-sm text-muted">{t("page.loading")}</p>}
       {leaf && (
         <>
@@ -376,7 +377,7 @@ function CertificateDetailsDialog({ item, close }: { item: CatalogCertificate; c
           </div>
         </>
       )}
-      {download.isError && <p className="text-sm text-alarm" role="alert">{t(complaint(download.error))}</p>}
+      {download.isError && <p className="text-sm text-alarm" role="alert"><RequestProblem error={download.error} /></p>}
     </Dialog>
   )
 }

@@ -1,3 +1,4 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { complaint } from "@/api/auth"
@@ -118,7 +119,7 @@ export function Clients() {
         <div className="px-4 py-6 text-sm text-muted">{t("clients.loading")}</div>
       )}
       {failed !== null && (
-        <div className={all.length === 0 ? alarmLine : alarmBar}>{t(complaint(failed))}</div>
+        <div className={all.length === 0 ? alarmLine : alarmBar}><RequestProblem error={failed} /></div>
       )}
       {clients.isSuccess && all.length === 0 && (
         <div className="px-4 py-6 text-sm text-muted">{t("clients.empty")}</div>

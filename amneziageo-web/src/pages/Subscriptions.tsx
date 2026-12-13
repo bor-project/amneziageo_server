@@ -1,3 +1,4 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { useEditorExit } from "@/components/EditorExit"
 import { complaint, reason } from "@/api/auth"
@@ -32,7 +33,7 @@ export function Subscriptions() {
 
   if (subscription.data === undefined) {
     return failed !== null ? (
-      <div className="mt-4 text-sm text-alarm">{t(complaint(failed))}</div>
+      <div className="mt-4 text-sm text-alarm"><RequestProblem error={failed} /></div>
     ) : (
       <div className="mt-4 text-sm text-muted">{t("page.loading")}</div>
     )
@@ -269,7 +270,7 @@ function Editor({ settings, may }: { settings: Subscription; may: boolean }) {
         </Part>
       )}
 
-      {refused !== null && <div className="text-sm text-alarm">{t(refused)}</div>}
+      {refused !== null && <div className="text-sm text-alarm"><RequestProblem word={refused} /></div>}
 
       <div className={footer}>
         <button

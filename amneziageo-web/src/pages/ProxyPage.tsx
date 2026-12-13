@@ -1,3 +1,4 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import axios from "axios"
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
@@ -145,7 +146,7 @@ function ProxyForm({ start, restart }: { start: TransportProxy; restart: () => v
       <Line id="proxy-server-name" preview={t("proxies.help.serverName")} caption={t("proxies.serverName")} value={draft.serverName} fault={fault("serverName")} onChange={(serverName) => put({ serverName })} />
       <Line id="proxy-pin" preview={t("proxies.help.pin")} caption={t("proxies.pin")} value={draft.pin} fault={fault("pin")} onChange={(pin) => put({ pin })} />
     </Part>
-    {save.error !== null && !server?.field && <div className="text-sm text-alarm">{t(complaint(save.error))}</div>}
+    {save.error !== null && !server?.field && <div className="text-sm text-alarm"><RequestProblem error={save.error} /></div>}
     <div className={footer}>
       {start.id > 0 && <Link to={`/proxies/${start.id}/delete`} className={`mr-auto ${danger}`}>{t("geo.remove")}</Link>}
       <button type="button" className={secondary} disabled={!edited || save.isPending} onClick={() => { save.reset(); restart() }}>{t("geo.cancel")}</button>
@@ -168,7 +169,7 @@ export function ProxyRemove() {
   if (held === undefined) { return all.isPending ? null : <Navigate to={back} replace /> }
   return <div className="mt-4 flex flex-col gap-4">
     <h2 className="text-[22px] font-semibold">{t("proxies.remove", { name: held.displayName || held.name })}</h2>
-    {remove.error !== null && <div className="text-sm text-alarm">{t(complaint(remove.error))}</div>}
+    {remove.error !== null && <div className="text-sm text-alarm"><RequestProblem error={remove.error} /></div>}
     <div className="flex justify-end gap-2"><Link className={secondary} to={back}>{t("action.backToList")}</Link>
       <button type="button" className={danger} disabled={remove.isPending} onClick={() => void remove.mutateAsync(held.id).then(() => navigate(back))}>{t("geo.remove")}</button>
     </div>
