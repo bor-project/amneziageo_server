@@ -1,4 +1,4 @@
-export type DiagnosticTab = "services" | "events" | "connections"
+export type DiagnosticTab = "services" | "events" | "connections" | "boot"
 
 export function diagnosticTabs(readState: boolean, manageAccess: boolean, vpn: boolean): DiagnosticTab[] {
   const tabs: DiagnosticTab[] = []
@@ -10,6 +10,7 @@ export function diagnosticTabs(readState: boolean, manageAccess: boolean, vpn: b
     if (vpn) {
       tabs.push("connections")
     }
+    tabs.push("boot")
   }
   return tabs
 }

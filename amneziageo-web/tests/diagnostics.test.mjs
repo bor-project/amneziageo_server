@@ -6,10 +6,10 @@ import { serviceInstalled } from "../src/components/serviceWords.ts"
 const all = diagnosticTabs(true, true, true)
 
 test("diagnostics separate state readers from journal managers", () => {
-  assert.deepEqual(all, ["services", "events", "connections"])
+  assert.deepEqual(all, ["services", "events", "connections", "boot"])
   assert.deepEqual(diagnosticTabs(true, false, true), ["services"])
-  assert.deepEqual(diagnosticTabs(false, true, true), ["events", "connections"])
-  assert.deepEqual(diagnosticTabs(false, true, false), ["events"])
+  assert.deepEqual(diagnosticTabs(false, true, true), ["events", "connections", "boot"])
+  assert.deepEqual(diagnosticTabs(false, true, false), ["events", "boot"])
   assert.deepEqual(diagnosticTabs(false, false, true), [])
   assert.equal(diagnosticTab(new URLSearchParams(), all), "services")
   assert.equal(diagnosticTab(new URLSearchParams("entry=abc"), diagnosticTabs(true, false, true)), "services")
@@ -48,4 +48,11 @@ test("a stale service report cannot reactivate removed role failures", () => {
   assert.deepEqual(visible("amnezia"), ["panel", "endpoint", "dns", "certificate"])
   assert.deepEqual(visible("proxy"), ["panel", "proxy", "certificate"])
   assert.deepEqual(visible("subscriptions", "updates"), ["panel", "subscription", "updates", "certificate"])
+})
+
+test("host boot link is restricted to users with access management", () => {
+  const boot = new URLSearchParams("tab=boot")
+  assert.equal(diagnosticTab(boot, all), "boot")
+  assert.equal(diagnosticTab(boot, diagnosticTabs(false, true, false)), "boot")
+  assert.equal(diagnosticTab(boot, diagnosticTabs(true, false, true)), "services")
 })
