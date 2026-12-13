@@ -13,23 +13,37 @@ internal sealed partial class ComponentRuntime
     private readonly SemaphoreSlim _changes = new(1);
     private readonly string _socket;
     private readonly bool _container;
+    private readonly bool _localOnly;
     private readonly LocalComponents _local;
 
     /// <summary>
     /// ctor
     /// </summary>
     public ComponentRuntime(UpdateOptions options, LocalComponents local)
+        : this(options, local, Environment.GetEnvironmentVariable)
+    {
+    }
+
+    /// <summary>
+    /// ctor
+    /// </summary>
+    internal ComponentRuntime(UpdateOptions options, LocalComponents local, Func<string, string?> variable)
     {
         _local = local;
         _socket = options.Docker;
-        _container = UpdateModes.Detect(AppContext.BaseDirectory, File.Exists,
-            Environment.GetEnvironmentVariable(UpdateModes.ContainerVariable)) == UpdateModes.Docker;
+        _container = UpdateModes.Detect(AppContext.BaseDirectory, File.Exists, variable(UpdateModes.ContainerVariable)) == UpdateModes.Docker;
+        _localOnly = _container && !string.IsNullOrEmpty(variable("AMNEZIAGEO_INSTANCE"));
     }
 
     internal bool EmbeddedProxy => _local.Roles.Proxy;
 
     public async Task<ComponentCatalog> ReadAsync(CancellationToken ct)
     {
+        if (_localOnly)
+        {
+            return _local.Catalog;
+        }
+
         if (!_container)
         {
             return (await HostAsync().ConfigureAwait(false)).WithLocal(_local.Catalog);
@@ -51,6 +65,11 @@ internal sealed partial class ComponentRuntime
         await _changes.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            if (_localOnly)
+            {
+                return _local.Catalog.Of(role);
+            }
+
             return _container
                 ? await ChangeDockerAsync(role, run).ConfigureAwait(false)
                 : await ChangeHostAsync(role, run).ConfigureAwait(false);

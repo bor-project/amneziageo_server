@@ -604,17 +604,17 @@ public sealed class UpdateCenter
 
         if (place is not null)
         {
-            await SweepAsync(ct).ConfigureAwait(false);
+            await SweepAsync(place, ct).ConfigureAwait(false);
         }
 
         return blocker;
     }
 
-    private async Task SweepAsync(CancellationToken ct)
+    private async Task SweepAsync(DockerPlace place, CancellationToken ct)
     {
         try
         {
-            await DockerUpdater.SweepAsync(_options.Docker, ct).ConfigureAwait(false);
+            await DockerUpdater.SweepAsync(_options.Docker, place, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
