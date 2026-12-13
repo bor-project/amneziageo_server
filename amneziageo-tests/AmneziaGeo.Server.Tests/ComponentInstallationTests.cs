@@ -23,6 +23,41 @@ namespace AmneziaGeo.Server.Tests;
 public sealed class ComponentInstallationTests
 {
     [Fact]
+    public async Task NamedPanelDoesNotReadOrControlHostComponents()
+    {
+        using var bench = new Bench();
+        var directory = Directory.CreateTempSubdirectory("roles-");
+        try
+        {
+            new LocalRoles(true, true, true, true).Write(Path.Combine(directory.FullName, "installed-roles.json"));
+            await using var app = await StartAsync(bench, directory).ConfigureAwait(false);
+            var local = app.Services.GetRequiredService<LocalComponents>();
+            var options = new UpdateOptions { Docker = Path.Combine(directory.FullName, "missing.sock") };
+            var runtime = new ComponentRuntime(options, local, key => key switch
+            {
+                UpdateModes.ContainerVariable => "1",
+                "AMNEZIAGEO_INSTANCE" => "office",
+                _ => null,
+            });
+
+            var catalog = await runtime.ReadAsync(default).ConfigureAwait(false);
+            Assert.Equal(local.Catalog, catalog);
+            foreach (var role in new[] { "updates", "proxy", "subscriptions", "configs" })
+            {
+                Assert.Equal("local", catalog.Of(role).Kind);
+                Assert.Equal(catalog.Of(role), await runtime.ChangeAsync(role, false, default).ConfigureAwait(false));
+            }
+
+            local.Set(local.Roles.With("proxy", false));
+            Assert.Equal(ComponentStatus.Missing, await runtime.ChangeAsync("proxy", true, default).ConfigureAwait(false));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void KeepsThePanelAndPeerManagementWithoutLocalRoles()
     {
         var roles = new LocalRoles(false, false, false, false);

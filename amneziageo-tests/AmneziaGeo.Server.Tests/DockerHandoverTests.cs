@@ -19,6 +19,34 @@ public sealed class DockerHandoverTests : IDisposable
     private string Compose => Path.Combine(_root.FullName, ".env");
 
     [Fact]
+    public async Task PanelsUpdatingToTheSameReleaseKeepSeparateHelpers()
+    {
+        var main = new DockerPlace("main", Target, "amneziageo-server", _root.FullName,
+            ["compose.yaml"], "panel", _root.FullName, "/run/docker.sock");
+        var office = main with { Project = "amneziageo-office", Container = "office" };
+        var lab = main with { Project = "amneziageo-lab", Container = "lab" };
+        var handover = new DockerHandover(Target, OlderVersion, CurrentVersion, _root.FullName, _root.FullName);
+        var names = new HashSet<string>();
+        var labels = new HashSet<string>();
+        using var daemon = new Daemon(Database);
+        using var engine = Engine(daemon);
+        foreach (var place in new[] { main, office, lab })
+        {
+            Assert.True(names.Add(DockerUpdater.HelperName(place, handover)));
+            var marker = Assert.Single(DockerUpdater.Spec(place, handover)["Labels"]!.AsObject());
+            Assert.True(labels.Add(marker.Key));
+            Assert.Equal(CurrentVersion, marker.Value!.GetValue<string>());
+
+            await DockerUpdater.SweepAsync(engine, place, default).ConfigureAwait(false);
+
+            Assert.Equal("?all=true&filters={\"label\":[\"" + marker.Key + "\"]}", daemon.ListQuery);
+        }
+
+        Assert.Contains("amneziageo-server-update-" + CurrentVersion, names);
+        Assert.Contains(DockerUpdater.Mark, labels);
+    }
+
+    [Fact]
     public void RollbackRunsTheHelperFromTheCurrentImage()
     {
         var place = new DockerPlace("old", "registry/panel:2.0.2.0", "fixture", _root.FullName,
@@ -135,6 +163,7 @@ public sealed class DockerHandoverTests : IDisposable
         string targetBuild = OlderBuild) : HttpMessageHandler
     {
         public List<string> Mutations { get; } = [];
+        public string? ListQuery { get; private set; }
         public string? CreatedFrom { get; private set; }
         public string? DatabaseAtOldRestart { get; private set; }
         public string? DatabaseAtNewStart { get; private set; }
@@ -151,6 +180,7 @@ public sealed class DockerHandoverTests : IDisposable
             switch (path)
             {
                 case "/containers/json":
+                    ListQuery = Uri.UnescapeDataString(request.RequestUri.Query);
                     result = new JsonArray(new JsonObject { ["Id"] = "old" });
                     break;
                 case "/containers/panel-" + CurrentVersion + "/json":

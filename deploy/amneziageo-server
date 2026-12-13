@@ -11,6 +11,8 @@ etc=/etc/amneziageo-server
 data=${AMNEZIAGEO_DATA:-/var/lib/amneziageo-server}
 unit=${AMNEZIAGEO_UNIT:-amneziageo-server}
 docker_dir=${AMNEZIAGEO_DOCKER_DIR:-/opt/amneziageo-docker}
+instances_dir=/opt/amneziageo-instances
+instance=
 updates_image=ghcr.io/bor-project/amneziageo-updates
 updates_dir=${AMNEZIAGEO_UPDATES_DIR:-/opt/amneziageo-updates}
 updates_data=/var/lib/amneziageo-updates
@@ -240,7 +242,11 @@ need_panel() {
 
 # Runs docker compose in the directory of the project.
 dcompose() {
-  (cd "$docker_dir" && docker compose "$@")
+  if [ -n "$instance" ]; then
+    (cd "$docker_dir" && docker compose -p "amneziageo-instance-$instance" -f compose.yaml --env-file .env "$@")
+  else
+    (cd "$docker_dir" && docker compose "$@")
+  fi
 }
 
 # Prints the identifier of the container of the panel.
@@ -724,6 +730,7 @@ release_menu() {
 # Takes the menu of the release the panel runs now, onto a host that has none when told new.
 refresh_self() {
   local next=$self.next
+  [ -z "$instance" ] || return 0
   if [ ! -e "$self" ] && [ "${1:-}" != new ]; then
     return 0
   fi
@@ -751,7 +758,7 @@ refresh_self() {
 settle_self() {
   if [ "${given[host_menu]:-yes}" = yes ]; then
     refresh_self new
-  elif grep -qs '^# Manages the AmneziaGeo server on this host' "$self" && ! has_standalone_components; then
+  elif grep -qs '^# Manages the AmneziaGeo server on this host' "$self" && ! has_standalone_components && [ -z "$(panel_instances)" ]; then
     remove_boot_tools || return 1
     drop_shortcuts
     rm -f "$self"
@@ -1550,13 +1557,18 @@ docker_forward() {
 
 # Writes the compose file of the panel the instructions give.
 write_compose() {
+  local project=amneziageo-server network="    network_mode: host"
+  if [ -n "$instance" ]; then
+    project=amneziageo-instance-$instance
+    network=$(instance_network) || return 1
+  fi
   cat > "$docker_dir/compose.yaml" <<EOF
-name: amneziageo-server
+name: $project
 
 services:
   panel:
     image: $image:\${AMNEZIAGEO_TAG:-latest}
-    network_mode: host
+$network
     cap_add:
       - NET_ADMIN
     env_file:
@@ -1623,8 +1635,8 @@ install_container() (
 
   mkdir -p "$docker_dir" "$data" "$etc" "$endpoints" || return 1
   panel_components || return 1
-  printf 'AMNEZIAGEO_TAG=%s\n' "$version" > "$docker_dir/.env"
-  write_compose
+  printf 'AMNEZIAGEO_TAG=%s\n' "$version" > "$docker_dir/.env" || return 1
+  write_compose || return 1
   if [ "$channel" = test ]; then
     dcompose up -d --pull never || return 1
   else
@@ -3747,7 +3759,13 @@ ask_role() {
   esac
 }
 
-# Item 1: asks what goes on the host, the panel or the client updates server alone, and puts it on.
+# Starts a new interactive installation.
+menu_install() {
+  local -A given=() seen=()
+  install_host
+}
+
+# Serializes installations on this host.
 install_host() {
   local lock code=0
   (
@@ -3854,10 +3872,277 @@ install_host_locked() {
   return "$code"
 }
 
+# Accepts names used in both paths and Compose project names.
+instance_name() {
+  [[ $1 =~ ^[a-z][a-z0-9-]{0,30}$ && $1 != main ]]
+}
+
+# Lists the additional panels created by this installer.
+panel_instances() {
+  local dir name
+  [ ! -L "$instances_dir" ] || return 1
+  for dir in "$instances_dir"/*; do
+    name=${dir##*/}
+    if instance_name "$name" && [ ! -L "$dir" ] && [ -f "$dir/compose.yaml" ] && [ ! -L "$dir/compose.yaml" ] &&
+        grep -Fxq "name: amneziageo-instance-$name" "$dir/compose.yaml"; then
+      printf '%s\n' "$name"
+    fi
+  done
+}
+
+# Selects a separate panel without changing the host menu.
+select_instance() {
+  instance_name "$1" || { bad "invalid panel name"; return 1; }
+  instance=$1
+  docker_dir=$instances_dir/$instance
+  data=$docker_dir/data
+  etc=$docker_dir/settings
+  endpoints=$docker_dir/endpoints
+  AMNEZIAGEO_KIND=docker
+  unset AMNEZIAGEO_CLI AMNEZIAGEO_TAG COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_ENV_FILES
+}
+
+# Rejects existing directories and Compose projects.
+new_instance_name() {
+  local project occupied
+  if ! instance_name "$1"; then
+    bad "use 1-31 lowercase letters, digits or hyphens, starting with a letter; main is reserved"
+    return 1
+  fi
+  if [ -e "$instances_dir/$1" ] || [ -L "$instances_dir/$1" ]; then
+    bad "the directory for $1 already exists"
+    return 1
+  fi
+
+  project=amneziageo-instance-$1
+  occupied=$(docker ps -aq --filter "label=com.docker.compose.project=$project" &&
+    docker network ls -q --filter "label=com.docker.compose.project=$project") || return 1
+  if [ -n "$occupied" ]; then
+    bad "Docker already has a project $project"
+    return 1
+  fi
+}
+
+# Checks the ports of running and stopped panels.
+instance_port_free() {
+  local file
+  [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && [ "$1" -le 65535 ] || return 1
+  for file in "$instances_dir"/*/compose.yaml; do
+    if [ -f "$file" ] && grep -Eq "^[[:space:]]+- \"(127\\.0\\.0\\.1:)?$1:" "$file"; then
+      return 1
+    fi
+  done
+  port_free tcp "$1" || return 1
+  if [ "$2" = vpn ]; then
+    [ "$1" != "${given[port]}" ] && port_free udp "$1"
+  fi
+}
+
+# Suggests the next unused panel or tunnel port.
+instance_port_hint() {
+  local port=$1
+  while [ "$port" -le 65535 ]; do
+    if instance_port_free "$port" "$2"; then
+      printf '%s' "$port"
+      return 0
+    fi
+    port=$((port + 1))
+  done
+  return 1
+}
+
+instance_panel_port() {
+  instance_port_free "$1" panel || { bad "choose a free TCP port for the panel"; return 1; }
+}
+
+instance_vpn_port() {
+  instance_port_free "$1" vpn || { bad "choose a separate free TCP and UDP port for VPN"; return 1; }
+}
+
+# Updates just the panel chosen from the installed projects.
+update_instance() (
+  local primary=$1 name number=0 selected="" target
+  local -a choices=()
+  if [ "$primary" = panel ]; then
+    choices+=(main)
+    say "  1. main ($(kind))"
+  elif [ "$primary" = updates ]; then
+    choices+=(main)
+    say "  1. main (client updates server, $(updates_kind))"
+  fi
+  while read -r name; do
+    choices+=("$name")
+    say "  ${#choices[@]}. $name (Docker, $instances_dir/$name)"
+  done < <(panel_instances)
+
+  if [ -n "$answers_supplied" ] && [ -z "${given[instance]:-}" ]; then
+    bad "specify instance=main or an installed panel name"
+    return 1
+  fi
+  if [ "${#choices[@]}" -eq 1 ] && [ -z "${given[instance]+set}" ]; then
+    selected=${choices[0]}
+  else
+    answer instance "Panel to update (name or number, 0 to cancel)" 0
+    target=${given[instance]}
+    [ "$target" != 0 ] || return 0
+    for name in "${choices[@]}"; do
+      number=$((number + 1))
+      if [ "$name" = "$target" ] || { [ -z "$answers_supplied" ] && [ "$number" = "$target" ]; }; then
+        selected=$name
+        break
+      fi
+    done
+  fi
+  if [ -z "$selected" ]; then
+    bad "select an installed panel"
+    return 1
+  fi
+  if [ "$selected" != main ]; then
+    need_docker
+    select_instance "$selected" || return 1
+  fi
+  if [ "$primary" = updates ] && [ "$selected" = main ]; then
+    answer_yes go "Update the client updates server on its current channel?" no || return 0
+    updates_update "$(updates_channel)"
+    return
+  fi
+  answer_yes go "Update panel $selected on its current channel?" no || return 0
+  update_panel
+)
+
+# Offers the actions available on a host with a panel.
+existing_panel_menu() (
+  local primary=$1
+  say "AmneziaGeo is already installed."
+  if [ -n "${given[restore]:-}" ]; then
+    bad "use amneziageo-server restore <file> to restore a backup to the main panel"
+    return 1
+  fi
+  if [ "$primary" = updates ]; then
+    say "  1. Update the client updates server or a panel"
+  else
+    say "  1. Update an existing panel"
+  fi
+  say "  2. Install an additional panel (Docker Compose)"
+  say "  3. Install other components"
+  say "  0. Cancel"
+  answer action "Choose" 0
+  case ${given[action]} in
+    0 | cancel) return 0 ;;
+    1 | update) update_instance "$primary" ;;
+    2 | add) install_instance ;;
+    3 | components) install_components ;;
+    *) bad "choose update, add, components or cancel"; return 1 ;;
+  esac
+)
+
+# Writes the network settings of an additional panel.
+instance_network() {
+  local port=${given[port]} vpn=${given[endpoint_port]:-}
+  cat <<EOF
+    environment:
+      AMNEZIAGEO_INSTANCE: "$instance"
+      Web__Listen__0: "*:$port"
+    sysctls:
+      net.ipv4.ip_forward: "1"
+      net.ipv6.conf.all.forwarding: "1"
+    ports:
+      - "127.0.0.1:$port:$port/tcp"
+EOF
+  if [ "${given[endpoint]}" = yes ]; then
+    printf '      - "%s:%s/udp"\n      - "%s:%s/tcp"\n' "$vpn" "$vpn" "$vpn" "$vpn"
+  fi
+}
+
+# Releases a failed new project without touching the existing installations.
+discard_instance() {
+  if [ -f "$docker_dir/compose.yaml" ] && ! dcompose down; then
+    bad "inspect the unfinished project at $docker_dir"
+    return 1
+  fi
+  if instance_name "$instance" && [ "$docker_dir" = "$instances_dir/$instance" ] && [ ! -L "$docker_dir" ]; then
+    rm -rf -- "$docker_dir"
+  fi
+}
+
+# Installs a fresh panel in a separate Compose project and network.
+install_instance() (
+  local path
+  if [ "$(kind)" = container ]; then
+    bad "install the additional panel on the Docker host"
+    return 1
+  fi
+  need_docker
+  command -v ss >/dev/null || { bad "install iproute2 to check the available ports"; return 1; }
+  given[kind]=docker
+  given[role]=panel
+  given[components]=all
+  given[generate]=yes
+  given[admin_created]=no
+  given[endpoint_created]=no
+  given[client]=
+  given[endpoint_name]=awg0
+  answer instance "Name of the new panel (empty to cancel)" ""
+  if [ -z "${given[instance]}" ]; then
+    [ -z "$answers_supplied" ] && return 0
+    bad "specify instance in the answers file"
+    return 1
+  fi
+  new_instance_name "${given[instance]}" || return 1
+  select_instance "${given[instance]}" || return 1
+  ask_license || return 1
+  answer channel "Release channel (stable, beta or test)" stable
+  case ${given[channel]} in
+    stable | beta | test) ;;
+    *) bad "choose stable, beta or test"; return 1 ;;
+  esac
+  answer_until login "Login of the first administrator" admin first_login_ok || return 1
+  answer_until port "Local panel port (access over SSH)" "$(instance_port_hint 8443 panel)" instance_panel_port || return 1
+  ask_routing_defaults
+  if answer_yes endpoint "Create the first VPN interface and publish its UDP and TCP port?" no; then
+    module_loaded || { bad "load the amneziawg module on the host first"; return 1; }
+    answer_until endpoint_port "VPN port" "$(instance_port_hint 51820 vpn)" instance_vpn_port || return 1
+    answer_until endpoint_host "Server address for VPN clients" "$(public_address)" host_ok || return 1
+  fi
+
+  say "New panel: $instance, ${given[channel]}, $docker_dir"
+  say "Panel: 127.0.0.1:${given[port]} (Docker socket for panel updates)"
+  if [ "${given[endpoint]}" = yes ]; then
+    say "VPN: ${given[endpoint_host]}:${given[endpoint_port]} (UDP and TCP)"
+  fi
+  answer_yes go "Install this panel?" no || return 0
+  umask 077
+  [ ! -L "$instances_dir" ] && mkdir -p "$instances_dir" && mkdir "$docker_dir" || return 1
+  trap 'discard_instance' EXIT
+  install_container "${given[channel]}" || return 1
+  wait_panel || return 1
+  first_admin || return 1
+  if [ "${given[channel]}" != stable ]; then
+    cli update channel "${given[channel]}" > /dev/null || return 1
+  fi
+  install_routing_defaults || return 1
+  first_endpoint || return 1
+  path=$(setting path) || return 1
+  trap - EXIT
+  good "Panel $instance: http://127.0.0.1:${given[port]}${path:-/}"
+  say "Administrator ${given[login]}, temporary password: $made_password"
+  say "Compose: $docker_dir/compose.yaml"
+  ssh_command
+)
+
 # Runs the selected installation.
 install_host_run() {
   local existing
   existing=$([ -z "$installation_resumed" ] && role)
+  if [ -n "$existing" ] && { [ -n "${given[action]+set}" ] || { on_terminal && [ -z "$answers_supplied" ]; }; }; then
+    if [ "$existing" != none ] || [ -n "$(panel_instances)" ]; then
+      existing_panel_menu "$existing"
+      return
+    elif [ -n "${given[action]+set}" ]; then
+      bad "no installed panel to manage"
+      return 1
+    fi
+  fi
   if [ -n "${given[role]+set}" ] || [ "$existing" = none ] || on_terminal; then
     ask_role || return 1
   fi
@@ -3900,7 +4185,7 @@ panel_components() {
     case $role in
       amnezia) continue ;;
       proxy | subscriptions | updates)
-        if [ "$(component_kind "$(component_service_name "$role")")" = none ]; then
+        if [ -n "$instance" ] || [ "$(component_kind "$(component_service_name "$role")")" = none ]; then
           case $role in
             proxy) proxy=true ;;
             subscriptions) subscriptions=true ;;
@@ -3986,7 +4271,11 @@ update_panel() {
   local before rc
   need_panel || return 1
   if [ "$(panel_state)" != running ]; then
-    bad "the panel does not run: item 15 starts it"
+    if [ -n "$instance" ]; then
+      bad "start panel $instance with docker compose -f $docker_dir/compose.yaml up -d"
+    else
+      bad "the panel does not run: item 15 starts it"
+    fi
     return 1
   fi
 
@@ -4511,7 +4800,7 @@ uninstall_panel() {
       dcompose down
     fi
 
-    if confirm "Remove the images of the panel too?"; then
+    if [ -z "$(panel_instances)" ] && confirm "Remove the images of the panel too?"; then
       { docker images -q "$repository"; docker images -q "$image"; } | sort -u | xargs -r docker rmi -f > /dev/null
     fi
   fi
@@ -4535,7 +4824,7 @@ uninstall_panel() {
   fi
 
   say "left on the host: the amneziawg module, $forwarding_conf"
-  if ! has_standalone_components; then
+  if ! has_standalone_components && [ -z "$(panel_instances)" ]; then
     remove_boot_tools || return 1
     drop_shortcuts
     rm -f "$self"
@@ -6283,7 +6572,7 @@ has_standalone_components() {
 # Retains component management when refreshing an older command.
 component_menu_compatible() {
   local incoming=$1 held=${2:-$self} feature
-  for feature in components_main component_management_menu managed_component_kind panel_components; do
+  for feature in components_main component_management_menu managed_component_kind panel_components panel_instances; do
     if grep -qs "^$feature() {" "$held" && ! grep -qs "^$feature() {" "$incoming"; then
       return 1
     fi
@@ -6790,7 +7079,7 @@ updates_uninstall() {
     say "the releases stay in $updates_data, the token and the settings in $updates_etc"
   fi
 
-  if [ "$(kind)" = none ] && ! has_standalone_components; then
+  if [ "$(kind)" = none ] && ! has_standalone_components && [ -z "$(panel_instances)" ]; then
     drop_shortcuts
     rm -f "$self"
   fi
@@ -7127,7 +7416,7 @@ updates_main_menu() {
       entry 0 "Exit Script"
     fi
     rule
-    entry 1 "Install"
+    entry 1 "Install or update"
     entry 2 "Update"
     entry 3 "Update Beta"
     entry 4 "Roll Back"
@@ -7155,7 +7444,7 @@ updates_main_menu() {
     hold=1
     case $choice in
       0) return 0 ;;
-      1) install_host ;;
+      1) menu_install ;;
       2) updates_update "$(updates_channel)" ;;
       3) updates_update beta ;;
       4) updates_rollback ;;
@@ -7338,7 +7627,7 @@ standalone_menu() {
     case $choice in
       0) return 0 ;;
       1)
-        install_host
+        menu_install
         pause
         if [ "$(kind)" != none ]; then
           menu
@@ -7419,7 +7708,7 @@ menu() {
     rule
     entry 0 "Exit Script"
     rule
-    entry 1 "Install"
+    entry 1 "Install or update"
     entry 2 "Update"
     entry 3 "Update Beta"
     entry 4 "Roll Back"
@@ -7468,7 +7757,7 @@ menu() {
     hold=1
     case $choice in
       0) exit 0 ;;
-      1) install_host ;;
+      1) menu_install ;;
       2) update_panel ;;
       3) update_panel beta ;;
       4) rollback_panel ;;
@@ -7518,6 +7807,7 @@ usage:
   amneziageo-server                    open the menu
   amneziageo-server install [--restore <file>] [--answers <file>] [--resume]
                                        install full or selected components; read saved answers
+                                       on a host with a panel, update one or add an isolated Docker panel
   amneziageo-server components status --json
                                        read installation and runtime state of all roles
   amneziageo-server components start | stop <updates|subscriptions|proxy>

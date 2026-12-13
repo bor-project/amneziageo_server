@@ -60,16 +60,38 @@ holds alone and asks for another one, an update leaves the link be, `uninstall` 
 Given a backup a panel downloaded, it starts the panel on that
 database instead of making an administrator and an endpoint, see [Moving to another server](#moving-to-another-server).
 
+### Running the installer again
+
+Run `amneziageo-server install` on the host. If a panel is installed as a system service or a Compose project,
+choose **Update an existing panel** or **Install an additional panel (Docker Compose)**. To update, select
+`main` or a named panel and confirm. Only that panel uses its current update channel. Option 3 still
+installs other components. Enter or 0 at the first prompt cancels the operation.
+
+An additional panel needs Docker and its Compose plugin. Give it a unique name such as `lab`, pick a channel,
+and confirm the ports. Each project under `/opt/amneziageo-instances/<name>` has a separate bridge network,
+database, signing key and interface directory. Its web port is published on host loopback only. Use the SSH
+command and URL printed at the end. As in the primary Docker installation, the Docker socket is mounted for
+updates. Use this setup only for panels with trusted administrators.
+
+To create the first VPN interface, load the AmneziaWG module on the host and choose a separate TCP and UDP
+port when prompted. If you add interfaces later, publish their ports in the project's `compose.yaml` and run
+`docker compose up -d` in that directory. The host command `amneziageo-server update` continues to target
+the primary panel.
+
+### Answer files
+
 `install --answers <file>` takes the answers from a file of `key=value` lines and asks only for what it lacks; with
 every key the installation runs without a question:
 
 | Key | Answer |
 |---|---|
+| `action` | On a host with a panel, `update` or `add`. Set `go=yes` to confirm. Omit this key on first install. |
+| `instance` | For `update`, `main` or the installed name. For `add`, a new name of 1-31 lower-case letters, digits or hyphens starting with a letter. The name `main` is reserved. |
 | `role` | `panel`, `updates`, `full` or `components` |
 | `components` | `all` or a comma-separated selection of `amnezia`, `updates`, `subscriptions` and `proxy` when `role=components` |
 | `upgrade` | `yes` upgrades the system first |
 | `kind` | `package` or `docker` |
-| `channel` | `stable` or `test` |
+| `channel` | `stable`, `beta` or `test` |
 | `restore` | a backup to put the panel on, empty for a fresh panel |
 | `routing_defaults` | `yes` adds the bundled address groups and client routing presets when installing AmneziaGeo; `no` leaves both collections empty |
 | `bbr` | `yes` turns BBR on |

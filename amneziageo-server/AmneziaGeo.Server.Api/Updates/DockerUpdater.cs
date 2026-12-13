@@ -206,7 +206,7 @@ public static partial class DockerUpdater
                 "AMNEZIAGEO_UPDATE_BACKUP_ID=" + handover.BackupId,
                 "AMNEZIAGEO_UPDATE_BACKUP_IDENTITY=" + handover.BackupIdentity,
                 "AMNEZIAGEO_UPDATE_COMPOSE_TAG=" + handover.ComposeTag),
-            ["Labels"] = new JsonObject { [Mark] = handover.To },
+            ["Labels"] = new JsonObject { [Mark + Scope(place)] = handover.To },
             ["Healthcheck"] = new JsonObject { ["Test"] = new JsonArray("NONE") },
             ["HostConfig"] = new JsonObject
             {
@@ -293,24 +293,30 @@ public static partial class DockerUpdater
     public static async Task StartAsync(string socket, DockerPlace place, DockerHandover handover, CancellationToken ct)
     {
         using var engine = new DockerEngine(socket);
-        await SweepAsync(engine, ct).ConfigureAwait(false);
-        var id = await engine.CreateAsync("amneziageo-server-update-" + handover.To, Spec(place, handover), ct)
+        await SweepAsync(engine, place, ct).ConfigureAwait(false);
+        var id = await engine.CreateAsync(HelperName(place, handover), Spec(place, handover), ct)
             .ConfigureAwait(false);
         await engine.StartAsync(id, ct).ConfigureAwait(false);
     }
 
+    private static string Scope(DockerPlace place) =>
+        place.Project == "amneziageo-server" && place.Service == "panel" ? string.Empty : $".{place.Project}.{place.Service}";
+
+    internal static string HelperName(DockerPlace place, DockerHandover handover) =>
+        "amneziageo-server-update-" + handover.To + Scope(place);
+
     /// <summary>
     /// Removes the containers that moved the panel and ended.
     /// </summary>
-    public static async Task SweepAsync(string socket, CancellationToken ct)
+    public static async Task SweepAsync(string socket, DockerPlace place, CancellationToken ct)
     {
         using var engine = new DockerEngine(socket);
-        await SweepAsync(engine, ct).ConfigureAwait(false);
+        await SweepAsync(engine, place, ct).ConfigureAwait(false);
     }
 
-    private static async Task SweepAsync(DockerEngine engine, CancellationToken ct)
+    internal static async Task SweepAsync(DockerEngine engine, DockerPlace place, CancellationToken ct)
     {
-        foreach (var (id, state) in await engine.ListAsync(Mark, ct).ConfigureAwait(false))
+        foreach (var (id, state) in await engine.ListAsync(Mark + Scope(place), ct).ConfigureAwait(false))
         {
             if (state is "exited" or "dead")
             {
