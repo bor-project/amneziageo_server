@@ -131,7 +131,6 @@ export const ru: Dictionary = {
   "servers.title": "Серверы",
   "servers.local": "Этот сервер",
   "servers.open": "Открыть панель",
-  "servers.add": "Добавить связанный сервер",
   "servers.install": "Установить",
   "servers.remove": "Удалить",
   "servers.installing": "Устанавливается…",

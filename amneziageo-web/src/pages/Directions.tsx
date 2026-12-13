@@ -9,7 +9,8 @@ import { FederationPeers } from "@/components/FederationPeers"
 import { Find } from "@/components/fields"
 import { Move } from "@/components/Move"
 import { RoutingSettings, RoutingToolbar } from "@/components/RoutingEditor"
-import { RowActions } from "@/components/RowActions"
+import { LinkedServerActions } from "@/components/ServerEntry"
+import { useMayPair } from "@/components/useServerEntry"
 import { Rows } from "@/components/Rows"
 import { alarmLine, card } from "@/components/styles"
 import { bytes } from "@/format"
@@ -31,7 +32,7 @@ export function Directions() {
   const registered = outbounds.data ?? []
   const all = registered.filter((one) => one.kind !== "local" && one.parentId == null)
   const may = holds(user, scopes.manageRouting)
-  const mayPair = may && holds(user, scopes.manageAccess)
+  const mayPair = useMayPair()
   const find = params.get("find") ?? ""
   const shown = all.filter((one) => (one.name + " " + one.host).toLowerCase().includes(find.trim().toLowerCase()))
 
@@ -48,20 +49,8 @@ export function Directions() {
 
   return (
     <>
-      <RoutingToolbar onAdd={may && !mayPair && outbounds.isSuccess ? () => navigate("/routing/channels/new") : undefined}
-        actions={mayPair && <div className="ml-auto shrink-0">
-          <RowActions title={t("action.add")}
-            trigger={<span className="inline-flex items-center gap-2">{t("action.add")}
-              <svg viewBox="0 0 16 16" aria-hidden="true" className="size-3" fill="none" stroke="currentColor">
-                <path d="m4 6 4 4 4-4" />
-              </svg>
-            </span>}
-            actions={[
-              { label: t("federation.importConfig"), onPick: () => navigate("/routing/channels/new") },
-              { label: t("federation.applyInvitation"), onPick: () => navigate("/routing/channels/invitations/apply?role=amnezia") },
-              { label: t("federation.createInvitation"), onPick: () => navigate("/routing/channels/invitations/new?role=amnezia") },
-            ]} />
-        </div>}>
+      <RoutingToolbar actions={<LinkedServerActions role="amnezia" mayPair={mayPair}
+        mayImport={mayPair || (may && outbounds.isSuccess)} />}>
         <Find value={find} onChange={filter} className="min-w-0 flex-[1_1_12rem] sm:max-w-72" />
       </RoutingToolbar>
       <FederationPeers find={find} manage={mayPair} />

@@ -20,9 +20,7 @@ export function useServerEntry() {
   const role = value && Object.hasOwn(origin, value) && installed(value as FederationRole) ? value as FederationRole : undefined
   const settings = pathname.startsWith("/settings/servers/")
   const back = useSpot(role ? origin[role] : settings ? "/settings/servers" : origin.amnezia)
-  const base = settings ? "/settings/servers" : "/routing/channels/invitations"
-  const alternate = pathname.endsWith("/new") ? "apply" : "new"
-  return { role, back, settings, switchTo: `${base}/${alternate}${search}` }
+  return { role, back, settings }
 }
 
 export function useMayPair() {
