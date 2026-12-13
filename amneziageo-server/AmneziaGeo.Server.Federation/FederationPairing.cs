@@ -25,7 +25,10 @@ internal sealed record FederationInspectAnswer(string Address, Guid ServerId, Da
 internal sealed class FederationPairing(FederationStore store, IFederationAvailability available,
     IFederationTransport transport, FederationOperations operations, FederationSignatures signatures, FederationSync sync, TimeProvider time)
 {
-    internal async Task<FederationAction<FederationInvitationAnswer>> InviteAsync(FederationInvitationRequest request, CancellationToken ct)
+    private sealed record InvitationRole(string Role, string Direction, bool? Profiles = null, bool PublishToClients = false);
+
+    internal async Task<FederationAction<FederationInvitationAnswer>> InviteAsync(FederationInvitationRequest request,
+        CancellationToken ct, bool publishToClients = true)
     {
         if (FederationProtocol.Address(request.Address) is not { } address
             || FederationProtocol.Normalize(request.Roles) is not { } roles)
@@ -40,7 +43,9 @@ internal sealed class FederationPairing(FederationStore store, IFederationAvaila
 
         var issuerId = await store.GetIdentityAsync(ct).ConfigureAwait(false);
         var expiresAt = time.GetUtcNow().AddMinutes(15);
-        var token = await store.CreateInvitationAsync(Write(roles), expiresAt, ct).ConfigureAwait(false);
+        var scope = roles.Select(role => new InvitationRole(role.Role, role.Direction, role.Profiles, publishToClients));
+        var token = await store.CreateInvitationAsync(JsonSerializer.Serialize(scope, FederationProtocol.Json), expiresAt, ct)
+            .ConfigureAwait(false);
         var invitation = FederationProtocol.Encode(new FederationInvitationLink(1, issuerId, address.AbsoluteUri, token));
         return FederationAction<FederationInvitationAnswer>.Ok(new FederationInvitationAnswer(invitation, expiresAt));
     }
@@ -68,7 +73,7 @@ internal sealed class FederationPairing(FederationStore store, IFederationAvaila
     }
 
     internal async Task<FederationAction<FederationPeerAnswer>> PairAsync(FederationPairRequest request, CancellationToken ct,
-        bool requireSigning = false)
+        bool requireSigning = false, bool publishToClients = true)
     {
         if (FederationProtocol.Decode(request.Invitation) is not { } link
             || link.ServerId == await store.GetIdentityAsync(ct).ConfigureAwait(false))
@@ -129,7 +134,8 @@ internal sealed class FederationPairing(FederationStore store, IFederationAvaila
             return RemoteFailure<FederationPeerAnswer>(null);
         }
 
-        if (!await store.AddPeerAsync(link.ServerId, address.AbsoluteUri, rolesJson, time.GetUtcNow(), ct, credentials).ConfigureAwait(false))
+        if (!await store.AddPeerAsync(link.ServerId, address.AbsoluteUri, rolesJson, time.GetUtcNow(), ct, credentials, publishToClients)
+            .ConfigureAwait(false))
         {
             return AlreadyPaired<FederationPeerAnswer>();
         }
@@ -148,7 +154,7 @@ internal sealed class FederationPairing(FederationStore store, IFederationAvaila
 
         var serverId = await store.GetIdentityAsync(ct).ConfigureAwait(false);
         var installed = await available.ReadAsync(ct).ConfigureAwait(false);
-        var offered = Read(invitation.RoleScopeJson).Where(role => FederationProtocol.Known(role.Role)
+        var offered = Read(invitation.RoleScopeJson).Roles.Where(role => FederationProtocol.Known(role.Role)
             && installed.Contains(role.Role, StringComparer.Ordinal)).ToArray();
         return offered.Length == 0 ? UnavailableRole<FederationOffer>()
             : FederationAction<FederationOffer>.Ok(new FederationOffer(
@@ -172,7 +178,8 @@ internal sealed class FederationPairing(FederationStore store, IFederationAvaila
             return FederationAction<FederationReceipt>.Refuse(400, "federation-invalid", "invalid server identity, address, or roles");
         }
 
-        if (!FederationProtocol.Fits(roles, Read(invitation.RoleScopeJson)))
+        var scope = Read(invitation.RoleScopeJson);
+        if (!FederationProtocol.Fits(roles, scope.Roles))
         {
             return FederationAction<FederationReceipt>.Refuse(403, "federation-direction", "the requested roles exceed the invitation");
         }
@@ -200,7 +207,8 @@ internal sealed class FederationPairing(FederationStore store, IFederationAvaila
         var localKey = credentials is null ? null
             : FederationSignatures.PublicKey(await store.GetSigningIdentityAsync(ct).ConfigureAwait(false));
         var result = await store.AcceptInvitationAsync(
-            token, request.ServerId, address.AbsoluteUri, Write(FederationProtocol.Negotiate(roles, installed)), time.GetUtcNow(), ct, credentials).ConfigureAwait(false);
+            token, request.ServerId, address.AbsoluteUri, Write(FederationProtocol.Negotiate(roles, installed)), time.GetUtcNow(), ct,
+            credentials, scope.PublishToClients).ConfigureAwait(false);
         return result switch
         {
             FederationAcceptResult.Accepted => FederationAction<FederationReceipt>.Ok(new FederationReceipt(serverId, localKey)),
@@ -218,8 +226,12 @@ internal sealed class FederationPairing(FederationStore store, IFederationAvaila
         reply?.Data is { } remote && remote.ServerId == link.ServerId && remote.ExpiresAt > now
         && FederationProtocol.Normalize(remote.Roles) is { } roles ? remote with { Roles = roles } : null;
 
-    private static FederationRole[] Read(string value) =>
-        JsonSerializer.Deserialize<FederationRole[]>(value, FederationProtocol.Json) ?? [];
+    private static (FederationRole[] Roles, bool PublishToClients) Read(string value)
+    {
+        var scope = JsonSerializer.Deserialize<InvitationRole[]>(value, FederationProtocol.Json) ?? [];
+        return ([.. scope.Select(role => new FederationRole(role.Role, role.Direction, role.Profiles))],
+            scope.Length > 0 && scope.All(role => role.PublishToClients));
+    }
 
     private static string Write(FederationRole[] roles) => JsonSerializer.Serialize(roles, FederationProtocol.Json);
 

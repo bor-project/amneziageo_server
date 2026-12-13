@@ -42,10 +42,11 @@ public sealed partial class FederationNodesTests
         var paired = Assert.Single(first.Policy.Roles);
         Assert.Equal(receiving, paired.ReceiveCatalog);
         Assert.Equal(!receiving, paired.SendCatalog);
+        Assert.Equal(!receiving, paired.PublishToClients);
         Assert.False(await panel.UpdateAsync(role => role with { ReceiveEnabled = true, SendCatalog = true }, ct)
             .ConfigureAwait(false));
 
-        Assert.True(await panel.UpdateAsync(role => role with { ReceiveEnabled = false, SendCatalog = false }, ct)
+        Assert.True(await panel.UpdateAsync(role => role with { ReceiveEnabled = false, SendCatalog = false, PublishToClients = false }, ct)
             .ConfigureAwait(false));
         var store = new FederationStore(panel.Database);
         var paused = (await store.FindExchangeAsync(infobar.Id, ct).ConfigureAwait(false))!;
@@ -129,7 +130,7 @@ public sealed partial class FederationNodesTests
         async Task SetDirectionsAsync(bool receive, bool send)
         {
             Assert.True(await panel.UpdateAsync(role => role.Role == "subscriptions"
-                ? role with { ReceiveEnabled = receive, SendCatalog = send } : role, ct).ConfigureAwait(false));
+                ? role with { ReceiveEnabled = receive, SendCatalog = send, PublishToClients = send && role.PublishToClients } : role, ct).ConfigureAwait(false));
         }
 
         async Task AssertDeliveryAsync(int panelStatus, int infobarStatus)
@@ -156,7 +157,7 @@ public sealed partial class FederationNodesTests
         await PairNodesAsync(panel, infobar, [new("subscriptions", "both"), new("proxy", "receive")], ct)
             .ConfigureAwait(false);
         Assert.True(await panel.UpdateAsync(role => role.Role == "subscriptions"
-            ? role with { ReceiveEnabled = false, SendCatalog = false } : role, ct).ConfigureAwait(false));
+            ? role with { ReceiveEnabled = false, SendCatalog = false, PublishToClients = false } : role, ct).ConfigureAwait(false));
         await PollAsync(panel, ct).ConfigureAwait(false);
         Assert.Equal(["check", "sync"], panel.Calls);
         var state = (await panel.Store.FindExchangeAsync(infobar.Id, ct).ConfigureAwait(false))!;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { federationLinkState, federationServiceResult } from "../src/components/federationWords.ts"
+import { federationLinkState, federationServiceResult, filterPeers } from "../src/components/federationWords.ts"
 
 const exchange = { enabled: true, lastSuccessAt: "2026-12-12T10:00:00Z", error: null }
 
@@ -114,4 +114,35 @@ test("a paused direction hides received data without hiding an active outgoing r
   assert.equal(paused.summary, "federation.syncOff")
   assert.equal(paused.error, null)
   assert.equal(paused.lastSuccessAt, null)
+})
+
+test("peer filters keep the direction of each service and never combine different roles", () => {
+  const roles = [
+    { role: "subscriptions", direction: "send" },
+    { role: "proxy", direction: "receive" },
+    { role: "updates", direction: "both" },
+  ]
+  const peer = { address: "https://node.example/Panel", roles, link: { enabled: true, status: "online" } }
+  const peers = [peer, { address: "other.example", roles: [], exchange }]
+  assert.deepEqual(filterPeers(peers, {}), peers)
+  assert.deepEqual(filterPeers(peers, { find: " NODE.exa ", status: "federation.online" }), [peer])
+  assert.deepEqual(filterPeers(peers, { find: "other", status: "federation.online" }), [])
+  assert.deepEqual(filterPeers(peers, { status: "federation.exchangeReady" }), [peers[1]])
+  assert.deepEqual(filterPeers(peers, { service: "proxy", direction: "send" }), [])
+  assert.deepEqual(filterPeers(peers, { service: "subscriptions", direction: "receive" }), [])
+  for (const role of roles) {
+    const expected = [{ ...peer, roles: [role] }]
+    assert.deepEqual(filterPeers(peers, { service: role.role }), expected)
+    assert.deepEqual(filterPeers(peers, { direction: role.direction }), expected)
+    assert.deepEqual(filterPeers(peers, { service: role.role, direction: role.direction }), expected)
+  }
+  assert.equal(peer.roles.length, 3)
+})
+
+test("peer filtering follows displayed status and groups matches in one row", () => {
+  const roles = [{ role: "proxy", direction: "send" }, { role: "amnezia", direction: "send" }]
+  const peer = { address: "vpn.example", roles, link: { enabled: false, status: "online" }, exchange }
+  assert.deepEqual(filterPeers([peer], { direction: "send", status: "federation.disabled" }), [peer])
+  assert.deepEqual(filterPeers([peer], { status: "federation.online" }), [])
+  assert.deepEqual(filterPeers([peer], { direction: "both" }), [])
 })

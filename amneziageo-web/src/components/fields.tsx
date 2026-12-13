@@ -1,5 +1,5 @@
 import { useState } from "react"
-import type { KeyboardEvent, ReactNode } from "react"
+import type { KeyboardEvent, ReactNode, Ref } from "react"
 import { Link } from "react-router-dom"
 import { card, field, label, note as noteText } from "@/components/styles"
 import { parts } from "@/format"
@@ -377,11 +377,13 @@ export function Switch({
 }
 
 export function Knob({
+  id,
   value,
   onChange,
   title,
   disabled = false,
 }: {
+  id?: string
   value: boolean
   onChange: (value: boolean) => void
   title: string
@@ -389,6 +391,7 @@ export function Knob({
 }) {
   return (
     <button
+      id={id}
       type="button"
       role="switch"
       aria-checked={value}
@@ -688,10 +691,14 @@ export function LinkLine({ items }: { items: LinkItem[] }) {
 
 // The search field over a list.
 export function Find({
+  placeholder,
+  inputRef,
   value,
   onChange,
   className = "",
 }: {
+  placeholder?: string
+  inputRef?: Ref<HTMLInputElement>
   value: string
   onChange: (value: string) => void
   className?: string
@@ -715,8 +722,9 @@ export function Find({
       <input
         type="search"
         value={value}
-        placeholder={t("action.search")}
-        aria-label={t("action.search")}
+        ref={inputRef}
+        placeholder={placeholder ?? t("action.search")}
+        aria-label={placeholder ?? t("action.search")}
         onChange={(e) => onChange(e.target.value)}
         className="w-full rounded-lg border border-line-input bg-input py-2.25 pr-3 pl-9 text-sm text-ink outline-none focus:border-brand"
       />

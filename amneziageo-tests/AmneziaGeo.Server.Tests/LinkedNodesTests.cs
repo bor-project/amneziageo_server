@@ -17,7 +17,7 @@ namespace AmneziaGeo.Server.Tests;
 public sealed partial class FederationNodesTests
 {
     [Fact]
-    public async Task HelloRequiresExplicitPublicationAndMatchingProxyDestination()
+    public async Task HelloRequiresPublicationAndMatchingProxyDestination()
     {
         var ct = TestContext.Current.CancellationToken;
         using var provider = new Node("a", "proxy", "updates");
@@ -37,7 +37,6 @@ public sealed partial class FederationNodesTests
             TargetHashes: [LinkedNodesOffer.Target(config.Host, config.ListenPort)]);
         var proxy = new FederationCatalog("proxy", true, [item]);
         Assert.Empty(LinkedNodesOffer.Published(state, proxy, origin, peer, expires));
-        Assert.True(await provider.UpdateAsync(policy => policy with { PublishToClients = true }, ct).ConfigureAwait(false));
         var catalogs = (await consumer.RefreshAsync(ct).ConfigureAwait(false)).Catalogs;
         Assert.All(catalogs, one => Assert.True(one.PublishToClients));
         using var services = new ServiceCollection().AddSingleton(consumer.Store).AddSingleton(consumer.Sync)
@@ -111,7 +110,6 @@ public sealed partial class FederationNodesTests
             Name = "selected", PublicKey = client.PublicKey });
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
         var link = (await source.Store.FindExchangeAsync(mirror.Id, ct).ConfigureAwait(false))!.Credentials!.LinkId;
-        Assert.True(await source.UpdateAsync(policy => policy with { PublishToClients = true }, ct).ConfigureAwait(false));
         var selected = await source.Store.SetReplicaSelectionsAsync(mirror.Id, link, [client.Id], [], [], [], ct, role, publicOnly: true)
             .ConfigureAwait(false);
         var hash = Base64Url.EncodeToString(RefreshTokenStore.Fingerprint(Assert.Single(selected!.Clients).Token));
