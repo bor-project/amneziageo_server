@@ -57,7 +57,7 @@ export function FederationApply() {
     }
   }
 
-  return <form className="mt-4 flex max-w-3xl flex-col gap-4" onSubmit={(event) => void submit(event)} aria-busy={pending}>
+  return <form className="mt-4 flex min-w-0 flex-col gap-4" onSubmit={(event) => void submit(event)} aria-busy={pending}>
     {preview === null && !pending && <Link className="self-start text-sm text-brand-ink hover:underline" to={switchTo}>
       {t("federation.createInvitation")}
     </Link>}

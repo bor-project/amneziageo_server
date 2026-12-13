@@ -53,7 +53,7 @@ export function FederationInvite() {
   }
 
   if (created !== null) {
-    return <div className="mt-4 flex max-w-3xl flex-col gap-4">
+    return <div className="mt-4 flex min-w-0 flex-col gap-4">
       <div className={`space-y-3 p-4 ${card}`}>
         <label htmlFor="federation-created" className={label}>{t("federation.invitation")}</label>
         <textarea id="federation-created" ref={text} value={created.invitation} readOnly rows={4} spellCheck={false}
@@ -72,7 +72,7 @@ export function FederationInvite() {
     </div>
   }
 
-  return <form className="mt-4 flex max-w-3xl flex-col gap-4" onSubmit={(event) => void submit(event)} aria-busy={pending}>
+  return <form className="mt-4 flex min-w-0 flex-col gap-4" onSubmit={(event) => void submit(event)} aria-busy={pending}>
     {!pending && <Link className="self-start text-sm text-brand-ink hover:underline" to={switchTo}>
       {t("federation.applyInvitation")}
     </Link>}

@@ -80,7 +80,7 @@ function PeerDetails({ peer, back }: { peer: FederationPeer, back: string }) {
   const checking = pending && change.variables === "check"
   const mayExchange = state.allowed && peer.exchange?.enabled
 
-  return <div className="mt-4 flex max-w-3xl flex-col gap-4">
+  return <div className="mt-4 flex min-w-0 flex-col gap-4">
     <div className={`space-y-4 p-4 ${card}`}>
       {state.canEnable && link && <div className="flex flex-wrap items-center justify-between gap-3" aria-busy={pending}>
         <Switch id="federation-link-enabled" caption={t("federation.linkEnabled")} value={link.enabled}
