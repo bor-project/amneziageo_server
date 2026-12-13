@@ -23,19 +23,21 @@ server where you set it.
 | Subscriptions | Service availability, HTTPS port when applicable, and explicitly shared subscription copies |
 | Proxy | Enabled local proxy addresses, ports, transports and authentication requirements |
 
-If only one server has the component, create the invitation on that server and select **Send**.
-The other server can accept the service in the **Receive** direction without installing it. Its
+If only one server has the component, create the invitation on that server and select **From us**.
+The other server can accept the service in the **To us** direction without installing it. Its
 operator manages the service on the providing server. When both sides have the component, select
-complementary directions or explicitly agree to **Both**. Stopping a service keeps the pairing in
+complementary directions or explicitly agree to **Both directions**. Stopping a service keeps the pairing in
 place. Installing another component leaves the original permissions unchanged. Pair again to expand
 the agreed directions. Configure an ordinary source by address if you only need to use a service.
 
 The AmneziaGeo role covers configurations. A previous VPN-only link needs a fresh invitation before
 it can share profiles. The former standalone configurations role grants no access to profiles.
 
-The peer page shows the last attempt, the last successful exchange and incoming catalogs. **Check now** starts
-an exchange immediately. With **Automatically** selected under **Start exchanges from this server**, the server checks
-the link about every five minutes. In manual mode it still answers authenticated checks from its peer. A temporary outage leaves the
+The receiving server checks the link about every 30 seconds and requests a catalog about every five minutes.
+With **From us**, this server answers the recipient's requests. When all services on a link use **From us**,
+the panel shows **No recent check** after two minutes without a new check.
+With **Both directions**, both servers initiate checks. Each service follows its own direction. An enabled link uses these rules even if it
+was set to manual before the upgrade. Disabled links stay disabled. A temporary outage leaves the
 last received catalog visible for up to 24 hours. An explicit rejection clears it.
 
 New invitations exchange signing public keys. Each signed message identifies its sender, recipient, link and
@@ -48,12 +50,17 @@ and pair them with a fresh invitation.
 
 ### Check or pause a link
 
-Open the linked server on either side to check its status. A signed reachability check runs independently
-of catalog exchange, including for a one-way link. A successful check confirms that the peer responded.
-The last exchange shows when its catalog was received.
+On either server, open the linked server and select **Check** beside **Status**. The panel checks the
+link and starts an exchange for the paired services. The overall status shows whether the other panel
+answered. Each service shows its last successful synchronization and any current error. On the receiving
+side, check the subscription and configuration counts to see how many copies arrived. Receiving a
+catalog alone confirms only the service details.
 
-Disable a link to pause exchange while retaining its settings. Each side controls its own switch.
-After the remote administrator re-enables exchange, the next successful check clears the remote pause.
+Open the server from **Subscriptions** to see synchronization for that server's subscriptions.
+In **Synchronization**, use **To us** to receive data and **From us** to send it. Select **Save**.
+Each direction agreed during pairing starts on. Other directions stay off and cannot be selected.
+Turning off both directions pauses this service. Other services on the link keep their own settings.
+When all services are off, scheduled checks stop. Links paused before an upgrade stay paused.
 Removing a link also works while the peer is offline. When it checks again, it sees the revocation.
 Use a new invitation to pair the servers again.
 
@@ -62,49 +69,40 @@ On a standalone server, use `federation check <peer-id>`, `federation disable <p
 
 ### Set access and behavior
 
-Open the linked server and edit **Access and exchange settings**. Each server applies its own settings within
-the role and directions agreed at pairing.
+Open **Access** on the linked server. The available settings depend on the service and the directions
+agreed during pairing.
 
 | Setting | Effect |
 |---|---|
-| Send catalog | Shares the local role's catalog. When disabled, the peer receives an empty, unavailable catalog for that role. |
-| Receive catalog | Keeps the catalog for this role. Disabling it clears the cached catalog for this role. |
 | Publish to clients | Marks the outgoing catalog for client publication. Each role starts with publication off. |
-| Trusted server | Shares only explicitly selected public details. This is the initial setting. |
-| Own server | Permits full copies for this role when both servers agree and the issuer selects the profiles. |
-| Receive copies | Accepts copies for this role. Disabling it discards cached copies and ignores incoming copies for the role. |
-| Serve copies to clients | Allows an authorized mirror URL to return a received copy. Turning it off leaves the cache available for later use until it expires. |
-| Allow recovery | Enables individual approvals for received full copies. Requires reception and serving for the paired role. Starts disabled. |
+| Server type | **Trusted** shares only selected public details. **Own** permits full copies when both servers agree and the issuer selects the profiles. |
+| Allow recovery | Enables individual approvals for received full copies. Starts disabled. |
+
+The receiving server stores the catalog and any authorized copies for the role automatically.
+Only clients with access to a copy can retrieve it. Turning off **To us** also stops serving received
+copies and disables recovery for the service. Turning off **From us** disables publication to clients.
 
 **Subscriptions** and **AmneziaGeo** support copies when the role was negotiated with the component
 installed on both servers. Withdrawing ownership on the receiver stops its full downloads and recovery
 immediately. Withdrawing it on the issuer retires its full grants. The receiver applies the revocation
 at the next successful exchange or when the snapshot expires.
 
-Upgrading clears old full replica grants, cached full copies and pending recovery codes. Original
-profiles remain with the issuer. Old trusted links keep public access within their negotiated roles.
-For a new full copy, verify ownership on both servers and select the profiles again.
+When upgrading a link that used the legacy trust flag, the servers keep public access within the
+negotiated roles. The upgrade clears full grants, cached full copies and pending recovery codes
+for that legacy link. Original profiles remain with the issuer. Choose **Own** on both
+servers and select the profiles again to share full copies.
 
 Administrators need both `access:write` and `routing:write` to list links or start an exchange using
-`GET /api/federation/peers` and `POST /api/federation/peers/{serverId}/refresh`. The same scopes apply
+`GET /api/federation/peers` and `POST /api/federation/peers/{serverId}/check`. The same scopes apply
 to `PUT /api/federation/peers/{serverId}/policy`. Changes to ownership, client publication or copy permissions require
 `clients:write` and HTTPS.
 
 The standalone **Updates** and **Subscriptions** services expose the same settings
-through their local CLI. Read the peer's current policy or change how checks start.
-
-~~~bash
-federation policy <peer-id>
-federation policy <peer-id> --manual
-federation policy <peer-id> --auto
-~~~
-
-Change one permission within the paired role and direction with
-`federation policy <peer-id> <role> <setting> <on|off>`. The paired roles are `amnezia`, `updates`, `subscriptions`
-and `proxy`. Settings include `send-catalog`, `receive-catalog`, `publish-to-clients`, `own`,
-`receive-replicas`, `serve-replicas` and `allow-recovery`. Only permissions available for the
-local component and the agreed direction can change. Re-enable serving and recovery explicitly
-after disabling reception.
+through their local CLI. Read the current policy with `federation policy <peer-id>`.
+Change one permission with `federation policy <peer-id> <role> <setting> <on|off>`. The paired roles
+are `amnezia`, `updates`, `subscriptions` and `proxy`. Use `receive` for **To us** and `send` for **From us**.
+The earlier name `send-catalog` also works. The other settings are `publish-to-clients`, `own` and
+`allow-recovery`. Only permissions available for the local component and the agreed direction can change.
 
 ## Exchange catalogs from standalone update servers
 
@@ -135,7 +133,7 @@ federation() {
 }
 ~~~
 
-On the recipient, create an invitation for the **Receive** direction.
+On the recipient, create an invitation for the **To us** direction.
 
 ~~~bash
 umask 077
@@ -144,7 +142,7 @@ federation invite https://mirror.example.net:8445/ receive > invitation.txt
 
 Transfer the invitation privately to the publisher within 15 minutes. The path passed to the CLI must
 be visible to its process. For Docker, use a private file in the mounted
-`/etc/amneziageo-updates` directory. On the publisher, inspect and apply the invitation with **Send**.
+`/etc/amneziageo-updates` directory. On the publisher, inspect and apply the invitation with **From us**.
 
 ~~~bash
 federation inspect /etc/amneziageo-updates/invitation.txt
@@ -152,8 +150,8 @@ federation pair https://publisher.example.net:8445/ send /etc/amneziageo-updates
 ~~~
 
 Use `both` on both servers for bidirectional exchange. Start a check with
-`federation refresh <peer-id>`, using the `serverId` reported by `federation list` on that host.
-For a panel peer, use **Check now** in **Linked servers**. The update servers also check linked
+`federation check <peer-id>`, using the `serverId` reported by `federation list` on that host.
+For a panel peer, use **Check** in **Linked servers**. Receiving update servers also check linked
 catalogs about every five minutes.
 
 On a receiving server, `federation list` and `federation refresh` report the incoming catalog and
@@ -167,8 +165,7 @@ its combination. Each server continues serving its own release files.
 
 In **Updates**, select **Sync now** to check all linked sources that allow catalog reception.
 **Download new releases automatically** starts off. Enable it to copy client installers after scheduled
-catalog checks. Each link also has its own automatic refresh switch. A link set to manual participates
-when you select **Sync now**.
+catalog checks. This setting controls file downloads. Catalog checks continue while the link is enabled.
 
 On a standalone recipient with a writable release directory, use the same CLI function.
 
@@ -205,25 +202,25 @@ edited environment by restarting the package service or recreating its container
 
 ## Replicate subscriptions and configurations
 
-On the issuing panel, open a linked server with **Subscriptions** or **AmneziaGeo** set to **Send**
-or **Both**. Select individual profiles or a subscription containing multiple profiles. Group grants
+On the issuing panel, open a linked server with **Subscriptions** or **AmneziaGeo** set to **From us**
+or **Both directions**. Select individual profiles or a subscription containing multiple profiles. Group grants
 follow the source subscription as profiles are added or removed. Each role supports up to 16 grants
 across both views. A shared subscription can contain up to 64 profiles, subject to the exchange size limit.
 
 | View | Permission | Contents |
 |---|---|---|
 | Public details | Explicit selection on a paired link | Client and server public keys, assigned addresses, endpoint, allowed IP ranges, IP addresses of DNS servers, MTU and keepalive. |
-| Full copy | **Own server** on both ends for the role and explicit selection | Original configuration with its client private key and connection credentials. |
+| Full copy | **Own** on both ends for the role and explicit selection | Original configuration with its client private key and connection credentials. |
 
-A public grant remains public if you select **Own server** later. To send a full copy, select the publication
-separately. Withdrawing ownership retires full grants for the role and preserves its public grants. A receive
-role can store and serve each allowed view according to **Receive copies** and **Serve copies to clients**.
+A public grant remains public if you select **Own** later. To send a full copy, select the publication
+separately. Withdrawing ownership retires full grants for the role and preserves its public grants. A receiving
+server stores and serves each authorized view automatically.
 
 An administrator needs `access:write`, `routing:write` and `clients:write`. Saving a grant over HTTPS
 displays its mirror link once. Keep both types of mirror links private and omit the federation subscription
 and configuration paths from reverse proxy access logs.
 
-Use **Check now** or wait for the next scheduled exchange. Public links under
+Use **Check** or wait for the next scheduled exchange. Public links under
 `api/federation/public/subscriptions/{token}` and `api/federation/public/configs/{token}` return JSON
 metadata. Public data contains no private keys, preshared keys, proxy credentials, or original subscription
 tokens. A public link cannot be used to import a VPN profile or recover a key. Both servers must support
@@ -262,9 +259,9 @@ URL by the client is tracked separately.
 2. On the backup server B, add a client on an active interface. Enter that public key and choose an unused
    tunnel address on B. Leave the key field blank only when creating an unrelated client with a new key pair.
 3. Link the two servers with **AmneziaGeo** installed on both. B must send its catalog to A.
-   On B enable **Send catalog** and **Publish to clients**, then select the new client under **Public details**.
-   On A enable **Receive catalog**, **Receive copies** and **Serve copies to clients**.
-4. Run **Check now** and refresh the client's hello on A before testing a primary outage.
+   On B enable **Share catalog** and **Publish to clients**, then select the new client under **Public details**.
+   On A choose **To us** when pairing with B.
+4. On A select **Check** and refresh the client's hello on A before testing a primary outage.
 
 The client receives a signed public profile for B in the encrypted hello from A. Only an enabled peer with
 the same client public key, a matching interface and a current grant qualifies. The client keeps its private
@@ -280,11 +277,10 @@ transport requests. Disable the peer on B as well to withdraw VPN access from an
 
 ## Recover a configuration on a replacement device
 
-A server marked **Own server** can restore an authorized full copy while the issuer is unavailable.
+A server marked **Own** can restore an authorized full copy while the issuer is unavailable.
 On the server holding the copy, open the linked server for the issuer. Enable **Allow recovery** for its
-incoming **Subscriptions** or **AmneziaGeo** role. **Receive copies** and **Serve copies to clients**
-must be enabled. An authorized administrator selects one cached member, including when the mirror holds
-a subscription with several configurations.
+incoming **Subscriptions** or **AmneziaGeo** role. An authorized administrator selects one cached
+member, including when the mirror holds a subscription with several configurations.
 
 1. Open the **Page to open on the new device** over HTTPS. Copy its device request and keep that tab open.
 2. On the receiving server, open **Recover a configuration**. Verify the owner's identity and confirm that

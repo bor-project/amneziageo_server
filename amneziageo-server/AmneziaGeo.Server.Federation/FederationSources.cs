@@ -25,6 +25,11 @@ internal interface IFederationAvailability
     {
         var installed = await ReadAsync(ct).ConfigureAwait(false);
         return requested.Roles.All(role => installed.Contains(role.Role, StringComparer.Ordinal)
-            || current.Roles.Contains(role));
+            || current.Roles.Any(existing => existing.Role == role.Role && existing.Own == role.Own
+                && (!role.SendCatalog || existing.SendCatalog)
+                && (!role.PublishToClients || existing.PublishToClients)
+                && (!role.ReceiveReplicas || existing.ReceiveReplicas)
+                && (!role.ServeReplicas || existing.ServeReplicas)
+                && (!role.AllowRecovery || existing.AllowRecovery)));
     }
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { federationLinkState } from "../src/components/federationWords.ts"
+import { federationLinkState, federationServiceResult } from "../src/components/federationWords.ts"
 
 const exchange = { enabled: true, lastSuccessAt: "2026-12-12T10:00:00Z", error: null }
 
@@ -41,4 +41,77 @@ test("legacy status and unsupported checks preserve exchange controls", () => {
     assert.equal(state.canCheck, true)
     assert.notEqual(state.text, "federation.online")
   }
+})
+
+test("a service catalog does not establish that profiles arrived", () => {
+  const role = { role: "subscriptions", direction: "receive" }
+  const catalog = { role: role.role, available: true, items: [{ id: "service", port: 443 }] }
+  const peer = { exchange: { ...exchange, catalogs: [catalog] } }
+  const result = federationServiceResult(peer, role)
+  assert.equal(result.summary, "federation.catalogReceived")
+  assert.equal(result.lastSuccessAt, undefined)
+  assert.equal(result.subscriptions, undefined)
+  assert.equal(result.profiles, undefined)
+  for (const [subscriptions, profiles] of [[0, 0], [1, 2]]) {
+    const services = [{ role: role.role, lastSuccessAt: exchange.lastSuccessAt, subscriptions, profiles }]
+    const synced = federationServiceResult({ ...peer, services }, role)
+    assert.equal(synced.lastSuccessAt, exchange.lastSuccessAt)
+    assert.equal(synced.subscriptions, subscriptions)
+    assert.equal(synced.profiles, profiles)
+  }
+})
+
+test("service errors stay with the failing role and retain its last successful sync", () => {
+  const peer = {
+    link: { enabled: true, status: "online" },
+    services: [
+      { role: "subscriptions", lastSuccessAt: exchange.lastSuccessAt, error: "replica-failed" },
+      { role: "amnezia", lastSuccessAt: exchange.lastSuccessAt, error: null, profiles: 2 },
+      { role: "proxy", error: "service-unavailable" },
+    ],
+  }
+  const failed = federationServiceResult(peer, { role: "subscriptions", direction: "receive" })
+  const vpn = federationServiceResult(peer, { role: "amnezia", direction: "both", profiles: true })
+  assert.equal(federationLinkState(peer).text, "federation.online")
+  assert.equal(failed.lastSuccessAt, exchange.lastSuccessAt)
+  assert.equal(failed.error, "federation.copiesFailed")
+  assert.equal(vpn.error, null)
+  assert.equal(vpn.profiles, 2)
+  assert.equal(vpn.subscriptions, null)
+  assert.equal(federationServiceResult(peer, { role: "proxy", direction: "receive" }).error, "federation.serviceUnavailable")
+})
+
+test("a sending role never reports incoming copies or claims delivery to clients", () => {
+  const role = { role: "subscriptions", direction: "send" }
+  const services = [{ role: role.role, lastSuccessAt: exchange.lastSuccessAt, subscriptions: 1, profiles: 2 }]
+  const peer = { exchange: { ...exchange, catalogs: [{ role: role.role, available: true, items: [] }] }, services }
+  const result = federationServiceResult(peer, role)
+  assert.equal(result.catalog, undefined)
+  assert.equal(result.summary, "federation.catalogSent")
+  assert.equal(result.subscriptions, null)
+  assert.equal(result.profiles, null)
+  assert.equal(federationServiceResult({}, role).summary, "federation.waitingRequest")
+})
+
+test("a paused direction hides received data without hiding an active outgoing role", () => {
+  const role = { role: "subscriptions", direction: "both" }
+  const settings = { role: role.role, receiveEnabled: false, receiveCatalog: true, sendCatalog: true }
+  const peer = {
+    policy: { roles: [settings] },
+    exchange: { ...exchange, catalogs: [{ role: role.role, available: false, items: [] }] },
+    services: [{ role: role.role, lastSuccessAt: exchange.lastSuccessAt, subscriptions: 1, profiles: 2 }],
+  }
+  const outgoing = federationServiceResult(peer, role)
+  assert.equal(outgoing.summary, "federation.catalogSent")
+  assert.equal(outgoing.error, null)
+  assert.equal(outgoing.catalog, undefined)
+  assert.equal(outgoing.profiles, null)
+  assert.equal(outgoing.subscriptions, null)
+
+  settings.sendCatalog = false
+  peer.services[0].error = "replica-failed"
+  const paused = federationServiceResult(peer, role)
+  assert.equal(paused.summary, "federation.syncOff")
+  assert.equal(paused.error, null)
+  assert.equal(paused.lastSuccessAt, null)
 })

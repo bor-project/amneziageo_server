@@ -17,6 +17,7 @@ import { ThemeToggle } from "@/components/ThemeToggle"
 import { UpdateWatch } from "@/components/UpdateWatch"
 import { applicable, here, sections, settings, under } from "@/components/menu"
 import { menu, menuItem } from "@/components/styles"
+import { useServerEntry } from "@/components/useServerEntry"
 import { isLanguageChoice, useText } from "@/i18n"
 import type { Text } from "@/i18n"
 import { useAbove, wideQuery } from "@/theme/width"
@@ -55,6 +56,8 @@ export function Layout() {
     }
   }, [account, dispatch, user])
   const { pathname } = useLocation()
+  const entry = useServerEntry()
+  const sectionPath = entry.role && under(pathname, "/settings/servers/peers") ? entry.back : pathname
   const spots = useSpots()
   const health = useHealth()
   const served = usePanel(read).data?.language
@@ -108,16 +111,16 @@ export function Layout() {
                 .filter((section) => applicable(section.needs, components))
                 .filter((section) => section.scopes.some((scope) => holds(user, scope)))
                 .map((section) => (
-                  <NavLink
+                  <Link
                     key={section.to}
                     to={spotIn(spots, section.to)}
-                    end={section.to === "/"}
+                    aria-current={under(sectionPath, section.to) ? "page" : undefined}
                     onClick={shut}
-                    className={({ isActive }) => `${row} ${isActive ? active : idle}`}
+                    className={`${row} ${under(sectionPath, section.to) ? active : idle}`}
                   >
                     <Glyph name={section.icon} className={glyph} />
                     {t(section.label)}
-                  </NavLink>
+                  </Link>
                 ))}
             </nav>
 

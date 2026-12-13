@@ -62,12 +62,12 @@ internal sealed class FederationReplicaSync(
         return roles.Length == 0 ? null : roles;
     }
 
-    internal async Task RefreshAsync(FederationExchangeState state, CancellationToken ct, string[]? consent)
+    internal async Task<bool> RefreshAsync(FederationExchangeState state, CancellationToken ct, string[]? consent)
     {
         if (state.Credentials is not { } link || !Supports(state, PublicVersion)
             || FederationProtocol.Address(state.Peer.HttpsAddress) is not { } address)
         {
-            return;
+            return false;
         }
 
         var status = await RefreshAsync(state, link, address, PublicVersion, ct, consent).ConfigureAwait(false);
@@ -76,9 +76,11 @@ internal sealed class FederationReplicaSync(
             status = await RefreshAsync(state, link, address, ExpandedVersion, ct).ConfigureAwait(false);
             if (status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed && Supports(state, LegacyVersion))
             {
-                await RefreshAsync(state, link, address, LegacyVersion, ct).ConfigureAwait(false);
+                status = await RefreshAsync(state, link, address, LegacyVersion, ct).ConfigureAwait(false);
             }
         }
+
+        return status == HttpStatusCode.OK;
     }
 
     private async Task<HttpStatusCode?> RefreshAsync(
@@ -109,9 +111,9 @@ internal sealed class FederationReplicaSync(
         {
             var localId = await store.GetIdentityAsync(ct).ConfigureAwait(false);
             var message = Verify(reply.Data, state, link, version, localId, nonce, time.GetUtcNow());
-            if (message is not null)
+            if (message is null || !await SaveAsync(state, link, message, ct).ConfigureAwait(false))
             {
-                await SaveAsync(state, link, message, ct).ConfigureAwait(false);
+                return HttpStatusCode.Conflict;
             }
         }
 
@@ -160,7 +162,7 @@ internal sealed class FederationReplicaSync(
 
         var installed = await availability.ReadAsync(ct).ConfigureAwait(false);
         var outgoing = ForDelivery(state, installed, version == PublicVersion ? consent : null);
-        var documents = await BuildAsync(outgoing, version, ct).ConfigureAwait(false);
+        var documents = outgoing.Policy.Roles.Length == 0 ? [] : await BuildAsync(outgoing, version, ct).ConfigureAwait(false);
         if (documents is null)
         {
             return null;
@@ -237,10 +239,10 @@ internal sealed class FederationReplicaSync(
         var replicas = message.Replicas.Where(item => allowed.Contains(item.DeliveryRole))
             .Select(item => new FederationReplica(Base64Url.DecodeFromChars(item.TokenHash),
                 protection.Protect(item.TokenHash, item.Extended ? JsonSerializer.Serialize(item, FederationProtocol.Json) : item.Body!),
-                item.DeliveryRole, item.Extended, item.IsPublic)).ToArray();
+                item.DeliveryRole, item.Extended, item.IsPublic, item.PublicProfiles?.Length ?? item.MemberIds?.Length ?? 1)).ToArray();
         return await store.ReceiveReplicasAsync(state.Peer.Id, link.LinkId, message.Revision, now, replicas, ct,
             extended: message.ReplicaVersion >= ExpandedVersion, policyRevision: state.Policy.Revision,
-            publicVersion: message.ReplicaVersion == PublicVersion).ConfigureAwait(false);
+            publicVersion: message.ReplicaVersion == PublicVersion, receivedRoles: [.. allowed]).ConfigureAwait(false);
     }
 
     internal static string? Direction(FederationExchangeState state, string role = "subscriptions") =>
@@ -252,7 +254,8 @@ internal sealed class FederationReplicaSync(
         {
             Policy = state.Policy with
             {
-                Roles = [.. state.Policy.Roles.Where(role => installed.Contains(role.Role, StringComparer.Ordinal))
+                Roles = [.. state.Policy.Roles.Where(role => role.SendCatalog && installed.Contains(role.Role, StringComparer.Ordinal)
+                    && FederationPeerPolicy.SupportsProfiles(state.Peer.RolesJson, role.Role))
                     .Select(role => role with { Own = role.Own && consent?.Contains(role.Role, StringComparer.Ordinal) == true })],
             },
         };

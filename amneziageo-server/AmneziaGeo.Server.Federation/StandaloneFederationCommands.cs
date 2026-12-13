@@ -82,7 +82,8 @@ internal static class StandaloneFederationCommands
 
                 if (command == "check")
                 {
-                    await services.GetRequiredService<FederationLinkCheck>().CheckAsync(peerId, ct).ConfigureAwait(false);
+                    var check = services.GetRequiredService<FederationLinkCheck>();
+                    await services.GetRequiredService<FederationSync>().CheckAndRefreshAsync(peerId, check, ct).ConfigureAwait(false);
                 }
                 else if (!await store.SetEnabledAsync(peerId, peer.PairedUtc, command == "enable", ct).ConfigureAwait(false))
                 {
@@ -123,8 +124,8 @@ internal static class StandaloneFederationCommands
                     federation pair <https-address> <send|receive|both> <invitation-file> [role]
                     federation list | refresh <peer-id> | remove <peer-id>
                     federation check <peer-id> | enable <peer-id> | disable <peer-id>
-                    federation policy <peer-id> [--auto|--manual]
-                    federation policy <peer-id> <role> <send-catalog|receive-catalog|publish-to-clients|own|receive-replicas|serve-replicas|allow-recovery> <on|off>
+                    federation policy <peer-id>
+                    federation policy <peer-id> <role> <receive|send|publish-to-clients|own|allow-recovery> <on|off>
                     """;
                 if (options.Role == "updates")
                 {
@@ -167,20 +168,31 @@ internal static class StandaloneFederationCommands
 
         if (changes.Length > 0)
         {
-            if (state.Credentials is not { } link)
+            if (state.PolicyLinkId is not { } linkId)
             {
                 return Refuse("The signed link was not found.");
             }
 
-            var policy = EditPolicy(state.Policy, changes);
-            if (policy is null || !policy.IsValidFor(state.Peer.RolesJson)
+            if (MatchesDirection(state.Policy, changes) is { } matches)
+            {
+                if (!matches)
+                {
+                    return Refuse("This setting follows the active direction. Use receive or send to change it.");
+                }
+
+                Print(services.GetRequiredService<FederationSync>().Answer(state));
+                return 0;
+            }
+
+            var policy = EditPolicy(state.Policy, changes)?.ForDirections(state.Peer.RolesJson);
+            if (policy is null || !state.Link.Enabled && changes is not [_, "receive" or "send" or "send-catalog", "on"]
                 || !await services.GetRequiredService<IFederationAvailability>().AllowsEditAsync(state.Policy, policy, ct)
                     .ConfigureAwait(false))
             {
                 return Refuse("The setting is invalid for the linked role or direction.");
             }
 
-            if (!await store.SetPeerPolicyAsync(peerId, link.LinkId, policy, ct).ConfigureAwait(false)
+            if (!await store.SetPeerPolicyAsync(peerId, linkId, policy, ct).ConfigureAwait(false)
                 || await store.FindExchangeAsync(peerId, ct).ConfigureAwait(false) is not { } updated)
             {
                 return Refuse("The link settings have changed. Read the policy and retry.");
@@ -193,13 +205,24 @@ internal static class StandaloneFederationCommands
         return 0;
     }
 
+    private static bool? MatchesDirection(FederationPeerPolicy current, string[] changes) =>
+        changes switch
+        {
+            ["--auto"] => true,
+            ["--manual"] => !current.AutomaticRefresh,
+            [var role, var setting, "on" or "off"] when current.Roles.SingleOrDefault(item => item.Role == role) is { } selected =>
+                setting switch
+                {
+                    "receive-catalog" => selected.ReceiveCatalog == (changes[2] == "on"),
+                    "receive-replicas" => selected.ReceiveReplicas == (changes[2] == "on"),
+                    "serve-replicas" => selected.ServeReplicas == (changes[2] == "on"),
+                    _ => null,
+                },
+            _ => null,
+        };
+
     private static FederationPeerPolicy? EditPolicy(FederationPeerPolicy current, string[] changes)
     {
-        if (changes is ["--auto"] or ["--manual"])
-        {
-            return current with { AutomaticRefresh = changes[0] == "--auto" };
-        }
-
         if (changes is not [var role, var setting, var value] || value is not ("on" or "off")
             || current.Roles.SingleOrDefault(item => item.Role == role) is not { } selected)
         {
@@ -209,15 +232,10 @@ internal static class StandaloneFederationCommands
         var enabled = value == "on";
         var edited = setting switch
         {
-            "send-catalog" => selected with { SendCatalog = enabled, PublishToClients = enabled && selected.PublishToClients },
+            "receive" => selected with { ReceiveEnabled = enabled, AllowRecovery = enabled && selected.AllowRecovery },
+            "send" or "send-catalog" => selected with { SendCatalog = enabled, PublishToClients = enabled && selected.PublishToClients },
             "publish-to-clients" => selected with { PublishToClients = enabled },
-            "receive-catalog" => selected with { ReceiveCatalog = enabled },
             "own" => selected with { Own = enabled, AllowRecovery = enabled && selected.AllowRecovery },
-            "receive-replicas" => selected with
-            {
-                ReceiveReplicas = enabled, ServeReplicas = enabled && selected.ServeReplicas, AllowRecovery = enabled && selected.AllowRecovery,
-            },
-            "serve-replicas" => selected with { ServeReplicas = enabled, AllowRecovery = enabled && selected.AllowRecovery },
             "allow-recovery" => selected with { AllowRecovery = enabled },
             _ => null,
         };

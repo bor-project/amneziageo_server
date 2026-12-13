@@ -9,7 +9,7 @@ public sealed record FederationReplicaGrant(long ClientId, byte[] TokenHash, byt
 public sealed record FederationReplicaMintedGrant(long ClientId, string Token);
 
 public sealed record FederationReplica(
-    byte[] TokenHash, string Body, string Role = "subscriptions", bool Extended = false, bool PublicOnly = false);
+    byte[] TokenHash, string Body, string Role = "subscriptions", bool Extended = false, bool PublicOnly = false, int ProfileCount = 1);
 
 public sealed partial class FederationStore
 {
@@ -128,7 +128,7 @@ public sealed partial class FederationStore
 
     public Task<bool> ReceiveReplicasAsync(Guid peerId, string linkId, long revision, DateTimeOffset now,
         IReadOnlyList<FederationReplica>? replicas, CancellationToken ct, bool extended = false,
-        long? policyRevision = null, bool publicVersion = false) =>
+        long? policyRevision = null, bool publicVersion = false, string[]? receivedRoles = null) =>
         _db.AloneAsync(
             async () =>
             {
@@ -198,6 +198,12 @@ public sealed partial class FederationStore
                         Role = replica.Role,
                         ReceivedUtc = now.UtcDateTime,
                     }).ToArray(), ct).ConfigureAwait(false);
+                }
+
+                if (publicVersion && receivedRoles is { Length: > 0 })
+                {
+                    var delivered = receivedRoles.Where(incoming.Contains).ToArray();
+                    await RecordReceivedCopiesAsync(peer, linkId, delivered, accepted, now, ct).ConfigureAwait(false);
                 }
 
                 return true;
@@ -270,12 +276,11 @@ public sealed partial class FederationStore
     }
 
     private static bool CanGrantReplicas(string rolesJson, string? policyJson, string role, bool publicOnly) =>
-        FederationPeerPolicy.SupportsProfiles(rolesJson, role) && (publicOnly
-            ? ReadRolePolicies(rolesJson, null).Any(policy => policy.Role == role && policy.SendCatalog)
-            : ReadRolePolicies(rolesJson, policyJson).Any(policy => policy.Role == role && policy.SendCatalog && policy.Own));
+        FederationPeerPolicy.SupportsProfiles(rolesJson, role) && ReadRolePolicies(rolesJson, policyJson)
+            .Any(policy => policy.Role == role && policy.SendCatalog && (publicOnly || policy.Own));
 
     private static FederationRolePolicy[] ReadRolePolicies(string rolesJson, string? policyJson) =>
-        FederationPeerPolicy.Read(rolesJson, policyJson, 0, true).Roles;
+        FederationPeerPolicy.Read(rolesJson, policyJson, 0).Roles;
 
     private static bool MatchesSource(FederationReplicaGrantEntity grant, string sourceToken) =>
         sourceToken.Length != 0 && CryptographicOperations.FixedTimeEquals(grant.SourceTokenHash, RefreshTokenStore.Fingerprint(sourceToken));

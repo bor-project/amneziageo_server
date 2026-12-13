@@ -176,6 +176,10 @@ public sealed partial class FederationNodesTests
         private readonly AppDbContext _db = new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite("Data Source=:memory:").Options);
         public FederationReplicaProtection Protection { get; }
         public FederationSync Sync => _sync;
+        public FederationLinkCheck Check { get; }
+        public List<string> Calls { get; } = [];
+        public bool FailReplicas { get; set; }
+        public IFederationReplicaSource? ReplicaSource { get; set; }
         public AppDbContext Database => _db;
         private readonly FederationSync _sync;
         private readonly FederationReplicaSync _replicas;
@@ -200,6 +204,7 @@ public sealed partial class FederationNodesTests
             Installed = roles;
             Store = new FederationStore(_db);
             var signatures = new FederationSignatures(NullLogger<FederationSignatures>.Instance);
+            Check = new FederationLinkCheck(Store, this, signatures, TimeProvider.System);
             var protection = new FederationReplicaProtection(new EphemeralDataProtectionProvider(),
                 NullLogger<FederationReplicaProtection>.Instance);
             Protection = protection;
@@ -227,7 +232,7 @@ public sealed partial class FederationNodesTests
         {
             var state = (await Store.FindExchangeAsync(_remote.Id, ct).ConfigureAwait(false))!;
             var policy = state.Policy with { Roles = [.. state.Policy.Roles.Select(edit)] };
-            return await Store.SetPeerPolicyAsync(_remote.Id, state.Credentials!.LinkId, policy, ct).ConfigureAwait(false);
+            return await Store.SetPeerPolicyAsync(_remote.Id, state.PolicyLinkId!, policy, ct).ConfigureAwait(false);
         }
 
         public async Task<FederationExchangeAnswer> RefreshAsync(CancellationToken ct)
@@ -243,6 +248,11 @@ public sealed partial class FederationNodesTests
 
         public Task<FederationReplicaDocument[]> BuildAsync(FederationExchangeState state, int version, CancellationToken ct)
         {
+            if (ReplicaSource is { } source)
+            {
+                return source.BuildAsync(state, version, ct);
+            }
+
             var items = Documents.Where(item => item.IsPublic
                 ? FederationReplicaSync.CanSendPublic(state, item.DeliveryRole)
                 : FederationReplicaSync.CanSendOriginals(state, item.DeliveryRole)).ToArray();
@@ -254,6 +264,7 @@ public sealed partial class FederationNodesTests
             CancellationToken ct, int maxResponseBytes)
         {
             Assert.Equal(_remote.Address, panel.AbsoluteUri);
+            Calls.Add(action);
             if (!_remote.Online)
             {
                 return null;
@@ -270,6 +281,17 @@ public sealed partial class FederationNodesTests
                 var accepted = await _remote.Pairing.AcceptAsync(Transfer<FederationAcceptRequest>(body), token, true, ct)
                     .ConfigureAwait(false);
                 return Response(accepted.Status, accepted.Data);
+            }
+
+            if (action == "check")
+            {
+                var pulse = await _remote.Check.ReplyAsync(Transfer<FederationProbe>(body), ct).ConfigureAwait(false);
+                return Response(pulse is null ? 403 : 200, pulse);
+            }
+
+            if (action == "replicate-v3" && FailReplicas)
+            {
+                return Response(503, null);
             }
 
             var request = Transfer<FederationSignedMessage>(body);

@@ -13,6 +13,8 @@ internal sealed record FederationOffer(Guid ServerId, DateTimeOffset ExpiresAt, 
 internal sealed record FederationPeerAnswer(Guid ServerId, string Address, DateTimeOffset PairedAt, FederationRole[] Roles,
     FederationExchangeAnswer Exchange, FederationPeerPolicy Policy)
 {
+    public FederationServiceResult[] Services { get; init; } = [];
+
     public FederationLinkState Link { get; init; } = new(true, "pending", null);
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

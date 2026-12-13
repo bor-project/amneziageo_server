@@ -133,6 +133,8 @@ public sealed class FederationPublicReplicaStoreTests
             state with { Roles = [state.Roles[0] with { ReceiveReplicas = false, ServeReplicas = false }] }, ct).ConfigureAwait(false));
         Assert.True(await store.ReceiveReplicasAsync(peer, Link, 5, Now, [publicReplica], ct, publicVersion: true)
             .ConfigureAwait(false));
+        Assert.Equal(publicReplica, await store.FindReplicaAsync(publicHash, Now, ct, publicOnly: true).ConfigureAwait(false));
+        Assert.True(await store.SetEnabledAsync(peer, Now, false, ct).ConfigureAwait(false));
         Assert.Null(await store.FindReplicaAsync(publicHash, Now, ct, publicOnly: true).ConfigureAwait(false));
         Assert.Equal(0, await db.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM FederationPublicReplicas")
             .SingleAsync(ct).ConfigureAwait(false));

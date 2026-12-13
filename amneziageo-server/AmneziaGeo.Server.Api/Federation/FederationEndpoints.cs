@@ -13,7 +13,7 @@ internal sealed record FederationPolicyRequest(
 {
     internal FederationPeerPolicy? Read(FederationPeerPolicy current)
     {
-        if (Revision is not { } revision || AutomaticRefresh is not { } automatic
+        if (Revision is not { } revision
             || Roles is not { Length: > 0 and <= 4 })
         {
             return null;
@@ -22,25 +22,29 @@ internal sealed record FederationPolicyRequest(
         var roles = new List<FederationRolePolicy>(Roles.Length);
         foreach (var role in Roles)
         {
-            if (role is not { Role: { } name, SendCatalog: { } send, ReceiveCatalog: { } receive,
-                Own: { } own, ReceiveReplicas: { } receiveReplicas, ServeReplicas: { } serve })
+            if (role is not { Role: { } name, SendCatalog: { } send, Own: { } own }
+                || current.Roles.SingleOrDefault(item => item.Role == name) is not { } existing)
             {
                 return null;
             }
 
-            var recovery = role.AllowRecovery ?? (own && receiveReplicas && serve
-                && current.Roles.Any(existing => existing.Role == name && existing.AllowRecovery));
-            roles.Add(new FederationRolePolicy(name, send, receive, receiveReplicas, serve, own, recovery,
-                role.PublishToClients ?? false));
+            roles.Add(existing with
+            {
+                SendCatalog = send,
+                ReceiveEnabled = role.ReceiveEnabled ?? existing.ReceiveEnabled,
+                Own = own,
+                AllowRecovery = role.AllowRecovery ?? (own && role.ReceiveEnabled != false && existing.AllowRecovery),
+                PublishToClients = role.PublishToClients ?? (send && existing.PublishToClients),
+            });
         }
 
-        return new FederationPeerPolicy(revision, automatic, [.. roles]);
+        return new FederationPeerPolicy(revision, current.AutomaticRefresh, [.. roles]);
     }
 }
 
 internal sealed record FederationRolePolicyRequest(
     string? Role, bool? SendCatalog, bool? ReceiveCatalog, bool? Own, bool? ReceiveReplicas, bool? ServeReplicas,
-    bool? AllowRecovery = null, bool? PublishToClients = null);
+    bool? AllowRecovery = null, bool? PublishToClients = null, bool? ReceiveEnabled = null);
 
 internal sealed record FederationEnabledRequest(bool? Enabled, DateTimeOffset? PairedAt);
 
@@ -112,7 +116,7 @@ internal static class FederationEndpoints
             return Busy();
         }
 
-        if (await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false) is not { Credentials: { } link } state)
+        if (await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false) is not { PolicyLinkId: { } linkId } state)
         {
             return Results.NotFound();
         }
@@ -122,7 +126,7 @@ internal static class FederationEndpoints
             return PolicyChanged();
         }
 
-        if (request.Read(state.Policy) is not { } requested || !requested.IsValidFor(state.Peer.RolesJson)
+        if (request.Read(state.Policy)?.ForDirections(state.Peer.RolesJson) is not { } requested
             || !await available.AllowsEditAsync(state.Policy, requested, ct).ConfigureAwait(false))
         {
             return InvalidPolicy();
@@ -141,7 +145,7 @@ internal static class FederationEndpoints
             }
         }
 
-        if (!await store.SetPeerPolicyAsync(serverId, link.LinkId, requested, ct).ConfigureAwait(false))
+        if (!await store.SetPeerPolicyAsync(serverId, linkId, requested, ct).ConfigureAwait(false))
         {
             return PolicyChanged();
         }
@@ -186,11 +190,16 @@ internal static class FederationEndpoints
         return state is null ? Results.NotFound() : Results.Ok(sync.Answer(state));
     }
 
-    private static async Task<IResult> CheckAsync(Guid serverId, FederationStore store,
-        FederationLinkCheck check, FederationSync sync, CancellationToken ct)
+    private static async Task<IResult> CheckAsync(Guid serverId,
+        FederationOperations operations, FederationLinkCheck check, FederationSync sync, CancellationToken ct)
     {
-        await check.CheckAsync(serverId, ct).ConfigureAwait(false);
-        var state = await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false);
+        using var hold = operations.TryHold(serverId);
+        if (hold is null)
+        {
+            return Busy();
+        }
+
+        var state = await sync.CheckAndRefreshAsync(serverId, check, ct).ConfigureAwait(false);
         return state is null ? Results.NotFound() : Results.Ok(sync.Answer(state));
     }
 

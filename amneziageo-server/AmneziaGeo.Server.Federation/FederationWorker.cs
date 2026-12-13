@@ -23,7 +23,7 @@ internal sealed class FederationWorker(IServiceScopeFactory scopes, FederationOp
         }
     }
 
-    private async Task RefreshDueAsync(CancellationToken ct)
+    internal async Task RefreshDueAsync(CancellationToken ct)
     {
         var scope = scopes.CreateAsyncScope();
         await using (scope.ConfigureAwait(false))
@@ -41,7 +41,7 @@ internal sealed class FederationWorker(IServiceScopeFactory scopes, FederationOp
             {
                 using var hold = operations.TryHold(id);
                 if (hold is null || await store.FindExchangeAsync(id, ct).ConfigureAwait(false)
-                    is not { Policy.AutomaticRefresh: true } peer)
+                    is not { Credentials: not null, Policy.AutomaticRefresh: true } peer)
                 {
                     continue;
                 }
@@ -49,7 +49,7 @@ internal sealed class FederationWorker(IServiceScopeFactory scopes, FederationOp
                 try
                 {
                     updates |= peer.Policy.Roles.Any(role => role.Role == "updates" && role.ReceiveCatalog);
-                    await sync.RefreshAsync(peer, ct).ConfigureAwait(false);
+                    await sync.RefreshAsync(peer, ct, scheduled: true).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {

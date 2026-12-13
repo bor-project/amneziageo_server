@@ -28,15 +28,22 @@ internal sealed class FederationLinkCheck(FederationStore store, IFederationTran
             return null;
         }
 
+        if (pair.Status == "online"
+            && await store.ProbeTargetAsync(sender, ct).ConfigureAwait(false) is { Consumer: false } target
+            && target.Credentials.LinkId == probe.LinkId)
+        {
+            await store.SaveCheckAsync(target, "online", time.GetUtcNow(), ct).ConfigureAwait(false);
+        }
+
         var identity = await store.GetSigningIdentityAsync(ct).ConfigureAwait(false);
         var reply = new FederationPulse(Purpose, identity.ServerId, sender, probe.LinkId, message.Nonce,
             time.GetUtcNow(), pair.Status);
         return FederationSignatures.SignDocument(identity, reply);
     }
 
-    internal async Task CheckAsync(Guid peerId, CancellationToken ct)
+    internal async Task CheckAsync(Guid peerId, CancellationToken ct, bool scheduled = false)
     {
-        if (await store.ProbeTargetAsync(peerId, ct).ConfigureAwait(false) is not { } target)
+        if (await store.ProbeTargetAsync(peerId, ct).ConfigureAwait(false) is not { } target || scheduled && !target.Consumer)
         {
             return;
         }
@@ -82,19 +89,24 @@ internal sealed class FederationCheckWorker(IServiceScopeFactory scopes, TimePro
         {
             try
             {
-                var scope = scopes.CreateAsyncScope();
-                await using (scope.ConfigureAwait(false))
-                {
-                    var store = scope.ServiceProvider.GetRequiredService<FederationStore>();
-                    var due = await store.DueChecksAsync(time.GetUtcNow().AddSeconds(-30), 32, stoppingToken).ConfigureAwait(false);
-                    var options = new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = stoppingToken };
-                    await Parallel.ForEachAsync(due, options, CheckAsync).ConfigureAwait(false);
-                }
+                await RefreshDueAsync(stoppingToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 logger.LogWarning(ex, "Checking linked servers failed");
             }
+        }
+    }
+
+    internal async Task RefreshDueAsync(CancellationToken ct)
+    {
+        var scope = scopes.CreateAsyncScope();
+        await using (scope.ConfigureAwait(false))
+        {
+            var store = scope.ServiceProvider.GetRequiredService<FederationStore>();
+            var due = await store.DueChecksAsync(time.GetUtcNow().AddSeconds(-30), 32, ct).ConfigureAwait(false);
+            var options = new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct };
+            await Parallel.ForEachAsync(due, options, CheckAsync).ConfigureAwait(false);
         }
     }
 
@@ -105,7 +117,7 @@ internal sealed class FederationCheckWorker(IServiceScopeFactory scopes, TimePro
             var scope = scopes.CreateAsyncScope();
             await using (scope.ConfigureAwait(false))
             {
-                await scope.ServiceProvider.GetRequiredService<FederationLinkCheck>().CheckAsync(peerId, ct).ConfigureAwait(false);
+                await scope.ServiceProvider.GetRequiredService<FederationLinkCheck>().CheckAsync(peerId, ct, scheduled: true).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)

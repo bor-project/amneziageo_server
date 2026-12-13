@@ -92,7 +92,7 @@ public sealed partial class FederationNodesTests
             channel.Bytes = new byte[bytes.Length];
             Assert.False(await receiver.DownloadAsync(provider.Id, item, Stream.Null, ct).ConfigureAwait(false));
             channel.Bytes = bytes;
-            channel.Revoke = () => mirror.UpdateAsync(policy => policy with { ReceiveCatalog = false }, ct);
+            channel.Revoke = () => mirror.Store.SetEnabledAsync(provider.Id, paired.Data!.PairedAt, false, ct);
             Assert.False(await receiver.DownloadAsync(provider.Id, item, Stream.Null, ct).ConfigureAwait(false));
             Assert.False(await receiver.CanReceiveAsync(provider.Id, item, ct).ConfigureAwait(false));
 

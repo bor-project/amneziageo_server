@@ -34,8 +34,9 @@ public sealed class FederationLinkTests
 
     [Theory]
     [InlineData("send", "receive")]
+    [InlineData("receive", "send")]
     [InlineData("both", "both")]
-    public async Task StatusIsIndependentOfDirectionAndCatalogSchedule(string first, string second)
+    public async Task OnlyConsumersPollButEitherSideCanCheckTheLink(string first, string second)
     {
         var ct = TestContext.Current.CancellationToken;
         using var a = new SqliteConnection("Data Source=:memory:");
@@ -66,8 +67,10 @@ public sealed class FederationLinkTests
         ba.Other = leftCheck;
         var policy = (await one.FindExchangeAsync(y.ServerId, ct).ConfigureAwait(false))!.Policy with { AutomaticRefresh = false };
         Assert.True(await one.SetPeerPolicyAsync(y.ServerId, link, policy, ct).ConfigureAwait(false));
-        Assert.Empty(await one.DueExchangesAsync(now, 10, ct).ConfigureAwait(false));
-        Assert.Single(await one.DueChecksAsync(now, 10, ct).ConfigureAwait(false));
+        Assert.Equal(first != "send", (await one.DueExchangesAsync(now, 10, ct).ConfigureAwait(false)).Contains(y.ServerId));
+        Assert.Equal(first != "send", (await one.DueChecksAsync(now, 10, ct).ConfigureAwait(false)).Contains(y.ServerId));
+        Assert.Equal(second != "send", (await two.DueExchangesAsync(now, 10, ct).ConfigureAwait(false)).Contains(x.ServerId));
+        Assert.Equal(second != "send", (await two.DueChecksAsync(now, 10, ct).ConfigureAwait(false)).Contains(x.ServerId));
         await Check("offline").ConfigureAwait(false);
         ab.Other = rightCheck;
         await Check("online").ConfigureAwait(false);
@@ -91,7 +94,7 @@ public sealed class FederationLinkTests
         await Check("online").ConfigureAwait(false);
         var back = await one.FindExchangeAsync(y.ServerId, ct).ConfigureAwait(false);
         Assert.Equal(policy.Roles.OrderBy(role => role.Role, StringComparer.Ordinal), back!.Policy.Roles);
-        Assert.False(back.Policy.AutomaticRefresh);
+        Assert.Equal(first != "send", back.Policy.AutomaticRefresh);
         Assert.NotNull(back.Credentials);
         Assert.True(await one.ReceiveExchangeAsync(y.ServerId, link, 7, "[]", now, ct).ConfigureAwait(false));
         ab.Other = null;
