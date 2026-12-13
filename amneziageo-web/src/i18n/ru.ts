@@ -128,7 +128,7 @@ export const ru: Dictionary = {
   "settings.panelAccess": "Доступ к панели",
   "settings.clientDelivery": "Подписки и обновления",
   "settings.dataTemplates": "Данные и шаблоны",
-  "servers.title": "Серверы",
+  "servers.title": "Связанные серверы",
   "servers.local": "Этот сервер",
   "servers.open": "Открыть панель",
   "servers.install": "Установить",

@@ -126,7 +126,7 @@ export const en = {
   "settings.panelAccess": "Panel access",
   "settings.clientDelivery": "Subscriptions and updates",
   "settings.dataTemplates": "Data and templates",
-  "servers.title": "Servers",
+  "servers.title": "Linked servers",
   "servers.local": "This server",
   "servers.open": "Open panel",
   "servers.install": "Install",
