@@ -1068,9 +1068,224 @@ dpkg_has() {
   return 1
 }
 
+# Verifies the package index for this host before changing the managed source.
+module_ppa() {
+  local ID='' VERSION_CODENAME='' UBUNTU_CODENAME='' suite
+  # shellcheck disable=SC1090
+  . "$os_release" || return 20
+  case $ID in
+    ubuntu) suite=${UBUNTU_CODENAME:-$VERSION_CODENAME} ;;
+    debian)
+      case $VERSION_CODENAME in
+        bookworm | trixie) suite=noble ;;
+        *) suite= ;;
+      esac
+      ;;
+    *) suite=$UBUNTU_CODENAME ;;
+  esac
+  if ! [[ $suite =~ ^[a-z][a-z0-9-]*$ ]]; then
+    bad "No Amnezia PPA mapping for $ID $VERSION_CODENAME. Install a supported amneziawg module before continuing."
+    return 20
+  fi
+
+  LC_ALL=C DEBIAN_FRONTEND=noninteractive python3 -I - "$1" "$suite" "$ppa_key" <<'PY'
+from pathlib import Path
+from subprocess import CalledProcessError, check_output, run
+from tempfile import TemporaryDirectory, NamedTemporaryFile
+import re
+import sys
+
+mode, suite, fingerprint = sys.argv[1:]
+package = "amneziawg-dkms"
+url = "https://ppa.launchpadcontent.net/amnezia/ppa/ubuntu/"
+apt = Path("/etc/apt")
+parts = apt / "sources.list.d"
+managed = parts / "amnezia-ppa.sources"
+key = apt / "keyrings/amnezia-ppa.asc"
+header = "# written by amneziageo-server\n"
+
+def stop(code, reason):
+    print(reason, file=sys.stderr)
+    sys.exit(code)
+
+def write(path, data):
+    path.parent.mkdir(mode=0o755, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as file:
+        file.write(data)
+    tmp = Path(file.name)
+    tmp.chmod(0o644)
+    tmp.replace(path)
+
+def source(name, signer):
+    return f"Types: deb\nURIs: {url}\nSuites: {name}\nComponents: main\nSigned-By: {signer}\n"
+
+def admin_source(work, owned):
+    directory = work / "sources"
+    directory.mkdir()
+    for path in parts.glob("*"):
+        if (path == managed and owned) or path.suffix not in (".sources", ".list"):
+            continue
+        (directory / path.name).symlink_to(path)
+    options = ["-o", f"Dir::Etc::sourceparts={directory}"]
+    targets = check_output(["apt-get", *options, "indextargets", "--no-release-info",
+                            "--format", "$(URI) $(SOURCESENTRY)", "Created-By: Packages"], text=True)
+    other = None
+    for line in targets.splitlines():
+        uri, _, entry = line.partition(" ")
+        match = re.fullmatch(r"https?://ppa\.launchpad(?:content)?\.net/amnezia/ppa/ubuntu/dists/"
+                             r"([^/]+)/main/binary-[^/]+/Packages", uri)
+        if not match:
+            continue
+        if match[1] == suite:
+            filename, _, number = entry.rpartition(":")
+            if not number.isdigit() or not filename:
+                stop(21, f"Check the Amnezia PPA source for {suite}.")
+            return Path(filename), int(number)
+        other = entry.replace(str(directory), str(parts), 1)
+    if other:
+        stop(21, f"Check {other}: the configured Amnezia PPA does not match {suite}.")
+    return None
+
+def signer(work, admin):
+    if admin:
+        path, number = admin
+        lines = path.read_text().splitlines()
+        if not 0 < number <= len(lines):
+            stop(21, f"Cannot read the Amnezia PPA entry in {path.resolve()}.")
+        text = lines[number - 1]
+        if path.suffix == ".sources":
+            text = re.split(r"\n[ \t]*\n", "\n".join(lines[number - 1:]), maxsplit=1)[0]
+        if re.search(r"(?im)^\s*Trusted:\s*yes|\btrusted=yes\b", text):
+            stop(21, f"Enable signature checks in {path.resolve()} before installing {package}.")
+        external = re.search(r"(?im)^\s*Signed-By:\s*(/\S+)|\bsigned-by=(/[^\s\]]+)", text)
+        if external:
+            return external.group(1) or external.group(2)
+        inline = re.search(r"-----BEGIN PGP PUBLIC KEY BLOCK-----.*?-----END PGP PUBLIC KEY BLOCK-----", text, re.S)
+        if inline:
+            path = work / "admin.asc"
+            write(path, ("\n".join("" if s.strip() == "." else s.strip() for s in inline[0].splitlines()) + "\n").encode())
+            return path
+        return ""
+    if key.exists():
+        return key
+    path = work / "amnezia.asc"
+    run(["curl", "-fsSL", "--max-time", "25", "-o", str(path),
+         "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x" + fingerprint], check=True)
+    path.chmod(0o644)
+    return path
+
+def update(work):
+    installed = ""
+    if mode in ("run", "repair"):
+        query = run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev} ${Version}", package],
+                    text=True, capture_output=True)
+        if query.returncode or query.stdout[1:2] not in ("i", "F", "U", "W", "t"):
+            stop(20, f"No installed {package} package.")
+        if query.stdout.startswith("h"):
+            stop(23, f"APT hold on {package}.")
+        installed = query.stdout.split()[-1]
+        if mode == "run" and check_output(["dpkg", "--audit"]).strip():
+            stop(22, "Finish the interrupted package update first.")
+
+    previous = managed.read_text() if managed.exists() and not managed.is_symlink() else ""
+    old_suite = re.search(r"(?m)^Suites: ([a-z0-9-]+)$", previous)
+    owned = (previous in (source("noble", key), source("jammy", key)) or
+             old_suite and previous == header + source(old_suite[1], f"{key} {fingerprint}"))
+    admin = admin_source(work, owned)
+    if not admin and not owned:
+        if managed.exists() or managed.is_symlink():
+            stop(21, f"Review {managed}. The installer will not replace a custom source.")
+        if mode in ("run", "repair"):
+            stop(21, f"Configure the {suite} Amnezia PPA with amneziageo-server module-updates source first.")
+
+    signed_by = signer(work, admin)
+    probe = work / "ppa.sources"
+    write(probe, source(suite, f"{signed_by} {fingerprint}".strip()).encode())
+    options = ["-o", f"Dir::Etc::sourcelist={probe}", "-o", "Dir::Etc::sourceparts=-",
+               "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache="]
+    run(["apt-get", *options, "-o", "APT::Get::List-Cleanup=false", "-o", "APT::Update::Error-Mode=any",
+         "-o", "Acquire::Retries=1", "-o", "Acquire::https::Timeout=15", "update"], check=True)
+    policy = check_output(["apt-cache", *options, "policy", package], text=True)
+    candidate = re.search(r"(?m)^\s*Candidate:\s*(\S+)", policy)
+    versions = check_output(["apt-cache", *options, "madison", package], text=True)
+    available = {line.split("|")[1].strip() for line in versions.splitlines() if url.rstrip("/") in line and "|" in line}
+    available.discard("")
+    if not available:
+        stop(21, f"No signed {package} in {suite}. Install a compatible module before continuing.")
+    if not candidate or candidate[1] not in available:
+        stop(23, f"No candidate allowed by APT for {package} in {suite}. Check installed versions and pinning.")
+
+    if admin:
+        if owned:
+            managed.unlink()
+    else:
+        if signed_by != key:
+            write(key, signed_by.read_bytes())
+        updated = header + source(suite, f"{key} {fingerprint}")
+        if updated != previous:
+            write(managed, updated.encode())
+    print(f"Amnezia PPA {suite}: {package} {candidate[1]}", flush=True)
+    if mode == "source" or installed == candidate[1]:
+        return
+    if installed and run(["dpkg", "--compare-versions", installed, "gt", candidate[1]]).returncode == 0:
+        stop(23, f"Refusing a downgrade of {package}.")
+    command = ["apt-get", *options, "-y", "--no-remove", "--no-install-recommends"]
+    if installed:
+        command.append("--only-upgrade")
+    plan = run([*command, "-s", "install", package], text=True, capture_output=True)
+    if plan.returncode:
+        stop(22, f"Check package dependencies for {package}: {plan.stderr.strip()}")
+    if any(name.split(":")[0] != package for name in re.findall(r"(?m)^Inst (\S+)", plan.stdout)):
+        stop(23, f"Review additional packages required by {package} before continuing.")
+    if run([*command, "install", package]).returncode:
+        stop(22, f"Failed to install {package}. Check APT and the DKMS make.log.")
+
+try:
+    with TemporaryDirectory(prefix="amnezia-ppa-") as directory:
+        work = Path(directory)
+        work.chmod(0o755)
+        update(work)
+except (OSError, CalledProcessError) as error:
+    stop(21, f"Cannot verify Amnezia PPA for {suite}: {error}. Check its availability, signing key and release.")
+PY
+}
+
+# Offers a separate update of the DKMS package before Ubuntu's scheduled upgrade.
+module_updates() {
+  local drop=/etc/systemd/system/apt-daily-upgrade.service.d/amneziageo.conf
+  local content temporary
+  case ${1:-} in
+    source | run | repair) module_ppa "$1"; return ;;
+    enable | disable) ;;
+    *) bad "Usage: amneziageo-server module-updates enable|disable|source|run"; return 1 ;;
+  esac
+
+  content=$(printf '%s\n[Service]\nExecStartPre=-%s module-updates run' "$override_mark" "$self")
+  if [ -L "$drop" ] || { [ -e "$drop" ] && [ "$(cat "$drop")" != "$content" ]; }; then
+    bad "Review $drop. The installer will not replace a custom unit override."
+    return 1
+  fi
+
+  if [ "$1" = disable ]; then
+    rm -f "$drop" || return 1
+  else
+    if [ ! -x "$self" ] || ! grep -q '^module_updates()' "$self" || ! dpkg_has amneziawg-dkms; then
+      bad "Install the current $self and amneziawg-dkms first."
+      return 1
+    fi
+
+    module_ppa source || return $?
+    [ -d "${drop%/*}" ] || install -d -m 755 "${drop%/*}" || return 1
+    temporary=$(mktemp "$drop.XXXXXX") || return 1
+    printf '%s\n' "$content" > "$temporary" && chmod 644 "$temporary" && mv -f "$temporary" "$drop" || return 1
+  fi
+
+  systemctl daemon-reload
+}
+
 # Builds the amneziawg module from the PPA of Amnezia and loads it at boot.
 install_module() {
-  local suite swap= built= metas=()
+  local swap='' rc=0 metas=()
   apt-get install -y --no-install-recommends dkms gcc make "linux-headers-$(uname -r)" || return 1
   mapfile -t metas < <(headers_metas)
   if [ "${#metas[@]}" -eq 0 ]; then
@@ -1079,38 +1294,19 @@ install_module() {
     bad "${metas[*]} did not install: after a kernel upgrade the module builds once linux-headers of the new kernel are on"
   fi
 
-  install -d -m 755 /etc/apt/keyrings
-  curl -fsSL "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x$ppa_key" \
-    -o /etc/apt/keyrings/amnezia-ppa.asc || return 1
-  if command -v gpg > /dev/null 2>&1 \
-    && ! gpg --show-keys --with-colons /etc/apt/keyrings/amnezia-ppa.asc 2>/dev/null | grep -q ":$ppa_key:"; then
-    bad "the key of the Amnezia PPA does not carry the fingerprint $ppa_key"
-    return 1
-  fi
-
   if [ "$(awk '/MemTotal/ {print $2}' /proc/meminfo)" -lt 1000000 ] && [ -z "$(swapon --show --noheadings 2>/dev/null)" ]; then
     swap=/swap-amneziageo-build
     fallocate -l 512M "$swap" && chmod 600 "$swap" && mkswap "$swap" > /dev/null && swapon "$swap"
   fi
 
-  for suite in noble jammy; do
-    printf 'Types: deb\nURIs: https://ppa.launchpadcontent.net/amnezia/ppa/ubuntu/\nSuites: %s\nComponents: main\nSigned-By: /etc/apt/keyrings/amnezia-ppa.asc\n' \
-      "$suite" > /etc/apt/sources.list.d/amnezia-ppa.sources
-    if apt-get update > /dev/null && apt-get install -y --no-install-recommends amneziawg-dkms; then
-      built=1
-      break
-    fi
-  done
+  module_ppa install || rc=$?
 
   if [ -n "$swap" ]; then
     swapoff "$swap"
     rm -f "$swap"
   fi
 
-  if [ -z "$built" ]; then
-    bad "amneziawg-dkms did not install: /var/lib/dkms/amneziawg/*/build/make.log tells why"
-    return 1
-  fi
+  [ "$rc" -eq 0 ] || return "$rc"
 
   printf 'amneziawg\n' > /etc/modules-load.d/amneziawg.conf
   modprobe amneziawg
@@ -1199,6 +1395,9 @@ bbr_disable() {
 # Puts on what the host needs for the endpoints: the amneziawg module, forwarding and, when asked, BBR.
 prepare_host() {
   step "the host"
+  if [ "${given[module_updates]:-no}" = yes ] && dpkg_has amneziawg-dkms && [ -f /etc/apt/sources.list.d/amnezia-ppa.sources ]; then
+    module_updates source || return 1
+  fi
   apt-get update > /dev/null || return 1
   apt-get install -y --no-install-recommends curl ca-certificates nftables openssl python3 || return 1
   if [ "${given[kind]}" = package ]; then
@@ -6801,6 +7000,8 @@ usage:
   amneziageo-server update [beta]      move the panel to the newest release, of the beta channel for beta
   amneziageo-server rollback           go back to the release before
   amneziageo-server uninstall          take the panel off this host
+  amneziageo-server module-updates source|enable|disable|run
+                                       manage the Amnezia PPA and DKMS updates
   amneziageo-server settings           what the panel answers under
   amneziageo-server start | stop | restart | status
   amneziageo-server log                follow the log of the panel
@@ -6836,6 +7037,9 @@ main() {
   esac
 
   need_root
+  case ${1:-} in
+    module-updates) module_updates "${2:-}"; return ;;
+  esac
   if [ "$#" -eq 3 ] && [ "$1" = updates ] && [ "$2" = status ] && [ "$3" = --json ]; then
     updates_component_status
     return
