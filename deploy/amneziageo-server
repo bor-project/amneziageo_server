@@ -752,6 +752,7 @@ settle_self() {
   if [ "${given[host_menu]:-yes}" = yes ]; then
     refresh_self new
   elif grep -qs '^# Manages the AmneziaGeo server on this host' "$self" && ! has_standalone_components; then
+    remove_boot_tools || return 1
     drop_shortcuts
     rm -f "$self"
   fi
@@ -1068,9 +1069,224 @@ dpkg_has() {
   return 1
 }
 
+# Verifies the package index for this host before changing the managed source.
+module_ppa() {
+  local ID='' VERSION_CODENAME='' UBUNTU_CODENAME='' suite
+  # shellcheck disable=SC1090
+  . "$os_release" || return 20
+  case $ID in
+    ubuntu) suite=${UBUNTU_CODENAME:-$VERSION_CODENAME} ;;
+    debian)
+      case $VERSION_CODENAME in
+        bookworm | trixie) suite=noble ;;
+        *) suite= ;;
+      esac
+      ;;
+    *) suite=$UBUNTU_CODENAME ;;
+  esac
+  if ! [[ $suite =~ ^[a-z][a-z0-9-]*$ ]]; then
+    bad "No Amnezia PPA mapping for $ID $VERSION_CODENAME. Install a supported amneziawg module before continuing."
+    return 20
+  fi
+
+  LC_ALL=C DEBIAN_FRONTEND=noninteractive python3 -I - "$1" "$suite" "$ppa_key" <<'PY'
+from pathlib import Path
+from subprocess import CalledProcessError, check_output, run
+from tempfile import TemporaryDirectory, NamedTemporaryFile
+import re
+import sys
+
+mode, suite, fingerprint = sys.argv[1:]
+package = "amneziawg-dkms"
+url = "https://ppa.launchpadcontent.net/amnezia/ppa/ubuntu/"
+apt = Path("/etc/apt")
+parts = apt / "sources.list.d"
+managed = parts / "amnezia-ppa.sources"
+key = apt / "keyrings/amnezia-ppa.asc"
+header = "# written by amneziageo-server\n"
+
+def stop(code, reason):
+    print(reason, file=sys.stderr)
+    sys.exit(code)
+
+def write(path, data):
+    path.parent.mkdir(mode=0o755, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as file:
+        file.write(data)
+    tmp = Path(file.name)
+    tmp.chmod(0o644)
+    tmp.replace(path)
+
+def source(name, signer):
+    return f"Types: deb\nURIs: {url}\nSuites: {name}\nComponents: main\nSigned-By: {signer}\n"
+
+def admin_source(work, owned):
+    directory = work / "sources"
+    directory.mkdir()
+    for path in parts.glob("*"):
+        if (path == managed and owned) or path.suffix not in (".sources", ".list"):
+            continue
+        (directory / path.name).symlink_to(path)
+    options = ["-o", f"Dir::Etc::sourceparts={directory}"]
+    targets = check_output(["apt-get", *options, "indextargets", "--no-release-info",
+                            "--format", "$(URI) $(SOURCESENTRY)", "Created-By: Packages"], text=True)
+    other = None
+    for line in targets.splitlines():
+        uri, _, entry = line.partition(" ")
+        match = re.fullmatch(r"https?://ppa\.launchpad(?:content)?\.net/amnezia/ppa/ubuntu/dists/"
+                             r"([^/]+)/main/binary-[^/]+/Packages", uri)
+        if not match:
+            continue
+        if match[1] == suite:
+            filename, _, number = entry.rpartition(":")
+            if not number.isdigit() or not filename:
+                stop(21, f"Check the Amnezia PPA source for {suite}.")
+            return Path(filename), int(number)
+        other = entry.replace(str(directory), str(parts), 1)
+    if other:
+        stop(21, f"Check {other}: the configured Amnezia PPA does not match {suite}.")
+    return None
+
+def signer(work, admin):
+    if admin:
+        path, number = admin
+        lines = path.read_text().splitlines()
+        if not 0 < number <= len(lines):
+            stop(21, f"Cannot read the Amnezia PPA entry in {path.resolve()}.")
+        text = lines[number - 1]
+        if path.suffix == ".sources":
+            text = re.split(r"\n[ \t]*\n", "\n".join(lines[number - 1:]), maxsplit=1)[0]
+        if re.search(r"(?im)^\s*Trusted:\s*yes|\btrusted=yes\b", text):
+            stop(21, f"Enable signature checks in {path.resolve()} before installing {package}.")
+        external = re.search(r"(?im)^\s*Signed-By:\s*(/\S+)|\bsigned-by=(/[^\s\]]+)", text)
+        if external:
+            return external.group(1) or external.group(2)
+        inline = re.search(r"-----BEGIN PGP PUBLIC KEY BLOCK-----.*?-----END PGP PUBLIC KEY BLOCK-----", text, re.S)
+        if inline:
+            path = work / "admin.asc"
+            write(path, ("\n".join("" if s.strip() == "." else s.strip() for s in inline[0].splitlines()) + "\n").encode())
+            return path
+        return ""
+    if key.exists():
+        return key
+    path = work / "amnezia.asc"
+    run(["curl", "-fsSL", "--max-time", "25", "-o", str(path),
+         "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x" + fingerprint], check=True)
+    path.chmod(0o644)
+    return path
+
+def update(work):
+    installed = ""
+    if mode in ("run", "repair"):
+        query = run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev} ${Version}", package],
+                    text=True, capture_output=True)
+        if query.returncode or query.stdout[1:2] not in ("i", "F", "U", "W", "t"):
+            stop(20, f"No installed {package} package.")
+        if query.stdout.startswith("h"):
+            stop(23, f"APT hold on {package}.")
+        installed = query.stdout.split()[-1]
+        if mode == "run" and check_output(["dpkg", "--audit"]).strip():
+            stop(22, "Finish the interrupted package update first.")
+
+    previous = managed.read_text() if managed.exists() and not managed.is_symlink() else ""
+    old_suite = re.search(r"(?m)^Suites: ([a-z0-9-]+)$", previous)
+    owned = (previous in (source("noble", key), source("jammy", key)) or
+             old_suite and previous == header + source(old_suite[1], f"{key} {fingerprint}"))
+    admin = admin_source(work, owned)
+    if not admin and not owned:
+        if managed.exists() or managed.is_symlink():
+            stop(21, f"Review {managed}. The installer will not replace a custom source.")
+        if mode in ("run", "repair"):
+            stop(21, f"Configure the {suite} Amnezia PPA with amneziageo-server module-updates source first.")
+
+    signed_by = signer(work, admin)
+    probe = work / "ppa.sources"
+    write(probe, source(suite, f"{signed_by} {fingerprint}".strip()).encode())
+    options = ["-o", f"Dir::Etc::sourcelist={probe}", "-o", "Dir::Etc::sourceparts=-",
+               "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache="]
+    run(["apt-get", *options, "-o", "APT::Get::List-Cleanup=false", "-o", "APT::Update::Error-Mode=any",
+         "-o", "Acquire::Retries=1", "-o", "Acquire::https::Timeout=15", "update"], check=True)
+    policy = check_output(["apt-cache", *options, "policy", package], text=True)
+    candidate = re.search(r"(?m)^\s*Candidate:\s*(\S+)", policy)
+    versions = check_output(["apt-cache", *options, "madison", package], text=True)
+    available = {line.split("|")[1].strip() for line in versions.splitlines() if url.rstrip("/") in line and "|" in line}
+    available.discard("")
+    if not available:
+        stop(21, f"No signed {package} in {suite}. Install a compatible module before continuing.")
+    if not candidate or candidate[1] not in available:
+        stop(23, f"No candidate allowed by APT for {package} in {suite}. Check installed versions and pinning.")
+
+    if admin:
+        if owned:
+            managed.unlink()
+    else:
+        if signed_by != key:
+            write(key, signed_by.read_bytes())
+        updated = header + source(suite, f"{key} {fingerprint}")
+        if updated != previous:
+            write(managed, updated.encode())
+    print(f"Amnezia PPA {suite}: {package} {candidate[1]}", flush=True)
+    if mode == "source" or installed == candidate[1]:
+        return
+    if installed and run(["dpkg", "--compare-versions", installed, "gt", candidate[1]]).returncode == 0:
+        stop(23, f"Refusing a downgrade of {package}.")
+    command = ["apt-get", *options, "-y", "--no-remove", "--no-install-recommends"]
+    if installed:
+        command.append("--only-upgrade")
+    plan = run([*command, "-s", "install", package], text=True, capture_output=True)
+    if plan.returncode:
+        stop(22, f"Check package dependencies for {package}: {plan.stderr.strip()}")
+    if any(name.split(":")[0] != package for name in re.findall(r"(?m)^Inst (\S+)", plan.stdout)):
+        stop(23, f"Review additional packages required by {package} before continuing.")
+    if run([*command, "install", package]).returncode:
+        stop(22, f"Failed to install {package}. Check APT and the DKMS make.log.")
+
+try:
+    with TemporaryDirectory(prefix="amnezia-ppa-") as directory:
+        work = Path(directory)
+        work.chmod(0o755)
+        update(work)
+except (OSError, CalledProcessError) as error:
+    stop(21, f"Cannot verify Amnezia PPA for {suite}: {error}. Check its availability, signing key and release.")
+PY
+}
+
+# Offers a separate update of the DKMS package before Ubuntu's scheduled upgrade.
+module_updates() {
+  local drop=/etc/systemd/system/apt-daily-upgrade.service.d/amneziageo.conf
+  local content temporary
+  case ${1:-} in
+    source | run | repair) module_ppa "$1"; return ;;
+    enable | disable) ;;
+    *) bad "Usage: amneziageo-server module-updates enable|disable|source|run"; return 1 ;;
+  esac
+
+  content=$(printf '%s\n[Service]\nExecStartPre=-%s module-updates run' "$override_mark" "$self")
+  if [ -L "$drop" ] || { [ -e "$drop" ] && [ "$(cat "$drop")" != "$content" ]; }; then
+    bad "Review $drop. The installer will not replace a custom unit override."
+    return 1
+  fi
+
+  if [ "$1" = disable ]; then
+    rm -f "$drop" || return 1
+  else
+    if [ ! -x "$self" ] || ! grep -q '^module_updates()' "$self" || ! dpkg_has amneziawg-dkms; then
+      bad "Install the current $self and amneziawg-dkms first."
+      return 1
+    fi
+
+    module_ppa source || return $?
+    [ -d "${drop%/*}" ] || install -d -m 755 "${drop%/*}" || return 1
+    temporary=$(mktemp "$drop.XXXXXX") || return 1
+    printf '%s\n' "$content" > "$temporary" && chmod 644 "$temporary" && mv -f "$temporary" "$drop" || return 1
+  fi
+
+  systemctl daemon-reload
+}
+
 # Builds the amneziawg module from the PPA of Amnezia and loads it at boot.
 install_module() {
-  local suite swap= built= metas=()
+  local swap='' rc=0 metas=()
   apt-get install -y --no-install-recommends dkms gcc make "linux-headers-$(uname -r)" || return 1
   mapfile -t metas < <(headers_metas)
   if [ "${#metas[@]}" -eq 0 ]; then
@@ -1079,38 +1295,19 @@ install_module() {
     bad "${metas[*]} did not install: after a kernel upgrade the module builds once linux-headers of the new kernel are on"
   fi
 
-  install -d -m 755 /etc/apt/keyrings
-  curl -fsSL "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x$ppa_key" \
-    -o /etc/apt/keyrings/amnezia-ppa.asc || return 1
-  if command -v gpg > /dev/null 2>&1 \
-    && ! gpg --show-keys --with-colons /etc/apt/keyrings/amnezia-ppa.asc 2>/dev/null | grep -q ":$ppa_key:"; then
-    bad "the key of the Amnezia PPA does not carry the fingerprint $ppa_key"
-    return 1
-  fi
-
   if [ "$(awk '/MemTotal/ {print $2}' /proc/meminfo)" -lt 1000000 ] && [ -z "$(swapon --show --noheadings 2>/dev/null)" ]; then
     swap=/swap-amneziageo-build
     fallocate -l 512M "$swap" && chmod 600 "$swap" && mkswap "$swap" > /dev/null && swapon "$swap"
   fi
 
-  for suite in noble jammy; do
-    printf 'Types: deb\nURIs: https://ppa.launchpadcontent.net/amnezia/ppa/ubuntu/\nSuites: %s\nComponents: main\nSigned-By: /etc/apt/keyrings/amnezia-ppa.asc\n' \
-      "$suite" > /etc/apt/sources.list.d/amnezia-ppa.sources
-    if apt-get update > /dev/null && apt-get install -y --no-install-recommends amneziawg-dkms; then
-      built=1
-      break
-    fi
-  done
+  module_ppa install || rc=$?
 
   if [ -n "$swap" ]; then
     swapoff "$swap"
     rm -f "$swap"
   fi
 
-  if [ -z "$built" ]; then
-    bad "amneziawg-dkms did not install: /var/lib/dkms/amneziawg/*/build/make.log tells why"
-    return 1
-  fi
+  [ "$rc" -eq 0 ] || return "$rc"
 
   printf 'amneziawg\n' > /etc/modules-load.d/amneziawg.conf
   modprobe amneziawg
@@ -1199,6 +1396,9 @@ bbr_disable() {
 # Puts on what the host needs for the endpoints: the amneziawg module, forwarding and, when asked, BBR.
 prepare_host() {
   step "the host"
+  if [ "${given[module_updates]:-no}" = yes ] && dpkg_has amneziawg-dkms && [ -f /etc/apt/sources.list.d/amnezia-ppa.sources ]; then
+    module_updates source || return 1
+  fi
   apt-get update > /dev/null || return 1
   apt-get install -y --no-install-recommends curl ca-certificates nftables openssl python3 || return 1
   if [ "${given[kind]}" = package ]; then
@@ -1494,8 +1694,13 @@ answer_until() {
 
 # Takes answers of the installation from a file of key=value lines.
 load_answers() {
-  local key value
-  while IFS='=' read -r key value; do
+  local line key value
+  while IFS= read -r line || [ -n "$line" ]; do
+    key=${line%%=*}
+    value=
+    if [[ $line == *=* ]]; then
+      value=${line#*=}
+    fi
     case $key in
       '' | \#*) continue ;;
     esac
@@ -1676,6 +1881,10 @@ installation_environment() {
 resume_steps() {
   say "Installation is paused for a reboot; the server is not ready yet."
   say "Answers are saved in $answers_file; no need to download the installer again."
+  if ! host_boot installer; then
+    bad "Reboot stopped. Check the next kernel and initrd before restarting. Run amneziageo-server boot-check."
+    return 1
+  fi
   say "1. Reboot this server. This SSH connection will close."
   say "2. Installation continues automatically at boot with the saved answers."
   say "3. Reconnect over SSH as root: systemctl status $resume_unit"
@@ -2327,6 +2536,12 @@ ask_installation() {
 
   if [ "${given[kind]}" = package ] || [ "${given[host_menu]:-yes}" = yes ]; then
     ask_shortcut
+    if { on_terminal || [ -n "${given[boot_guard]+set}" ]; } && [ -s /boot/grub/grub.cfg ] && [ ! -e /etc/grub.d/41_amneziageo ]; then
+      answer_yes boot_guard "Keep the running kernel as GRUB fallback if the new kernel or VPN module fails checks?" no || true
+    fi
+    if { on_terminal || [ -n "${given[module_updates]+set}" ]; } && [ ! -f /etc/systemd/system/apt-daily-upgrade.service.d/amneziageo.conf ]; then
+      answer_yes module_updates "Check the Amnezia PPA and update amneziawg-dkms before scheduled OS upgrades?" no || true
+    fi
   else
     given[shortcut]=
   fi
@@ -2473,6 +2688,12 @@ plan() {
     fi
   fi
 
+  if [ "${given[boot_guard]:-no}" = yes ]; then
+    say "- add the running kernel fallback to GRUB"
+  fi
+  if [ "${given[module_updates]:-no}" = yes ]; then
+    say "- check amneziawg-dkms before scheduled package upgrades when installed"
+  fi
   say "- put the panel on as a ${given[kind]} of the newest ${given[channel]} release"
   if [ -n "${given[shortcut]:-}" ]; then
     say "- put the short command ${given[shortcut]} on the host, a link to $self"
@@ -2538,6 +2759,504 @@ plan() {
   fi
 }
 
+
+# Checks the next boot and executes a confirmed repair plan.
+host_boot() {
+  local action=$1
+  shift
+  python3 -I - "$action" "$installer_source" "$@" <<'PY_BOOT'
+import fcntl
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+BOOT = Path('/boot')
+GRUB = BOOT / 'grub/grub.cfg'
+MODULES = Path('/lib/modules')
+RUNNING = os.uname().release
+LOCK = '/run/amneziageo-boot-repair.lock'
+VERSION = r'[0-9][0-9A-Za-z._+-]{0,126}'
+GUARD = '# AmneziaGeo fallback '
+os.environ.update(LC_ALL='C', DEBIAN_FRONTEND='noninteractive', NEEDRESTART_MODE='l')
+
+
+def read(path):
+    try:
+        return path.read_text(errors='replace')
+    except OSError:
+        return ''
+
+
+def query(*args, timeout=12):
+    try:
+        proc = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, errors='replace', timeout=timeout)
+        if proc.returncode == 0:
+            return proc.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+def entries(config):
+    menus, group, item = [], None, None
+    for line in config.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(('menuentry ', 'submenu ')):
+            words = shlex.split(stripped)
+            if len(words) < 3 or words[-1] != '{' or item:
+                raise ValueError('unsupported GRUB menu')
+            name = words[-2] if any(w in words for w in
+                   ('--id', '$menuentry_id_option', '${menuentry_id_option}')) else ''
+            node = dict(title=words[1], id=name, kernel='', initrd=[], children=[])
+            (group['children'] if group else menus).append(node)
+            if words[0] == 'submenu':
+                if group:
+                    raise ValueError('nested GRUB submenu')
+                group = node
+            else:
+                item = node
+        elif stripped == '}':
+            if item:
+                item = None
+            else:
+                group = None
+        elif item:
+            parts = stripped.split()
+            if len(parts) < 2:
+                continue
+            if parts[0] in ('linux', 'linuxefi'):
+                match = re.fullmatch(r'/(?:boot/)?vmlinuz-(' + VERSION + ')', parts[1])
+                if match:
+                    if item['kernel'] and item['kernel'] != match[1]:
+                        raise ValueError('conditional kernel')
+                    item['kernel'] = match[1]
+            elif parts[0] in ('initrd', 'initrdefi'):
+                item['initrd'].extend(parts[1:])
+    if item or group:
+        raise ValueError('incomplete GRUB menu')
+    return menus
+
+
+def lookup(menus, selection):
+    for part in selection.split('>'):
+        if part.isdecimal() and int(part) < len(menus):
+            chosen = menus[int(part)]
+        else:
+            chosen = next((e for e in menus if part and part in (e['id'], e['title'])), None)
+        if not chosen:
+            return None
+        menus = chosen['children']
+    return chosen if chosen['kernel'] else None
+
+
+def selected(config):
+    env_file = GRUB.with_name('grubenv')
+    env = {}
+    if env_file.exists():
+        values = query('grub-editenv', str(env_file), 'list')
+        if values is None:
+            return None, False
+        env = dict(row.split('=', 1) for row in values.splitlines() if '=' in row)
+    if env.get('initrdfail') == '1':
+        return env.get('prev_entry'), True
+    if env.get('next_entry'):
+        return env['next_entry'], True
+    defaults = re.findall(r'^\s*set\s+default=(.+?)\s*$', config.split(GUARD)[0], re.M)
+    default = defaults[-1].strip('"\'') if defaults else '0'
+    if default in ('$saved_entry', '${saved_entry}'):
+        return env.get('saved_entry'), False
+    if '$' in default or not default:
+        return None, False
+    return default, False
+
+
+def hyperv():
+    return (Path('/sys/bus/vmbus/devices').is_dir() or
+            query('systemd-detect-virt', '--vm') == 'microsoft\n')
+
+
+def disk_drivers():
+    drivers = set()
+    if hyperv():
+        drivers.update(('hv_vmbus', 'hv_storvsc'))
+    dev = os.stat('/').st_dev
+    root = Path('/sys/dev/block') / f'{os.major(dev)}:{os.minor(dev)}'
+    seen = set()
+
+    def walk(device):
+        if not device.exists() or device in seen:
+            return
+        seen.add(device)
+        for path in (device, *device.parents):
+            module = path / 'driver/module'
+            if module.exists():
+                drivers.add(module.resolve().name)
+        for slave in (device / 'slaves').glob('*'):
+            walk(slave.resolve())
+
+    walk(root.resolve())
+    return drivers if drivers or root.exists() else None
+
+
+def image_ok(kernel):
+    try:
+        with (BOOT / ('vmlinuz-' + kernel)).open('rb') as image:
+            header = image.read(1024)
+            return (os.fstat(image.fileno()).st_size > 1024 * 1024 and
+                    (header[514:518] == b'HdrS' or header[56:60] == b'ARM\x64'
+                     or header.startswith((b'MZ', b'\x1f\x8b'))))
+    except OSError:
+        return False
+
+
+def initrd_issues(entry):
+    kernel = entry['kernel']
+    source = BOOT / ('initrd.img-' + kernel)
+    if not source.is_file() or source.stat().st_size == 0:
+        return ['missingInitrd']
+    issues = []
+    if not any(path in ('/' + source.name, '/boot/' + source.name) for path in entry['initrd']):
+        issues.append('unboundInitrd')
+    inspector = shutil.which('lsinitramfs') or shutil.which('lsinitrd')
+    if not inspector:
+        return issues + ['uncheckedDrivers']
+    listing = query(inspector, str(source), timeout=25)
+    if not listing or not re.search(r'(?:^|[ /])init(?:\s|$)', listing, re.M):
+        return issues + ['corruptInitrd']
+    versions = set(re.findall(r'(?:^|/)lib/modules/([^/\s]+)/', listing, re.M))
+    if versions and kernel not in versions:
+        return issues + ['corruptInitrd']
+    modules = listing + '\n' + read(MODULES / kernel / 'modules.builtin')
+    included = {m.replace('-', '_') for m in re.findall(r'/([\w-]+)\.ko\b', modules)}
+    drivers = disk_drivers()
+    if drivers is None:
+        issues.append('uncheckedDrivers')
+    elif drivers - included:
+        issues.append('missingDrivers')
+    return issues
+
+
+def module_issues(kernel, installing=False):
+    installed = query('modinfo', '-k', kernel, '-F', 'filename', 'amneziawg')
+    dkms = (Path('/var/lib/dkms/amneziawg').is_dir() or
+            (query('dpkg-query', '-W', '-f=${db:Status-Abbrev}', 'amneziawg-dkms') or '').startswith('i'))
+    if installed and installed.strip() == '(builtin)':
+        return []
+    if installing and not dkms and not Path('/sys/module/amneziawg').exists():
+        return []
+    issues = [] if installed and installed.strip() else ['missingModule']
+    if dkms:
+        status = query('dkms', 'status', '-m', 'amneziawg', '-k', kernel) or ''
+        if not any(kernel in row and ': installed' in row and 'WARNING' not in row for row in status.splitlines()) or issues:
+            issues.append('dkmsFailed')
+            if not (MODULES / kernel / 'build/Makefile').is_file():
+                issues.append('missingHeaders')
+    return issues
+
+
+def apt_busy():
+    locks = read(Path('/proc/locks')).splitlines()
+    for path in ('/var/lib/dpkg/lock', '/var/lib/dpkg/lock-frontend',
+                 '/var/lib/apt/lists/lock', '/var/cache/apt/archives/lock'):
+        try:
+            file = os.stat(path)
+        except FileNotFoundError:
+            continue
+        key = f'{os.major(file.st_dev):02x}:{os.minor(file.st_dev):02x}:{file.st_ino}'
+        if any(key in line.split() for line in locks):
+            return True
+    return False
+
+
+def space_ok(kernel):
+    path = BOOT / ('initrd.img-' + kernel)
+    size = path.stat().st_size if path.is_file() else 0
+    return (shutil.disk_usage(BOOT).free >= max(size, 64 << 20) and
+            shutil.disk_usage('/var').free >= 256 << 20)
+
+
+def status(state, reasons=(), target='', next_kernel='', plan=()):
+    return dict(state=state, current=RUNNING, next=next_kernel, target=target,
+                reasons=list(reasons), plan=list(plan), canRepair=bool(plan), step='', error='')
+
+
+def container():
+    return (Path('/.dockerenv').exists() or Path('/run/.containerenv').exists()
+            or Path('/run/systemd/container').exists() or bool(os.getenv('container')))
+
+
+def check(installing=False):
+    if container():
+        return status('unavailable', ['unavailable'])
+    if os.geteuid():
+        return status('unavailable', ['noAccess'])
+    if apt_busy():
+        return status('updating', ['aptBusy'])
+    config = read(GRUB)
+    if not config:
+        return status('unknown', ['noGrub'])
+    menus = entries(config)
+    choice, once = selected(config)
+    entry = lookup(menus, choice) if choice else None
+    if not entry:
+        return status('unknown', ['unknownTarget'])
+    kernel = entry['kernel']
+    next_kernel = kernel
+    fallback = re.search(r'^' + GUARD + r'([^\s]+)$', config, re.M)
+    if fallback and choice == '0' and not once:
+        saved = lookup(menus, fallback[1])
+        if not saved:
+            return status('unknown', ['unknownTarget'])
+        next_kernel = saved['kernel']
+        if not image_ok(next_kernel) or initrd_issues(saved):
+            entry = saved
+            kernel = next_kernel
+    audit = query('dpkg', '--audit')
+    if audit is None:
+        return status('unknown', ['noAccess'], kernel, next_kernel)
+    # Detect a failed postinst that never reached update-grub.
+    if choice == '0' and not once and kernel == RUNNING and audit:
+        pending = set(re.findall(r'\blinux-image-(?:unsigned-)?(' + VERSION + r')(?=\s)', audit))
+        pending.discard(kernel)
+        if len(pending) == 1:
+            candidate = pending.pop()
+            if query('dpkg', '--compare-versions', candidate, 'gt', kernel) is not None:
+                kernel = candidate
+                entry = dict(kernel=kernel, initrd=[])
+    if not image_ok(kernel):
+        reason = 'invalidImage' if (BOOT / ('vmlinuz-' + kernel)).exists() else 'missingKernel'
+        return status('bootRisk', [reason] if next_kernel == kernel else [reason, 'fallback'], kernel, next_kernel)
+    issues = initrd_issues(entry)
+    vpn = module_issues(kernel, installing)
+    if apt_busy():
+        return status('updating', ['aptBusy'])
+    reasons = issues + vpn
+    if audit.strip():
+        reasons.append('dpkgPending')
+    package_failure = re.search(r'(?m)^\s*(?:amneziawg-dkms|linux-(?:image|modules|headers|generic|virtual|base)\S*)\s', audit)
+    if kernel != next_kernel:
+        reasons.append('fallback')
+    if not reasons:
+        return status('ready', (), kernel, next_kernel)
+    risk = 'bootRisk' if set(issues) - {'uncheckedDrivers'} or package_failure or 'fallback' in reasons else (
+        'vpnRisk' if vpn else 'unknown')
+    plan = []
+    if 'dkmsFailed' in vpn:
+        plan.append('updateModule')
+    if audit.strip():
+        plan.append('configurePackages')
+    if 'dkmsFailed' in vpn:
+        plan.append('buildModule')
+    rebuild = bool(set(issues) & {'missingInitrd', 'missingDrivers', 'corruptInitrd'})
+    if rebuild:
+        plan.append('rebuildInitrd')
+    if rebuild or 'unboundInitrd' in issues or 'fallback' in reasons:
+        plan.append('updateGrub')
+    if plan and not space_ok(kernel):
+        reasons.append('diskFull')
+        plan.clear()
+    if ((audit.strip() and not package_failure) or 'missingHeaders' in vpn or (vpn and 'dkmsFailed' not in vpn) or
+            'uncheckedDrivers' in issues or (rebuild and kernel == RUNNING) or
+            ('updateGrub' in plan and not shutil.which('update-grub')) or
+            (rebuild and not (shutil.which('dracut') or shutil.which('update-initramfs')))):
+        reasons.append('unsupported')
+        plan.clear()
+    return status(risk, reasons, kernel, next_kernel, plan)
+
+
+def emit_guard():
+    # Use only menu IDs present in the configuration being generated.
+    if container() or os.geteuid():
+        return
+    generated = GRUB.with_name('grub.cfg.new')
+    if not generated.is_file() or not os.path.samestat(generated.stat(), os.fstat(1)):
+        return
+    config = read(generated)
+    menus = entries(config)
+    primary = lookup(menus, '0')
+    if not primary or primary['kernel'] == RUNNING or not image_ok(RUNNING):
+        return
+    if image_ok(primary['kernel']) and not initrd_issues(primary) and not module_issues(primary['kernel']):
+        return
+    for menu in menus:
+        for item in menu['children'] or [menu]:
+            if item['kernel'] != RUNNING or '-recovery-' in item['id']:
+                continue
+            path = menu['id'] + '>' + item['id'] if item != menu else item['id']
+            if (not re.fullmatch(r'gnulinux-[\w.+-]+(?:>gnulinux-[\w.+-]+)?', path)
+                    or initrd_issues(item)):
+                continue
+            print(GUARD + path)
+            print('if [ "$default" = "0" -a -z "$boot_once" ]; then')
+            print("  set default='" + path + "'")
+            print('fi')
+            return
+
+
+def fail(code):
+    print('ERROR:' + code, flush=True)
+    raise SystemExit(1)
+
+
+def apply(*args):
+    try:
+        return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=sys.stderr).returncode
+    except OSError:
+        return 127
+
+
+def rebuild_image(kernel):
+    if kernel == RUNNING:
+        fail('planChanged')
+    image = BOOT / ('initrd.img-' + kernel)
+    if shutil.which('dracut') and (Path('/etc/kernel/postinst.d/dracut').exists()
+                                   or not shutil.which('update-initramfs')):
+        with tempfile.TemporaryDirectory(dir=BOOT, prefix='.ag-initrd-') as workspace:
+            staged = Path(workspace) / image.name
+            if apply('dracut', '--force', str(staged), kernel) or not staged.is_file() or not staged.stat().st_size:
+                fail('rebuildInitrd')
+            staged.replace(image)
+    elif apply('update-initramfs', '-u' if image.is_file() else '-c', '-k', kernel):
+        fail('rebuildInitrd')
+
+
+def execute(target, plan, program):
+    for step in plan:
+        if apt_busy():
+            fail('aptBusy')
+        print('STEP:' + step, flush=True)
+        if step == 'updateModule':
+            result = apply('bash', program, 'module-updates', 'repair')
+            if result:
+                fail('aptBusy' if apt_busy() else {20: 'noCandidate', 21: 'repository', 23: 'held'}.get(result, 'buildModule'))
+        elif step == 'configurePackages':
+            if apply('dpkg', '--force-confold', '--configure', '-a'):
+                fail('aptBusy' if apt_busy() else step)
+        elif step == 'buildModule':
+            if module_issues(target):
+                rows = query('dkms', 'status', '-m', 'amneziawg') or ''
+                versions = set(re.findall(r'^amneziawg(?:/|, )(' + VERSION + r')[:,]', rows, re.M))
+                if len(versions) != 1 or apply('dkms', 'install', '-m', 'amneziawg', '-v', versions.pop(), '-k', target):
+                    fail(step)
+        elif step == 'rebuildInitrd':
+            rebuild_image(target)
+        elif step == 'updateGrub':
+            if apply('update-grub'):
+                fail(step)
+        else:
+            fail('planChanged')
+    print('STEP:recheck', flush=True)
+    after = check()
+    if after['state'] != 'ready' or after['next'] != target:
+        fail('aptBusy' if after['state'] == 'updating' else 'repairFailed')
+
+
+def repair(args, program):
+    if os.geteuid() or container():
+        fail('noAccess')
+    if not args:
+        result = check()
+        print(json.dumps(result), flush=True)
+        if not result['canRepair']:
+            return 0 if result['state'] == 'ready' else 1
+        args = [result['target'], ','.join(result['plan'])]
+        with open('/dev/tty') as terminal:
+            print('Apply these steps without rebooting? [y/N] ', end='', flush=True)
+            if terminal.readline().strip().lower() not in ('y', 'yes'):
+                return 1
+    with open(LOCK, 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fail('aptBusy')
+        result = check()
+        if 'aptBusy' in result['reasons']:
+            fail('aptBusy')
+        if 'diskFull' in result['reasons']:
+            fail('diskFull')
+        if not result['canRepair'] or args != [result['target'], ','.join(result['plan'])]:
+            fail('planChanged')
+        execute(result['target'], result['plan'], program)
+    return 0
+
+
+def main(action, program, *args):
+    if action == 'guard':
+        emit_guard()
+        return 0
+    if action == 'repair':
+        return repair(list(args), program)
+    result = check(action == 'installer')
+    print(json.dumps(result))
+    return int(action == 'installer' and result['state'] != 'ready')
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(*sys.argv[1:]))
+    except (OSError, ValueError, IndexError) as error:
+        if sys.argv[1] == 'repair':
+            fail('noAccess' if isinstance(error, PermissionError) else 'repairFailed')
+        if sys.argv[1] != 'guard':
+            print(json.dumps(status('unknown', ['unknownTarget'])))
+        sys.exit(int(sys.argv[1] == 'installer'))
+PY_BOOT
+}
+
+# Keeps a working entry available when GRUB regenerates its menu.
+boot_guard() {
+  local hook=/etc/grub.d/41_amneziageo content temporary
+  content=$(printf '%s\n' '#!/bin/sh' "$override_mark" '[ ! -x /usr/local/bin/amneziageo-server ] || /usr/local/bin/amneziageo-server boot-guard emit || :')
+  if [ "$1" = emit ]; then
+    host_boot guard
+    return
+  fi
+  if [ -L "$hook" ] || { [ -e "$hook" ] && [ "$(cat "$hook")" != "$content" ]; }; then
+    bad "Review $hook. A custom GRUB hook will not be overwritten."
+    return 1
+  fi
+  case $1 in
+    enable)
+      if [ ! -x "$self" ] || ! grep -q '^boot_guard()' "$self" || [ ! -s /boot/grub/grub.cfg ] || ! command -v update-grub >/dev/null; then
+        bad "The current host menu and Ubuntu or Debian GRUB are required."
+        return 1
+      fi
+      temporary=$(mktemp "$hook.XXXXXX") || return 1
+      printf '%s\n' "$content" > "$temporary" && chmod 755 "$temporary" && mv -fT "$temporary" "$hook" || return 1
+      ;;
+    disable)
+      [ -e "$hook" ] || return 0
+      rm -f -- "$hook" || return 1
+      ;;
+    *) bad "Usage: amneziageo-server boot-guard enable|disable"; return 1 ;;
+  esac
+  update-grub
+}
+
+# Configures only the host integration selected during installation.
+setup_boot_tools() {
+  if [ "${given[boot_guard]:-no}" = yes ]; then
+    boot_guard enable || bad "Boot fallback was not configured. Check GRUB and run amneziageo-server boot-guard enable."
+  fi
+  if [ "${given[module_updates]:-no}" = yes ] && dpkg_has amneziawg-dkms; then
+    module_updates enable || bad "Automatic module updates were not configured. Check the Amnezia PPA."
+  fi
+}
+
+remove_boot_tools() {
+  if [ -e /etc/systemd/system/apt-daily-upgrade.service.d/amneziageo.conf ]; then
+    module_updates disable || return 1
+  fi
+  boot_guard disable
+}
+
 # Upgrades the system and stops for a reboot when a new kernel comes.
 upgrade_system() {
   local boot
@@ -2568,6 +3287,10 @@ upgrade_system() {
   fi
 
   step "the system"
+  if [ "${given[module_updates]:-no}" = yes ] && dpkg_has amneziawg-dkms; then
+    module_updates source || return 1
+    module_updates run || return 1
+  fi
   apt-get update > /dev/null || return 1
   DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
     full-upgrade || return 1
@@ -2578,7 +3301,7 @@ upgrade_system() {
 
   given[reboot_boot]=$(installation_boot) || return 1
   keep_installer || { bad "the installation checkpoint could not be saved; not rebooting"; return 1; }
-  resume_steps
+  resume_steps || return 1
   if answer_yes reboot "Reboot now?" yes; then
     reboot || { bad "reboot failed; the saved installation is kept"; return 1; }
   else
@@ -3226,6 +3949,7 @@ install_panel() {
       settle_self
     fi
 
+    setup_boot_tools
     put_shortcut
     restore_copy "${given[restore]}" || return 1
     installation_complete=1
@@ -3239,6 +3963,7 @@ install_panel() {
     start_panel || return 1
   fi
 
+  setup_boot_tools
   put_shortcut
 
   step "the first administrator"
@@ -3811,6 +4536,7 @@ uninstall_panel() {
 
   say "left on the host: the amneziawg module, $forwarding_conf"
   if ! has_standalone_components; then
+    remove_boot_tools || return 1
     drop_shortcuts
     rm -f "$self"
   fi
@@ -6801,6 +7527,12 @@ usage:
   amneziageo-server update [beta]      move the panel to the newest release, of the beta channel for beta
   amneziageo-server rollback           go back to the release before
   amneziageo-server uninstall          take the panel off this host
+  amneziageo-server boot-check         inspect the next GRUB boot and AmneziaWG
+  amneziageo-server boot-repair        review and confirm a repair without rebooting
+  amneziageo-server boot-guard enable|disable
+                                       keep a working kernel when the default is incomplete
+  amneziageo-server module-updates source|enable|disable|run
+                                       manage the Amnezia PPA and DKMS updates
   amneziageo-server settings           what the panel answers under
   amneziageo-server start | stop | restart | status
   amneziageo-server log                follow the log of the panel
@@ -6835,7 +7567,16 @@ main() {
       ;;
   esac
 
+  if [ "${1:-}" = boot-check ]; then
+    host_boot check
+    return
+  fi
   need_root
+  case ${1:-} in
+    boot-repair) shift; host_boot repair "$@"; return ;;
+    boot-guard) boot_guard "${2:-}"; return ;;
+    module-updates) module_updates "${2:-}"; return ;;
+  esac
   if [ "$#" -eq 3 ] && [ "$1" = updates ] && [ "$2" = status ] && [ "$3" = --json ]; then
     updates_component_status
     return

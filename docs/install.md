@@ -91,8 +91,64 @@ every key the installation runs without a question:
 | `ipv6_range` | the range of IPv6 of the clients of the first endpoint, its first address the endpoint's, like `fd3a:4b5c:6d7e::1/64`; empty for none; without it a range of its own on a host with a global IPv6 address |
 | `ufw` | `yes` opens the ports in an active ufw or turns ufw on |
 | `resolver_ufw` | `yes` lets the clients of the endpoints that ufw keeps from the resolver reach it, `no` leaves ufw as it is |
-| `reboot` | `yes` reboots after an upgrade that brings a kernel |
+| `reboot` | `yes` reboots after an upgrade only when the boot check passes |
+| `module_updates` | `yes` checks the Amnezia PPA for an update to `amneziawg-dkms` before scheduled system upgrades. Default `no` |
+| `boot_guard` | `yes` adds a GRUB fallback to the running kernel. Requires the host menu and a standard GRUB installation. Default `no` |
 | `go` | `yes` goes on past the plan |
+
+### Checking the next boot
+
+Before rebooting, run `sudo amneziageo-server boot-check` on the host or open **Settings → Diagnostics → Server startup**.
+The overview links to diagnostics when it detects a problem. The check reads GRUB and its environment, the
+kernel image, initrd and storage drivers, the package state and AmneziaWG for the selected kernel.
+It reports the running kernel, the next boot and the repair target separately. An explicit menu selection,
+a saved entry and a one-time boot can select an older kernel. A custom bootloader, unreadable menu or
+unavailable host is an inconclusive result. Check the host console before rebooting in those cases.
+The installer stops its reboot when the check fails or cannot confirm readiness. A fresh install can
+check the boot files before installing AmneziaWG. Third-party reboot tools are outside this check.
+
+**Existing hosts.** With the current host menu installed, opt into either protection separately.
+Run these commands on the host, including when the panel runs in Docker.
+
+```sh
+sudo amneziageo-server module-updates enable
+sudo amneziageo-server boot-guard enable
+sudo amneziageo-server boot-check
+```
+
+* `module-updates enable` checks the signed PPA and adds a pre-start action to
+  `apt-daily-upgrade.service`. It checks only `amneziawg-dkms` and respects APT holds.
+  The scheduled Ubuntu upgrade can continue when the module source is offline. The list of
+  unattended upgrade origins stays unchanged. For a manual upgrade use `module-updates run` first.
+  Use `module-updates source` to check and migrate an old installer source separately. Ubuntu uses
+  the release codename. Debian 12 and 13 use the architecture-independent package from noble.
+  Resolve custom or conflicting sources manually. Keep signature checks enabled.
+* `boot-guard enable` adds `/etc/grub.d/41_amneziageo` and runs `update-grub`. When the standard
+  first GRUB entry is incomplete, the hook selects the running kernel if it has a usable entry and
+  initrd. It uses menu IDs in the newly generated `/boot/grub/grub.cfg.new`. Keep the working kernel
+  installed. The hook leaves explicit boot choices alone. Once the new kernel passes, regenerate
+  GRUB to clear the fallback. Replace `enable` with `disable` to remove either integration.
+  Disabling the guard regenerates the menu, so check the default first.
+
+### Recovering a kernel update
+
+If the host is already offline, open the VM or provider console. In GRUB open **Advanced options for Ubuntu**
+(or Debian) and boot the previous working kernel once. Check `uname -r`, `df -h /boot /var` and
+`sudo dpkg --audit`. Keep that kernel and its initrd while repairing the new one.
+
+In diagnostics, review the target kernel and each action, then confirm as an administrator.
+From a host terminal, `sudo amneziageo-server boot-repair` offers the same plan. In Docker use the host terminal.
+If the host menu is missing, use the matching release's `deploy/amneziageo-server` on the host.
+Wait for APT to finish and free disk space if needed. Install matching kernel headers when missing.
+When DKMS fails, inspect `/var/lib/dkms/amneziawg/*/build/make.log` and check for a compatible package.
+The plan can upgrade the module, finish pending package configuration with `dpkg --configure -a`,
+build AmneziaWG, recreate the target initrd with dracut or initramfs-tools and run `update-grub`.
+Check unrelated pending packages before confirming. Repair never reboots the machine.
+If the working image itself is damaged, use the console and a known-good alternate kernel.
+
+Wait for the final check. Confirm the next kernel and a ready status before a manual reboot.
+Afterwards verify SSH, `uname -r`, `sudo dpkg --audit`, `modinfo amneziawg` and a VPN handshake.
+If a fallback remains selected, investigate the reported target before removing the old kernel.
 
 ### Continuing after an installation reboot
 

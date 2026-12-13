@@ -1,10 +1,14 @@
 # Diagnostics
 
+See [Checking the next boot](install.md#checking-the-next-boot) for kernel and AmneziaWG diagnostics, host commands and recovery.
+
 The **Diagnostics** tab of **Settings** shows what the panel runs on and the latest records of the log of the
 panel.
 
 | Route | Right | Returns |
 |---|---|---|
+| `GET /api/host/boot` | `access:write` | current and next kernels, repair target, reasons, ordered steps and progress. Use `?refresh=true` to recheck |
+| `POST /api/host/boot/repair` | active built-in administrator session with `access:write` and `updates:write` | accepts the exact `target` and `plan` after a fresh check. Returns 202 on start or 409 when busy or changed. API tokens cannot start repair |
 | `GET /api/diagnostics` | `access:write` | the runtime, the system, the kernel release and what `wstunnel --version` prints |
 | `GET /api/diagnostics/log` | `access:write` | up to 500 latest events, newest first. Optional `level` matches one level, `reference` opens one event |
 | `GET /api/diagnostics/log/level` | `access:write` | the minimum level for new journal events |

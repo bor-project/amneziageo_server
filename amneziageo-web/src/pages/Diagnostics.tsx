@@ -10,6 +10,7 @@ import { useHealth } from "@/api/health"
 import { useOverview } from "@/api/overview"
 import { CheckSpinner } from "@/components/CheckSpinner"
 import { diagnosticLink, diagnosticTab, diagnosticTabs } from "@/components/diagnosticTabs"
+import { HostBootStatus } from "@/components/HostBootStatus"
 import { ServiceStatus } from "@/components/ServiceStatus"
 import { Tabs } from "@/components/Tabs"
 import { SortCaption } from "@/components/Rows"
@@ -53,6 +54,7 @@ export function Diagnostics() {
         active: active === tab,
       }))} />
       {active === "services" && <ServiceStatus />}
+      {active === "boot" && <HostBootStatus />}
       {active === "events" && (
         <div className="mt-4 flex min-w-0 flex-col gap-4">
           {reference === null && <Versions />}

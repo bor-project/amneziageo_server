@@ -1,0 +1,168 @@
+import { useState } from "react"
+import axios from "axios"
+import { Link } from "react-router-dom"
+import { complaint } from "@/api/auth"
+import { useBootRepair, useHostBoot } from "@/api/hostBoot"
+import type { BootPlan, HostBoot } from "@/api/hostBoot"
+import { scopes } from "@/api/scopes"
+import { CheckSpinner } from "@/components/CheckSpinner"
+import { CopyCommand } from "@/components/CopyCommand"
+import { Dialog } from "@/components/Dialog"
+import { Glyph } from "@/components/Glyph"
+import { bootHeading, bootIssue, bootStep, repairAvailable, samePlan } from "@/components/hostBootView"
+import { card, primary, secondary, tool } from "@/components/styles"
+import { useText } from "@/i18n"
+import { holds } from "@/store/authSlice"
+import { useAppSelector } from "@/store/hooks"
+
+export function HostBootStatus({ issuesOnly = false }: { issuesOnly?: boolean }) {
+  const t = useText()
+  const { check, refresh } = useHostBoot()
+  const report = check.data
+  const updating = report?.state === "updating" || report?.state === "repairing"
+  const critical = report?.state === "bootRisk" && !report.reasons.includes("fallback")
+  const frame = critical ? "rounded-xl border border-alarm-line bg-alarm-soft" : card
+
+  if (issuesOnly && !check.isError && (!report || report.state === "ready")) {
+    return null
+  }
+
+  return (
+    <section className={`min-w-0 space-y-2 px-4 py-3 text-sm wrap-anywhere ${frame} ${issuesOnly ? "" : "mt-4"}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold text-ink">{t("diagnostics.boot")}</h2>
+        {issuesOnly ? (
+          <Link to="/settings/diagnostics?tab=boot" className="text-xs text-brand-ink hover:underline">
+            {t("tab.diagnostics")}
+          </Link>
+        ) : (
+          <button type="button" className={tool} disabled={check.isFetching || updating} onClick={() => void refresh()}>
+            {check.isFetching ? <CheckSpinner /> : <Glyph name="refresh" className="size-3.5" />}
+            {t("hostBoot.check")}
+          </button>
+        )}
+      </div>
+      {check.isError && <p className="text-alarm">{t("hostBoot.issue.checkFailed")}</p>}
+      {check.isPending && <CheckSpinner />}
+      {report && !(check.isError && report.state === "ready") && (
+        <>
+          <Status report={report} />
+          {!issuesOnly && <Repair report={report} stale={check.isError} />}
+        </>
+      )}
+    </section>
+  )
+}
+
+function Status({ report }: { report: HostBoot }) {
+  const t = useText()
+  const { state, current, next, target, step, error } = report
+  const heading = bootHeading(report)
+  const tone = state === "ready" ? "text-good" :
+    heading === "hostBoot.bootRisk" ? "text-alarm" :
+    state === "vpnRisk" || heading === "hostBoot.fallback" ? "text-warn" : "text-muted"
+  const reasons = [...new Set(report.reasons)].filter((code) =>
+    code !== "fallback" && code !== error && !(state === "updating" && code === "aptBusy"))
+
+  return (
+    <div className="space-y-1.5" role="status">
+      <p className={`flex items-center gap-2 font-medium ${tone}`}>
+        {(state === "repairing" || state === "updating") && <CheckSpinner />}
+        {t(heading)}
+      </p>
+      {(current || next || target) && (
+        <dl className="flex flex-wrap gap-x-6 gap-y-1 text-xs">
+          <div>
+            <dt className="text-muted">{t("hostBoot.current")}</dt>
+            <dd>{current || t("hostBoot.undetermined")}</dd>
+          </div>
+          <div>
+            <dt className="text-muted">{t("hostBoot.next")}</dt>
+            <dd>{next || t("hostBoot.undetermined")}</dd>
+          </div>
+          {target && target !== next && (
+            <div>
+              <dt className="text-muted">{t("hostBoot.target")}</dt>
+              <dd>{target}</dd>
+            </div>
+          )}
+        </dl>
+      )}
+      {state !== "repairing" && reasons.map((code) => <p key={code}>{bootIssue(t, code)}</p>)}
+      {step && state === "repairing" && (
+        <p>
+          {report.plan.includes(step) && <span className="mr-2 text-muted">{report.plan.indexOf(step) + 1} / {report.plan.length}</span>}
+          {bootStep(t, step)}
+        </p>
+      )}
+      {error && <p className="text-alarm">{bootIssue(t, error)}</p>}
+    </div>
+  )
+}
+
+function Repair({ report, stale }: { report: HostBoot; stale: boolean }) {
+  const t = useText()
+  const user = useAppSelector((s) => s.auth.user)
+  const repair = useBootRepair()
+  const [review, setReview] = useState<BootPlan | null>(null)
+  const administrator = user?.role.toLowerCase() === "admin" && user.scheme.toLowerCase() !== "apitoken" &&
+    holds(user, [scopes.manageAccess, scopes.manageUpdates])
+  const allowed = administrator && !stale && repairAvailable(report)
+  const changed = review && (!allowed || !samePlan(review, report))
+  const code = axios.isAxiosError(repair.error) ? repair.error.response?.data?.error : undefined
+
+  function start() {
+    if (review && !changed && !repair.isPending) {
+      repair.mutate(review)
+      setReview(null)
+    }
+  }
+
+  return (
+    <>
+      {report.state === "unavailable" && report.reasons.includes("container") && (
+        <div className="space-y-1.5 border-t border-line pt-2">
+          <p>{t("hostBoot.hostOnly")}</p>
+          <CopyCommand command="sudo amneziageo-server boot-check" />
+          <CopyCommand command="sudo amneziageo-server boot-repair" />
+        </div>
+      )}
+      {report.plan.length > 0 && !stale && !administrator && report.state !== "repairing" && <p className="text-muted">{t("hostBoot.restricted")}</p>}
+      {report.canRepair && !stale && administrator && !allowed && <p className="text-muted">{t("hostBoot.issue.unsupported")}</p>}
+      {repair.isError && report.state !== "ready" && report.state !== "repairing" && (
+        <p role="alert" className="text-alarm">
+          {code === "planChanged" || code === "busy" ? bootIssue(t, code) : t(complaint(repair.error))}
+        </p>
+      )}
+      {(allowed || repair.isPending) && (
+        <button type="button" className={tool} disabled={repair.isPending}
+          onClick={() => setReview({ target: report.target, plan: report.plan })}>
+          {repair.isPending && <CheckSpinner />}
+          {t(repair.isPending ? "hostBoot.repairing" : "hostBoot.repair")}
+        </button>
+      )}
+      {review && (
+        <Dialog
+          title={t("hostBoot.confirm", { target: review.target })}
+          onClose={() => setReview(null)}
+          actions={
+            <>
+              <button type="button" className={secondary} onClick={() => setReview(null)}>
+                {t("settings.cancel")}
+              </button>
+              <button type="button" className={primary} disabled={!!changed || repair.isPending} onClick={start}>
+                {t("hostBoot.apply")}
+              </button>
+            </>
+          }
+        >
+          <ol className="mb-3 list-decimal space-y-1 pl-5">
+            {review.plan.map((action) => <li key={action}>{bootStep(t, action)}</li>)}
+          </ol>
+          <p>{t("hostBoot.keep")}</p>
+          {changed && <p role="alert" className="mt-2 text-alarm">{t("hostBoot.issue.planChanged")}</p>}
+        </Dialog>
+      )}
+    </>
+  )
+}
