@@ -13,7 +13,7 @@ import { useServerEntry } from "@/components/useServerEntry"
 export function FederationInvite() {
   const t = useText()
   const language = useLanguage()
-  const { back, role, switchTo } = useServerEntry()
+  const { back, role } = useServerEntry()
   const available = useFederationRoles()
   const [address, setAddress] = useState(document.baseURI)
   const [choice, setRoles] = useState<RoleDirection[] | null>(null)
@@ -53,7 +53,7 @@ export function FederationInvite() {
   }
 
   if (created !== null) {
-    return <div className="mt-4 flex max-w-3xl flex-col gap-4">
+    return <div className="mt-4 flex min-w-0 flex-col gap-4">
       <div className={`space-y-3 p-4 ${card}`}>
         <label htmlFor="federation-created" className={label}>{t("federation.invitation")}</label>
         <textarea id="federation-created" ref={text} value={created.invitation} readOnly rows={4} spellCheck={false}
@@ -72,10 +72,7 @@ export function FederationInvite() {
     </div>
   }
 
-  return <form className="mt-4 flex max-w-3xl flex-col gap-4" onSubmit={(event) => void submit(event)} aria-busy={pending}>
-    {!pending && <Link className="self-start text-sm text-brand-ink hover:underline" to={switchTo}>
-      {t("federation.applyInvitation")}
-    </Link>}
+  return <form className="mt-4 flex min-w-0 flex-col gap-4" onSubmit={(event) => void submit(event)} aria-busy={pending}>
     <div className={`space-y-4 p-4 ${card}`}>
       <LocalServerAddress value={address} onChange={setAddress} disabled={pending} />
       {available.isPending && <div role="status" className="text-sm text-muted">{t("apiTokens.loading")}</div>}

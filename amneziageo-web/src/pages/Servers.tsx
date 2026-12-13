@@ -11,9 +11,9 @@ import { Dialog } from "@/components/Dialog"
 import { federationDirections, federationRoles } from "@/components/federationWords"
 import { Glyph } from "@/components/Glyph"
 import { ChannelState } from "@/components/RouteStates"
-import { LinkStatus, OpenPanel } from "@/components/ServerEntry"
+import { LinkedServerActions, LinkStatus, OpenPanel } from "@/components/ServerEntry"
 import { useMayPair } from "@/components/useServerEntry"
-import { card, chip, danger, primary, secondary } from "@/components/styles"
+import { card, chip, danger, secondary } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
 import { useAppSelector } from "@/store/hooks"
@@ -36,6 +36,7 @@ export function Servers() {
   const t = useText()
   const user = useAppSelector((state) => state.auth.user)
   const catalog = useComponents()
+  const vpnInstalled = catalog.data?.amnezia?.installed === true
   const change = useInstallComponent()
   const [confirm, setConfirm] = useState<FederationRole | null>(null)
 
@@ -85,8 +86,8 @@ export function Servers() {
       </ul>}
       {change.error && !confirm && <p role="alert" className="p-4 text-sm text-alarm">{t(complaint(change.error))}</p>}
     </section>
-    <LinkedServers />
-    <TunnelLinks installed={catalog.data?.amnezia?.installed === true} />
+    <LinkedServers mayImport={vpnInstalled && holds(user, scopes.manageRouting)} />
+    <TunnelLinks installed={vpnInstalled} />
     {confirm && <Dialog title={t("servers.confirm")} onClose={() => {
       if (!change.isPending) { setConfirm(null); change.reset() }
     }} actions={<>
@@ -104,15 +105,13 @@ export function Servers() {
   </div>
 }
 
-export function LinkedServers({ role }: { role?: FederationRole }) {
+export function LinkedServers({ role, mayImport }: { role?: FederationRole, mayImport?: boolean }) {
   const t = useText()
   const mayPair = useMayPair()
   return <section className={card}>
     <div className={`border-b border-line ${row}`}>
       <h2 className={title}>{t("routing.linkedServers")}</h2>
-      {mayPair && <Link to={role ? `/settings/servers/new?role=${role}` : "/settings/servers/new"} className={role ? secondary : primary}>
-        {t(role ? "servers.add" : "action.add")}
-      </Link>}
+      <LinkedServerActions role={role} mayPair={mayPair} mayImport={mayImport} />
     </div>
     <PeerRows role={role} manage={mayPair} />
   </section>

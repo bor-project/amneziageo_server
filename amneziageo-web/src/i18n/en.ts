@@ -129,7 +129,6 @@ export const en = {
   "servers.title": "Servers",
   "servers.local": "This server",
   "servers.open": "Open panel",
-  "servers.add": "Add linked server",
   "servers.install": "Install",
   "servers.remove": "Remove",
   "servers.installing": "Installing…",

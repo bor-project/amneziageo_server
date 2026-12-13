@@ -1,6 +1,32 @@
-import type { ServerSummary } from "@/api/federation"
+import { Link } from "react-router-dom"
+import type { FederationRole, ServerSummary } from "@/api/federation"
+import type { RoutingPageState } from "@/components/routingReturn"
 import { federationLinkState } from "@/components/federationWords"
+import { primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
+
+export function LinkedServerActions({ role, mayPair, mayImport = false }: {
+  role?: FederationRole
+  mayPair: boolean
+  mayImport?: boolean
+}) {
+  const t = useText()
+  if (!mayPair && !mayImport) { return null }
+
+  const routing = role === "amnezia"
+  const base = routing ? "/routing/channels/invitations" : "/settings/servers"
+  const search = role ? `?role=${role}` : ""
+  return <div className="ml-auto flex min-w-0 flex-wrap justify-end gap-2 text-center max-sm:w-full max-sm:flex-col sm:max-lg:*:px-2">
+    {mayImport && <Link to="/routing/channels/new" className={mayPair ? secondary : primary}
+      state={routing ? undefined : { fromServerSettings: true } satisfies RoutingPageState}>
+      {t("federation.importConfig")}
+    </Link>}
+    {mayPair && <>
+      <Link to={`${base}/new${search}`} className={secondary}>{t("federation.createInvitation")}</Link>
+      <Link to={`${base}/apply${search}`} className={primary}>{t("federation.applyInvitation")}</Link>
+    </>}
+  </div>
+}
 
 export function LinkStatus({ peer }: { peer: ServerSummary }) {
   const t = useText()

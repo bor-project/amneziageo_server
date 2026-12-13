@@ -15,7 +15,7 @@ import { useServerEntry } from "@/components/useServerEntry"
 export function FederationApply() {
   const t = useText()
   const language = useLanguage()
-  const { back, role, switchTo, settings } = useServerEntry()
+  const { back, role, settings } = useServerEntry()
   const navigate = useNavigate()
   const cache = useQueryClient()
   const available = useFederationRoles()
@@ -57,10 +57,7 @@ export function FederationApply() {
     }
   }
 
-  return <form className="mt-4 flex max-w-3xl flex-col gap-4" onSubmit={(event) => void submit(event)} aria-busy={pending}>
-    {preview === null && !pending && <Link className="self-start text-sm text-brand-ink hover:underline" to={switchTo}>
-      {t("federation.createInvitation")}
-    </Link>}
+  return <form className="mt-4 flex min-w-0 flex-col gap-4" onSubmit={(event) => void submit(event)} aria-busy={pending}>
     {preview === null ? (
       <div className={`space-y-2 p-4 ${card}`}>
         <label htmlFor="federation-invitation" className={label}>{t("federation.invitation")}</label>
