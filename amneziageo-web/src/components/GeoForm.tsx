@@ -1,12 +1,11 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
-import { complaint } from "@/api/auth"
 import type { GeoKind, GeoSourceDraft } from "@/api/geo"
 import { Line, Part, Switch } from "@/components/fields"
 import { danger, field, footer, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
-import type { TextKey } from "@/i18n"
 import { same } from "@/store/draftSlice"
 
 export function GeoForm({
@@ -70,7 +69,7 @@ export function GeoForm({
       </Part>
 
       {error !== null && error !== undefined && (
-        <div className="text-sm text-alarm">{t(complaint(error) as TextKey)}</div>
+        <div className="text-sm text-alarm"><RequestProblem error={error} /></div>
       )}
 
       <div className={footer}>

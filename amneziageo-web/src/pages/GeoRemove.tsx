@@ -1,5 +1,5 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
-import { complaint } from "@/api/auth"
 import { useGeoSources, useRemoveGeoSource } from "@/api/geo"
 import { useTail } from "@/components/crumbs"
 import { card, danger, secondary } from "@/components/styles"
@@ -37,7 +37,7 @@ export function GeoRemove() {
         <div className="mt-1 text-[13px] break-all text-muted">{held.url}</div>
       </div>
 
-      {remove.error !== null && <div className="text-sm text-alarm">{t(complaint(remove.error))}</div>}
+      {remove.error !== null && <div className="text-sm text-alarm"><RequestProblem error={remove.error} /></div>}
 
       <div className="flex justify-end gap-2">
         <Link to={back} className={`flex h-10 items-center ${secondary}`}>

@@ -2,6 +2,9 @@ import { CheckSpinner } from "@/components/CheckSpinner"
 import { useState } from "react"
 import type { MouseEvent, ReactNode } from "react"
 import { Link } from "react-router-dom"
+import { scopes } from "@/api/scopes"
+import { holds } from "@/store/authSlice"
+import { useAppSelector } from "@/store/hooks"
 import { useResolver } from "@/api/dns"
 import type { DnsFinding, DnsLevel, DnsSubject } from "@/api/dns"
 import { levelOf, ofTemplate, tell, tone } from "@/components/dnsWords"
@@ -54,7 +57,7 @@ export function DnsMark({
     }
 
     const box = event.currentTarget.getBoundingClientRect()
-    setSpot({ top: box.bottom + 4, left: Math.max(8, Math.min(box.left, window.innerWidth - width - 8)) })
+    setSpot({ top: Math.min(box.bottom + 4, window.innerHeight / 2 - 8), left: Math.max(8, Math.min(box.left, window.innerWidth - width - 8)) })
   }
 
   return (
@@ -68,7 +71,7 @@ export function DnsMark({
           <span className="fixed inset-0 z-30" onMouseDown={() => setSpot(null)} />
           <span
             style={{ top: spot.top, left: spot.left, maxWidth: `min(${width}px, calc(100vw - 16px))` }}
-            className={`fixed z-40 flex w-max flex-col gap-1 px-3 py-2.5 text-left text-[13px] font-normal whitespace-normal wrap-anywhere text-body ${menu}`}
+            className={`fixed z-40 flex max-h-[50dvh] w-max flex-col gap-1 overflow-y-auto px-3 py-2.5 text-left text-[13px] font-normal whitespace-normal wrap-anywhere text-body ${menu}`}
           >
             {title !== undefined && <span className="font-medium text-ink">{title}</span>}
             <Told said={said} />
@@ -149,6 +152,7 @@ export function LevelIcon({ level }: { level: DnsLevel }) {
 
 function Told({ said }: { said: Said[] }) {
   const t = useText()
+  const may = useAppSelector((s) => holds(s.auth.user, scopes.manageClients))
   const lines: ReactNode[] = []
   let left = 0
 
@@ -174,9 +178,9 @@ function Told({ said }: { said: Said[] }) {
 
       lines.push(
         <span key={`${one.key}-${row.key}`}>
-          <Link to={`/clients/${row.id}/settings`} className="text-brand-ink hover:text-brand-lit">
+          {may ? <Link to={`/clients/${row.id}/settings`} className="text-brand-ink hover:text-brand-lit">
             {row.name}
-          </Link>
+          </Link> : row.name}
           {row.how.length > 0 && ` - ${row.how}`}
         </span>,
       )

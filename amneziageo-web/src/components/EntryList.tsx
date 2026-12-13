@@ -169,7 +169,7 @@ export function EntryList({
       </div>
 
       {refused.length > 0 && (
-        <div className="mt-1 text-xs text-alarm">{t("templates.notAccepted", { pieces: refused.join(", ") })}</div>
+        <div className="mt-1 text-xs text-alarm">{t("templates.notAccepted")}</div>
       )}
 
       {value.length > 0 && (

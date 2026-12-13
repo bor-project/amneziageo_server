@@ -2,7 +2,8 @@ import type { ReactNode } from "react"
 import { Glyph } from "@/components/Glyph"
 import type { GlyphName } from "@/components/Glyph"
 import type { FederationCatalog, FederationCatalogItem, FederationPeer, FederationRole, RoleDirection } from "@/api/federation"
-import { federationServiceResult } from "@/components/federationWords"
+import { AdminDetails } from "@/components/AdminDetails"
+import { federationRoles, federationServiceResult } from "@/components/federationWords"
 import { label } from "@/components/styles"
 import { bytes } from "@/format"
 import { useLanguage, useText } from "@/i18n"
@@ -45,7 +46,11 @@ export function FederationServiceResult({ peer, service }: { peer: FederationPee
     <div>
       <div className={label}>{t(error ? "federation.error" : counts.length ? "federation.received" : "federation.result")}</div>
       <div className="mt-1 wrap-anywhere" aria-live="polite">
-        {error ? <span className="text-alarm">{t(error)}</span> : <>
+        {error ? <span className="text-alarm">
+          {t(error)}. {t("federation.exchangeHelp")}
+          <AdminDetails text={[t(federationRoles[service.role]), t(error),
+            t(error === "federation.copiesFailed" ? "federation.checkCopies" : "federation.checkExchange")].join("\n")} />
+        </span> : <>
           {counts.length > 0 ? <span className="font-medium">{counts.join(" · ")}</span>
             : (!catalog?.available || catalog.role === "subscriptions") && t(summary)}
           {catalog?.available && <Catalog catalog={catalog} />}

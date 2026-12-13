@@ -1,6 +1,6 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { Link } from "react-router-dom"
-import { complaint } from "@/api/auth"
 import { useComponents, useInstallComponent } from "@/api/components"
 import type { FederationRole } from "@/api/federation"
 import { useTunnelSummaries } from "@/api/outbounds"
@@ -52,7 +52,7 @@ export function Servers() {
         <span className="break-all text-sm text-muted">{window.location.host}</span>
       </div>
       {catalog.isPending && <p className="p-4 text-sm text-muted" role="status">{t("apiTokens.loading")}</p>}
-      {catalog.error && <p role="alert" className="p-4 text-sm text-alarm">{t(complaint(catalog.error))}</p>}
+      {catalog.error && <p role="alert" className="p-4 text-sm text-alarm"><RequestProblem error={catalog.error} /></p>}
       {catalog.data && <ul className="divide-y divide-line" aria-busy={change.isPending}>
         {roles.map((role) => {
           const info = catalog.data[role]
@@ -84,7 +84,7 @@ export function Servers() {
           </li>
         })}
       </ul>}
-      {change.error && !confirm && <p role="alert" className="p-4 text-sm text-alarm">{t(complaint(change.error))}</p>}
+      {change.error && !confirm && <p role="alert" className="p-4 text-sm text-alarm"><RequestProblem error={change.error} /></p>}
     </section>
     <LinkedServers mayImport={vpnInstalled && holds(user, scopes.manageRouting)} />
     <TunnelLinks installed={vpnInstalled} />
@@ -100,7 +100,7 @@ export function Servers() {
       <p className="font-semibold">{t(federationRoles[confirm])}</p>
       {confirm === "amnezia" && <p className="mt-2">{t("servers.vpnStop")}</p>}
       <p className="mt-2">{t("servers.keep")}</p>
-      {change.error && <p role="alert" className="mt-2 text-alarm">{t(complaint(change.error))}</p>}
+      {change.error && <p role="alert" className="mt-2 text-alarm"><RequestProblem error={change.error} /></p>}
     </Dialog>}
   </div>
 }
@@ -123,7 +123,7 @@ function TunnelLinks({ installed }: { installed: boolean }) {
   const may = useAppSelector((state) => holds(state.auth.user, scopes.manageRouting))
   const outbounds = useTunnelSummaries()
   const links = outbounds.data
-  if (outbounds.error) { return <p className="text-sm text-alarm" role="alert">{t(complaint(outbounds.error))}</p> }
+  if (outbounds.error) { return <p className="text-sm text-alarm" role="alert"><RequestProblem error={outbounds.error} /></p> }
   if (!links?.length) { return null }
   return <section className={card}>
     <h2 className={`border-b border-line px-4 py-3 ${title}`}>{t("servers.tunnels")}</h2>

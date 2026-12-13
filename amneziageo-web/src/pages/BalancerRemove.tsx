@@ -1,6 +1,6 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
-import { complaint } from "@/api/auth"
 import { useBalancers, useRemoveBalancer } from "@/api/balancers"
 import { useOutbounds } from "@/api/outbounds"
 import { useRoutingEntries } from "@/api/routingEntries"
@@ -64,9 +64,9 @@ export function BalancerRemove() {
           onChange={(destination) => setReplacements((saved) => ({ ...saved, [entry.id]: destination }))} />)}
       </div>}
       {entries.isPending && <div className="text-sm text-muted">{t("rules.loading")}</div>}
-      {entries.isError && <div className="text-sm text-alarm">{t(complaint(entries.error))}</div>}
+      {entries.isError && <div className="text-sm text-alarm"><RequestProblem error={entries.error} /></div>}
 
-      {remove.error !== null && <div className="text-sm text-alarm">{t(complaint(remove.error))}</div>}
+      {remove.error !== null && <div className="text-sm text-alarm"><RequestProblem error={remove.error} /></div>}
 
       <div className="flex justify-end gap-2">
         <Link to={back} className={`flex h-10 items-center ${secondary}`}>

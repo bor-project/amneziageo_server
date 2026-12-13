@@ -1,5 +1,5 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { Navigate, useNavigate, useParams } from "react-router-dom"
-import { complaint } from "@/api/auth"
 import { draftOf, freshPreset, useAddPreset, useChangePreset, usePresets } from "@/api/presets"
 import { PresetForm } from "@/components/PresetForm"
 import { HeadActions } from "@/components/Section"
@@ -61,7 +61,7 @@ export function PresetPage() {
         </button>
       </HeadActions>
 
-      {add.error !== null && <div className="mt-2 text-sm text-alarm">{t(complaint(add.error))}</div>}
+      {add.error !== null && <div className="mt-2 text-sm text-alarm"><RequestProblem error={add.error} /></div>}
 
       <PresetForm
         key={`${held.id}:${revision}`}

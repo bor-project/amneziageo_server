@@ -5,11 +5,12 @@ import { complaint } from "@/api/auth"
 import { useBootRepair, useHostBoot } from "@/api/hostBoot"
 import type { BootPlan, HostBoot } from "@/api/hostBoot"
 import { scopes } from "@/api/scopes"
+import { AdminDetails } from "@/components/AdminDetails"
 import { CheckSpinner } from "@/components/CheckSpinner"
 import { CopyCommand } from "@/components/CopyCommand"
 import { Dialog } from "@/components/Dialog"
 import { Glyph } from "@/components/Glyph"
-import { bootAlert, bootIssue, bootNotice, bootStep, repairAvailable, samePlan } from "@/components/hostBootView"
+import { bootAdvice, bootAlert, bootIssue, bootNotice, bootStep, repairAvailable, samePlan } from "@/components/hostBootView"
 import { card, primary, secondary, tool } from "@/components/styles"
 import { useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
@@ -25,16 +26,18 @@ export function HostBootStatus({ issuesOnly = false }: { issuesOnly?: boolean })
 
   if (issuesOnly) {
     const alert = bootAlert(t, check.isSuccess ? report : undefined, administrator)
-    if (!alert) {
+    if (!alert || !report) {
       return null
     }
 
+    const handoff = !administrator && bootAdvice(t, report, false)
     return (
       <section role="alert" className="min-w-0 space-y-1.5 rounded-xl border border-alarm-line bg-alarm-soft px-4 py-3 text-sm wrap-anywhere">
         <h2 className="font-semibold text-alarm">{alert.heading}</h2>
         {alert.details.map((detail) => <p key={detail}>{detail}</p>)}
         {alert.impact && <p>{alert.impact}</p>}
         <p>{alert.guidance}</p>
+        {handoff && <AdminDetails text={handoff.text} />}
         <Link
           to="/settings/diagnostics?tab=boot"
           state={alert.review ? { reviewBootPlan: true } : null}
@@ -59,11 +62,16 @@ export function HostBootStatus({ issuesOnly = false }: { issuesOnly?: boolean })
           {t("hostBoot.check")}
         </button>
       </div>
-      {check.isError && <p className="text-alarm">{t("hostBoot.issue.checkFailed")}</p>}
+      {check.isError && (
+        <div role="alert" className="text-alarm">
+          {t("hostBoot.checkFailed")}
+          <AdminDetails text={t("hostBoot.issue.checkFailed") + " " + t("hostBoot.alert.recheck")} />
+        </div>
+      )}
       {check.isPending && <CheckSpinner />}
       {report && !(check.isError && report.state === "ready") && (
         <>
-          <Status report={report} />
+          <Status report={report} mayRepair={administrator && !check.isError} />
           <Repair report={report} stale={check.isError} administrator={administrator} />
         </>
       )}
@@ -71,15 +79,14 @@ export function HostBootStatus({ issuesOnly = false }: { issuesOnly?: boolean })
   )
 }
 
-function Status({ report }: { report: HostBoot }) {
+function Status({ report, mayRepair }: { report: HostBoot; mayRepair: boolean }) {
   const t = useText()
   const { state, current, next, target, step, error } = report
   const { heading, impact, advice } = bootNotice(report)
   const tone = state === "ready" ? "text-good" :
     impact === "hostBoot.bootImpact" ? "text-alarm" :
     state === "vpnRisk" || heading === "hostBoot.fallback" ? "text-warn" : "text-muted"
-  const reasons = [...new Set(report.reasons)].filter((code) =>
-    code !== "fallback" && code !== error && !(state === "updating" && code === "aptBusy"))
+  const handoff = bootAdvice(t, report, mayRepair)
 
   return (
     <div className="space-y-1.5" role="status">
@@ -89,12 +96,21 @@ function Status({ report }: { report: HostBoot }) {
       </p>
       {impact && <p>{t(impact)}</p>}
       {advice && <p>{t(advice)}</p>}
-      {impact && (
-        <h3 className="mt-3 border-t border-line pt-2 text-xs font-semibold text-ink">
-          {t("hostBoot.technical")}
-        </h3>
+      {error && <p className="text-alarm">{t("hostBoot.repairProblem")}</p>}
+      {handoff && (
+        <>
+          <p>{handoff.message}</p>
+          <AdminDetails text={handoff.text}>
+            {mayRepair && report.state === "unavailable" && report.reasons.includes("container") && (
+              <>
+                <CopyCommand command="sudo amneziageo-server boot-check" />
+                <CopyCommand command="sudo amneziageo-server boot-repair" />
+              </>
+            )}
+          </AdminDetails>
+        </>
       )}
-      {(current || next || target) && (
+      {!handoff && (current || next || target) && (
         <dl className="flex flex-wrap gap-x-6 gap-y-1 text-xs">
           <div>
             <dt className="text-muted">{t("hostBoot.current")}</dt>
@@ -112,16 +128,12 @@ function Status({ report }: { report: HostBoot }) {
           )}
         </dl>
       )}
-      {state !== "repairing" && reasons.map((code) => (
-        <p key={code} className={impact ? "text-xs" : undefined}>{bootIssue(t, code)}</p>
-      ))}
       {step && state === "repairing" && (
         <p>
           {report.plan.includes(step) && <span className="mr-2 text-muted">{report.plan.indexOf(step) + 1} / {report.plan.length}</span>}
           {bootStep(t, step)}
         </p>
       )}
-      {error && <p className="text-alarm">{bootIssue(t, error)}</p>}
     </div>
   )
 }
@@ -147,15 +159,6 @@ function Repair({ report, stale, administrator }: { report: HostBoot; stale: boo
 
   return (
     <>
-      {report.state === "unavailable" && report.reasons.includes("container") && (
-        <div className="space-y-1.5 border-t border-line pt-2">
-          <p>{t("hostBoot.hostOnly")}</p>
-          <CopyCommand command="sudo amneziageo-server boot-check" />
-          <CopyCommand command="sudo amneziageo-server boot-repair" />
-        </div>
-      )}
-      {report.plan.length > 0 && !stale && !administrator && report.state !== "repairing" && <p className="text-muted">{t("hostBoot.restricted")}</p>}
-      {report.canRepair && !stale && administrator && !allowed && <p className="text-muted">{t("hostBoot.issue.unsupported")}</p>}
       {repair.isError && report.state !== "ready" && report.state !== "repairing" && (
         <p role="alert" className="text-alarm">
           {code === "planChanged" || code === "busy" ? bootIssue(t, code) : t(complaint(repair.error))}

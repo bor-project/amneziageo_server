@@ -1,8 +1,8 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import type { FormEvent } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate } from "react-router-dom"
-import { complaint } from "@/api/auth"
 import { applyInvitation, inspectInvitation, peerKey, useFederationRoles } from "@/api/federation"
 import type { FederationPeer, InvitationPreview, RoleDirection } from "@/api/federation"
 import { useTail } from "@/components/crumbs"
@@ -76,11 +76,11 @@ export function FederationApply() {
         </dl>
         <LocalServerAddress value={address} onChange={setAddress} disabled={pending} />
         {available.isPending && <div role="status" className="text-sm text-muted">{t("apiTokens.loading")}</div>}
-        {available.error && <div role="alert" className="text-sm text-alarm">{t(complaint(available.error))}</div>}
+        {available.error && <div role="alert" className="text-sm text-alarm"><RequestProblem error={available.error} /></div>}
         {available.data && <FederationRoleFields disabled={pending} offered={offered} roles={selected} onChange={setRoles} />}
       </div>
     )}
-    {error !== null && <div role="alert" className="text-sm text-alarm">{t(complaint(error))}</div>}
+    {error !== null && <div role="alert" className="text-sm text-alarm"><RequestProblem error={error} /></div>}
     <div className={footer}>
       {preview === null ? <Link to={back} className={secondary}>{t("apiTokens.cancel")}</Link> :
         <button type="button" className={secondary} disabled={pending} onClick={() => {

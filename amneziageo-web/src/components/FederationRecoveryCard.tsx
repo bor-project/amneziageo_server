@@ -1,5 +1,5 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useId, useState } from "react"
-import { complaint } from "@/api/auth"
 import { issueFederationRecovery, useFederationRecoveryOptions } from "@/api/federation"
 import type { FederationRecoveryOption } from "@/api/federation"
 import { CopyField } from "@/components/CopyField"
@@ -69,7 +69,7 @@ export function FederationRecoveryCard({ serverId, role }: { serverId: string, r
   return <section className={`min-w-0 space-y-3 p-4 ${card}`} aria-labelledby={id} aria-busy={pending}>
     <h2 id={id} className="text-sm font-semibold text-ink">{t("federation.recovery")}</h2>
     {!options.data && <p role={options.error ? "alert" : "status"} className={options.error ? "text-sm text-alarm" : "text-sm text-muted"}>
-      {t(options.error ? complaint(options.error) : "apiTokens.loading")}
+      {options.error ? <RequestProblem error={options.error} /> : t("apiTokens.loading")}
     </p>}
     {options.data && stored.length === 0 && <p role="status" className="text-sm text-muted">{t("federation.recoveryNoCopies")}</p>}
     {stored.length > 0 && <form className="space-y-3" onSubmit={(event) => {
@@ -101,7 +101,7 @@ export function FederationRecoveryCard({ serverId, role }: { serverId: string, r
         </div>
       </fieldset>
     </form>}
-    {error !== null && <p role="alert" className="text-sm text-alarm">{t(complaint(error))}</p>}
+    {error !== null && <p role="alert" className="text-sm text-alarm"><RequestProblem error={error} /></p>}
     {approval !== null && <Dialog title={t("federation.recoveryConfirm")} onClose={() => {
       if (!pending) { setApproval(null) }
     }} actions={<>

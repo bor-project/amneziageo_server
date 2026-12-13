@@ -69,14 +69,14 @@ function channelStatus(outbound: TunnelSummary): ChannelStatus {
 function channelTitle(outbound: TunnelSummary, status: ChannelStatus, t: Text, language: string): string | undefined {
   const state = outbound.state
   if (status.text === "outbounds.faulted") {
-    return state?.fault
+    return t("outbounds.checkConnection")
   }
 
   if (status.text === "outbounds.probeDegraded" || status.text === "outbounds.noProbe") {
     const probe = state?.probe
     return probe?.attempts !== undefined && probe.missed !== undefined && probe.attempts > 0
       ? t("outbounds.probeMissed", { missed: probe.missed, attempts: probe.attempts })
-      : undefined
+      : t("outbounds.checkConnection")
   }
 
   if (status.text === "outbounds.unknown" && state?.hasLink && outbound.probe.trim() !== "") {

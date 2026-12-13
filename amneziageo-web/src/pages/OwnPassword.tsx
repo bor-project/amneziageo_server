@@ -1,3 +1,4 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { changePassword, complaint } from "@/api/auth"
@@ -67,7 +68,7 @@ export function OwnPassword() {
       </Part>
 
       {mismatch && <div className="text-sm text-alarm">{t("password.mismatch")}</div>}
-      {error && <div className="text-sm text-alarm">{t(error)}</div>}
+      {error && <div className="text-sm text-alarm"><RequestProblem word={error} /></div>}
       {done && <div className="text-sm text-good">{t("password.done")}</div>}
 
       <div className={footer}>

@@ -1,5 +1,6 @@
 import { useEffect } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import type { TunnelFirewallCheck } from "./firewall"
 import { client } from "./client"
 import { recheckDns, type DnsRouteFailure } from "./dns"
 
@@ -67,6 +68,7 @@ export interface ServicePort {
 }
 
 export interface ServiceFault {
+  firewall?: TunnelFirewallCheck
   code: string
   detail: string
 }

@@ -1,3 +1,4 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import type { KeyboardEvent, ReactNode } from "react"
 import { useSearchParams } from "react-router-dom"
@@ -9,6 +10,7 @@ import type { AccessCount, AccessFilter, AccessGroup, AccessRecord, AccessSummar
 import { complaint } from "@/api/auth"
 import { useClients } from "@/api/clients"
 import { useOutbounds } from "@/api/outbounds"
+import { AccessFault } from "@/components/AccessFault"
 import { Knob } from "@/components/fields"
 import { Rows } from "@/components/Rows"
 import type { Column } from "@/components/Rows"
@@ -212,9 +214,9 @@ export function AccessHead() {
         </div>
       )}
 
-      {held && held.isEnabled && held.fault.length > 0 && <div className="text-sm text-alarm">{held.fault}</div>}
-      {fault && <div className="text-sm text-alarm">{t(fault)}</div>}
-      {state.error && <div className="text-sm text-alarm">{t(complaint(state.error))}</div>}
+      {held && held.isEnabled && held.fault.length > 0 && <AccessFault fault={held.fault} />}
+      {fault && <div className="text-sm text-alarm"><RequestProblem word={fault} /></div>}
+      {state.error && <div className="text-sm text-alarm"><RequestProblem error={state.error} /></div>}
     </div>
   )
 }
@@ -447,7 +449,7 @@ export function AccessLog() {
           </div>
         )}
 
-        {summary.error && <div className="text-sm text-alarm">{t(complaint(summary.error))}</div>}
+        {summary.error && <div className="text-sm text-alarm"><RequestProblem error={summary.error} /></div>}
       </div>
 
       <div className={card}>
@@ -491,7 +493,7 @@ export function AccessLog() {
         )}
 
         {shown === "records" && records.error && (
-          <div className="px-4 py-3 text-sm text-alarm">{t(complaint(records.error))}</div>
+          <div className="px-4 py-3 text-sm text-alarm"><RequestProblem error={records.error} /></div>
         )}
       </div>
     </>

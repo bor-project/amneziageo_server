@@ -28,7 +28,11 @@ public sealed record ServicePort(string Protocol, int Port)
 /// </summary>
 /// <param name="Code">What failed, as the panel names it.</param>
 /// <param name="Detail">What the host said about it, or the port it is about.</param>
-public sealed record ServiceFault(string Code, string Detail);
+public sealed record ServiceFault(string Code, string Detail)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TunnelFirewallCheck? Firewall { get; init; }
+}
 
 /// <summary>
 /// Whether one service the server runs for its clients works.
@@ -501,7 +505,7 @@ public static class ServiceChecks
         var detail = check.Kind == "dns"
             ? $"{check.Interface}, {check.Source} → {check.Destination}, {check.Protocol}/{check.Port}"
             : $"{check.Interface} → {check.Destination}, {check.Source}";
-        return new ServiceFault($"ufw-{check.Kind}-{mode}", detail);
+        return new ServiceFault($"ufw-{check.Kind}-{mode}", detail) { Firewall = check };
     }
 
     private static ServiceHealth OfProxy(ProxyFacts proxy, int panelPort, DateTimeOffset now) =>

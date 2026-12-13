@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { AdminDetails } from "@/components/AdminDetails"
 import { scopes } from "@/api/scopes"
 import { busy, useUpdate } from "@/api/update"
 import { card, secondary } from "@/components/styles"
@@ -115,7 +116,7 @@ export function UpdateWatch() {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby="update-watch" className={`w-full max-w-[22rem] p-5 ${card}`}>
+      <div role="dialog" aria-modal="true" aria-labelledby="update-watch" className={`max-h-full w-full max-w-[22rem] overflow-auto p-5 wrap-anywhere ${card}`}>
         <div id="update-watch" className="text-[15px] font-semibold text-ink">
           {t(rollback ? "update.rollbackTitle" : "update.watchTitle", { version: to })}
         </div>
@@ -138,6 +139,12 @@ export function UpdateWatch() {
           className={`mt-3 text-[13px] ${failed || stalled ? "text-alarm" : arrived ? "text-good" : "text-muted"}`}
         >
           {note()}
+          {(failed || silent || stalled) && (
+            <>
+              {" "}{t("update.contact")}
+              <AdminDetails text={t(failed ? "update.inspect" : "update.verifyStatus")} />
+            </>
+          )}
         </div>
 
         {failed && matchingRun.log.length > 0 && (

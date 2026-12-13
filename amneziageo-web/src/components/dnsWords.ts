@@ -270,7 +270,7 @@ export function tell(t: Text, language: string, finding: DnsFinding, view: DnsVi
     case "unseen":
       return said(t("dnsCheck.unseen", { clients }), view === "client" ? [] : finding.clients.map(how))
     default:
-      return said(finding.code)
+      return said(t("dns.unknownFinding"))
   }
 }
 

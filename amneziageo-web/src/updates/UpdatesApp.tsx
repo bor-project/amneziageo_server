@@ -1,3 +1,4 @@
+import { PageFailure } from "@/components/PageFailure"
 import {
   Navigate,
   Outlet,
@@ -17,7 +18,7 @@ import { useToken } from "./session"
 
 const router = createBrowserRouter(
   createRoutesFromElements(
-    <Route element={<Root />}>
+    <Route element={<Root />} errorElement={<PageFailure />}>
       <Route path="/login" element={<TokenLogin />} />
       <Route element={<Signed />}>
         <Route element={<Frame />}>

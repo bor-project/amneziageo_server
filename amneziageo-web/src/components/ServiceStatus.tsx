@@ -1,9 +1,14 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { Link } from "react-router-dom"
 import { useComponents, useEmbedded } from "@/api/components"
 import { ComponentStatus } from "@/components/ComponentStatus"
 import { federationRoles } from "@/components/federationWords"
 import { CopyCommand } from "@/components/CopyCommand"
-import { complaint, reason } from "@/api/auth"
+import { AdminDetails } from "@/components/AdminDetails"
+import { FirewallWarnings } from "@/components/FirewallWarning"
+import { firewallCheck } from "@/components/firewallNotice"
+import { useOpening } from "@/components/opening"
+import { serviceIssue, serviceReference } from "@/components/serviceIssue"
 import { useConfigs } from "@/api/configs"
 import type { Config } from "@/api/configs"
 import { useFailure } from "@/api/failure"
@@ -12,7 +17,6 @@ import { Glyph } from "@/components/Glyph"
 import { rechecking, useCheckServices, useServices } from "@/api/overview"
 import type { ServiceFault, ServiceHealth } from "@/api/overview"
 import { scopes } from "@/api/scopes"
-import { certificateWhy } from "@/components/certificateWords"
 import { DnsRouteFailures } from "@/components/DnsRouteFailures"
 import { serviceInstalled, serviceTitle } from "@/components/serviceWords"
 import { card } from "@/components/styles"
@@ -28,28 +32,8 @@ const serviceParts: Record<string, TextKey> = {
   subscription: "services.partSubscription",
 }
 
-const serviceFaults: Record<string, TextKey> = {
-  "no-host": "services.noHost",
-  "interface-down": "services.interfaceDown",
-  "port-refused": "services.portRefused",
-  "port-closed": "services.portClosed",
-  "front-down": "services.frontDown",
-  "front-fell": "services.frontFell",
-  "front-deaf": "services.frontDeaf",
-  "no-endpoint": "services.noEndpoint",
-  "resolver-down": "services.resolverDown",
-  "resolver-way": "services.resolverWay",
-  "ufw-dns-closed": "services.ufwDnsClosed",
-  "ufw-forward-closed": "services.ufwForwardClosed",
-  "ufw-dns-missing-allow": "services.ufwDnsMissing",
-  "ufw-forward-missing-allow": "services.ufwForwardMissing",
-  "certificate-unreadable": "services.certificateUnreadable",
-  "updates-directory": "services.updatesDirectory",
-  "updates-address": "services.updatesAddress",
-}
-
 const serviceRow =
-  "grid grid-cols-[14px_240px_minmax(0,1fr)_auto] items-baseline gap-x-2.5 gap-y-1 py-2 text-sm max-sm:grid-cols-[14px_minmax(0,1fr)_auto]"
+  "grid grid-cols-[14px_minmax(110px,22%)_minmax(0,1fr)_auto] items-baseline gap-x-2.5 gap-y-1 py-2 text-sm max-sm:grid-cols-[14px_minmax(0,1fr)_auto]"
 
 const serviceLine = "col-start-3 wrap-anywhere max-sm:col-span-2 max-sm:col-start-2"
 
@@ -67,6 +51,13 @@ export function ServiceStatus({ issuesOnly = false }: { issuesOnly?: boolean }) 
   const embedded = useEmbedded()
   const reported = report?.services.filter((one) => serviceInstalled(one.kind, embedded)) ?? []
   const configs = useConfigs(holds(user, scopes.manageInterfaces) && reported.some((one) => one.kind === "endpoint")).data ?? []
+  const { able } = useOpening(scopes.manageInterfaces)
+
+  function firewallDestination(name: string) {
+    const config = configs.find((one) => one.name === name)
+    return able && config?.isEnabled && !config.opened ? `/interfaces/${config.id}/edit#vpn-firewall` : undefined
+  }
+
   const dnsFailures = embedded("amnezia") ? report?.dnsFailures ?? [] : []
   const services = issuesOnly
     ? reported.filter((one) => one.faults.length > 0 || one.notes.length > 0 || (one.kind === "dns" && dnsFailures.length > 0))
@@ -115,7 +106,7 @@ export function ServiceStatus({ issuesOnly = false }: { issuesOnly?: boolean }) 
         {check.isError && <div role="alert" className="text-sm text-alarm">{t("services.checkFailed")}</div>}
         {failed !== null && (
           <div className="flex flex-wrap items-baseline justify-between gap-2 py-2 text-sm text-alarm" role="alert">
-            <span>{t(complaint(failed))}</span>
+            <span><RequestProblem error={failed} /></span>
             {issuesOnly && (
               <Link to="/settings/diagnostics?tab=services" className="text-xs text-brand-ink hover:text-brand-lit">
                 {t("services.title")}
@@ -130,6 +121,7 @@ export function ServiceStatus({ issuesOnly = false }: { issuesOnly?: boolean }) 
               <Service
                 key={`${one.kind}:${one.proxyId ?? one.name}`}
                 one={one}
+                destination={firewallDestination}
                 checking={check.isPending || rechecking(report, one.kind)}
                 to={serviceTarget(one, configs, (scope) => holds(user, scope), issuesOnly)}
               />
@@ -157,7 +149,7 @@ function LocalServices() {
   const paths = { amnezia: "/", updates: "/updates", subscriptions: "/subscriptions", proxy: "/proxies" }
 
   if (catalog.error) {
-    return <p role="alert" className="text-sm text-alarm">{t(complaint(catalog.error))}</p>
+    return <p role="alert" className="text-sm text-alarm"><RequestProblem error={catalog.error} /></p>
   }
 
   return (
@@ -216,37 +208,58 @@ function serviceTarget(one: ServiceHealth, configs: Config[], may: (scope: strin
   }
 }
 
-function Service({ one, to, checking }: { checking: boolean; one: ServiceHealth; to: string | null }) {
+function Service({ one, to, checking, destination }: {
+  checking: boolean
+  one: ServiceHealth
+  to: string | null
+  destination: (name: string) => string | undefined
+}) {
   const t = useText()
   const language = useLanguage()
   const down = one.faults.length > 0
   const tone = down ? "bg-alarm" : one.notes.length > 0 ? "bg-warn" : "bg-good"
   const title = serviceTitle(one, t)
   const facts = serviceFacts(one, t, language)
+  const checks = one.notes.map(firewallCheck).filter((path) => path !== undefined)
+  const notes = one.notes.filter((note) => !firewallCheck(note))
+  const onlyFirewall = !down && checks.length > 0 && !notes.length
+  const reference = serviceReference(one, t)
+
+  function issue(fault: ServiceFault) {
+    const { message, advice, command } = serviceIssue(t, language, fault)
+    const details = [reference, message, advice].filter(Boolean).join("\n")
+    return (
+      <div key={fault.code + ":" + fault.detail}>
+        {message} {(!to || command) && t("admin.send")} {checking && <CheckSpinner />}
+        <AdminDetails text={details}>{command && <CopyCommand command={command} />}</AdminDetails>
+      </div>
+    )
+  }
 
   return (
     <div className={serviceRow}>
-      <span className={`size-2 self-center rounded-full ${tone}`} />
+      <span className={`size-2 mt-1.5 self-start rounded-full ${tone}`} />
       <span className="truncate text-ink" title={title}>
         {title}
       </span>
-      {to !== null && (
+      {to !== null && !onlyFirewall && (
         <Link to={to} className={serviceLink}>
           {t("services.change")}
         </Link>
       )}
-      {facts !== "" && <span className={`text-muted ${serviceLine}`}>{facts}</span>}
+      {facts !== "" && !onlyFirewall && <span className={`text-muted ${serviceLine}`}>{facts}</span>}
       {down && (
         <div className={`text-alarm ${serviceLine}`}>
-          {serviceDown(one, t, language)} {checking && <CheckSpinner />}
-          {one.faults.some(needsModule) && <CopyCommand command="sudo amneziageo-server" />}
+          <div className="text-xs text-muted">{t("services.down", { time: moment(one.since, language) })}</div>
+          {one.faults.map(issue)}
         </div>
       )}
-      {one.notes.map((note) => (
-        <span key={note.code + ":" + note.detail} className={`text-warn ${serviceLine}`}>
-          {serviceNote(note, t)} {checking && <CheckSpinner />}
-        </span>
-      ))}
+      {notes.length > 0 && <div className={`text-warn ${serviceLine}`}>{notes.map(issue)}</div>}
+      {checks.length > 0 && (
+        <div className={serviceLine}>
+          <FirewallWarnings checks={checks} checking={checking} destination={destination} />
+        </div>
+      )}
     </div>
   )
 }
@@ -259,69 +272,10 @@ function serviceFacts(one: ServiceHealth, t: Text, language: string): string {
   const ports = one.ports.map((port) => `${port.protocol} ${port.port}`)
   const place = ports.length > 0 ? ports.join(", ") : one.kind === "subscription" ? t("services.onEndpoints") : ""
   const parts = one.kind === "dns" && one.faults.length === 0 ? [t("dns.running")] : one.parts.map((part) => {
-    const word = serviceParts[part]
-
-    return word ? t(word) : part
+    return Object.hasOwn(serviceParts, part) ? t(serviceParts[part]) : ""
   })
 
-  return [place, parts.join(", ")].filter((piece) => piece !== "").join(" · ")
-}
-
-function serviceDown(one: ServiceHealth, t: Text, language: string): string {
-  if (one.kind === "certificate") {
-    return one.faults
-      .map((fault) =>
-        fault.code === "certificate-expired" && one.until !== null
-          ? t("services.certificateExpired", { date: day(one.until, language) })
-          : fault.code === "certificate-unreadable"
-            ? serviceFault(fault, t)
-            : upper(certificateWhy(fault.code, fault.detail, t, language) ?? serviceFault(fault, t)),
-      )
-      .join("; ")
-  }
-
-  return t("services.down", {
-    time: moment(one.since, language),
-    why: one.faults.map((fault) => certificateWhy(fault.code, fault.detail, t, language) ?? serviceFault(fault, t)).join("; "),
-  })
-}
-
-// Opens a reason with a capital letter, as the lines of a certificate read.
-function upper(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1)
-}
-
-function needsModule(fault: ServiceFault): boolean {
-  return fault.code === "interface-down" && fault.detail === "no-module"
-}
-
-function serviceFault(fault: ServiceFault, t: Text): string {
-  if (fault.code === "proxy-fault") {
-    const detail = fault.detail
-
-    return detail.startsWith("proxy-certificate-") || detail === "proxy-tls-required" ? t(reason(detail)) : detail
-  }
-
-  if (needsModule(fault)) {
-    return t("services.noModule")
-  }
-
-  const word = serviceFaults[fault.code]
-  if (!word) {
-    return fault.detail !== "" ? `${fault.code} (${fault.detail})` : fault.code
-  }
-
-  const text = t(word, { detail: fault.detail })
-
-  return fault.detail !== "" && !text.includes(fault.detail) ? `${text} (${fault.detail})` : text
-}
-
-function serviceNote(note: ServiceFault, t: Text): string {
-  if (note.code !== "certificate-expiring") {
-    return serviceFault(note, t)
-  }
-
-  return note.detail === "0" ? t("services.certificateToday") : t("services.certificateExpiring", { days: note.detail })
+  return [place, parts.filter(Boolean).join(", ")].filter((piece) => piece !== "").join(" · ")
 }
 
 function day(value: string, language: string): string {

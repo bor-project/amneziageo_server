@@ -43,6 +43,21 @@ public class ServiceWatchTests
     }
 
     [Fact]
+    public void FirewallWarningsCarryTheCheckedPathWithoutFailingTheService()
+    {
+        var route = new TunnelFirewallCheck("forward", Awg1.Name, "fd63:118::/64", "eth0", 0, "", TunnelFirewall.MissingUserAllow);
+        var dns = new TunnelFirewallCheck("dns", Awg1.Name, "10.8.0.0/24", "10.8.0.1", 53, "udp", PortState.Closed);
+        var services = ServiceChecks.Of(Fine(Awg1) with { TunnelFirewall = [route, dns] }, Now);
+
+        Assert.All(services, one => Assert.True(one.Works));
+        var warning = Assert.Single(services[1].Notes);
+        Assert.Equal("ufw-forward-missing-allow", warning.Code);
+        Assert.Equal($"{Awg1.Name} → eth0, fd63:118::/64", warning.Detail);
+        Assert.Equal(route, warning.Firewall);
+        Assert.Equal(dns, Assert.Single(services[2].Notes).Firewall);
+    }
+
+    [Fact]
     public void ProxiesKeepTheirListenersAndCatalogIds()
     {
         var tcp = new ServicePort("tcp", PanelDefaults.Port);

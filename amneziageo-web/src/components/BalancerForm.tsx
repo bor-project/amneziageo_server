@@ -1,8 +1,8 @@
+import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
-import { complaint } from "@/api/auth"
 import type { BalanceStrategy, BalancerDraft } from "@/api/balancers"
 import { useDnsDefaults } from "@/api/trafficRules"
 import { DnsPolicyView } from "@/components/EffectiveDns"
@@ -16,7 +16,6 @@ import { WayUse } from "@/components/Holders"
 import { wayTo } from "@/components/members"
 import { danger, field, footer, label, primary, quiet, secondary } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
-import type { TextKey } from "@/i18n"
 import { same } from "@/store/draftSlice"
 
 export function BalancerForm({
@@ -186,7 +185,7 @@ export function BalancerForm({
       {self !== undefined && <WayUse name={self} ruleLinks={draft.ruleLinks} onRuleLinks={(ruleLinks) => put({ ruleLinks })} />}
 
       {error !== null && error !== undefined && (
-        <div className="text-sm text-alarm">{t(complaint(error) as TextKey)}</div>
+        <div className="text-sm text-alarm"><RequestProblem error={error} /></div>
       )}
 
       <div className={footer}>

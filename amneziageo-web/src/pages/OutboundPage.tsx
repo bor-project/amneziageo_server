@@ -9,6 +9,8 @@ import {
   useProbeOutbound,
 } from "@/api/outbounds"
 import type { Outbound } from "@/api/outbounds"
+import { AdminDetails } from "@/components/AdminDetails"
+import { RequestProblem } from "@/components/RequestProblem"
 import { OutboundForm } from "@/components/OutboundForm"
 import { proxyLabel } from "@/components/LinkedProxy"
 import { ChannelState } from "@/components/RouteStates"
@@ -134,6 +136,8 @@ function HeldOutbound({ outboundId }: { outboundId: number }) {
         </button>
       </HeadActions>}
 
+      {probe.isError && <div role="alert" className="text-sm text-alarm"><RequestProblem error={probe.error} /></div>}
+      {apply.isError && <div role="alert" className="text-sm text-alarm"><RequestProblem error={apply.error} /></div>}
       <OutboundForm
         key={`${held.id}:${revision}`}
         start={draftOf(held)}
@@ -186,7 +190,13 @@ function Connections({ root, all, checking, onCheck }: { root: Outbound; all: Ou
             {t(!one.compatible ? "outbounds.unsupportedProxy" : one.reached === null ? "outbounds.notChecked" : one.reached ? "outbounds.reached" : "outbounds.unreachable")}
           </span>}
       </div>)}
-      {root.discovery?.fault && <p className="text-sm text-muted">{t("outbounds.helloUnavailable")}</p>}
+      {root.isEnabled && (root.discovery?.fault || root.state?.fault) && (
+        <div role="alert" className="text-sm text-warn">
+          {root.state?.fault && <div>{t("outbounds.checkConnection")}</div>}
+          {root.discovery?.fault && <div>{t("outbounds.helloUnavailable")}</div>}
+          <AdminDetails text={t("outbounds.adminCheck", { id: root.id })} />
+        </div>
+      )}
     </div>
   </Part>
 }

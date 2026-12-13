@@ -1,3 +1,4 @@
+import { PageFailure } from "@/components/PageFailure"
 import {
   Navigate,
   Outlet,
@@ -93,7 +94,7 @@ const moved: { from: string; to: string }[] = [
 
 const router = createBrowserRouter(
   createRoutesFromElements(
-    <Route element={<Root />}>
+    <Route element={<Root />} errorElement={<PageFailure />}>
       <Route path="/login" element={<Login />} />
       <Route path="/password" element={<Password />} />
       <Route element={<RequireAuth />}>
