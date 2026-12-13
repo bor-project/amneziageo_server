@@ -14,6 +14,7 @@ import { Sparkline } from "@/components/Chart"
 import type { Trace } from "@/components/Chart"
 import { Dialog } from "@/components/Dialog"
 import { PanelCertificateCard } from "@/components/PanelCertificateCard"
+import { HostBootStatus } from "@/components/HostBootStatus"
 import { ServiceStatus } from "@/components/ServiceStatus"
 import { UpdateBackupCard } from "@/components/UpdateBackupCard"
 import { useCrumbs } from "@/components/crumbs"
@@ -51,6 +52,7 @@ export function Dashboard() {
         ) : (
           <div className="text-sm text-muted">{t("page.loading")}</div>
         )}
+        {managesAccess && <HostBootStatus issuesOnly />}
         <ServiceStatus issuesOnly />
         {managesAccess && <PanelCertificateCard />}
         {listsUpdateBackups && <UpdateBackupCard manage={managesUpdates} />}
@@ -70,6 +72,7 @@ export function Dashboard() {
 
       <Head data={data} version={health.data?.version} />
 
+      {managesAccess && <HostBootStatus issuesOnly />}
       <ServiceStatus issuesOnly />
       {managesAccess && <PanelCertificateCard />}
 
