@@ -752,6 +752,7 @@ settle_self() {
   if [ "${given[host_menu]:-yes}" = yes ]; then
     refresh_self new
   elif grep -qs '^# Manages the AmneziaGeo server on this host' "$self" && ! has_standalone_components; then
+    remove_boot_tools || return 1
     drop_shortcuts
     rm -f "$self"
   fi
@@ -1693,8 +1694,13 @@ answer_until() {
 
 # Takes answers of the installation from a file of key=value lines.
 load_answers() {
-  local key value
-  while IFS='=' read -r key value; do
+  local line key value
+  while IFS= read -r line || [ -n "$line" ]; do
+    key=${line%%=*}
+    value=
+    if [[ $line == *=* ]]; then
+      value=${line#*=}
+    fi
     case $key in
       '' | \#*) continue ;;
     esac
@@ -2530,6 +2536,12 @@ ask_installation() {
 
   if [ "${given[kind]}" = package ] || [ "${given[host_menu]:-yes}" = yes ]; then
     ask_shortcut
+    if { on_terminal || [ -n "${given[boot_guard]+set}" ]; } && [ -s /boot/grub/grub.cfg ] && [ ! -e /etc/grub.d/41_amneziageo ]; then
+      answer_yes boot_guard "Keep the running kernel as GRUB fallback if the new kernel or VPN module fails checks?" no || true
+    fi
+    if { on_terminal || [ -n "${given[module_updates]+set}" ]; } && [ ! -f /etc/systemd/system/apt-daily-upgrade.service.d/amneziageo.conf ]; then
+      answer_yes module_updates "Check the Amnezia PPA and update amneziawg-dkms before scheduled OS upgrades?" no || true
+    fi
   else
     given[shortcut]=
   fi
@@ -2676,6 +2688,12 @@ plan() {
     fi
   fi
 
+  if [ "${given[boot_guard]:-no}" = yes ]; then
+    say "- add the running kernel fallback to GRUB"
+  fi
+  if [ "${given[module_updates]:-no}" = yes ]; then
+    say "- check amneziawg-dkms before scheduled package upgrades when installed"
+  fi
   say "- put the panel on as a ${given[kind]} of the newest ${given[channel]} release"
   if [ -n "${given[shortcut]:-}" ]; then
     say "- put the short command ${given[shortcut]} on the host, a link to $self"
@@ -3192,6 +3210,53 @@ if __name__ == '__main__':
 PY_BOOT
 }
 
+# Keeps a working entry available when GRUB regenerates its menu.
+boot_guard() {
+  local hook=/etc/grub.d/41_amneziageo content temporary
+  content=$(printf '%s\n' '#!/bin/sh' "$override_mark" '[ ! -x /usr/local/bin/amneziageo-server ] || /usr/local/bin/amneziageo-server boot-guard emit || :')
+  if [ "$1" = emit ]; then
+    host_boot guard
+    return
+  fi
+  if [ -L "$hook" ] || { [ -e "$hook" ] && [ "$(cat "$hook")" != "$content" ]; }; then
+    bad "Review $hook. A custom GRUB hook will not be overwritten."
+    return 1
+  fi
+  case $1 in
+    enable)
+      if [ ! -x "$self" ] || ! grep -q '^boot_guard()' "$self" || [ ! -s /boot/grub/grub.cfg ] || ! command -v update-grub >/dev/null; then
+        bad "The current host menu and Ubuntu or Debian GRUB are required."
+        return 1
+      fi
+      temporary=$(mktemp "$hook.XXXXXX") || return 1
+      printf '%s\n' "$content" > "$temporary" && chmod 755 "$temporary" && mv -fT "$temporary" "$hook" || return 1
+      ;;
+    disable)
+      [ -e "$hook" ] || return 0
+      rm -f -- "$hook" || return 1
+      ;;
+    *) bad "Usage: amneziageo-server boot-guard enable|disable"; return 1 ;;
+  esac
+  update-grub
+}
+
+# Configures only the host integration selected during installation.
+setup_boot_tools() {
+  if [ "${given[boot_guard]:-no}" = yes ]; then
+    boot_guard enable || bad "Boot fallback was not configured. Check GRUB and run amneziageo-server boot-guard enable."
+  fi
+  if [ "${given[module_updates]:-no}" = yes ] && dpkg_has amneziawg-dkms; then
+    module_updates enable || bad "Automatic module updates were not configured. Check the Amnezia PPA."
+  fi
+}
+
+remove_boot_tools() {
+  if [ -e /etc/systemd/system/apt-daily-upgrade.service.d/amneziageo.conf ]; then
+    module_updates disable || return 1
+  fi
+  boot_guard disable
+}
+
 # Upgrades the system and stops for a reboot when a new kernel comes.
 upgrade_system() {
   local boot
@@ -3222,6 +3287,10 @@ upgrade_system() {
   fi
 
   step "the system"
+  if [ "${given[module_updates]:-no}" = yes ] && dpkg_has amneziawg-dkms; then
+    module_updates source || return 1
+    module_updates run || return 1
+  fi
   apt-get update > /dev/null || return 1
   DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
     full-upgrade || return 1
@@ -3880,6 +3949,7 @@ install_panel() {
       settle_self
     fi
 
+    setup_boot_tools
     put_shortcut
     restore_copy "${given[restore]}" || return 1
     installation_complete=1
@@ -3893,6 +3963,7 @@ install_panel() {
     start_panel || return 1
   fi
 
+  setup_boot_tools
   put_shortcut
 
   step "the first administrator"
@@ -4465,6 +4536,7 @@ uninstall_panel() {
 
   say "left on the host: the amneziawg module, $forwarding_conf"
   if ! has_standalone_components; then
+    remove_boot_tools || return 1
     drop_shortcuts
     rm -f "$self"
   fi
@@ -7457,6 +7529,8 @@ usage:
   amneziageo-server uninstall          take the panel off this host
   amneziageo-server boot-check         inspect the next GRUB boot and AmneziaWG
   amneziageo-server boot-repair        review and confirm a repair without rebooting
+  amneziageo-server boot-guard enable|disable
+                                       keep a working kernel when the default is incomplete
   amneziageo-server module-updates source|enable|disable|run
                                        manage the Amnezia PPA and DKMS updates
   amneziageo-server settings           what the panel answers under
@@ -7500,6 +7574,7 @@ main() {
   need_root
   case ${1:-} in
     boot-repair) shift; host_boot repair "$@"; return ;;
+    boot-guard) boot_guard "${2:-}"; return ;;
     module-updates) module_updates "${2:-}"; return ;;
   esac
   if [ "$#" -eq 3 ] && [ "$1" = updates ] && [ "$2" = status ] && [ "$3" = --json ]; then
