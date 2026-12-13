@@ -1875,6 +1875,10 @@ installation_environment() {
 resume_steps() {
   say "Installation is paused for a reboot; the server is not ready yet."
   say "Answers are saved in $answers_file; no need to download the installer again."
+  if ! host_boot installer; then
+    bad "Reboot stopped. Check the next kernel and initrd before restarting. Run amneziageo-server boot-check."
+    return 1
+  fi
   say "1. Reboot this server. This SSH connection will close."
   say "2. Installation continues automatically at boot with the saved answers."
   say "3. Reconnect over SSH as root: systemctl status $resume_unit"
@@ -2737,6 +2741,457 @@ plan() {
   fi
 }
 
+
+# Checks the next boot and executes a confirmed repair plan.
+host_boot() {
+  local action=$1
+  shift
+  python3 -I - "$action" "$installer_source" "$@" <<'PY_BOOT'
+import fcntl
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+BOOT = Path('/boot')
+GRUB = BOOT / 'grub/grub.cfg'
+MODULES = Path('/lib/modules')
+RUNNING = os.uname().release
+LOCK = '/run/amneziageo-boot-repair.lock'
+VERSION = r'[0-9][0-9A-Za-z._+-]{0,126}'
+GUARD = '# AmneziaGeo fallback '
+os.environ.update(LC_ALL='C', DEBIAN_FRONTEND='noninteractive', NEEDRESTART_MODE='l')
+
+
+def read(path):
+    try:
+        return path.read_text(errors='replace')
+    except OSError:
+        return ''
+
+
+def query(*args, timeout=12):
+    try:
+        proc = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, errors='replace', timeout=timeout)
+        if proc.returncode == 0:
+            return proc.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+def entries(config):
+    menus, group, item = [], None, None
+    for line in config.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(('menuentry ', 'submenu ')):
+            words = shlex.split(stripped)
+            if len(words) < 3 or words[-1] != '{' or item:
+                raise ValueError('unsupported GRUB menu')
+            name = words[-2] if any(w in words for w in
+                   ('--id', '$menuentry_id_option', '${menuentry_id_option}')) else ''
+            node = dict(title=words[1], id=name, kernel='', initrd=[], children=[])
+            (group['children'] if group else menus).append(node)
+            if words[0] == 'submenu':
+                if group:
+                    raise ValueError('nested GRUB submenu')
+                group = node
+            else:
+                item = node
+        elif stripped == '}':
+            if item:
+                item = None
+            else:
+                group = None
+        elif item:
+            parts = stripped.split()
+            if len(parts) < 2:
+                continue
+            if parts[0] in ('linux', 'linuxefi'):
+                match = re.fullmatch(r'/(?:boot/)?vmlinuz-(' + VERSION + ')', parts[1])
+                if match:
+                    if item['kernel'] and item['kernel'] != match[1]:
+                        raise ValueError('conditional kernel')
+                    item['kernel'] = match[1]
+            elif parts[0] in ('initrd', 'initrdefi'):
+                item['initrd'].extend(parts[1:])
+    if item or group:
+        raise ValueError('incomplete GRUB menu')
+    return menus
+
+
+def lookup(menus, selection):
+    for part in selection.split('>'):
+        if part.isdecimal() and int(part) < len(menus):
+            chosen = menus[int(part)]
+        else:
+            chosen = next((e for e in menus if part and part in (e['id'], e['title'])), None)
+        if not chosen:
+            return None
+        menus = chosen['children']
+    return chosen if chosen['kernel'] else None
+
+
+def selected(config):
+    env_file = GRUB.with_name('grubenv')
+    env = {}
+    if env_file.exists():
+        values = query('grub-editenv', str(env_file), 'list')
+        if values is None:
+            return None, False
+        env = dict(row.split('=', 1) for row in values.splitlines() if '=' in row)
+    if env.get('initrdfail') == '1':
+        return env.get('prev_entry'), True
+    if env.get('next_entry'):
+        return env['next_entry'], True
+    defaults = re.findall(r'^\s*set\s+default=(.+?)\s*$', config.split(GUARD)[0], re.M)
+    default = defaults[-1].strip('"\'') if defaults else '0'
+    if default in ('$saved_entry', '${saved_entry}'):
+        return env.get('saved_entry'), False
+    if '$' in default or not default:
+        return None, False
+    return default, False
+
+
+def hyperv():
+    return (Path('/sys/bus/vmbus/devices').is_dir() or
+            query('systemd-detect-virt', '--vm') == 'microsoft\n')
+
+
+def disk_drivers():
+    drivers = set()
+    if hyperv():
+        drivers.update(('hv_vmbus', 'hv_storvsc'))
+    dev = os.stat('/').st_dev
+    root = Path('/sys/dev/block') / f'{os.major(dev)}:{os.minor(dev)}'
+    seen = set()
+
+    def walk(device):
+        if not device.exists() or device in seen:
+            return
+        seen.add(device)
+        for path in (device, *device.parents):
+            module = path / 'driver/module'
+            if module.exists():
+                drivers.add(module.resolve().name)
+        for slave in (device / 'slaves').glob('*'):
+            walk(slave.resolve())
+
+    walk(root.resolve())
+    return drivers if drivers or root.exists() else None
+
+
+def image_ok(kernel):
+    try:
+        with (BOOT / ('vmlinuz-' + kernel)).open('rb') as image:
+            header = image.read(1024)
+            return (os.fstat(image.fileno()).st_size > 1024 * 1024 and
+                    (header[514:518] == b'HdrS' or header[56:60] == b'ARM\x64'
+                     or header.startswith((b'MZ', b'\x1f\x8b'))))
+    except OSError:
+        return False
+
+
+def initrd_issues(entry):
+    kernel = entry['kernel']
+    source = BOOT / ('initrd.img-' + kernel)
+    if not source.is_file() or source.stat().st_size == 0:
+        return ['missingInitrd']
+    issues = []
+    if not any(path in ('/' + source.name, '/boot/' + source.name) for path in entry['initrd']):
+        issues.append('unboundInitrd')
+    inspector = shutil.which('lsinitramfs') or shutil.which('lsinitrd')
+    if not inspector:
+        return issues + ['uncheckedDrivers']
+    listing = query(inspector, str(source), timeout=25)
+    if not listing or not re.search(r'(?:^|[ /])init(?:\s|$)', listing, re.M):
+        return issues + ['corruptInitrd']
+    versions = set(re.findall(r'(?:^|/)lib/modules/([^/\s]+)/', listing, re.M))
+    if versions and kernel not in versions:
+        return issues + ['corruptInitrd']
+    modules = listing + '\n' + read(MODULES / kernel / 'modules.builtin')
+    included = {m.replace('-', '_') for m in re.findall(r'/([\w-]+)\.ko\b', modules)}
+    drivers = disk_drivers()
+    if drivers is None:
+        issues.append('uncheckedDrivers')
+    elif drivers - included:
+        issues.append('missingDrivers')
+    return issues
+
+
+def module_issues(kernel, installing=False):
+    installed = query('modinfo', '-k', kernel, '-F', 'filename', 'amneziawg')
+    dkms = (Path('/var/lib/dkms/amneziawg').is_dir() or
+            (query('dpkg-query', '-W', '-f=${db:Status-Abbrev}', 'amneziawg-dkms') or '').startswith('i'))
+    if installed and installed.strip() == '(builtin)':
+        return []
+    if installing and not dkms and not Path('/sys/module/amneziawg').exists():
+        return []
+    issues = [] if installed and installed.strip() else ['missingModule']
+    if dkms:
+        status = query('dkms', 'status', '-m', 'amneziawg', '-k', kernel) or ''
+        if not any(kernel in row and ': installed' in row and 'WARNING' not in row for row in status.splitlines()) or issues:
+            issues.append('dkmsFailed')
+            if not (MODULES / kernel / 'build/Makefile').is_file():
+                issues.append('missingHeaders')
+    return issues
+
+
+def apt_busy():
+    locks = read(Path('/proc/locks')).splitlines()
+    for path in ('/var/lib/dpkg/lock', '/var/lib/dpkg/lock-frontend',
+                 '/var/lib/apt/lists/lock', '/var/cache/apt/archives/lock'):
+        try:
+            file = os.stat(path)
+        except FileNotFoundError:
+            continue
+        key = f'{os.major(file.st_dev):02x}:{os.minor(file.st_dev):02x}:{file.st_ino}'
+        if any(key in line.split() for line in locks):
+            return True
+    return False
+
+
+def space_ok(kernel):
+    path = BOOT / ('initrd.img-' + kernel)
+    size = path.stat().st_size if path.is_file() else 0
+    return (shutil.disk_usage(BOOT).free >= max(size, 64 << 20) and
+            shutil.disk_usage('/var').free >= 256 << 20)
+
+
+def status(state, reasons=(), target='', next_kernel='', plan=()):
+    return dict(state=state, current=RUNNING, next=next_kernel, target=target,
+                reasons=list(reasons), plan=list(plan), canRepair=bool(plan), step='', error='')
+
+
+def container():
+    return (Path('/.dockerenv').exists() or Path('/run/.containerenv').exists()
+            or Path('/run/systemd/container').exists() or bool(os.getenv('container')))
+
+
+def check(installing=False):
+    if container():
+        return status('unavailable', ['unavailable'])
+    if os.geteuid():
+        return status('unavailable', ['noAccess'])
+    if apt_busy():
+        return status('updating', ['aptBusy'])
+    config = read(GRUB)
+    if not config:
+        return status('unknown', ['noGrub'])
+    menus = entries(config)
+    choice, once = selected(config)
+    entry = lookup(menus, choice) if choice else None
+    if not entry:
+        return status('unknown', ['unknownTarget'])
+    kernel = entry['kernel']
+    next_kernel = kernel
+    fallback = re.search(r'^' + GUARD + r'([^\s]+)$', config, re.M)
+    if fallback and choice == '0' and not once:
+        saved = lookup(menus, fallback[1])
+        if not saved:
+            return status('unknown', ['unknownTarget'])
+        next_kernel = saved['kernel']
+        if not image_ok(next_kernel) or initrd_issues(saved):
+            entry = saved
+            kernel = next_kernel
+    audit = query('dpkg', '--audit')
+    if audit is None:
+        return status('unknown', ['noAccess'], kernel, next_kernel)
+    # Detect a failed postinst that never reached update-grub.
+    if choice == '0' and not once and kernel == RUNNING and audit:
+        pending = set(re.findall(r'\blinux-image-(?:unsigned-)?(' + VERSION + r')(?=\s)', audit))
+        pending.discard(kernel)
+        if len(pending) == 1:
+            candidate = pending.pop()
+            if query('dpkg', '--compare-versions', candidate, 'gt', kernel) is not None:
+                kernel = candidate
+                entry = dict(kernel=kernel, initrd=[])
+    if not image_ok(kernel):
+        reason = 'invalidImage' if (BOOT / ('vmlinuz-' + kernel)).exists() else 'missingKernel'
+        return status('bootRisk', [reason] if next_kernel == kernel else [reason, 'fallback'], kernel, next_kernel)
+    issues = initrd_issues(entry)
+    vpn = module_issues(kernel, installing)
+    if apt_busy():
+        return status('updating', ['aptBusy'])
+    reasons = issues + vpn
+    if audit.strip():
+        reasons.append('dpkgPending')
+    package_failure = re.search(r'(?m)^\s*(?:amneziawg-dkms|linux-(?:image|modules|headers|generic|virtual|base)\S*)\s', audit)
+    if kernel != next_kernel:
+        reasons.append('fallback')
+    if not reasons:
+        return status('ready', (), kernel, next_kernel)
+    risk = 'bootRisk' if set(issues) - {'uncheckedDrivers'} or package_failure or 'fallback' in reasons else (
+        'vpnRisk' if vpn else 'unknown')
+    plan = []
+    if 'dkmsFailed' in vpn:
+        plan.append('updateModule')
+    if audit.strip():
+        plan.append('configurePackages')
+    if 'dkmsFailed' in vpn:
+        plan.append('buildModule')
+    rebuild = bool(set(issues) & {'missingInitrd', 'missingDrivers', 'corruptInitrd'})
+    if rebuild:
+        plan.append('rebuildInitrd')
+    if rebuild or 'unboundInitrd' in issues or 'fallback' in reasons:
+        plan.append('updateGrub')
+    if plan and not space_ok(kernel):
+        reasons.append('diskFull')
+        plan.clear()
+    if ((audit.strip() and not package_failure) or 'missingHeaders' in vpn or (vpn and 'dkmsFailed' not in vpn) or
+            'uncheckedDrivers' in issues or (rebuild and kernel == RUNNING) or
+            ('updateGrub' in plan and not shutil.which('update-grub')) or
+            (rebuild and not (shutil.which('dracut') or shutil.which('update-initramfs')))):
+        reasons.append('unsupported')
+        plan.clear()
+    return status(risk, reasons, kernel, next_kernel, plan)
+
+
+def emit_guard():
+    # Use only menu IDs present in the configuration being generated.
+    if container() or os.geteuid():
+        return
+    generated = GRUB.with_name('grub.cfg.new')
+    if not generated.is_file() or not os.path.samestat(generated.stat(), os.fstat(1)):
+        return
+    config = read(generated)
+    menus = entries(config)
+    primary = lookup(menus, '0')
+    if not primary or primary['kernel'] == RUNNING or not image_ok(RUNNING):
+        return
+    if image_ok(primary['kernel']) and not initrd_issues(primary) and not module_issues(primary['kernel']):
+        return
+    for menu in menus:
+        for item in menu['children'] or [menu]:
+            if item['kernel'] != RUNNING or '-recovery-' in item['id']:
+                continue
+            path = menu['id'] + '>' + item['id'] if item != menu else item['id']
+            if (not re.fullmatch(r'gnulinux-[\w.+-]+(?:>gnulinux-[\w.+-]+)?', path)
+                    or initrd_issues(item)):
+                continue
+            print(GUARD + path)
+            print('if [ "$default" = "0" -a -z "$boot_once" ]; then')
+            print("  set default='" + path + "'")
+            print('fi')
+            return
+
+
+def fail(code):
+    print('ERROR:' + code, flush=True)
+    raise SystemExit(1)
+
+
+def apply(*args):
+    try:
+        return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=sys.stderr).returncode
+    except OSError:
+        return 127
+
+
+def rebuild_image(kernel):
+    if kernel == RUNNING:
+        fail('planChanged')
+    image = BOOT / ('initrd.img-' + kernel)
+    if shutil.which('dracut') and (Path('/etc/kernel/postinst.d/dracut').exists()
+                                   or not shutil.which('update-initramfs')):
+        with tempfile.TemporaryDirectory(dir=BOOT, prefix='.ag-initrd-') as workspace:
+            staged = Path(workspace) / image.name
+            if apply('dracut', '--force', str(staged), kernel) or not staged.is_file() or not staged.stat().st_size:
+                fail('rebuildInitrd')
+            staged.replace(image)
+    elif apply('update-initramfs', '-u' if image.is_file() else '-c', '-k', kernel):
+        fail('rebuildInitrd')
+
+
+def execute(target, plan, program):
+    for step in plan:
+        if apt_busy():
+            fail('aptBusy')
+        print('STEP:' + step, flush=True)
+        if step == 'updateModule':
+            result = apply('bash', program, 'module-updates', 'repair')
+            if result:
+                fail('aptBusy' if apt_busy() else {20: 'noCandidate', 21: 'repository', 23: 'held'}.get(result, 'buildModule'))
+        elif step == 'configurePackages':
+            if apply('dpkg', '--force-confold', '--configure', '-a'):
+                fail('aptBusy' if apt_busy() else step)
+        elif step == 'buildModule':
+            if module_issues(target):
+                rows = query('dkms', 'status', '-m', 'amneziawg') or ''
+                versions = set(re.findall(r'^amneziawg(?:/|, )(' + VERSION + r')[:,]', rows, re.M))
+                if len(versions) != 1 or apply('dkms', 'install', '-m', 'amneziawg', '-v', versions.pop(), '-k', target):
+                    fail(step)
+        elif step == 'rebuildInitrd':
+            rebuild_image(target)
+        elif step == 'updateGrub':
+            if apply('update-grub'):
+                fail(step)
+        else:
+            fail('planChanged')
+    print('STEP:recheck', flush=True)
+    after = check()
+    if after['state'] != 'ready' or after['next'] != target:
+        fail('aptBusy' if after['state'] == 'updating' else 'repairFailed')
+
+
+def repair(args, program):
+    if os.geteuid() or container():
+        fail('noAccess')
+    if not args:
+        result = check()
+        print(json.dumps(result), flush=True)
+        if not result['canRepair']:
+            return 0 if result['state'] == 'ready' else 1
+        args = [result['target'], ','.join(result['plan'])]
+        with open('/dev/tty') as terminal:
+            print('Apply these steps without rebooting? [y/N] ', end='', flush=True)
+            if terminal.readline().strip().lower() not in ('y', 'yes'):
+                return 1
+    with open(LOCK, 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fail('aptBusy')
+        result = check()
+        if 'aptBusy' in result['reasons']:
+            fail('aptBusy')
+        if 'diskFull' in result['reasons']:
+            fail('diskFull')
+        if not result['canRepair'] or args != [result['target'], ','.join(result['plan'])]:
+            fail('planChanged')
+        execute(result['target'], result['plan'], program)
+    return 0
+
+
+def main(action, program, *args):
+    if action == 'guard':
+        emit_guard()
+        return 0
+    if action == 'repair':
+        return repair(list(args), program)
+    result = check(action == 'installer')
+    print(json.dumps(result))
+    return int(action == 'installer' and result['state'] != 'ready')
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(*sys.argv[1:]))
+    except (OSError, ValueError, IndexError) as error:
+        if sys.argv[1] == 'repair':
+            fail('noAccess' if isinstance(error, PermissionError) else 'repairFailed')
+        if sys.argv[1] != 'guard':
+            print(json.dumps(status('unknown', ['unknownTarget'])))
+        sys.exit(int(sys.argv[1] == 'installer'))
+PY_BOOT
+}
+
 # Upgrades the system and stops for a reboot when a new kernel comes.
 upgrade_system() {
   local boot
@@ -2777,7 +3232,7 @@ upgrade_system() {
 
   given[reboot_boot]=$(installation_boot) || return 1
   keep_installer || { bad "the installation checkpoint could not be saved; not rebooting"; return 1; }
-  resume_steps
+  resume_steps || return 1
   if answer_yes reboot "Reboot now?" yes; then
     reboot || { bad "reboot failed; the saved installation is kept"; return 1; }
   else
@@ -7000,6 +7455,8 @@ usage:
   amneziageo-server update [beta]      move the panel to the newest release, of the beta channel for beta
   amneziageo-server rollback           go back to the release before
   amneziageo-server uninstall          take the panel off this host
+  amneziageo-server boot-check         inspect the next GRUB boot and AmneziaWG
+  amneziageo-server boot-repair        review and confirm a repair without rebooting
   amneziageo-server module-updates source|enable|disable|run
                                        manage the Amnezia PPA and DKMS updates
   amneziageo-server settings           what the panel answers under
@@ -7036,8 +7493,13 @@ main() {
       ;;
   esac
 
+  if [ "${1:-}" = boot-check ]; then
+    host_boot check
+    return
+  fi
   need_root
   case ${1:-} in
+    boot-repair) shift; host_boot repair "$@"; return ;;
     module-updates) module_updates "${2:-}"; return ;;
   esac
   if [ "$#" -eq 3 ] && [ "$1" = updates ] && [ "$2" = status ] && [ "$3" = --json ]; then
