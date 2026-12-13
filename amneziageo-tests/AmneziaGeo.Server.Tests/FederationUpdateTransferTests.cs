@@ -73,7 +73,8 @@ public sealed partial class FederationNodesTests
             provider.Installed = [];
             Assert.False(await receiver.DownloadAsync(provider.Id, item, Stream.Null, ct).ConfigureAwait(false));
             provider.Installed = ["updates"];
-            Assert.True(await provider.UpdateAsync(policy => policy with { SendCatalog = false }, ct).ConfigureAwait(false));
+            Assert.True(await provider.UpdateAsync(policy => policy with { SendCatalog = false, PublishToClients = false }, ct)
+                .ConfigureAwait(false));
             Assert.False(await receiver.DownloadAsync(provider.Id, item, Stream.Null, ct).ConfigureAwait(false));
             Assert.True(await provider.UpdateAsync(policy => policy with { SendCatalog = true }, ct).ConfigureAwait(false));
 

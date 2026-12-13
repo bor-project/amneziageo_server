@@ -104,7 +104,8 @@ public sealed partial class FederationNodesTests
         using var infobar = new Node("infobar", "proxy", "updates");
         using var panel = new Node("panel", "proxy", "updates");
         await PairNodesAsync(infobar, panel, [new("proxy", "send"), new("updates", "send")], ct).ConfigureAwait(false);
-        Assert.True(await infobar.UpdateAsync(role => role.Role == "proxy" ? role with { SendCatalog = false } : role, ct).ConfigureAwait(false));
+        Assert.True(await infobar.UpdateAsync(role => role.Role == "proxy"
+            ? role with { SendCatalog = false, PublishToClients = false } : role, ct).ConfigureAwait(false));
         var target = await infobar.Store.ProbeTargetAsync(panel.Id, ct).ConfigureAwait(false);
         Assert.True(await infobar.Store.SaveCheckAsync(target!, "online", DateTimeOffset.UtcNow.AddMinutes(-3), ct)
             .ConfigureAwait(false));

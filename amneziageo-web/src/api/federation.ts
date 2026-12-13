@@ -197,12 +197,12 @@ export function replicationKey(serverId: string, role: FederationReplicationRole
   return view === undefined ? roleKey : [...roleKey, view]
 }
 
-export function useFederationReplication(serverId: string, role: FederationReplicationRole, view: FederationReplicationView) {
-  return useQuery({
+export function replicationQuery(serverId: string, role: FederationReplicationRole, view: FederationReplicationView) {
+  return {
     queryKey: replicationKey(serverId, role, view),
-    queryFn: async ({ signal }) =>
+    queryFn: async ({ signal }: { signal: AbortSignal }) =>
       (await client.get<FederationReplication>(replicationPath(serverId), { signal, params: { role, view } })).data,
-  })
+  }
 }
 
 export async function saveFederationReplication(

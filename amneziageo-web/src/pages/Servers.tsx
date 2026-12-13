@@ -2,18 +2,18 @@ import { useState } from "react"
 import { Link } from "react-router-dom"
 import { complaint } from "@/api/auth"
 import { useComponents, useInstallComponent } from "@/api/components"
-import { useServerList } from "@/api/federation"
 import type { FederationRole } from "@/api/federation"
 import { useTunnelSummaries } from "@/api/outbounds"
 import { scopes } from "@/api/scopes"
 import { ComponentStatus } from "@/components/ComponentStatus"
 import { Dialog } from "@/components/Dialog"
-import { federationDirections, federationRoles } from "@/components/federationWords"
+import { PeerRows } from "@/components/FederationPeers"
+import { federationRoles } from "@/components/federationWords"
 import { Glyph } from "@/components/Glyph"
 import { ChannelState } from "@/components/RouteStates"
-import { LinkedServerActions, LinkStatus, OpenPanel } from "@/components/ServerEntry"
+import { LinkedServerActions } from "@/components/ServerEntry"
 import { useMayPair } from "@/components/useServerEntry"
-import { card, chip, danger, secondary } from "@/components/styles"
+import { card, danger, secondary } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
 import { useAppSelector } from "@/store/hooks"
@@ -115,31 +115,6 @@ export function LinkedServers({ role, mayImport }: { role?: FederationRole, mayI
     </div>
     <PeerRows role={role} manage={mayPair} />
   </section>
-}
-
-function PeerRows({ manage, role }: { manage: boolean, role?: FederationRole }) {
-  const t = useText()
-  const { data: all, error } = useServerList(manage)
-  const rows = role ? all?.filter((peer) => peer.roles.some((item) => item.role === role)) : all
-  if (error) { return <p role="alert" className="p-4 text-sm text-alarm">{t(complaint(error))}</p> }
-  if (!rows?.length) { return <p className="p-4 text-sm text-muted">{t(rows ? "outbounds.empty" : "apiTokens.loading")}</p> }
-  return <ul className="divide-y divide-line">
-    {rows.map((peer) => <li className={row} key={peer.serverId}>
-      <div className="min-w-0 flex-1 basis-52">
-        {manage ? <Link className="break-all text-sm font-medium text-ink hover:text-brand-ink"
-          to={`/settings/servers/peers/${encodeURIComponent(peer.serverId)}${role ? `?role=${role}` : ""}`}>{peer.address}</Link>
-          : <span className="break-all text-sm font-medium text-ink">{peer.address}</span>}
-        <p className="mt-1 text-xs"><LinkStatus peer={peer} /></p>
-      </div>
-      <div className="flex min-w-0 flex-wrap gap-1">
-        {peer.roles.filter((one) => !role || role === one.role).map((one) =>
-          <span className={chip} key={one.role} title={t(federationDirections[one.direction])}>
-          {t(role ? federationDirections[one.direction] : federationRoles[one.role])}
-        </span>)}
-      </div>
-      {manage && <OpenPanel address={peer.address} />}
-    </li>)}
-  </ul>
 }
 
 function TunnelLinks({ installed }: { installed: boolean }) {

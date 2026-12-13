@@ -9,15 +9,18 @@ import type { FederationPeer, FederationRole } from "@/api/federation"
 import { scopes } from "@/api/scopes"
 import { useTail } from "@/components/crumbs"
 import { Dialog } from "@/components/Dialog"
+import { EditorClose, useEditorExit } from "@/components/EditorExit"
+import { sectionTitle } from "@/components/peerDraft"
+import { usePeerEditor } from "@/components/usePeerEditor"
 import { FederationPolicyCard } from "@/components/FederationPolicyCard"
 import { FederationRecoveryCard } from "@/components/FederationRecoveryCard"
-import { FederationReplicationCard } from "@/components/FederationReplicationCard"
+import { FederationReplicationCard, ReplicaLinks } from "@/components/FederationReplicationCard"
 import { federationDirections, federationLinkState, federationRoles } from "@/components/federationWords"
 import { PeerFields, PeerRow } from "@/components/FederationServiceResult"
 import { copyText } from "@/qr"
 import { selectText } from "@/select"
 import { Glyph } from "@/components/Glyph"
-import { card, danger, footer, secondary, toolRisky } from "@/components/styles"
+import { card, danger, footer, primary, secondary, toolRisky } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
 import { useAppSelector } from "@/store/hooks"
@@ -90,8 +93,16 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
       void cache.invalidateQueries({ queryKey: summaryKey })
     },
   })
-  const pending = change.isPending
-  const isChecking = pending && change.variables === "check"
+  const mayExchange = state.allowed && peer.exchange?.enabled
+  const services = peer.roles.filter((item) => !selected || item.role === selected)
+  const policy = peer.exchange?.enabled && state.canEnable ? peer.policy : undefined
+
+  const editor = usePeerEditor(peer, services, installed, policy, canShare && !!mayExchange)
+  const pending = change.isPending || !!editor.saving
+  const isChecking = change.isPending && change.variables === "check"
+  const { prompt } = useEditorExit(editor.dirty, !!editor.saving)
+  const { failure, grants, trustChanges } = editor
+  const subscriptions = editor.sections.filter((section) => section.role === "subscriptions")
 
   function check() {
     if (pending || checkPending.current || !state.canCheck) { return }
@@ -99,11 +110,8 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
     change.mutate("check")
   }
 
-  const mayExchange = state.allowed && peer.exchange?.enabled
-  const services = peer.roles.filter((item) => !selected || item.role === selected)
-  const policy = peer.exchange?.enabled && state.canEnable ? peer.policy : undefined
-
   return <div className="mt-4 flex min-w-0 flex-col gap-4">
+    <EditorClose onClose={() => navigate(back)} pending={pending} />
     <article className={`@container divide-y divide-line ${card}`}>
       <PeerRow title={t("clientInfo.connection")} icon="server">
         <Address address={peer.address} />
@@ -144,32 +152,41 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
           </li>)}
         </ul>
       </section>}
-      {policy && <FederationPolicyCard peer={peer} policy={policy} services={services} canShare={canShare} busy={pending} />}
+      {policy && editor.edit && <FederationPolicyCard peer={peer} edit={editor.edit} services={services}
+        canShare={canShare} locked={pending || editor.stale} setDraft={editor.setPolicy} />}
     </article>
     {canShare && window.location.protocol === "https:" && mayExchange &&
       peer.policy?.roles.some((one) => (!selected || one.role === selected) && installed.includes(one.role) && one.own && one.allowRecovery && one.receiveReplicas) &&
       <FederationRecoveryCard serverId={serverId} role={selected === "amnezia" || selected === "subscriptions" ? selected : undefined} />}
-    {canShare && mayExchange && services.flatMap(({ role, direction, profiles }) => {
-      if (!installed.includes(role) || !(profiles ?? role === "subscriptions")
-        || !peer.policy?.roles.some((item) => item.role === role && item.sendCatalog)) { return [] }
-      if ((role !== "subscriptions" && role !== "amnezia") || (direction !== "send" && direction !== "both")) { return [] }
-      const key = peer.serverId + peer.pairedAt + role
-      const own = peer.policy?.roles.some((one) => one.role === role && one.own)
-      return [
-        <FederationReplicationCard key={key + "public"} serverId={peer.serverId} address={peer.address} role={role} view="public" />,
-        ...(own ? [
-          <FederationReplicationCard key={key + "full"} serverId={peer.serverId} address={peer.address} role={role} view="full" />,
-        ] : []),
-      ]
-    })}
-    <div className={`max-sm:static ${footer}`}>
-      <button type="button" className={`mr-auto ${toolRisky}`} disabled={pending}
+    {editor.sections.filter((section) => section.role !== "subscriptions" || section === subscriptions[0]).map((section) => <FederationReplicationCard
+      key={section.role + section.view} {...section}
+      own={!!editor.edit?.roles.find((one) => one.role === section.role)?.own}
+      companion={section.role === "subscriptions" ? subscriptions[1] : undefined}
+      pending={pending || editor.stale} setDraft={editor.update} />)}
+    {!editor.saving && (editor.stale || editor.issue || failure) && <div role="alert" className="text-sm text-alarm">
+      {failure?.partial && <p>{t("federation.partialSave")}</p>}
+      {failure?.section && <strong>{t(sectionTitle(failure.section))} </strong>}
+      {t(editor.stale ? "federation.policyChanged" : editor.issue ?? complaint(failure?.error))}
+    </div>}
+    <div className={footer}>
+      <button type="button" className={`mr-auto self-center ${toolRisky}`} disabled={pending || editor.dirty}
         onClick={() => {
           change.reset()
           setRemoveOpen(true)
         }}>{t("federation.remove")}</button>
-      <Link to={back} className={secondary}>{t("action.close")}</Link>
+      {(policy || editor.dirty) && <>
+        <button type="button" className={secondary} disabled={pending || !editor.dirty}
+          onClick={editor.reset}>{t("apiTokens.cancel")}</button>
+        <button type="button" className={`flex items-center gap-2 ${primary}`} disabled={pending || !editor.canSave}
+          onClick={() => trustChanges.length || grants.length ? editor.setConfirm(true) : void editor.save()}>
+          {editor.saving && <Glyph name="refresh" className="size-4 motion-safe:animate-spin" />}
+          {t(editor.saving === "replicas" ? "federation.savingReplicas" : editor.saving ? "federation.savingPolicy" : "outbounds.save")}
+        </button>
+      </>}
     </div>
+    {prompt}
+    {editor.confirm && <ConfirmChanges editor={editor} address={peer.address} />}
+    {!editor.saving && editor.created.length > 0 && <ReplicaLinks created={editor.created} onClose={() => editor.setCreated([])} />}
     {removeOpen && <Dialog title={t("federation.confirmRemove")} onClose={() => {
       if (!pending) { change.reset(); setRemoveOpen(false) }
     }} actions={<>
@@ -185,6 +202,35 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
       {change.error && <p role="alert" className="mt-2 text-alarm">{t(complaint(change.error))}</p>}
     </Dialog>}
   </div>
+}
+
+function ConfirmChanges({ editor, address }: { editor: ReturnType<typeof usePeerEditor>; address: string }) {
+  const t = useText()
+  const { grants, trustChanges } = editor
+  const title = !grants.length ? "federation.confirmTrust" : grants.length > 1 || trustChanges.length
+    ? "federation.saveChanges" : grants[0].view === "public" ? "federation.confirmPublicReplicas" : "federation.confirmReplicas"
+  return <Dialog title={t(title)} onClose={() => editor.setConfirm(false)} actions={<>
+    <button type="button" className={secondary} onClick={() => editor.setConfirm(false)}>{t("apiTokens.cancel")}</button>
+    <button type="button" className={primary} disabled={!editor.canSave} onClick={() => void editor.save()}>
+      {t(grants.length ? "federation.shareConfigs" : "outbounds.save")}
+    </button>
+  </>}>
+    <div className="max-h-[55vh] space-y-3 overflow-y-auto">
+      <p className="break-all">{address}</p>
+      {trustChanges.map((one) => <div key={one.role}>
+        <p className="font-medium">{t(federationRoles[one.role])}</p>
+        <p>{t(one.own ? "federation.trustAllowsKeys" : "federation.trustRevokesGrants")}</p>
+      </div>)}
+      {grants.map((one) => <div key={one.role + one.view}>
+        <p className="font-medium">{t(sectionTitle(one))}</p>
+        <p>{t(one.view === "public" ? "federation.replicaPublicFields" : "federation.replicaSecrets")}</p>
+        {one.groups.some((group) => group.grantId === null) && <p>{t("federation.replicaGroupScope")}</p>}
+        {one.role === "subscriptions" && (one.expectedClientIds.some((id) => !one.clientIds.includes(id)) ||
+          one.expectedGroupIds.some((id) => !one.groups.some((group) => group.grantId === id))) &&
+          <p>{t("federation.treeRevoke")}</p>}
+      </div>)}
+    </div>
+  </Dialog>
 }
 
 function Address({ address }: { address: string }) {

@@ -21,6 +21,12 @@ public sealed record FederationPeerPolicy(long Revision, bool AutomaticRefresh, 
         && requested.All(role => role is not null && paired.Any(limit => Fits(role, limit)))
         && requested.Select(role => role.Role).Distinct(StringComparer.Ordinal).Count() == requested.Length;
 
+    internal static string InitialJson(string rolesJson)
+    {
+        var policy = Read(rolesJson, null, 0);
+        return JsonSerializer.Serialize(policy.Roles.Select(role => role with { PublishToClients = role.SendCatalog }), Json);
+    }
+
     internal static FederationPeerPolicy Read(string rolesJson, string? policyJson, long revision)
     {
         var paired = PairedRoles(rolesJson);

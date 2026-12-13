@@ -74,11 +74,14 @@ internal static class FederationEndpoints
     private static async Task<IResult> ListAsync(FederationStore store, FederationSync sync, CancellationToken ct) =>
         Results.Ok((await store.ListExchangeAsync(ct).ConfigureAwait(false)).Select(sync.Answer).ToArray());
 
+    private static bool CanPublish(HttpContext http) =>
+        http.Request.IsHttps && http.Caller()?.Holds(Scopes.ManageClients) == true;
+
     private static async Task<IResult> InviteAsync(
         FederationInvitationRequest request, HttpContext http, FederationPairing pairing, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
-        return (await pairing.InviteAsync(request, ct).ConfigureAwait(false)).Answer();
+        return (await pairing.InviteAsync(request, ct, publishToClients: CanPublish(http)).ConfigureAwait(false)).Answer();
     }
 
     private static async Task<IResult> InspectAsync(
@@ -92,7 +95,7 @@ internal static class FederationEndpoints
         FederationPairRequest request, HttpContext http, FederationPairing pairing, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
-        return (await pairing.PairAsync(request, ct, requireSigning: true).ConfigureAwait(false)).Answer();
+        return (await pairing.PairAsync(request, ct, requireSigning: true, publishToClients: CanPublish(http)).ConfigureAwait(false)).Answer();
     }
 
     private static async Task<IResult> UpdatePolicyAsync(

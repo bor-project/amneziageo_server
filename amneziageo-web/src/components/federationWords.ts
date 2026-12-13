@@ -81,6 +81,28 @@ export function federationLinkState({ link, exchange }: Pick<ServerSummary, "lin
   }
 }
 
+export const federationStatuses = new Set<TextKey>([
+  ...Object.values(linkLabels), ...exchangeErrors.values(), "federation.exchangeReady", "federation.exchangeLegacy",
+])
+
+export function filterPeers(peers: ServerSummary[], { find = "", service, direction, status }: {
+  find?: string
+  service?: string
+  direction?: string
+  status?: string
+}) {
+  const search = find.trim().toLowerCase()
+  return peers.flatMap((peer) => {
+    if (!peer.address.toLowerCase().includes(search) || (status && federationLinkState(peer).text !== status)) {
+      return []
+    }
+    if (!service && !direction) { return [peer] }
+    const roles = peer.roles.filter((item) =>
+      (!service || item.role === service) && (!direction || item.direction === direction))
+    return roles.length ? [{ ...peer, roles }] : []
+  })
+}
+
 export function federationPeerPath(serverId: string) {
   return `/routing/channels/peers/${encodeURIComponent(serverId)}`
 }

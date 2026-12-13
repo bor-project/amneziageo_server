@@ -89,7 +89,8 @@ public sealed partial class FederationStore
     }
 
     public Task<FederationAcceptResult> AcceptInvitationAsync(
-        string token, Guid peerId, string httpsAddress, string rolesJson, DateTimeOffset now, CancellationToken ct, FederationCredentials? credentials = null) =>
+        string token, Guid peerId, string httpsAddress, string rolesJson, DateTimeOffset now, CancellationToken ct,
+        FederationCredentials? credentials = null, bool publishToClients = false) =>
         _db.AloneAsync(
             async () =>
             {
@@ -114,12 +115,13 @@ public sealed partial class FederationStore
 
                 await Invitations(token, now)
                     .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.AcceptedPeerId, (Guid?)peerId), ct).ConfigureAwait(false);
-                await SavePairAsync(peer, peerId, httpsAddress, rolesJson, credentials, now, ct).ConfigureAwait(false);
+                await SavePairAsync(peer, peerId, httpsAddress, rolesJson, credentials, publishToClients, now, ct).ConfigureAwait(false);
                 return FederationAcceptResult.Accepted;
             },
             ct);
 
-    public Task<bool> AddPeerAsync(Guid peerId, string httpsAddress, string rolesJson, DateTimeOffset now, CancellationToken ct, FederationCredentials? credentials = null) =>
+    public Task<bool> AddPeerAsync(Guid peerId, string httpsAddress, string rolesJson, DateTimeOffset now, CancellationToken ct,
+        FederationCredentials? credentials = null, bool publishToClients = false) =>
         _db.AloneAsync(
             async () =>
             {
@@ -134,7 +136,7 @@ public sealed partial class FederationStore
                     return false;
                 }
 
-                await SavePairAsync(peer, peerId, httpsAddress, rolesJson, credentials, now, ct).ConfigureAwait(false);
+                await SavePairAsync(peer, peerId, httpsAddress, rolesJson, credentials, publishToClients, now, ct).ConfigureAwait(false);
                 return true;
             },
             ct);
@@ -209,7 +211,7 @@ public sealed partial class FederationStore
             : peer.LinkId == credentials.LinkId && peer.PeerKey is { } key && key.AsSpan().SequenceEqual(credentials.PeerKey);
 
     private async Task SavePairAsync(FederationPeerEntity? peer, Guid peerId, string address, string rolesJson,
-        FederationCredentials? credentials, DateTimeOffset now, CancellationToken ct)
+        FederationCredentials? credentials, bool publishToClients, DateTimeOffset now, CancellationToken ct)
     {
         if (peer is null)
         {
@@ -218,6 +220,7 @@ public sealed partial class FederationStore
                 Id = peerId,
                 HttpsAddress = address,
                 RolesJson = rolesJson,
+                PolicyJson = publishToClients && credentials is not null ? FederationPeerPolicy.InitialJson(rolesJson) : null,
                 PairedUtc = now.UtcDateTime,
                 LinkId = credentials?.LinkId,
                 PeerKey = credentials?.PeerKey,

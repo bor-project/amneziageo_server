@@ -45,15 +45,16 @@ public sealed partial class FederationNodesTests
         Assert.Equal(200, paired.Status);
         var received = Assert.Single(paired.Data!.Policy.Roles);
         Assert.False(received.SendCatalog);
+        Assert.False(received.PublishToClients);
         Assert.False(received.ReceiveReplicas);
         Assert.True(received.ReceiveCatalog);
         Assert.False(await consumer.UpdateAsync(item => item with { Own = true }, ct).ConfigureAwait(false));
         Assert.False(await consumer.UpdateAsync(item => item with { SendCatalog = true }, ct).ConfigureAwait(false));
         var catalog = Assert.Single((await consumer.RefreshAsync(ct).ConfigureAwait(false)).Catalogs);
         Assert.True(catalog.Available);
-        Assert.False(catalog.PublishToClients);
-        Assert.True(await provider.UpdateAsync(item => item with { PublishToClients = true }, ct).ConfigureAwait(false));
-        Assert.True(Assert.Single((await consumer.RefreshAsync(ct).ConfigureAwait(false)).Catalogs).PublishToClients);
+        Assert.True(catalog.PublishToClients);
+        Assert.True(await provider.UpdateAsync(item => item with { PublishToClients = false }, ct).ConfigureAwait(false));
+        Assert.False(Assert.Single((await consumer.RefreshAsync(ct).ConfigureAwait(false)).Catalogs).PublishToClients);
         consumer.Installed = [role];
         Assert.False(await consumer.UpdateAsync(item => item with { SendCatalog = true }, ct).ConfigureAwait(false));
         provider.Running = false;
@@ -64,6 +65,39 @@ public sealed partial class FederationNodesTests
         Assert.Empty((await provider.RefreshAsync(ct).ConfigureAwait(false)).Catalogs);
         Assert.True(await consumer.Store.RevokePeerAsync(provider.Id, ct).ConfigureAwait(false));
         Assert.Equal("unauthorized", (await provider.RefreshAsync(ct).ConfigureAwait(false)).Error);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task PublicationUsesLocalPermissionOnlyOnFirstPairing(bool issuer, bool receiver)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var first = new Node("a", "subscriptions");
+        using var second = new Node("b", "subscriptions");
+        await ConnectAsync(first, second, ct).ConfigureAwait(false);
+        var roles = new FederationRole[] { new("subscriptions", "both") };
+        var invitation = await first.Pairing.InviteAsync(new(first.Address, roles), ct, publishToClients: issuer)
+            .ConfigureAwait(false);
+        var request = new FederationPairRequest(invitation.Data!.Invitation, second.Address, roles);
+        var linked = await second.Pairing.PairAsync(request, ct, publishToClients: receiver).ConfigureAwait(false);
+        Assert.Equal(200, linked.Status);
+        Assert.Equal(receiver, Assert.Single(linked.Data!.Policy.Roles).PublishToClients);
+        var original = (await first.Store.FindExchangeAsync(second.Id, ct).ConfigureAwait(false))!;
+        Assert.Equal(issuer, Assert.Single(original.Policy.Roles).PublishToClients);
+        Assert.False(Assert.Single(original.Policy.Roles).Own);
+        Assert.Empty(await first.Store.GetReplicaGrantsAsync(second.Id, original.Credentials!.LinkId, ct,
+            "subscriptions", publicOnly: true).ConfigureAwait(false));
+        Assert.True(await first.UpdateAsync(role => role with { PublishToClients = false }, ct).ConfigureAwait(false));
+        Assert.True(await second.UpdateAsync(role => role with { PublishToClients = false }, ct).ConfigureAwait(false));
+
+        var repeated = await second.Pairing.PairAsync(request, ct).ConfigureAwait(false);
+        Assert.Equal(200, repeated.Status);
+        Assert.False(Assert.Single(repeated.Data!.Policy.Roles).PublishToClients);
+        var saved = (await first.Store.FindExchangeAsync(second.Id, ct).ConfigureAwait(false))!;
+        Assert.False(Assert.Single(saved.Policy.Roles).PublishToClients);
     }
 
     [Fact]

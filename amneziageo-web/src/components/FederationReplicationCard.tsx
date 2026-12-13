@@ -1,100 +1,54 @@
 import { useId, useRef, useState } from "react"
-import { useQueryClient } from "@tanstack/react-query"
 import { complaint } from "@/api/auth"
-import { replicationKey, saveFederationReplication, useFederationReplication } from "@/api/federation"
-import type { FederationReplicaChoice, FederationReplicaGroup, FederationReplicaGroupSelection, FederationReplicaLink,
-  FederationReplication, FederationReplicationRole, FederationReplicationView } from "@/api/federation"
+import type { FederationReplication } from "@/api/federation"
+import { alignSubscriptions, selection } from "@/components/replicaTree"
+import { SubscriptionTree } from "@/components/SubscriptionTree"
 import { Dialog } from "@/components/Dialog"
-import { Glyph } from "@/components/Glyph"
-import { card, field, label, primary, secondary, tool } from "@/components/styles"
+import { sectionTitle } from "@/components/peerDraft"
+import type { ReplicaDraft, ReplicaSection } from "@/components/peerDraft"
+import { card, field, label, primary, tool } from "@/components/styles"
+import type { CreatedLinks } from "@/components/usePeerEditor"
 import { useText } from "@/i18n"
 
-interface ReplicationDraft {
-  clientIds: number[]
-  groups: FederationReplicaGroupSelection[]
-  expectedClientIds: number[]
-  expectedGroupIds: string[]
-  expectedLinkVersion: string
+type Copy = ReplicaSection & {
+  current?: FederationReplication
+  limit: number
+  sending: boolean
+  error: unknown
+  draft?: ReplicaDraft
 }
 
-export function FederationReplicationCard({ serverId, address, role, view }: {
-  serverId: string
-  address: string
-  role: FederationReplicationRole
-  view: FederationReplicationView
-}) {
-  const t = useText()
-  const heading = useId()
-  const query = useFederationReplication(serverId, role, view)
-  const cache = useQueryClient()
-  const key = replicationKey(serverId, role, view)
-  const publicOnly = view === "public"
-  const title = publicOnly
-    ? role === "amnezia" ? "federation.publicConfigs" : "federation.publicSubscriptions"
-    : role === "amnezia" ? "federation.configReplication" : "federation.replication"
-  const linksTitle = publicOnly ? "federation.replicaPublicLinks"
-    : role === "amnezia" ? "federation.replicaConfigLinks" : "federation.replicaLinks"
-  const [draft, setDraft] = useState<ReplicationDraft | null>(null)
-  const [filter, setFilter] = useState("")
-  const [confirm, setConfirm] = useState(false)
-  const [created, setCreated] = useState<FederationReplicaLink[]>([])
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState<unknown>(null)
-
-  const current = query.data
+function initial({ role, view, draft, current }: Copy) {
   const saved = current?.clientIds ?? []
-  const availableGroups = current?.groups ?? []
-  const savedGroups = availableGroups.filter((one) => one.grantId !== null)
-  const edit = draft ?? {
-    clientIds: saved,
+  const savedGroups = current?.groups.filter((one) => one.grantId !== null) ?? []
+  return draft ?? {
+    role, view, clientIds: saved,
     groups: savedGroups.map(selection),
     expectedClientIds: saved,
     expectedGroupIds: savedGroups.flatMap((one) => one.grantId ?? []),
     expectedLinkVersion: current?.linkVersion ?? "",
   }
+}
+
+export function FederationReplicationCard(props: Copy & {
+  own: boolean
+  companion?: Copy
+  setDraft: (draft: ReplicaDraft) => void
+  pending: boolean
+}) {
+  const { role, current, limit, sending, setDraft, pending, companion, own } = props
+  const t = useText()
+  const heading = useId()
+  const title = role === "subscriptions" ? "federation.publicSubscriptions" : sectionTitle(props)
+  const [filter, setFilter] = useState("")
+  const edit = initial(props)
   const { clientIds: picked, groups } = edit
   const pickedSet = new Set(picked)
-  const groupKeys = new Set(groups.map(groupKey))
-  const original = edit.expectedClientIds
-  const adds = picked.some((id) => !original.includes(id)) || groups.some((one) => one.grantId === null)
-  const changed = adds || picked.length !== original.length || groups.length !== edit.expectedGroupIds.length
   const count = picked.length + groups.length
-  const showLimited = current !== undefined && count >= current.limit
+  const showLimited = !sending || count >= limit
   const matches = filter.trim().toLocaleLowerCase()
-  const options = current?.choices.filter(matchesFilter) ?? []
-  const groupOptions = availableGroups.filter((one) => !matches || one.members.some(matchesFilter))
-
-  function matchesFilter(one: FederationReplicaChoice) {
-    return !matches || one.name.toLocaleLowerCase().includes(matches) || one.interfaceName.toLocaleLowerCase().includes(matches)
-  }
-
-  function reset() {
-    setDraft(null)
-    setError(null)
-    setFilter("")
-  }
-
-  async function save() {
-    if (pending || current === undefined || !changed) { return }
-    setConfirm(false)
-    setPending(true)
-    setError(null)
-    try {
-      const result = await saveFederationReplication(serverId, role, view, picked, original, edit.expectedLinkVersion,
-        groups, edit.expectedGroupIds)
-      await cache.cancelQueries({ queryKey: key })
-      cache.setQueryData<FederationReplication>(key, (previous) =>
-        previous && { ...previous, clientIds: result.clientIds, groups: result.groups })
-      setCreated(result.links)
-      reset()
-      void cache.invalidateQueries({ queryKey: replicationKey(serverId, role) })
-    } catch (failure) {
-      setError(failure)
-      void query.refetch()
-    } finally {
-      setPending(false)
-    }
-  }
+  const options = current?.choices.filter((one) => !matches || one.name.toLocaleLowerCase().includes(matches)
+    || one.interfaceName.toLocaleLowerCase().includes(matches)) ?? []
 
   function toggle(clientId: number) {
     setDraft({
@@ -103,50 +57,28 @@ export function FederationReplicationCard({ serverId, address, role, view }: {
     })
   }
 
-  function toggleGroup(group: FederationReplicaGroup) {
-    const key = groupKey(group)
-    setDraft({
-      ...edit,
-      groups: groupKeys.has(key) ? groups.filter((one) => groupKey(one) !== key) : [...groups, selection(group)],
-    })
+  const copies = companion ? [props, companion] : [props]
+  const error = copies.find((one) => !one.current && one.error)?.error
+  const ready = copies.every((one) => !!one.current)
+  if (ready && role === "subscriptions") {
+    const aligned = alignSubscriptions(copies.map((one) => one.current!))
+    if (!aligned) { return <p role="alert" className="text-sm text-alarm">{t("federation.replicaChanged")}</p> }
+    return <SubscriptionTree title={t(title)} own={own} sources={copies.map((one, index) => ({
+      current: aligned[index], edit: initial(one), limit: one.limit,
+    }))} sending={sending} pending={pending} setDraft={setDraft} />
   }
 
   return <section className={`min-w-0 space-y-3 p-4 ${card}`} aria-labelledby={heading} aria-busy={pending}>
     <h2 id={heading} className="text-sm font-semibold text-ink">{t(title)}</h2>
-    {!current && <p role={query.error ? "alert" : "status"} className={query.error ? "text-sm text-alarm" : "text-sm text-muted"}>
-      {t(query.error ? complaint(query.error) : "apiTokens.loading")}
+    {!ready && <p role={error ? "alert" : "status"} className={error ? "text-sm text-alarm" : "text-sm text-muted"}>
+      {t(error ? complaint(error) : "apiTokens.loading")}
     </p>}
-    {current && <>
+    {ready && current && <>
       <fieldset className="min-w-0 space-y-2" disabled={pending}>
-        <legend className={label}>{t("federation.replicaOptions", { count, limit: current.limit })}</legend>
-        {current.choices.length + availableGroups.length > 8 && <input type="search" aria-label={t("action.search")} placeholder={t("action.search")}
+        <legend className={label}>{t("federation.replicaOptions", { count, limit })}</legend>
+        {current.choices.length > 8 && <input type="search" aria-label={t("action.search")} placeholder={t("action.search")}
           value={filter} onChange={(event) => setFilter(event.target.value)} className={field} />}
-        {groupOptions.length > 0 && <div>
-          <h3 className={label}>{t("federation.replicaGroups")}</h3>
-          <ul className="mt-1 max-h-64 divide-y divide-line overflow-y-auto rounded-lg border border-line">
-            {groupOptions.map((one) => {
-              const key = groupKey(one)
-              const active = groupKeys.has(key)
-              return <li key={key}>
-                <label className="flex items-start gap-2 px-3 py-2 text-sm text-ink">
-                  <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-brand"
-                    checked={active} disabled={!active && (!one.available || showLimited)}
-                    onChange={() => toggleGroup(one)} />
-                  <span className="min-w-0 break-words">
-                    {one.members.length > 0 ? one.members.map((member) => member.name).join(", ") :
-                      t("clientInfo.unavailable")}
-                    {one.members.length > 0 && <span className="block text-xs text-muted">
-                      {t("federation.replicaGroupCount", { count: one.members.length })}
-                      {!one.available && ` · ${t("clientInfo.unavailable")}`}
-                    </span>}
-                  </span>
-                </label>
-              </li>
-            })}
-          </ul>
-        </div>}
         {options.length > 0 && <div>
-          {availableGroups.length > 0 && <h3 className={`mb-1 ${label}`}>{t("federation.replicaProfiles")}</h3>}
           <ul className="max-h-64 divide-y divide-line overflow-y-auto rounded-lg border border-line">
             {options.map((one) => {
               const active = pickedSet.has(one.clientId)
@@ -165,49 +97,29 @@ export function FederationReplicationCard({ serverId, address, role, view }: {
             })}
           </ul>
         </div>}
-        {options.length === 0 && groupOptions.length === 0 &&
+        {options.length === 0 &&
           <p className="text-sm text-muted">{t("federation.noReplicaConfigurations")}</p>}
       </fieldset>
-      {error !== null && <p role="alert" className="text-sm text-alarm">{t(complaint(error))}</p>}
-      {(draft !== null || pending) && <div className="flex flex-wrap justify-end gap-2">
-        <button type="button" className={secondary} disabled={pending} onClick={reset}>{t("apiTokens.cancel")}</button>
-        <button type="button" className={`flex items-center gap-2 ${primary}`}
-          disabled={pending || !changed || count > current.limit}
-          onClick={() => adds ? setConfirm(true) : void save()}>
-          {pending && <Glyph name="refresh" className="size-4 motion-safe:animate-spin" />}
-          {t(pending ? "federation.savingReplicas" : "outbounds.save")}
-        </button>
-      </div>}
     </>}
-    {confirm && <Dialog title={t(publicOnly ? "federation.confirmPublicReplicas" : "federation.confirmReplicas")} onClose={() => setConfirm(false)} actions={<>
-      <button type="button" className={secondary} onClick={() => setConfirm(false)}>{t("apiTokens.cancel")}</button>
-      <button type="button" className={primary} onClick={() => void save()}>{t("federation.shareConfigs")}</button>
-    </>}>
-      <p className="break-all">{address}</p>
-      <p className="mt-2">{t(publicOnly ? "federation.replicaPublicFields" : "federation.replicaSecrets")}</p>
-      {groups.some((one) => one.grantId === null) && <p className="mt-2">{t("federation.replicaGroupScope")}</p>}
-    </Dialog>}
-    {created.length > 0 && <Dialog title={t(linksTitle)} onClose={() => setCreated([])} actions={
-      <button type="button" className={primary} onClick={() => setCreated([])}>{t("apiTokens.done")}</button>
-    }>
-      <div className="max-h-[55vh] space-y-3 overflow-y-auto">
-        <p>{t("federation.replicaLinksOnce")}</p>
-        {created.map((link) => <ReplicaLink key={link.groupId ?? link.clientId} url={link.url}
-          name={(link.groupId ? availableGroups.find((one) => one.grantId === link.groupId)?.members
-            .map((member) => member.name).join(", ") :
-            current?.choices.find((one) => one.clientId === link.clientId)?.name) || `#${link.clientId}`} />)}
-      </div>
-    </Dialog>}
   </section>
 }
 
-function groupKey(group: FederationReplicaGroupSelection) {
-  return group.grantId ?? `new-${group.anchorClientId}`
-}
-
-function selection(group: FederationReplicaGroup): FederationReplicaGroupSelection {
-  const { anchorClientId, grantId, version } = group
-  return { anchorClientId, grantId, version }
+export function ReplicaLinks({ created, onClose }: { created: CreatedLinks[]; onClose: () => void }) {
+  const t = useText()
+  const { role, view } = created[0]
+  const title = view === "public" ? "federation.replicaPublicLinks"
+    : role === "amnezia" ? "federation.replicaConfigLinks" : "federation.replicaLinks"
+  return <Dialog title={t(created.length > 1 ? "federation.replicaLinksOnce" : title)} onClose={onClose} actions={
+    <button type="button" className={primary} onClick={onClose}>{t("apiTokens.done")}</button>
+  }>
+    <div className="max-h-[55vh] space-y-3 overflow-y-auto">
+      {created.length === 1 && <p>{t("federation.replicaLinksOnce")}</p>}
+      {created.map((section) => <div key={section.role + section.view} className="space-y-2">
+        {created.length > 1 && <p className="font-medium">{t(sectionTitle(section))}</p>}
+        {section.links.map((link) => <ReplicaLink key={link.groupId ?? link.clientId} url={link.url} name={link.name} />)}
+      </div>)}
+    </div>
+  </Dialog>
 }
 
 function ReplicaLink({ url, name }: { url: string; name: string }) {
