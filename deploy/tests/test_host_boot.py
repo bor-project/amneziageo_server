@@ -104,11 +104,25 @@ class BootTests(unittest.TestCase):
             self.failed_dkms = False
         if args[0] == 'update-initramfs':
             self.image.write_text('fixed')
+        if args[0] == 'dracut':
+            self.assertEqual(('--force', NEW), (args[1], args[3]))
+            staged = Path(args[2])
+            self.assertEqual(self.image.name, staged.name)
+            self.assertEqual(self.image.parent, staged.parent.parent)
+            staged.write_text('fixed')
         if args[0] == 'update-grub':
             self.grub.write_text(config())
         return 0
 
     def test_missing_initrd_and_dkms(self):
+        with patch('shutil.which', side_effect=lambda name: None if name == 'dracut' else name):
+            self.check_repair('update-initramfs')
+
+    def test_missing_initrd_and_dkms_with_dracut(self):
+        with patch('shutil.which', side_effect=lambda name: None if name == 'update-initramfs' else name):
+            self.check_repair('dracut')
+
+    def check_repair(self, builder):
         self.image.unlink()
         self.failed_dkms = True
         self.pending = 'linux-image-' + NEW + ' unpacked'
@@ -124,7 +138,8 @@ class BootTests(unittest.TestCase):
         self.assertEqual(('bash', str(MENU), 'module-updates', 'repair'), self.calls[0])
         self.assertEqual('working', self.old.read_text())
         self.assertEqual('ready', self.boot.check()['state'])
-        self.assertEqual(['bash', 'dpkg', 'dkms', 'update-initramfs', 'update-grub'], [a[0] for a in self.calls])
+        self.assertEqual('fixed', self.image.read_text())
+        self.assertEqual(['bash', 'dpkg', 'dkms', builder, 'update-grub'], [a[0] for a in self.calls])
         self.assertEqual([], self.boot.check()['plan'])
 
     def test_dkms_only(self):
