@@ -1,6 +1,6 @@
 import { useState } from "react"
 import axios from "axios"
-import { Link } from "react-router-dom"
+import { Link, useLocation, useNavigationType } from "react-router-dom"
 import { complaint } from "@/api/auth"
 import { useBootRepair, useHostBoot } from "@/api/hostBoot"
 import type { BootPlan, HostBoot } from "@/api/hostBoot"
@@ -9,7 +9,7 @@ import { CheckSpinner } from "@/components/CheckSpinner"
 import { CopyCommand } from "@/components/CopyCommand"
 import { Dialog } from "@/components/Dialog"
 import { Glyph } from "@/components/Glyph"
-import { bootIssue, bootNotice, bootStep, repairAvailable, samePlan } from "@/components/hostBootView"
+import { bootAlert, bootIssue, bootNotice, bootStep, repairAvailable, samePlan } from "@/components/hostBootView"
 import { card, primary, secondary, tool } from "@/components/styles"
 import { useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
@@ -19,35 +19,52 @@ export function HostBootStatus({ issuesOnly = false }: { issuesOnly?: boolean })
   const t = useText()
   const { check, refresh } = useHostBoot()
   const report = check.data
+  const user = useAppSelector((s) => s.auth.user)
+  const administrator = user?.role.toLowerCase() === "admin" && user.scheme.toLowerCase() !== "apitoken" &&
+    holds(user, [scopes.manageAccess, scopes.manageUpdates])
+
+  if (issuesOnly) {
+    const alert = bootAlert(t, check.isSuccess ? report : undefined, administrator)
+    if (!alert) {
+      return null
+    }
+
+    return (
+      <section role="alert" className="min-w-0 space-y-1.5 rounded-xl border border-alarm-line bg-alarm-soft px-4 py-3 text-sm wrap-anywhere">
+        <h2 className="font-semibold text-alarm">{alert.heading}</h2>
+        {alert.details.map((detail) => <p key={detail}>{detail}</p>)}
+        {alert.impact && <p>{alert.impact}</p>}
+        <p>{alert.guidance}</p>
+        <Link
+          to="/settings/diagnostics?tab=boot"
+          state={alert.review ? { reviewBootPlan: true } : null}
+          className={`mt-1.5 ${tool}`}
+        >
+          {t(alert.review ? "hostBoot.alert.openPlan" : "hostBoot.alert.openDiagnostics")}
+        </Link>
+      </section>
+    )
+  }
+
   const updating = report?.state === "updating" || report?.state === "repairing"
   const critical = report?.state === "bootRisk" && !report.reasons.includes("fallback")
   const frame = critical ? "rounded-xl border border-alarm-line bg-alarm-soft" : card
 
-  if (issuesOnly && !check.isError && (!report || report.state === "ready")) {
-    return null
-  }
-
   return (
-    <section className={`min-w-0 space-y-2 px-4 py-3 text-sm wrap-anywhere ${frame} ${issuesOnly ? "" : "mt-4"}`}>
+    <section className={`mt-4 min-w-0 space-y-2 px-4 py-3 text-sm wrap-anywhere ${frame}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold text-ink">{t("diagnostics.boot")}</h2>
-        {issuesOnly ? (
-          <Link to="/settings/diagnostics?tab=boot" className="text-xs text-brand-ink hover:underline">
-            {t("tab.diagnostics")}
-          </Link>
-        ) : (
-          <button type="button" className={tool} disabled={check.isFetching || updating} onClick={() => void refresh()}>
-            {check.isFetching ? <CheckSpinner /> : <Glyph name="refresh" className="size-3.5" />}
-            {t("hostBoot.check")}
-          </button>
-        )}
+        <button type="button" className={tool} disabled={check.isFetching || updating} onClick={() => void refresh()}>
+          {check.isFetching ? <CheckSpinner /> : <Glyph name="refresh" className="size-3.5" />}
+          {t("hostBoot.check")}
+        </button>
       </div>
       {check.isError && <p className="text-alarm">{t("hostBoot.issue.checkFailed")}</p>}
       {check.isPending && <CheckSpinner />}
       {report && !(check.isError && report.state === "ready") && (
         <>
           <Status report={report} />
-          {!issuesOnly && <Repair report={report} stale={check.isError} />}
+          <Repair report={report} stale={check.isError} administrator={administrator} />
         </>
       )}
     </section>
@@ -109,14 +126,15 @@ function Status({ report }: { report: HostBoot }) {
   )
 }
 
-function Repair({ report, stale }: { report: HostBoot; stale: boolean }) {
+function Repair({ report, stale, administrator }: { report: HostBoot; stale: boolean; administrator: boolean }) {
   const t = useText()
-  const user = useAppSelector((s) => s.auth.user)
   const repair = useBootRepair()
-  const [review, setReview] = useState<BootPlan | null>(null)
-  const administrator = user?.role.toLowerCase() === "admin" && user.scheme.toLowerCase() !== "apitoken" &&
-    holds(user, [scopes.manageAccess, scopes.manageUpdates])
   const allowed = administrator && !stale && repairAvailable(report)
+  const navigation = useNavigationType()
+  const request = useLocation().state as { reviewBootPlan?: boolean } | null
+  const [review, setReview] = useState<BootPlan | null>(() =>
+    allowed && navigation === "PUSH" && request?.reviewBootPlan === true
+      ? { target: report.target, plan: report.plan } : null)
   const changed = review && (!allowed || !samePlan(review, report))
   const code = axios.isAxiosError(repair.error) ? repair.error.response?.data?.error : undefined
 

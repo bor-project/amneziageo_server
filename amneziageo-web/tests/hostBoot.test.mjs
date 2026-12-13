@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { bootIssue, bootNotice, bootStep, repairAvailable, samePlan } from "../src/components/hostBootView.ts"
+import { bootAlert, bootIssue, bootNotice, bootStep, repairAvailable, samePlan } from "../src/components/hostBootView.ts"
 import { en } from "../src/i18n/en.ts"
 import { ru } from "../src/i18n/ru.ts"
 
@@ -50,6 +50,71 @@ test("a failed module and a boot problem retain both the impact and the upgrade 
 test("transient, unverified and healthy states do not report an incompatibility", () => {
   for (const state of ["updating", "repairing", "ready", "unknown", "unavailable"]) {
     assert.deepEqual(bootNotice({ ...report, state, reasons: ["dkmsFailed"] }), { heading: `hostBoot.${state}` })
+  }
+})
+
+test("the dashboard only reports confirmed startup and VPN risks", () => {
+  const t = (key) => ru[key]
+  assert.equal(bootAlert(t, undefined, true), null)
+  for (const [state, reason] of [
+    ["ready", ""], ["unknown", "noGrub"], ["unavailable", "missingTool"], ["unavailable", "container"],
+    ["unavailable", "timeout"], ["updating", "aptBusy"], ["repairing", "missingInitrd"],
+  ]) {
+    assert.equal(bootAlert(t, { ...report, state, reasons: [reason] }, true), null)
+  }
+})
+
+test("dashboard links to the repair plan and reports only the relevant impact", () => {
+  for (const language of [en, ru]) {
+    const t = (key, values) => language[key].replace(/\{(\w+)\}/g, (_, name) => values[name])
+    const boot = bootAlert(t, report, true)
+    assert.match(boot.heading, /Операционная система|operating system/)
+    assert.equal(boot.review, true)
+    assert.ok(boot.details[0].includes(report.target))
+    assert.match(boot.details[0], /initrd/)
+    assert.match(boot.impact, /SSH/)
+    assert.match(boot.guidance, /план восстановления|repair plan/)
+    assert.match(boot.guidance, /повторите проверку|check again/)
+
+    const vpn = bootAlert(t, { ...report, state: "vpnRisk", reasons: ["missingModule", "dkmsFailed"], plan: ["buildModule"] }, true)
+    assert.match(vpn.heading, /VPN/)
+    assert.equal(vpn.impact, null)
+    assert.equal(vpn.details.length, 1)
+    assert.match(vpn.details[0], /AmneziaWG/)
+    assert.ok(vpn.details[0].includes(report.target))
+    assert.equal(vpn.review, true)
+
+    const fallback = bootAlert(t, { ...report, next: report.current, reasons: ["missingInitrd", "fallback"] }, true)
+    assert.ok(fallback.heading.includes(report.target))
+    assert.ok(fallback.heading.includes(report.current))
+    assert.ok(fallback.details[0].includes(report.target))
+    assert.ok(!fallback.details[0].includes(report.current))
+    assert.equal(fallback.impact, null)
+  }
+})
+
+test("manual guidance matches the issue, kernel and permissions", () => {
+  for (const language of [en, ru]) {
+    const t = (key, values) => language[key].replace(/\{(\w+)\}/g, (_, name) => values[name])
+    const manual = { ...report, canRepair: false, plan: [], target: report.current, next: report.current }
+    const boot = bootAlert(t, manual, true)
+    assert.equal(boot.review, false)
+    assert.doesNotMatch(boot.details[0], /нового|new/)
+    assert.ok(boot.guidance.includes(report.current))
+    assert.match(boot.guidance, /initrd/)
+    assert.match(boot.guidance, /Проверить ещё раз|Check again/)
+    assert.doesNotMatch(boot.guidance, /план восстановления|repair plan/)
+
+    const vpn = bootAlert(t, { ...manual, state: "vpnRisk", reasons: ["missingModule", "missingHeaders", "unsupported"] }, true)
+    assert.equal(vpn.review, false)
+    assert.match(vpn.guidance, /заголовки|headers/)
+    assert.match(vpn.guidance, /AmneziaWG/)
+    assert.equal(vpn.impact, null)
+
+    const restricted = bootAlert(t, report, false)
+    assert.equal(restricted.review, false)
+    assert.match(restricted.guidance, /администратора|administrator/)
+    assert.equal(bootAlert(t, { ...report, plan: ["newAction"] }, true).review, false)
   }
 })
 

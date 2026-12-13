@@ -73,6 +73,57 @@ export function bootNotice(report: HostBoot): BootNotice {
   }
 }
 
+const manualSteps = {
+  diskFull: "space",
+  missingKernel: "kernel",
+  invalidImage: "kernel",
+  missingHeaders: "headers",
+  dpkgPending: "packages",
+  missingModule: "module",
+  dkmsFailed: "module",
+  missingDrivers: "drivers",
+  missingInitrd: "initrd",
+  corruptInitrd: "initrd",
+  unboundInitrd: "grub",
+} as const
+
+type BootProblem = keyof typeof manualSteps
+
+export function bootAlert(t: Text, report: HostBoot | undefined, administrator: boolean) {
+  if (!report || (report.state !== "bootRisk" && report.state !== "vpnRisk")) {
+    return null
+  }
+
+  const { state, target, next, reasons } = report
+  const kind = reasons.includes("fallback") ? "fallback" : state
+  const kernel = target || next || t("hostBoot.undetermined")
+  const problems = (Object.keys(manualSteps) as BootProblem[]).filter((code) =>
+    reasons.includes(code) && !(code === "dkmsFailed" && reasons.includes("missingModule")))
+  const details = problems.map((code) => {
+    if (code === "missingInitrd" && report.current && target && target !== report.current && kind !== "fallback") {
+      return t("hostBoot.alert.newInitrd", { kernel })
+    }
+    return t(`hostBoot.alert.${code}`, { kernel })
+  })
+
+  const review = administrator && repairAvailable(report)
+  const actions = new Set(problems.map((code) => manualSteps[code]))
+  const instructions = Array.from(actions, (step) => t(`hostBoot.manual.${step}`, { kernel }))
+  if (instructions.length === 0) {
+    instructions.push(t("hostBoot.manual.inspect", { kernel }))
+  }
+
+  return {
+    heading: t(`hostBoot.alert.${kind}`, { kernel, next }),
+    details,
+    impact: kind === "bootRisk" ? t("hostBoot.alert.ssh") : null,
+    review,
+    guidance: !administrator ? t("hostBoot.alert.admin") :
+      review ? t("hostBoot.alert.plan") :
+      [...instructions, t("hostBoot.alert.recheck")].join(" "),
+  }
+}
+
 export function bootIssue(t: Text, code: string): string {
   return Object.hasOwn(issues, code) ? t(issues[code]) : t("hostBoot.issue.unknown", { code })
 }
