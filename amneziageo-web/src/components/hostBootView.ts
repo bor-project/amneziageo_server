@@ -46,11 +46,31 @@ const issues: Record<string, TextKey> = {
   failed: "hostBoot.issue.repairFailed",
 }
 
-export function bootHeading(report: HostBoot): TextKey {
-  if (report.reasons.includes("fallback") && (report.state === "bootRisk" || report.state === "vpnRisk")) {
-    return "hostBoot.fallback"
+interface BootNotice {
+  heading: TextKey
+  impact?: TextKey
+  advice?: TextKey
+}
+
+export function bootNotice(report: HostBoot): BootNotice {
+  if (report.state !== "bootRisk" && report.state !== "vpnRisk") {
+    return { heading: `hostBoot.${report.state}` }
   }
-  return `hostBoot.${report.state}`
+
+  const moduleRisk = report.state === "vpnRisk" || report.reasons.some((code) => code === "missingModule" || code === "dkmsFailed")
+  const advice = moduleRisk ? "hostBoot.compatibility" : undefined
+  if (report.reasons.includes("fallback")) {
+    return { heading: "hostBoot.fallback", impact: "hostBoot.fallbackImpact", advice }
+  }
+  if (report.state === "vpnRisk") {
+    return { heading: "hostBoot.vpnRisk", impact: "hostBoot.vpnImpact", advice }
+  }
+  const missingFiles = report.reasons.includes("missingInitrd") || report.reasons.includes("missingKernel")
+  return {
+    heading: missingFiles ? "hostBoot.missingFiles" : "hostBoot.bootRisk",
+    impact: "hostBoot.bootImpact",
+    advice,
+  }
 }
 
 export function bootIssue(t: Text, code: string): string {

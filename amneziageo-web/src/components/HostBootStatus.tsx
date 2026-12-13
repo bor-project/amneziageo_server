@@ -9,7 +9,7 @@ import { CheckSpinner } from "@/components/CheckSpinner"
 import { CopyCommand } from "@/components/CopyCommand"
 import { Dialog } from "@/components/Dialog"
 import { Glyph } from "@/components/Glyph"
-import { bootHeading, bootIssue, bootStep, repairAvailable, samePlan } from "@/components/hostBootView"
+import { bootIssue, bootNotice, bootStep, repairAvailable, samePlan } from "@/components/hostBootView"
 import { card, primary, secondary, tool } from "@/components/styles"
 import { useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
@@ -57,9 +57,9 @@ export function HostBootStatus({ issuesOnly = false }: { issuesOnly?: boolean })
 function Status({ report }: { report: HostBoot }) {
   const t = useText()
   const { state, current, next, target, step, error } = report
-  const heading = bootHeading(report)
+  const { heading, impact, advice } = bootNotice(report)
   const tone = state === "ready" ? "text-good" :
-    heading === "hostBoot.bootRisk" ? "text-alarm" :
+    impact === "hostBoot.bootImpact" ? "text-alarm" :
     state === "vpnRisk" || heading === "hostBoot.fallback" ? "text-warn" : "text-muted"
   const reasons = [...new Set(report.reasons)].filter((code) =>
     code !== "fallback" && code !== error && !(state === "updating" && code === "aptBusy"))
@@ -70,6 +70,13 @@ function Status({ report }: { report: HostBoot }) {
         {(state === "repairing" || state === "updating") && <CheckSpinner />}
         {t(heading)}
       </p>
+      {impact && <p>{t(impact)}</p>}
+      {advice && <p>{t(advice)}</p>}
+      {impact && (
+        <h3 className="mt-3 border-t border-line pt-2 text-xs font-semibold text-ink">
+          {t("hostBoot.technical")}
+        </h3>
+      )}
       {(current || next || target) && (
         <dl className="flex flex-wrap gap-x-6 gap-y-1 text-xs">
           <div>
@@ -88,7 +95,9 @@ function Status({ report }: { report: HostBoot }) {
           )}
         </dl>
       )}
-      {state !== "repairing" && reasons.map((code) => <p key={code}>{bootIssue(t, code)}</p>)}
+      {state !== "repairing" && reasons.map((code) => (
+        <p key={code} className={impact ? "text-xs" : undefined}>{bootIssue(t, code)}</p>
+      ))}
       {step && state === "repairing" && (
         <p>
           {report.plan.includes(step) && <span className="mr-2 text-muted">{report.plan.indexOf(step) + 1} / {report.plan.length}</span>}
