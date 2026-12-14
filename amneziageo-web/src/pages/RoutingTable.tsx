@@ -1,3 +1,4 @@
+import { InlineValidation } from "@/components/FormValidation"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
@@ -153,7 +154,7 @@ export function RoutingTable() {
                 return <div key={definition.id}>
                   {list.length > 1 && <div className="mb-1 text-muted">{definition.name}</div>}
                   {inline ? <Link to={`/routing/rules/${one.id}/edit#entry-dns`} className="text-brand-ink">{choice}</Link> : choice}
-                  {one.action !== "block" && <div className="mt-1 text-muted"><EffectiveDns rule={definition} entry={one} /></div>}
+                  {one.action !== "block" && <div className="mt-1 text-muted"><InlineValidation><EffectiveDns rule={definition} entry={one} /></InlineValidation></div>}
                 </div>
               })}
             </div>

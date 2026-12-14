@@ -1,3 +1,4 @@
+import { ValidationMessage } from "@/components/FormValidation"
 import { useId, useRef, useState } from "react"
 import type { FederationReplication } from "@/api/federation"
 import { Find } from "@/components/fields"
@@ -215,7 +216,7 @@ export function SubscriptionTree({ title, own, sources, sending, pending, setDra
       </div>
       {notice && views.some((view) => view.edit === notice.edit) && notice.limit === limit && <p role={warning ? "alert" : "status"}
         className={`mt-2 text-xs ${warning ? "text-alarm" : "text-muted"}`}>
-        {t(notice.message, { limit })}
+        <ValidationMessage active={warning}>{t(notice.message, { limit })}</ValidationMessage>
       </p>}
     </fieldset>
   </section>

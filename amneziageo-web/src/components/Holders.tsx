@@ -1,3 +1,4 @@
+import { FieldError } from "@/components/FormValidation"
 import { useBalancers } from "@/api/balancers"
 import type { Balancer } from "@/api/balancers"
 import { useOutbounds } from "@/api/outbounds"
@@ -111,7 +112,8 @@ export function RouteReplacement({ id, ruleName, previous, outbounds, groups, va
     onChange({ action, outbound: action === "out" ? choice.slice(4) : "" })
   }
 
-  return <Pick id={id} caption={t("routing.newRuleRoute", { name: ruleName })} value={selected} onChange={choose} disabled={disabled}>
+  return <Pick id={id} caption={t("routing.newRuleRoute", { name: ruleName })} value={selected} onChange={choose} disabled={disabled}
+    note={!selected && <FieldError>{t("routing.replaceNeeded", { name: ruleName })}</FieldError>}>
     <option value="">{t("rules.pick")}</option>
     <option value="direct">{t("rules.actionDirect")}</option>
     <option value="block">{t("rules.actionBlock")}</option>

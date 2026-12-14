@@ -1,3 +1,4 @@
+import { FieldError } from "@/components/FormValidation"
 import { useState } from "react"
 import type { KeyboardEvent, ReactNode, Ref } from "react"
 import { Link } from "react-router-dom"
@@ -62,6 +63,8 @@ export function Line({
 }) {
   const input = (
     <input
+      aria-invalid={fault.length > 0 || undefined}
+      aria-describedby={fault.length > 0 ? `${id}-error` : undefined}
       id={id}
       value={value}
       placeholder={placeholder}
@@ -86,7 +89,7 @@ export function Line({
         </div>
       )}
       {preview.length > 0 && <div className={noteText}>{preview}</div>}
-      {fault.length > 0 && <div className="mt-1 text-xs text-alarm">{fault}</div>}
+      {fault.length > 0 && <FieldError id={`${id}-error`}>{fault}</FieldError>}
     </div>
   )
 }
@@ -301,6 +304,8 @@ export function Count({
         {caption}
       </label>
       <input
+        aria-invalid={fault.length > 0 || undefined}
+        aria-describedby={fault.length > 0 ? `${id}-error` : undefined}
         id={id}
         type="number"
         value={unset.length > 0 && value === 0 ? "" : value}
@@ -308,7 +313,7 @@ export function Count({
         onChange={(e) => onChange(Number(e.target.value))}
         className={`mt-1 ${field}`}
       />
-      {fault.length > 0 && <div className="mt-1 text-xs text-alarm">{fault}</div>}
+      {fault.length > 0 && <FieldError id={`${id}-error`}>{fault}</FieldError>}
       {fault.length === 0 && note}
     </div>
   )

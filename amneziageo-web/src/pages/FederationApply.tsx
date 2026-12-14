@@ -1,3 +1,5 @@
+import { FieldError } from "@/components/FormValidation"
+import { FormFooter } from "@/components/FormFooter"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import type { FormEvent } from "react"
@@ -8,7 +10,7 @@ import type { FederationPeer, InvitationPreview, RoleDirection } from "@/api/fed
 import { useTail } from "@/components/crumbs"
 import { federationPeerPath } from "@/components/federationWords"
 import { FederationRoleFields, LocalServerAddress } from "@/components/FederationRoleFields"
-import { card, field, footer, label, primary, secondary } from "@/components/styles"
+import { card, field, label, primary, secondary } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
 import { useServerEntry } from "@/components/useServerEntry"
 
@@ -78,10 +80,10 @@ export function FederationApply() {
         {available.isPending && <div role="status" className="text-sm text-muted">{t("apiTokens.loading")}</div>}
         {available.error && <div role="alert" className="text-sm text-alarm"><RequestProblem error={available.error} /></div>}
         {available.data && <FederationRoleFields disabled={pending} offered={offered} roles={selected} onChange={setRoles} />}
+          {available.isSuccess && !selected.length && <FieldError>{t("validation.services")}</FieldError>}
       </div>
     )}
-    {error !== null && <div role="alert" className="text-sm text-alarm"><RequestProblem error={error} /></div>}
-    <div className={footer}>
+    <FormFooter error={error}>
       {preview === null ? <Link to={back} className={secondary}>{t("apiTokens.cancel")}</Link> :
         <button type="button" className={secondary} disabled={pending} onClick={() => {
           setPreview(null)
@@ -93,6 +95,6 @@ export function FederationApply() {
         {t(preview === null ? pending ? "federation.inspecting" : "federation.inspect" :
           pending ? "federation.linking" : "federation.link")}
       </button>
-    </div>
+    </FormFooter>
   </form>
 }

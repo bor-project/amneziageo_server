@@ -1,3 +1,5 @@
+import { ValidationMessage } from "@/components/FormValidation"
+import { FormFooter } from "@/components/FormFooter"
 import { RequestProblem } from "@/components/RequestProblem"
 import { CheckSpinner } from "@/components/CheckSpinner"
 import { useState } from "react"
@@ -23,7 +25,7 @@ import { ReleaseList } from "@/components/ReleaseList"
 import { ReleaseSync } from "@/components/ReleaseSync"
 import { Count, Flag, Line, Part, Regenerate, Shown, Switch } from "@/components/fields"
 import { socketFault } from "@/components/ports"
-import { footer, label, primary, secondary } from "@/components/styles"
+import { label, primary, secondary } from "@/components/styles"
 import { bytes } from "@/format"
 import { useText } from "@/i18n"
 import type { TextKey } from "@/i18n"
@@ -226,7 +228,7 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
             value={draft.token}
             placeholder={saved.source === address ? "••••••••" : ""}
             onChange={(token) => set({ token: token.trim() })}
-            fault={tokenMissing && draft.address.length > 0 ? t("clientUpdates.tokenNeeded") : ""}
+            fault={tokenMissing ? t("clientUpdates.tokenNeeded") : ""}
           />
 
           <div className="flex flex-wrap items-end gap-3 pb-0.5">
@@ -298,7 +300,7 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
 
       {refused !== null && (
         <div role="alert" className="text-sm text-alarm">
-          {t(refused)}
+          <ValidationMessage>{t(refused)}</ValidationMessage>
           {problem && <AdminDetails text={t(problem)} />}
         </div>
       )}
@@ -309,7 +311,7 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
         </div>
       )}
 
-      <div className={footer}>
+      <FormFooter>
         <button type="button" className={secondary} disabled={kept === null || save.isPending} onClick={drop}>
           {t("settings.cancel")}
         </button>
@@ -321,7 +323,7 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
         >
           {t("settings.save")}
         </button>
-      </div>
+      </FormFooter>
     </div>
   )
 }
@@ -333,7 +335,7 @@ function ServiceLine({ settings, checking }: { settings: Settings; checking: boo
     const denied = settings.addressFault === "the service did not take the token"
     return (
       <div role="alert" className="min-w-0 pb-2 text-sm text-alarm">
-        {t(denied ? "clientUpdates.denied" : "clientUpdates.silent")} {checking && <CheckSpinner />}
+        <ValidationMessage>{t(denied ? "clientUpdates.denied" : "clientUpdates.silent")}</ValidationMessage> {checking && <CheckSpinner />}
         {!denied && <AdminDetails text={t("clientUpdates.remoteAdmin")} />}
       </div>
     )

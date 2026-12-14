@@ -1,3 +1,5 @@
+import { FieldError, ValidationMessage } from "@/components/FormValidation"
+import { FormFooter } from "@/components/FormFooter"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useLayoutEffect, useState } from "react"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
@@ -22,7 +24,7 @@ import { HeadActions } from "@/components/Section"
 import { clientItems, presetItems, proxyItems } from "@/components/members"
 import { ResolverTrouble } from "@/components/ResolverTrouble"
 import { troubleOf } from "@/components/trouble"
-import { danger, field, footer, label, primary, secondary } from "@/components/styles"
+import { danger, field, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import type { Text } from "@/i18n"
 import { same } from "@/store/draftSlice"
@@ -166,6 +168,7 @@ export function TemplateForm({
         ) : (
           <Line
             id="template-name"
+            fault={edited && !draft.name.trim() ? t("error.interfaceNameEmpty") : ""}
             caption={t("templates.name")}
             value={draft.name}
             onChange={(name) => put({ name })}
@@ -226,6 +229,7 @@ export function TemplateForm({
           <TemplateDnsField id="template-geo-dns" choice={draft.routingDns.default}
                             links={links} onChange={dnsDefault} disabled={routesByName} />
         </div>
+        {missingGeoDns && <div className="sm:col-span-2"><FieldError>{t("validation.geoDns")}</FieldError></div>}
         <div className="sm:col-span-2">
           <div className="flex items-baseline justify-between gap-3">
             <label className={label} htmlFor="template-entries">
@@ -236,7 +240,7 @@ export function TemplateForm({
                 <span className="text-muted">{count(t, total)}</span>
                 {total !== null && total > slowAt && (
                   <span className={heavy ? "text-alarm" : "text-warn"}>
-                    {t(heavy ? "templates.addressesTooMany" : "templates.addressesSlow")}
+                    <ValidationMessage active={heavy} field>{t(heavy ? "templates.addressesTooMany" : "templates.addressesSlow")}</ValidationMessage>
                   </span>
                 )}
               </div>
@@ -353,9 +357,7 @@ export function TemplateForm({
       </fieldset>
       {routesByName && readOnly && <ResolverTrouble trouble={troubleOf(resolver)} />}
 
-      {error !== null && error !== undefined && <div className="text-sm text-alarm"><RequestProblem error={error} /></div>}
-
-      <div className={footer}>
+      <FormFooter error={error}>
         {activity ? (
           <span role="status" className={`inline-flex items-center gap-2 ${primary}`}>
             <Spinner />
@@ -389,7 +391,7 @@ export function TemplateForm({
         </button>
         </>)}
         </>}
-      </div>
+      </FormFooter>
     </div>
   )
 }

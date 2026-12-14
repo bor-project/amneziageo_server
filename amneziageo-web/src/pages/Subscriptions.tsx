@@ -1,3 +1,4 @@
+import { FormFooter } from "@/components/FormFooter"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { useEditorExit } from "@/components/EditorExit"
@@ -15,7 +16,7 @@ import { KeepQuestion, PortNote } from "@/components/PortNote"
 import { Count, Flag, Line, Multi, Part, Pick, Switch } from "@/components/fields"
 import { manual, useOpening } from "@/components/opening"
 import { socketFault } from "@/components/ports"
-import { footer, label, primary, secondary } from "@/components/styles"
+import { label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import type { TextKey } from "@/i18n"
 import { holds } from "@/store/authSlice"
@@ -270,9 +271,7 @@ function Editor({ settings, may }: { settings: Subscription; may: boolean }) {
         </Part>
       )}
 
-      {refused !== null && <div className="text-sm text-alarm"><RequestProblem word={refused} /></div>}
-
-      <div className={footer}>
+      <FormFooter word={refused}>
         <button
           type="button"
           className={secondary}
@@ -289,7 +288,7 @@ function Editor({ settings, may }: { settings: Subscription; may: boolean }) {
         >
           {t("settings.save")}
         </button>
-      </div>
+      </FormFooter>
 
       {asking && (
         <KeepQuestion

@@ -1,4 +1,5 @@
-import { RequestProblem } from "@/components/RequestProblem"
+import { FieldError } from "@/components/FormValidation"
+import { FormFooter } from "@/components/FormFooter"
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
@@ -14,7 +15,7 @@ import { connectionCaption, connectionRoot, connectionsOf } from "@/components/o
 import { Line, ListLine, Part, Switch } from "@/components/fields"
 import { WayUse } from "@/components/Holders"
 import { wayTo } from "@/components/members"
-import { danger, field, footer, label, primary, quiet, secondary } from "@/components/styles"
+import { danger, field, label, primary, quiet, secondary } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
 import { same } from "@/store/draftSlice"
 
@@ -88,6 +89,7 @@ export function BalancerForm({
 
         <Line
           id="balancer-name"
+          fault={edited && !draft.name ? t("error.interfaceNameEmpty") : ""}
           caption={t("balancers.name")}
           value={draft.name}
           onChange={(name) => put({ name })}
@@ -174,21 +176,18 @@ export function BalancerForm({
               </div>
             )}
           </div>
+          {edited && !draft.members.length && <FieldError>{t("error.noMembers")}</FieldError>}
         </div>
       </Part>
 
       <Part title={t("tab.dns")}>
         <div className="sm:col-span-2"><ListLine id="balancer-dns" caption={<>{t("routing.balancerDns")}<span className="mt-1 block font-normal">{t("balancers.dnsHint")}</span></>} value={draft.dns} onChange={(dns) => put({ dns })} /></div>
-        <div className="sm:col-span-2"><DnsPolicyView policy={policy} /></div>
+        {draft.members.length > 0 && <div className="sm:col-span-2"><DnsPolicyView policy={policy} /></div>}
       </Part>
 
       {self !== undefined && <WayUse name={self} ruleLinks={draft.ruleLinks} onRuleLinks={(ruleLinks) => put({ ruleLinks })} />}
 
-      {error !== null && error !== undefined && (
-        <div className="text-sm text-alarm"><RequestProblem error={error} /></div>
-      )}
-
-      <div className={footer}>
+      <FormFooter error={error}>
         {onRemove !== undefined && (
           <button type="button" onClick={onRemove} className={`mr-auto ${danger}`}>
             {t("balancers.remove")}
@@ -205,7 +204,7 @@ export function BalancerForm({
         >
           {pending ? t("balancers.busy") : t("balancers.save")}
         </button>
-      </div>
+      </FormFooter>
       {prompt}
     </div>
   )

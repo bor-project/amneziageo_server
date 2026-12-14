@@ -1,3 +1,4 @@
+import { ValidationMessage } from "@/components/FormValidation"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useEffect, useRef } from "react"
 import { useLocation } from "react-router-dom"
@@ -50,7 +51,7 @@ export function TunnelFirewallAccess({
       {open.isError && <div role="alert" className="text-sm text-alarm"><RequestProblem error={open.error} /></div>}
       {status.isError && (
         <div role="alert" className="text-sm text-alarm">
-          {t("ports.tunnelCheckFailed")} <button type="button" className="text-brand-ink hover:underline"
+          <ValidationMessage>{t("ports.tunnelCheckFailed")}</ValidationMessage> <button type="button" className="text-brand-ink hover:underline"
             disabled={status.isFetching} onClick={() => void status.refetch()}>{t("ports.retry")}</button>
         </div>
       )}

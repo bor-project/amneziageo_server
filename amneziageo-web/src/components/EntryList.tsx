@@ -1,3 +1,4 @@
+import { FieldError } from "@/components/FormValidation"
 import { useState } from "react"
 import type { ClipboardEvent, KeyboardEvent, ReactNode } from "react"
 import { useGeoEntries, useGeoKeys } from "@/api/geo"
@@ -22,6 +23,8 @@ export function EntryList({
   standIns = false,
   apps = false,
   routing = false,
+  requiredMessage,
+  edited,
   manual = false,
   rowControl,
 }: {
@@ -33,6 +36,8 @@ export function EntryList({
   standIns?: boolean
   apps?: boolean
   routing?: boolean
+  requiredMessage?: string
+  edited?: boolean
   manual?: boolean
   rowControl?: (entry: string) => ReactNode
 }) {
@@ -43,6 +48,7 @@ export function EntryList({
   const [open, setOpen] = useState<string | null>(null)
   const [refused, setRefused] = useState<string[]>([])
   const query = text.trim().toLowerCase()
+  const issue = refused.length > 0 ? t("templates.notAccepted") : (edited || query) ? requiredMessage : undefined
   const read = manual ? templateEntry : routing ? routeTarget : (one: string) => entry(one, apps)
   const keyOf = (one: string) => routing ? one.toLowerCase() : one
   const listed = new Set(value.map(keyOf))
@@ -132,6 +138,8 @@ export function EntryList({
       <div className="relative">
         <input
           id={id}
+          aria-invalid={issue ? true : undefined}
+          aria-describedby={issue ? `${id}-error` : undefined}
           value={text}
           placeholder={placeholder}
           onChange={(e) => {
@@ -168,9 +176,7 @@ export function EntryList({
         )}
       </div>
 
-      {refused.length > 0 && (
-        <div className="mt-1 text-xs text-alarm">{t("templates.notAccepted")}</div>
-      )}
+      {issue && <FieldError id={`${id}-error`}>{issue}</FieldError>}
 
       {value.length > 0 && (
         <div className="mt-2 max-h-72 overflow-y-auto rounded border border-line">

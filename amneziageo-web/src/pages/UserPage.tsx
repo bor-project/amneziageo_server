@@ -1,4 +1,5 @@
-import { RequestProblem } from "@/components/RequestProblem"
+import { FieldError } from "@/components/FormValidation"
+import { FormFooter } from "@/components/FormFooter"
 import { useState } from "react"
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
 import { useRoles } from "@/api/roles"
@@ -6,7 +7,7 @@ import { fresh, useAddUser, useChangeUser, useUsers } from "@/api/users"
 import { useTail } from "@/components/crumbs"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import { Flag, Line, Part, Pick, Regenerate, Switch } from "@/components/fields"
-import { danger, field, footer, label, primary, secondary } from "@/components/styles"
+import { danger, field, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { useSpot } from "@/store/spots"
 
@@ -71,7 +72,7 @@ function NewUser() {
       <EditorClose onClose={() => navigate(back)} pending={add.isPending} />
       {prompt}
       <Part title={t("users.partMain")}>
-        <Line id="new-name" caption={t("users.name")} value={name} onChange={setName} />
+        <Line id="new-name" fault={edited && !name.trim() ? t("error.interfaceNameEmpty") : ""} caption={t("users.name")} value={name} onChange={setName} />
 
         <Line id="new-display" caption={t("users.displayName")} value={displayName} onChange={setDisplayName} />
 
@@ -94,7 +95,10 @@ function NewUser() {
           <div />
         )}
 
-        <Secret id="new-password" value={password} onChange={setPassword} />
+        <div>
+          <Secret id="new-password" value={password} onChange={setPassword} />
+          {edited && !password && <FieldError>{t("validation.password")}</FieldError>}
+        </div>
 
         <div className="flex flex-wrap items-center gap-6 sm:col-span-2">
           <Flag id="new-must-change" caption={t("users.mustChange")} value={mustChange} onChange={setMustChange} />
@@ -117,9 +121,7 @@ function NewUser() {
         )}
       </Part>
 
-      {add.error !== null && <div className="text-sm text-alarm"><RequestProblem error={add.error} /></div>}
-
-      <div className={footer}>
+      <FormFooter error={add.error}>
         <button type="button" onClick={cancel} disabled={!edited || add.isPending} className={secondary}>
           {t("users.cancel")}
         </button>
@@ -131,7 +133,7 @@ function NewUser() {
         >
           {add.isPending ? t("users.busy") : t("users.save")}
         </button>
-      </div>
+      </FormFooter>
     </div>
   )
 }
@@ -238,9 +240,7 @@ function HeldUser({ name }: { name: string }) {
         )}
       </Part>
 
-      {change.error !== null && <div className="text-sm text-alarm"><RequestProblem error={change.error} /></div>}
-
-      <div className={footer}>
+      <FormFooter error={change.error}>
         <button
           type="button"
           onClick={() => navigate(`/settings/users/${name}/delete`)}
@@ -264,7 +264,7 @@ function HeldUser({ name }: { name: string }) {
         >
           {change.isPending ? t("users.busy") : t("users.save")}
         </button>
-      </div>
+      </FormFooter>
     </div>
   )
 }

@@ -1,4 +1,5 @@
-import { RequestProblem } from "@/components/RequestProblem"
+import { FieldError } from "@/components/FormValidation"
+import { FormFooter } from "@/components/FormFooter"
 import { useState } from "react"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
@@ -10,7 +11,7 @@ import { dnsChoice, dnsChosen, dnsPresets } from "@/components/dnsPolicy"
 import type { DnsChoice } from "@/components/dnsPolicy"
 import { EffectiveDns } from "@/components/EffectiveDns"
 import { Line, ListArea, Part, Pick } from "@/components/fields"
-import { danger, footer, primary, secondary } from "@/components/styles"
+import { danger, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { same } from "@/store/draftSlice"
 
@@ -44,8 +45,9 @@ export function RuleForm({ start, self, returning, pending, error, onSave, onCan
     <EditorClose onClose={onClose} pending={pending} />
     {prompt}
     <Part title={t("routing.addressSet")}>
-      <Line id="rule-name" caption={t("rules.name")} value={draft.name} onChange={(name) => put({ name })} wide />
+      <Line id="rule-name" fault={edited && !draft.name.trim() ? t("error.interfaceNameEmpty") : ""} caption={t("rules.name")} value={draft.name} onChange={(name) => put({ name })} wide />
       <div className="sm:col-span-2"><ListArea id="rule-targets" caption={t("rules.targets")} value={draft.targets} onChange={(targets) => put({ targets })} /></div>
+      {edited && !hasTargets && <FieldError>{t("error.emptyAddresses")}</FieldError>}
     </Part>
     <Part title={t("tab.dns")}>
       <div className="sm:col-span-2"><Pick id="rule-dns-mode" caption={t("tab.dns")} value={choice} onChange={(value) => { setChoice(value as DnsChoice); put(dnsChosen(draft, value as DnsChoice)) }}>
@@ -59,6 +61,7 @@ export function RuleForm({ start, self, returning, pending, error, onSave, onCan
         {Object.entries(draft.dnsMembers).map(([name, servers]) => <ListArea key={name} id={`rule-member-dns-${name}`} caption={name}
           value={servers} onChange={(dns) => put({ dnsMembers: { ...draft.dnsMembers, [name]: dns } })} />)}
       </div>}
+      {!hasDns && <FieldError>{t("routing.dnsNeeded")}</FieldError>}
       <div className="sm:col-span-2 border-t border-line pt-4">
         <h3 className="mb-3 text-sm font-semibold">{t("routing.addressUsage")}</h3>
         {returning && <div className="grid gap-2 border-b border-line py-3 text-sm sm:grid-cols-2">
@@ -72,13 +75,12 @@ export function RuleForm({ start, self, returning, pending, error, onSave, onCan
         {uses.length === 0 && returning === undefined && <div className="text-sm text-muted">{t("routing.addressUnused")}</div>}
       </div>
     </Part>
-    {error != null && <div className="text-sm text-alarm"><RequestProblem error={error} /></div>}
-    <div className={footer}>
+    <FormFooter error={error}>
       {onRemove && <button type="button" className={`mr-auto ${danger}`} onClick={onRemove}>{t("rules.remove")}</button>}
       <button type="button" className={secondary} onClick={onCancel} disabled={!edited || pending}>{t("rules.cancel")}</button>
       <button type="button" className={primary} onClick={() => onSave(draft, leave)} disabled={!edited || pending || draft.name.trim() === "" || !hasTargets || !hasDns}>
         {t(pending ? "rules.busy" : "rules.save")}
       </button>
-    </div>
+    </FormFooter>
   </div>
 }

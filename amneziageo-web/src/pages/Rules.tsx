@@ -1,3 +1,4 @@
+import { InlineValidation } from "@/components/FormValidation"
 import { RequestProblem } from "@/components/RequestProblem"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { useFailure } from "@/api/failure"
@@ -53,7 +54,7 @@ export function Rules() {
           {uses.length > 0 && <div className="mt-3 border-t border-line pt-1">
             {uses.map((entry) => <div key={entry.id} className="grid gap-2 py-2 text-sm sm:grid-cols-2">
               <Link to={`/routing/rules/${entry.id}/edit`} className="text-brand-ink">{entry.name}</Link>
-              <EffectiveDns rule={one} entry={entry} />
+              <InlineValidation><EffectiveDns rule={one} entry={entry} /></InlineValidation>
             </div>)}
           </div>}
           {uses.length === 0 && <div className="mt-3 text-xs text-muted">{t("routing.addressUnused")}</div>}

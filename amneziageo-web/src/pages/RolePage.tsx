@@ -1,4 +1,4 @@
-import { RequestProblem } from "@/components/RequestProblem"
+import { FormFooter } from "@/components/FormFooter"
 import { useState } from "react"
 import { Navigate, useNavigate, useParams } from "react-router-dom"
 import { useApiTokens } from "@/api/apiTokens"
@@ -8,7 +8,7 @@ import { useTail } from "@/components/crumbs"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import { Line, LinkLine, Links, Part } from "@/components/fields"
 import { tokenItems, userItems } from "@/components/members"
-import { danger, footer, label, primary, secondary } from "@/components/styles"
+import { danger, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import type { TextKey } from "@/i18n"
 import { same } from "@/store/draftSlice"
@@ -59,7 +59,7 @@ function NewRole() {
       <EditorClose onClose={() => navigate(back)} pending={add.isPending} />
       {prompt}
       <Part title={t("roles.partMain")}>
-        <Line id="new-role-name" caption={t("roles.name")} value={name} onChange={setName} />
+        <Line id="new-role-name" fault={edited && !name.trim() ? t("error.interfaceNameEmpty") : ""} caption={t("roles.name")} value={name} onChange={setName} />
         <Line id="new-role-title" caption={t("roles.label")} value={title} onChange={setTitle} />
         <Rights all={catalog.data?.scopes ?? []} held={held} onChange={setHeld} />
       </Part>
@@ -76,9 +76,7 @@ function NewRole() {
         </div>
       </Part>
 
-      {add.error !== null && <div className="text-sm text-alarm"><RequestProblem error={add.error} /></div>}
-
-      <div className={footer}>
+      <FormFooter error={add.error}>
         <button type="button" onClick={cancel} disabled={!edited || add.isPending} className={secondary}>
           {t("roles.cancel")}
         </button>
@@ -90,7 +88,7 @@ function NewRole() {
         >
           {add.isPending ? t("roles.busy") : t("roles.save")}
         </button>
-      </div>
+      </FormFooter>
     </div>
   )
 }
@@ -181,9 +179,7 @@ function HeldRole({ name }: { name: string }) {
         </div>
       </Part>
 
-      {change.error !== null && <div className="text-sm text-alarm"><RequestProblem error={change.error} /></div>}
-
-      <div className={footer}>
+      <FormFooter error={change.error}>
         {!builtin && (
           <button
             type="button"
@@ -209,7 +205,7 @@ function HeldRole({ name }: { name: string }) {
         >
           {change.isPending ? t("roles.busy") : t("roles.save")}
         </button>
-      </div>
+      </FormFooter>
     </div>
   )
 }

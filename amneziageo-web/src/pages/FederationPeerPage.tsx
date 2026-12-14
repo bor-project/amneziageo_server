@@ -1,3 +1,4 @@
+import { FormFooter } from "@/components/FormFooter"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useRef, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
@@ -21,7 +22,7 @@ import { PeerFields, PeerRow } from "@/components/FederationServiceResult"
 import { copyText } from "@/qr"
 import { selectText } from "@/select"
 import { Glyph } from "@/components/Glyph"
-import { card, danger, footer, primary, secondary, toolRisky } from "@/components/styles"
+import { card, danger, primary, secondary, toolRisky } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
 import { useAppSelector } from "@/store/hooks"
@@ -164,12 +165,11 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
       own={!!editor.edit?.roles.find((one) => one.role === section.role)?.own}
       companion={section.role === "subscriptions" ? subscriptions[1] : undefined}
       pending={pending || editor.stale} setDraft={editor.update} />)}
-    {!editor.saving && (editor.stale || editor.issue || failure) && <div role="alert" className="text-sm text-alarm">
-      {failure?.partial && <p>{t("federation.partialSave")}</p>}
-      {failure?.section && <strong>{t(sectionTitle(failure.section))} </strong>}
-      {t(editor.stale ? "federation.policyChanged" : editor.issue ?? complaint(failure?.error))}
-    </div>}
-    <div className={footer}>
+    <FormFooter message={!editor.saving && (editor.stale || editor.issue || failure) ? [
+      failure?.partial && t("federation.partialSave"),
+      failure?.section && t(sectionTitle(failure.section)),
+      t(editor.stale ? "federation.policyChanged" : editor.issue ?? complaint(failure?.error)),
+    ].filter(Boolean).join(" ") : undefined}>
       <button type="button" className={`mr-auto self-center ${toolRisky}`} disabled={pending || editor.dirty}
         onClick={() => {
           change.reset()
@@ -184,7 +184,7 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
           {t(editor.saving === "replicas" ? "federation.savingReplicas" : editor.saving ? "federation.savingPolicy" : "outbounds.save")}
         </button>
       </>}
-    </div>
+    </FormFooter>
     {prompt}
     {editor.confirm && <ConfirmChanges editor={editor} address={peer.address} />}
     {!editor.saving && editor.created.length > 0 && <ReplicaLinks created={editor.created} onClose={() => editor.setCreated([])} />}

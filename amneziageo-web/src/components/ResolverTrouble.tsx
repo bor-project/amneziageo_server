@@ -1,3 +1,4 @@
+import { ValidationMessage } from "@/components/FormValidation"
 import { Link } from "react-router-dom"
 import { scopes } from "@/api/scopes"
 import { AdminDetails } from "@/components/AdminDetails"
@@ -27,7 +28,7 @@ export function ResolverTrouble({ trouble }: { trouble: Trouble | null }) {
 
   return (
     <div role="alert" className="mt-2 rounded-md border border-alarm-line bg-alarm-soft px-3 py-2 text-xs leading-relaxed wrap-anywhere text-alarm">
-      {cause} {edit ? step : t("dns.askAdmin")}
+      <ValidationMessage>{[cause, edit ? step : t("dns.askAdmin")].join(" ")}</ValidationMessage>
       {edit && <Link className="ml-1 text-brand-ink hover:underline" to="/routing/dns">{t("routing.dnsTool")}</Link>}
       <AdminDetails text={[cause, details, t("dns.routeVerify")].join("\n")}>
         {trouble.kind === "off" && <CopyCommand command="sudo amneziageo-server dns on" />}

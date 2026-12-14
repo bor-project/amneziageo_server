@@ -1,3 +1,4 @@
+import { ValidationMessage } from "@/components/FormValidation"
 import { CheckSpinner } from "@/components/CheckSpinner"
 import { useState } from "react"
 import type { MouseEvent, ReactNode } from "react"
@@ -117,7 +118,7 @@ export function DnsNotes({
                 {said.rows.length > 0 ? <DnsMark findings={[one]} view={view} /> : <LevelIcon level={one.level} />}
               </span>
             )}
-            <span className="min-w-0 whitespace-normal wrap-anywhere">{said.text} {checking && one.level !== "hint" && <CheckSpinner />}</span>
+            <span className="min-w-0 whitespace-normal wrap-anywhere"><ValidationMessage active={one.level === "error"}>{said.text}</ValidationMessage> {checking && one.level !== "hint" && <CheckSpinner />}</span>
           </div>
         )
       })}
