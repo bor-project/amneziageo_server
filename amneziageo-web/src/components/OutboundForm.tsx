@@ -13,7 +13,7 @@ import { WayUse } from "@/components/Holders"
 import { ObfuscationFields } from "@/components/Obfuscation"
 import { headerProtectionMtu } from "@/components/headerProtection"
 import { Count, Flag, Line, ListLine, Part, Pick, Switch } from "@/components/fields"
-import { danger, field, footer, label, primary, secondary } from "@/components/styles"
+import { danger, field, footer, footerAlert, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { same } from "@/store/draftSlice"
 
@@ -356,12 +356,10 @@ export function OutboundForm({
         </Part>
       )}
 
-
-      {error !== null && error !== undefined && (
-        <div className="text-sm text-alarm">{tunnelFault(t, error)}</div>
-      )}
-
       <div className={footer}>
+        {error !== null && error !== undefined && (
+          <div role="alert" className={footerAlert}>{tunnelFault(t, error)}</div>
+        )}
         {onRemove !== undefined && (
           <button type="button" onClick={onRemove} className={`mr-auto ${danger}`}>
             {t("outbounds.remove")}
