@@ -1,3 +1,4 @@
+import { ValidationMessage } from "@/components/FormValidation"
 import type { StoreStatus } from "@/api/clientUpdates"
 import { AdminDetails } from "@/components/AdminDetails"
 import { note } from "@/components/styles"
@@ -11,7 +12,7 @@ export function ReleaseStorage({ status }: { status: StoreStatus }) {
   if (!status.writable) {
     return (
       <div role="alert" className="mt-1 text-xs text-alarm">
-        {t("clientUpdates.readOnly")}
+        <ValidationMessage>{t("clientUpdates.readOnly")}</ValidationMessage>
         <AdminDetails text={t("clientUpdates.storageAdmin")} />
       </div>
     )

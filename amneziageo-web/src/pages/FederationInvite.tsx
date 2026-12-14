@@ -1,3 +1,5 @@
+import { FieldError } from "@/components/FormValidation"
+import { FormFooter } from "@/components/FormFooter"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useRef, useState } from "react"
 import type { FormEvent } from "react"
@@ -6,7 +8,7 @@ import { createInvitation, useFederationRoles } from "@/api/federation"
 import type { RoleDirection } from "@/api/federation"
 import { useTail } from "@/components/crumbs"
 import { FederationRoleFields, LocalServerAddress } from "@/components/FederationRoleFields"
-import { card, field, footer, label, primary, secondary } from "@/components/styles"
+import { card, field, label, primary, secondary } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
 import { useServerEntry } from "@/components/useServerEntry"
 
@@ -63,12 +65,12 @@ export function FederationInvite() {
           <span>{t("federation.expires", { at: new Date(created.expiresAt).toLocaleString(language) })}</span>
         </div>
       </div>
-      <div className={footer}>
+      <FormFooter>
         <button type="button" className={secondary} onClick={() => void copy()} aria-live="polite">
           {t(copied ? "apiTokens.copied" : "apiTokens.copy")}
         </button>
         <Link to={back} className={primary}>{t("apiTokens.done")}</Link>
-      </div>
+      </FormFooter>
     </div>
   }
 
@@ -80,13 +82,13 @@ export function FederationInvite() {
       {available.data && <FederationRoleFields disabled={pending}
         offered={offered}
         roles={roles} onChange={setRoles} />}
+      {available.isSuccess && !roles.length && (choice !== null || address !== document.baseURI) && <FieldError>{t("validation.services")}</FieldError>}
     </div>
-    {error !== null && <div role="alert" className="text-sm text-alarm"><RequestProblem error={error} /></div>}
-    <div className={footer}>
+    <FormFooter error={error}>
       <Link to={back} className={secondary}>{t("apiTokens.cancel")}</Link>
       <button type="submit" className={primary} disabled={pending || roles.length === 0 || !available.isSuccess}>
         {t(pending ? "federation.creating" : "federation.createInvitation")}
       </button>
-    </div>
+    </FormFooter>
   </form>
 }

@@ -1,3 +1,4 @@
+import { FormFooter } from "@/components/FormFooter"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
@@ -20,7 +21,7 @@ import { Count, Flag, Help, Line, Multi, Part, Pick } from "@/components/fields"
 import { defaultName, defaultProxyName, fillName, fillProxyName, proxyNameKeys, unknownKeys } from "@/components/names"
 import { manual, useOpening } from "@/components/opening"
 import { socketFault } from "@/components/ports"
-import { footer, label, primary, secondary } from "@/components/styles"
+import { label, primary, secondary } from "@/components/styles"
 import { languageNames, useText } from "@/i18n"
 import type { TextKey } from "@/i18n"
 import { holds } from "@/store/authSlice"
@@ -342,9 +343,7 @@ function Editor({ settings, may, managesUpdates, part }: { settings: Panel; may:
         </>
       )}
 
-      {fault !== null && <div className="text-sm text-alarm"><RequestProblem word={fault} /></div>}
-
-      <div className={footer}>
+      <FormFooter word={fault}>
         <button
           type="button"
           className={secondary}
@@ -362,7 +361,7 @@ function Editor({ settings, may, managesUpdates, part }: { settings: Panel; may:
         >
           {t("settings.save")}
         </button>
-      </div>
+      </FormFooter>
 
       {asking && (
         <KeepQuestion

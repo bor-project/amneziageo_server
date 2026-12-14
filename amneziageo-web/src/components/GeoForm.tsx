@@ -1,10 +1,10 @@
-import { RequestProblem } from "@/components/RequestProblem"
+import { FormFooter } from "@/components/FormFooter"
 import { useState } from "react"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
 import type { GeoKind, GeoSourceDraft } from "@/api/geo"
 import { Line, Part, Switch } from "@/components/fields"
-import { danger, field, footer, label, primary, secondary } from "@/components/styles"
+import { danger, field, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { same } from "@/store/draftSlice"
 
@@ -48,7 +48,7 @@ export function GeoForm({
           />
         </div>
 
-        <Line id="geo-name" caption={t("geo.name")} value={draft.name} onChange={(name) => put({ name })} />
+        <Line id="geo-name" fault={edited && !draft.name ? t("error.interfaceNameEmpty") : ""} caption={t("geo.name")} value={draft.name} onChange={(name) => put({ name })} />
 
         <div>
           <label className={label} htmlFor="geo-kind">
@@ -65,14 +65,10 @@ export function GeoForm({
           </select>
         </div>
 
-        <Line id="geo-url" caption={t("geo.url")} value={draft.url} onChange={(url) => put({ url })} wide />
+        <Line id="geo-url" fault={edited && !draft.url ? t("validation.geoUrl") : ""} caption={t("geo.url")} value={draft.url} onChange={(url) => put({ url })} wide />
       </Part>
 
-      {error !== null && error !== undefined && (
-        <div className="text-sm text-alarm"><RequestProblem error={error} /></div>
-      )}
-
-      <div className={footer}>
+      <FormFooter error={error}>
         {onRemove !== undefined && (
           <button type="button" onClick={onRemove} className={`mr-auto ${danger}`}>
             {t("geo.remove")}
@@ -89,7 +85,7 @@ export function GeoForm({
         >
           {pending ? t("geo.busy") : t("geo.save")}
         </button>
-      </div>
+      </FormFooter>
     </div>
   )
 }

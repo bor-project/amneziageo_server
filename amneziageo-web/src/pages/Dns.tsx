@@ -1,3 +1,5 @@
+import { ValidationMessage } from "@/components/FormValidation"
+import { FormFooter } from "@/components/FormFooter"
 import { RequestProblem } from "@/components/RequestProblem"
 import { AdminDetails } from "@/components/AdminDetails"
 import { CheckSpinner } from "@/components/CheckSpinner"
@@ -20,7 +22,7 @@ import { clientsOfWords, clientWords, counted, fewNames, lacksServers, levelOf, 
 import { Box, Count, ListLine, Part, Pick, Shown } from "@/components/fields"
 import { ResolverTrouble } from "@/components/ResolverTrouble"
 import { troubleOf } from "@/components/trouble"
-import { footer, primary, secondary } from "@/components/styles"
+import { primary, secondary } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
 import type { Text, TextKey } from "@/i18n"
 import { holds } from "@/store/authSlice"
@@ -211,10 +213,8 @@ function Editor({ settings, may }: { settings: ResolverSettings; may: boolean })
         <Count id="dns-max" caption={t("dns.maxTtl")} value={draft.maxTtl} onChange={(v) => set({ maxTtl: v })} />
       </Part>
 
-      {fault && <div className="text-sm text-alarm"><RequestProblem word={fault} /></div>}
-
       {may && kept !== null && (
-        <div className={footer}>
+        <FormFooter word={fault}>
           <button type="button" onClick={drop} disabled={save.isPending} className={secondary}>
             {t("dns.cancel")}
           </button>
@@ -226,7 +226,7 @@ function Editor({ settings, may }: { settings: ResolverSettings; may: boolean })
           >
             {t("dns.save")}
           </button>
-        </div>
+        </FormFooter>
       )}
     </>
   )
@@ -274,7 +274,7 @@ function Need({
           title={broken && !on ? t("dnsCheck.offTitle") : undefined}
           everyone={everyone}
         />
-        {broken ? brokenText(t, language, findings) : missedText(t, language, findings)}
+        {broken ? <ValidationMessage>{brokenText(t, language, findings)}</ValidationMessage> : missedText(t, language, findings)}
       </span>
     )
   }

@@ -1,3 +1,5 @@
+import { FieldError } from "@/components/FormValidation"
+import { FormFooter } from "@/components/FormFooter"
 import { RequestDetails, RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { CopyField } from "@/components/CopyField"
@@ -27,7 +29,7 @@ import { DnsOutcome, DnsPick, DnsServers } from "@/components/DnsField"
 import { choiceKey, lacksServers } from "@/components/dnsWords"
 import { Line, LinkLine, Links, Part, Pick, Regenerate, Switch } from "@/components/fields"
 import { few, names, proxyItems, ruleItems } from "@/components/members"
-import { danger, field, footer, footerAlert, label, primary, secondary } from "@/components/styles"
+import { danger, field, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import type { Text } from "@/i18n"
 import { randomId, randomKey } from "@/keys"
@@ -204,6 +206,8 @@ export function ClientForm({
             ))}
           </Pick>
 
+          {edited && draft.configId === 0 && <FieldError>{t("validation.clientConfig")}</FieldError>}
+          {moving && draft.isEnabled && config && !config.isEnabled && <FieldError>{t("validation.clientEnabledConfig")}</FieldError>}
           {draft.configId > 0 && (
             <div className="mt-1 flex justify-end">
               <Link to={`/interfaces/${draft.configId}/edit`} className="text-sm text-brand-ink hover:text-brand-lit">
@@ -218,7 +222,7 @@ export function ClientForm({
           caption={t("clients.name")}
           value={draft.name}
           onChange={(name) => put({ name })}
-          fault={clash ? t("error.clientNameTaken") : ""}
+          fault={clash ? t("error.clientNameTaken") : edited && !draft.name.trim() ? t("error.interfaceNameEmpty") : ""}
         />
 
         <Line
@@ -247,7 +251,7 @@ export function ClientForm({
         )}
 
         {legacy ? (
-          <Line id="client-address" caption={t("clients.address")} value={listed} onChange={setText} wide />
+          <Line id="client-address" caption={t("clients.address")} value={listed} onChange={setText} wide fault={edited && parts(listed).length === 0 ? t("error.badClientAddress") : ""} />
         ) : (
           <div className="sm:col-span-2">
             <label className={label} htmlFor="client-address">
@@ -271,7 +275,10 @@ export function ClientForm({
               </div>
               {derived.length > 0 && <span className="truncate text-sm text-muted">{derived}</span>}
             </div>
-            {problem.length > 0 && <div className="mt-1 text-xs text-alarm">{problem}</div>}
+            {problem && <FieldError>{problem}</FieldError>}
+            {edited && config && (spans.length === 0 || !automatic && !whole) && (
+              <FieldError>{t(spans.length === 0 || number === null ? "error.clientAddressUnavailable" : "validation.clientNumber")}</FieldError>
+            )}
           </div>
         )}
 
@@ -378,6 +385,7 @@ export function ClientForm({
           faults={limits.faults}
           readOnly={limitsLoading}
         />
+        {draft.templateId !== null && templates.error !== null && <div className="text-sm text-alarm sm:col-span-2"><RequestProblem error={templates.error} /></div>}
         {draft.templateId === null && defaults.error !== null && <div className="text-sm text-alarm sm:col-span-2"><RequestProblem error={defaults.error} /></div>}
         {!limitsOn && (
           <Line
@@ -415,12 +423,8 @@ export function ClientForm({
         </div>
       </Part>
 
-      <div className={footer}>
-        {(accessFault || error !== null && error !== undefined) && (
-          <div role="alert" className={footerAlert}>{error !== null && error !== undefined ? tunnelFault(t, error) : t("inbound.notApplied")}
-            <RequestDetails error={error} code={accessFault && !error ? "inbound-access-not-applied" : undefined} />
-          </div>
-        )}
+      <FormFooter message={error != null ? tunnelFault(t, error) : accessFault ? t("inbound.notApplied") : undefined}
+        details={<RequestDetails error={error} code={accessFault && !error ? "inbound-access-not-applied" : undefined} />}>
         {onRemove !== undefined && (
           <button type="button" onClick={onRemove} className={`mr-auto ${danger}`}>
             {t("clients.remove")}
@@ -446,7 +450,7 @@ export function ClientForm({
         >
           {pending ? t("clients.busy") : t("clients.save")}
         </button>
-      </div>
+      </FormFooter>
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import { ValidationMessage } from "@/components/FormValidation"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import type { Inbound } from "@/api/clients"
@@ -241,7 +242,7 @@ function Statistics({ id, state }: { id: number; state: ClientInformation["stati
         {custom && <div className="mb-4 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:max-w-xl">
           <div className="min-w-0"><label className={label} htmlFor="client-statistics-from">{t("access.from")}</label><input id="client-statistics-from" type="datetime-local" value={since} onChange={(event) => setSince(event.target.value)} aria-invalid={!valid} className={`mt-1 w-full min-w-0 ${fieldBox}`} /></div>
           <div className="min-w-0"><label className={label} htmlFor="client-statistics-to">{t("access.to")}</label><input id="client-statistics-to" type="datetime-local" value={until} onChange={(event) => setUntil(event.target.value)} aria-invalid={!valid} className={`mt-1 w-full min-w-0 ${fieldBox}`} /></div>
-          {!valid && <div role="alert" className="text-sm text-alarm sm:col-span-2">{t("clientInfo.invalidPeriod")}</div>}
+          {!valid && <div role="alert" className="text-sm text-alarm sm:col-span-2"><ValidationMessage field>{t("clientInfo.invalidPeriod")}</ValidationMessage></div>}
         </div>}
         <Facts>
           <Fact title={t("clientInfo.collection")}>{t(enabled === null ? "clientInfo.unavailable" : enabled ? "clientInfo.enabled" : "clientInfo.disabled")}</Fact>

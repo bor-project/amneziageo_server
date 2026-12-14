@@ -54,6 +54,7 @@ export function RouteTest() {
       <form onSubmit={ask} className={`grid grid-cols-1 gap-3.5 p-4.5 sm:grid-cols-2 lg:grid-cols-6 ${card}`}>
         <Line
           id="test-target"
+          fault={question !== start && !question.target.trim() ? t("error.badTestTarget") : ""}
           caption={t("test.target")}
           value={question.target}
           onChange={(target) => put({ target })}

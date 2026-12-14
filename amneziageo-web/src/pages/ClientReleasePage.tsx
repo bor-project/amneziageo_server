@@ -1,3 +1,5 @@
+import { FieldError, ValidationMessage } from "@/components/FormValidation"
+import { FormFooter } from "@/components/FormFooter"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useRef, useState } from "react"
 import type { ReactNode } from "react"
@@ -25,7 +27,7 @@ import { useFailure } from "@/api/failure"
 import { useTail } from "@/components/crumbs"
 import { useEditorExit } from "@/components/EditorExit"
 import { Line, Part, Pick, Shown } from "@/components/fields"
-import { card, fieldBox, footer, primary, quiet, secondary } from "@/components/styles"
+import { card, fieldBox, primary, quiet, secondary } from "@/components/styles"
 import { bytes } from "@/format"
 import { useText } from "@/i18n"
 import type { Text } from "@/i18n"
@@ -234,7 +236,7 @@ function ReleaseForm({ held }: { held: ReleaseDetails | null }) {
             value={version}
             placeholder="1.10.16.0"
             onChange={(value) => setVersion(value.trim())}
-            fault={version.length > 0 && !typed ? t("releases.badVersion") : ""}
+            fault={edited && !typed ? t("releases.badVersion") : ""}
           />
         ) : (
           <Shown id="release-version" caption={t("releases.version")} value={made.release.version} />
@@ -326,16 +328,15 @@ function ReleaseForm({ held }: { held: ReleaseDetails | null }) {
 
       {!first && archivePart}
 
-      {fault !== null && <div className="text-sm text-alarm">{fault}</div>}
-
-      <div className={footer}>
+      {made === null && typed && !chosen && <FieldError>{t("validation.releaseFiles")}</FieldError>}
+      <FormFooter message={fault ?? undefined}>
         <button type="button" className={secondary} disabled={busy || !edited} onClick={() => restore(made)}>
           {t("settings.cancel")}
         </button>
         <button type="button" className={primary} disabled={!ready} onClick={() => void confirm()}>
           {busy ? t("releases.busy") : t("releases.confirm")}
         </button>
-      </div>
+      </FormFooter>
     </div>
   )
 }
@@ -402,7 +403,7 @@ function State({
   }
 
   if (wrong !== null) {
-    return <span className="text-alarm">{`✗ ${wrong}`}</span>
+    return <span className="text-alarm"><ValidationMessage field>{wrong}</ValidationMessage></span>
   }
 
   if (gone !== null) {

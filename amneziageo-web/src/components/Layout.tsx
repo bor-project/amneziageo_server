@@ -1,3 +1,4 @@
+import { FormValidation } from "@/components/FormValidation"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useQuery } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
@@ -167,7 +168,7 @@ export function Layout() {
 
           <main className="flex flex-1 flex-col p-5">
             <div className={`page-fill mx-auto flex w-full min-w-0 flex-1 flex-col ${pathname === "/clients" ? "" : "max-w-[1240px]"}`}>
-              <AvailablePage />
+              <FormValidation><AvailablePage /></FormValidation>
             </div>
           </main>
         </div>

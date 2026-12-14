@@ -1,3 +1,4 @@
+import { ValidationMessage } from "@/components/FormValidation"
 import { RequestProblem } from "@/components/RequestProblem"
 import { CheckSpinner } from "@/components/CheckSpinner"
 import { AdminDetails } from "@/components/AdminDetails"
@@ -59,7 +60,7 @@ export function PortNote({
   if (!able || (owner === null && onStage === undefined)) {
     return (
       <div className="mt-1 text-xs wrap-anywhere text-alarm">
-        {t("ports.manual")} {t("admin.send")} {checking && <CheckSpinner />}
+        <ValidationMessage>{[t("ports.manual"), t("admin.send")].join(" ")}</ValidationMessage> {checking && <CheckSpinner />}
         <AdminDetails text={manual.text}><CopyCommand command={manual.command} /></AdminDetails>
       </div>
     )
@@ -67,7 +68,7 @@ export function PortNote({
 
   return (
     <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-alarm">
-      <span>{t("ports.closed", { port })} {checking && <CheckSpinner />}</span>
+      <span><ValidationMessage>{t("ports.closed", { port })}</ValidationMessage> {checking && <CheckSpinner />}</span>
       {owner !== null ? (
         <button type="button" disabled={open.isPending} onClick={() => open.mutate(owner)} className={button}>
           {open.isPending ? t("ports.opening") : t("ports.open")}

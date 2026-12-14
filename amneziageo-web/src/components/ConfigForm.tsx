@@ -1,3 +1,5 @@
+import { FieldError, ValidationMessage } from "@/components/FormValidation"
+import { FormFooter } from "@/components/FormFooter"
 import { RequestDetails } from "@/components/RequestProblem"
 import { useRef, useState } from "react"
 import { TunnelFirewallAccess } from "@/components/TunnelFirewallAccess"
@@ -28,7 +30,7 @@ import { Count, Flag, Hinted, Line, LinkLine, Links, ListLine, Part, Regenerate,
 import { clientItems, few, names, ruleItems } from "@/components/members"
 import { manual, useOpening } from "@/components/opening"
 import { pathFault, portFault, usePathHolders, useServicesHolders, useSocketHolders } from "@/components/ports"
-import { danger, field, footer, footerAlert, label, primary, secondary } from "@/components/styles"
+import { danger, field, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import type { Text } from "@/i18n"
 import { holds } from "@/store/authSlice"
@@ -332,6 +334,7 @@ export function ConfigForm({
             )
           }
         />
+        {socket && <FieldError>{socket}</FieldError>}
         {draft.isEnabled && (
           <TunnelFirewallAccess id={self} owner={owner} available={able} managed={opened} staged={staged} onStage={setOpening} />
         )}
@@ -459,7 +462,7 @@ export function ConfigForm({
         </div>
         {amnezia && <ObfuscationFields key={obfuscationRevision} id="config" cover={draft.obfuscation} onChange={twist} profile={profile} />}
         {!amnezia && isPlainObfuscation(draft.obfuscation) && fresh.error !== null && fresh.error !== undefined && (
-          <div className="text-sm text-alarm sm:col-span-2">{failure(t, fresh.error)}</div>
+          <div className="text-sm text-alarm sm:col-span-2"><ValidationMessage>{failure(t, fresh.error)}</ValidationMessage></div>
         )}
         {self !== undefined && twisted && (
           <div className="text-xs text-alarm sm:col-span-2">{t("configs.obfuscationWarning")}</div>
@@ -491,15 +494,12 @@ export function ConfigForm({
             </button>
           </div>
           {read.error !== null && read.error !== undefined && (
-            <div className="text-sm text-alarm sm:col-span-2">{tunnelFault(t, read.error)}</div>
+            <div className="text-sm text-alarm sm:col-span-2"><ValidationMessage>{tunnelFault(t, read.error)}</ValidationMessage></div>
           )}
         </Part>
       )}
 
-      <div className={footer}>
-        {said.length > 0 && proxy.length === 0 && (
-          <div role="alert" className={footerAlert}>{said}<RequestDetails error={error} code={faultOf} /></div>
-        )}
+      <FormFooter message={said} details={<RequestDetails error={error} code={faultOf} />}>
         {onRemove !== undefined && (
           <button type="button" onClick={onRemove} className={`mr-auto ${danger}`}>
             {t("configs.remove")}
@@ -511,7 +511,7 @@ export function ConfigForm({
         <button type="button" onClick={save} disabled={!ready} className={primary}>
           {pending ? t("configs.busy") : t("configs.save")}
         </button>
-      </div>
+      </FormFooter>
 
       {asking && (
         <KeepQuestion

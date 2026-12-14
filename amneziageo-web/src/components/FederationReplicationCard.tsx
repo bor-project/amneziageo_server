@@ -1,3 +1,4 @@
+import { ValidationMessage } from "@/components/FormValidation"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useId, useRef, useState } from "react"
 import type { FederationReplication } from "@/api/federation"
@@ -62,7 +63,7 @@ export function FederationReplicationCard(props: Copy & {
   const ready = copies.every((one) => !!one.current)
   if (ready && role === "subscriptions") {
     const aligned = alignSubscriptions(copies.map((one) => one.current!))
-    if (!aligned) { return <p role="alert" className="text-sm text-alarm">{t("federation.replicaChanged")}</p> }
+    if (!aligned) { return <p role="alert" className="text-sm text-alarm"><ValidationMessage>{t("federation.replicaChanged")}</ValidationMessage></p> }
     return <SubscriptionTree title={t(title)} own={own} sources={copies.map((one, index) => ({
       current: aligned[index], edit: initial(one), limit: one.limit,
     }))} sending={sending} pending={pending} setDraft={setDraft} />

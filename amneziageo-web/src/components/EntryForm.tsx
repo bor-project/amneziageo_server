@@ -1,4 +1,6 @@
-import { RequestProblem } from "@/components/RequestProblem"
+import { FieldError } from "@/components/FormValidation"
+import { missingDns, targetIssue, transportScoped } from "@/components/entryValidation"
+import { FormFooter } from "@/components/FormFooter"
 import { useState } from "react"
 import { Dialog } from "@/components/Dialog"
 import { LinkedProxy } from "@/components/LinkedProxy"
@@ -18,7 +20,7 @@ import { Line, Links, ListArea, ListLine, Multi, Part, Pick, Switch } from "@/co
 import { Move } from "@/components/Move"
 import { connectionCaption, connectionRoot, connectionsOf } from "@/components/outboundConnections"
 import { clientTo, configTo, wayTo } from "@/components/members"
-import { danger, footer, label, primary, secondary } from "@/components/styles"
+import { danger, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { same } from "@/store/draftSlice"
 
@@ -47,13 +49,13 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
   const [draft, setDraft] = useState(resume ?? start)
   const [resetOpen, setResetOpen] = useState(false)
   const [pickedWay, setPickedWay] = useState<Way>("server")
-  const [any, setAny] = useState(() => (resume !== undefined || start.name.length > 0) && (resume ?? start).criterion?.targets.length === 0)
+  const initialAny = start.name.length > 0 && start.criterion?.targets.length === 0
+  const [any, setAny] = useState(resume ? resume.criterion?.targets.length === 0 : initialAny)
   const criterion = draft.criterion
   const fresh = start.name.length === 0
   const form = criterion === undefined || !any ? draft : { ...draft, criterion: { ...criterion, targets: [] } }
-  const edited = !same(form, start)
+  const edited = any !== initialAny || !same(form, start)
   const { leave, prompt } = useEditorExit(edited, pending)
-  const storedWildcard = !fresh && start.criterion?.targets.length === 0 && !hasScope(start)
   const way = draft.action !== "out" ? draft.action
     : draft.outbound.length === 0 ? pickedWay
     : balancers.some((one) => one.name === draft.outbound) ? "balancer" : "server"
@@ -98,12 +100,9 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
   }
 
   const name = draft.name.trim() || addressNames[0] || draft.outbound || t("rules.actionDirect")
-  const hasTarget = isDefault || (criterion === undefined ? draft.ruleIds.length > 0 : any
-    ? hasScope(draft) || storedWildcard
-    : criterion.targets.length > 0)
-  const hasDns = criterion?.dnsMode !== "custom" || draft.action === "block" || criterion.dns.length > 0
-    || Object.values(criterion.dnsMembers).some((one) => one.length > 0)
-  const maySave = edited && !pending && hasTarget && hasDns && (draft.action !== "out" || draft.outbound.length > 0)
+  const target = targetIssue(draft, start, isDefault, any)
+  const missingRoute = draft.action === "out" && draft.outbound.length === 0
+  const maySave = edited && !pending && target === null && !missingDns(draft) && !missingRoute
   const connection = way === "server" ? outbounds.find((one) => one.name === draft.outbound && one.kind !== "local") : undefined
   const linked = connection === undefined ? undefined : connectionRoot(connection, outbounds)
   const connections = linked === undefined ? [] : connectionsOf(linked, outbounds)
@@ -123,10 +122,11 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
           <option value="selected">{t("routing.selectedAddresses")}</option>
           <option value="any">{t("routing.anyAddress")}</option>
         </Pick>
+        {any && target && <div className="sm:col-span-2"><FieldError>{t(target)}</FieldError></div>}
         {!any && <div className="min-w-0 sm:col-span-2">
           <label className={label} htmlFor="entry-targets">{t("rules.targets")}</label>
           <div className="mt-1">
-            <EntryList id="entry-targets" value={criterion.targets} placeholder="" routing
+            <EntryList id="entry-targets" value={criterion.targets} placeholder="" routing requiredMessage={target ? t(target) : undefined} edited={edited}
               onChange={(targets) => put({ criterion: { ...criterion, targets } })} />
           </div>
         </div>}
@@ -137,6 +137,7 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
           <Links id="entry-rules" value={draft.ruleIds.map(String)}
             items={rules.map((one) => ({ key: String(one.id), name: one.name }))}
             placeholder={t("rules.pick")} onChange={(ids) => put({ ruleIds: ids.map(Number) })} />
+          {edited && target && <FieldError>{t(target)}</FieldError>}
           {selected.length > 0 && <div className="mt-4 border-t border-line">{selected.map((one, at) =>
             <div key={one.id} className="grid gap-2 border-b border-line py-3 text-sm last:border-b-0 sm:grid-cols-2">
               <div className="flex items-center justify-between gap-3">
@@ -201,20 +202,20 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
           {t(next === undefined ? "action.add" : "action.goTo")}
         </button>}
       </div>}
+      {missingRoute && <div className="sm:col-span-2"><FieldError>{t(way === "balancer" ? "routing.balancerNeeded" : "routing.serverNeeded")}</FieldError></div>}
       {connection && <div className="sm:col-span-2"><LinkedProxy outbound={connection} value={draft.proxyChoice}
         onChange={(proxyChoice) => put({ proxyChoice })} /></div>}
     </Part>
 
     {criterion !== undefined && <CriterionDns criterion={criterion} entry={draft} isDefault={isDefault}
       skipRequired={skipRequired} onChange={(criterion) => put({ criterion })} />}
-    {error != null && <div className="text-sm text-alarm"><RequestProblem error={error} /></div>}
-    <div className={footer}>
+    <FormFooter error={error}>
       {onReset && <button type="button" className={`mr-auto ${secondary}`} disabled={pending} onClick={() => setResetOpen(true)}>{t("routing.resetRule")}</button>}
       {!isDefault && onRemove && <button type="button" className={`mr-auto ${danger}`} onClick={onRemove}>{t("rules.remove")}</button>}
       <button type="button" className={secondary} onClick={onCancel} disabled={!edited || pending}>{t("rules.cancel")}</button>
       <button type="button" className={primary} onClick={() => onSave({ ...form, name }, leave)}
         disabled={!maySave}>{t(pending ? "rules.busy" : "rules.save")}</button>
-    </div>
+    </FormFooter>
     {resetOpen && onReset && <Dialog title={t("routing.resetRule")} onClose={() => setResetOpen(false)} actions={<>
       <button type="button" className={secondary} disabled={pending} onClick={() => setResetOpen(false)}>{t("rules.cancel")}</button>
       <button type="button" className={primary} disabled={pending}
@@ -222,14 +223,6 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
     </>}>{t("routing.resetRuleQuestion")}</Dialog>}
     {prompt}
   </div>
-}
-
-function hasScope(entry: EntryDraft): boolean {
-  return entry.clients.length > 0 || entry.inbounds.length > 0 || transportScoped(entry)
-}
-
-function transportScoped(entry: EntryDraft): boolean {
-  return entry.protocol !== "any" || entry.ports.length > 0 || entry.sourcePorts.length > 0
 }
 
 function CriterionDns({ criterion, entry, isDefault, skipRequired, onChange }: {
@@ -270,6 +263,7 @@ function CriterionDns({ criterion, entry, isDefault, skipRequired, onChange }: {
     {!block && criterion.dnsMode === "custom" && Object.entries(criterion.dnsMembers).map(([name, servers]) =>
       <ListArea key={name} id={`entry-member-dns-${name}`} caption={name} value={servers}
         onChange={(dns) => onChange({ ...criterion, dnsMembers: { ...criterion.dnsMembers, [name]: dns } })} rows={3} />)}
-    {!block && <div className="sm:col-span-2"><EffectiveDns rule={criterion} entry={entry} /></div>}
+    {missingDns(entry) ? <div className="sm:col-span-2"><FieldError>{t("routing.dnsNeeded")}</FieldError></div>
+      : !block && <div className="sm:col-span-2"><EffectiveDns rule={criterion} entry={entry} /></div>}
   </Part></div>
 }
