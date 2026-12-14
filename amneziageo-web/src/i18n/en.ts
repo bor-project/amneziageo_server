@@ -1037,7 +1037,7 @@ export const en = {
   "subscription.panelCertificate": "The certificate of the panel",
   "subscription.path": "Base path",
   "subscription.updateHours": "Update interval, h",
-  "subscription.title": "Profile title",
+  "subscription.title": "Subscription name",
   "clientUpdates.syncFailedAdmin": "Check linked server availability, the synchronization log and free disk space. Sync again and verify the release list.",
   "clientUpdates.syncConflictAdmin": "Files from the same release differ in size or checksum. Compare them against the original release and verify the sources. Sync again and check for conflicts.",
   "clientUpdates.startAdmin": "Check the update service startup log, port availability, and certificate. Save the settings and verify access to the release list.",
