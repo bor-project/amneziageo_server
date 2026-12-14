@@ -1,3 +1,4 @@
+import { ClientRemove } from "@/pages/ClientRemove"
 import { Navigate, Outlet, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom"
 import { draftOf, useAddClient, useChangeClient, useClientDraft, useClients } from "@/api/clients"
 import type { Client } from "@/api/clients"
@@ -138,7 +139,7 @@ export function ClientSettings() {
       }
       onCancel={() => { change.reset(); restart() }}
       onClose={() => navigate(back)}
-      onRemove={() => navigate(`/clients/${held.id}/delete`)}
+      removal={(controls) => <ClientRemove {...controls} held={held} back={back} />}
     />
   )
 }

@@ -1,13 +1,15 @@
+import { UserRemove } from "@/pages/UserRemove"
 import { FieldError } from "@/components/FormValidation"
 import { FormFooter } from "@/components/FormFooter"
 import { useState } from "react"
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
 import { useRoles } from "@/api/roles"
 import { fresh, useAddUser, useChangeUser, useUsers } from "@/api/users"
+import type { User } from "@/api/users"
 import { useTail } from "@/components/crumbs"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import { Flag, Line, Part, Pick, Regenerate, Switch } from "@/components/fields"
-import { danger, field, label, primary, secondary } from "@/components/styles"
+import { field, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { useSpot } from "@/store/spots"
 
@@ -140,21 +142,9 @@ function NewUser() {
 
 function HeldUser({ name }: { name: string }) {
   const t = useText()
-  const navigate = useNavigate()
   const back = useSpot("/settings/users")
   const users = useUsers(true)
-  const catalog = useRoles()
-  const change = useChangeUser()
   const held = (users.data ?? []).find((one) => one.name === name)
-  const [role, setRole] = useState<string | null>(null)
-  const [enabled, setEnabled] = useState<boolean | null>(null)
-  const [publicKey, setPublicKey] = useState("")
-
-  const picked = role ?? held?.role ?? ""
-  const on = enabled ?? held?.enabled ?? false
-  const edited = held !== undefined && ( picked !== held.role || on !== held.enabled || publicKey.trim().length > 0)
-
-  const { prompt } = useEditorExit(edited, change.isPending)
   useTail([{ label: name }])
 
   if (held === undefined) {
@@ -164,6 +154,25 @@ function HeldUser({ name }: { name: string }) {
       <Navigate to={back} replace />
     )
   }
+
+  return <UserEditor key={name} held={held} back={back} />
+}
+
+function UserEditor({ held, back }: { held: User; back: string }) {
+  const t = useText()
+  const navigate = useNavigate()
+  const { name } = held
+  const catalog = useRoles()
+  const change = useChangeUser()
+  const [role, setRole] = useState<string | null>(null)
+  const [enabled, setEnabled] = useState<boolean | null>(null)
+  const [publicKey, setPublicKey] = useState("")
+
+  const picked = role ?? held.role
+  const on = enabled ?? held.enabled
+  const edited = picked !== held.role || on !== held.enabled || publicKey.trim().length > 0
+
+  const { leave, prompt } = useEditorExit(edited, change.isPending)
 
   async function save() {
     const key = publicKey.trim()
@@ -240,14 +249,8 @@ function HeldUser({ name }: { name: string }) {
         )}
       </Part>
 
-      <FormFooter error={change.error}>
-        <button
-          type="button"
-          onClick={() => navigate(`/settings/users/${name}/delete`)}
-          className={`mr-auto ${danger}`}
-        >
-          {t("users.remove")}
-        </button>
+      <FormFooter error={change.error} leave={leave} busy={change.isPending}
+        removal={(controls) => <UserRemove {...controls} held={held} back={back} />}>
         <button
           type="button"
           onClick={cancel}

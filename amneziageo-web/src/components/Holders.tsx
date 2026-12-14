@@ -7,17 +7,26 @@ import { useRoutingEntries } from "@/api/routingEntries"
 import type { RouteLink, RoutingEntry } from "@/api/routingEntries"
 import { connectionCaption, connectionRoot } from "@/components/outboundConnections"
 import { LinkLine, Links, Part, Pick } from "@/components/fields"
+import type { LinkItem } from "@/components/fields"
 import { balancerItems, gone, ruleItems } from "@/components/members"
 import { label } from "@/components/styles"
 import { useText } from "@/i18n"
+
+export function RemovalLinks({ caption, items }: { caption: string; items: LinkItem[] }) {
+  const t = useText()
+  return <div className="text-[13px] text-muted in-[.form-bar]:truncate">
+    {`${caption}: `}
+    {items.length > 0 ? <LinkLine items={items} /> : t("clients.dash")}
+  </div>
+}
 
 export function RuleLeave({ clients, inbounds }: { clients: string[]; inbounds: string[] }) {
   const t = useText()
   const { left, off } = gone(useRoutingEntries().data ?? [], clients, inbounds)
 
   return <>
-    {left.length > 0 && <div className="text-[13px] text-muted">{`${t("clients.removeRules")}: `}<LinkLine items={ruleItems(left)} /></div>}
-    {off.length > 0 && <div className="text-[13px] text-muted">{`${t("clients.removeRulesOff")}: `}<LinkLine items={ruleItems(off)} /></div>}
+    {left.length > 0 && <RemovalLinks caption={t("clients.removeRules")} items={ruleItems(left)} />}
+    {off.length > 0 && <RemovalLinks caption={t("clients.removeRulesOff")} items={ruleItems(off)} />}
   </>
 }
 
@@ -136,7 +145,7 @@ export function WayHolders({ name }: { name: string }) {
   const groups = (useBalancers().data ?? []).filter((one) => one.members.includes(name))
 
   return <>
-    {entries.length > 0 && <div className="text-[13px] text-muted">{`${t("routing.table")}: `}<LinkLine items={ruleItems(entries)} /></div>}
-    {groups.length > 0 && <div className="text-[13px] text-muted">{`${t("rules.balancers")}: `}<LinkLine items={balancerItems(groups)} /></div>}
+    {entries.length > 0 && <RemovalLinks caption={t("routing.table")} items={ruleItems(entries)} />}
+    {groups.length > 0 && <RemovalLinks caption={t("rules.balancers")} items={balancerItems(groups)} />}
   </>
 }

@@ -1,5 +1,6 @@
 import { FieldError, ValidationMessage } from "@/components/FormValidation"
 import { FormFooter } from "@/components/FormFooter"
+import type { Removal } from "@/components/FormFooter"
 import { useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
@@ -15,7 +16,7 @@ import { WayUse } from "@/components/Holders"
 import { ObfuscationFields } from "@/components/Obfuscation"
 import { headerProtectionMtu } from "@/components/headerProtection"
 import { Count, Flag, Line, ListLine, Part, Pick, Switch } from "@/components/fields"
-import { danger, field, label, primary, secondary } from "@/components/styles"
+import { field, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { same } from "@/store/draftSlice"
 
@@ -29,7 +30,7 @@ export function OutboundForm({
   onApply,
   onCancel,
   onClose,
-  onRemove,
+  removal,
   connections,
   hasProxyToken = false,
 }: {
@@ -42,7 +43,7 @@ export function OutboundForm({
   onApply: (draft: OutboundDraft, leave: EditorNavigation) => Promise<Outbound>
   onCancel: () => void
   onClose: () => void
-  onRemove?: () => void
+  removal?: Removal
   connections?: ReactNode
   hasProxyToken?: boolean
 }) {
@@ -360,12 +361,7 @@ export function OutboundForm({
         </Part>
       )}
 
-      <FormFooter message={error != null ? tunnelFault(t, error) : undefined}>
-        {onRemove !== undefined && (
-          <button type="button" onClick={onRemove} className={`mr-auto ${danger}`}>
-            {t("outbounds.remove")}
-          </button>
-        )}
+      <FormFooter removal={removal} leave={leave} busy={pending || reading} message={error != null ? tunnelFault(t, error) : undefined}>
         <button type="button" onClick={onCancel} disabled={(!edited && text.length === 0) || pending || reading} className={secondary}>
           {t("outbounds.cancel")}
         </button>

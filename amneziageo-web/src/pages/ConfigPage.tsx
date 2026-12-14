@@ -1,3 +1,4 @@
+import { ConfigRemove } from "@/pages/ConfigRemove"
 import { ValidationMessage } from "@/components/FormValidation"
 import { useState } from "react"
 import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom"
@@ -123,7 +124,7 @@ function HeldConfig({ configId }: { configId: number }) {
       }}
       onCancel={() => { change.reset(); preview.reset(); restart() }}
       onClose={() => navigate(back)}
-      onRemove={may ? () => navigate(`/interfaces/${held.id}/delete`) : undefined}
+      removal={may ? (controls) => <ConfigRemove {...controls} held={held} back={back} /> : undefined}
     />
     {proposed && <Dialog title={t("configs.applyChangeTitle")} onClose={() => { if (!change.isPending) setProposed(null) }} actions={<>
       <button className={secondary} disabled={change.isPending} onClick={() => setProposed(null)}>{t("configs.cancel")}</button>

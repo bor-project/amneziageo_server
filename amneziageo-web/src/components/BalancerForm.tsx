@@ -1,5 +1,6 @@
 import { FieldError } from "@/components/FormValidation"
 import { FormFooter } from "@/components/FormFooter"
+import type { Removal } from "@/components/FormFooter"
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
@@ -15,7 +16,7 @@ import { connectionCaption, connectionRoot, connectionsOf } from "@/components/o
 import { Line, ListLine, Part, Switch } from "@/components/fields"
 import { WayUse } from "@/components/Holders"
 import { wayTo } from "@/components/members"
-import { danger, field, label, primary, quiet, secondary } from "@/components/styles"
+import { field, label, primary, quiet, secondary } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
 import { same } from "@/store/draftSlice"
 
@@ -27,7 +28,7 @@ export function BalancerForm({
   onSave,
   onCancel,
   onClose,
-  onRemove,
+  removal,
 }: {
   start: BalancerDraft
   self?: string
@@ -36,7 +37,7 @@ export function BalancerForm({
   onSave: (draft: BalancerDraft, leave: EditorNavigation) => void
   onCancel: () => void
   onClose: () => void
-  onRemove?: () => void
+  removal?: Removal
 }) {
   const t = useText()
   const language = useLanguage()
@@ -187,12 +188,7 @@ export function BalancerForm({
 
       {self !== undefined && <WayUse name={self} ruleLinks={draft.ruleLinks} onRuleLinks={(ruleLinks) => put({ ruleLinks })} />}
 
-      <FormFooter error={error}>
-        {onRemove !== undefined && (
-          <button type="button" onClick={onRemove} className={`mr-auto ${danger}`}>
-            {t("balancers.remove")}
-          </button>
-        )}
+      <FormFooter removal={removal} leave={leave} busy={pending} error={error}>
         <button type="button" onClick={onCancel} disabled={!edited || pending} className={secondary}>
           {t("balancers.cancel")}
         </button>

@@ -1,10 +1,11 @@
 import { FormFooter } from "@/components/FormFooter"
+import type { Removal } from "@/components/FormFooter"
 import { useState } from "react"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
 import type { GeoKind, GeoSourceDraft } from "@/api/geo"
 import { Line, Part, Switch } from "@/components/fields"
-import { danger, field, label, primary, secondary } from "@/components/styles"
+import { field, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { same } from "@/store/draftSlice"
 
@@ -15,7 +16,7 @@ export function GeoForm({
   onSave,
   onCancel,
   onClose,
-  onRemove,
+  removal,
 }: {
   start: GeoSourceDraft
   pending: boolean
@@ -23,7 +24,7 @@ export function GeoForm({
   onSave: (draft: GeoSourceDraft, leave: EditorNavigation) => void
   onCancel: () => void
   onClose: () => void
-  onRemove?: () => void
+  removal?: Removal
 }) {
   const t = useText()
   const [draft, setDraft] = useState(start)
@@ -68,12 +69,7 @@ export function GeoForm({
         <Line id="geo-url" fault={edited && !draft.url ? t("validation.geoUrl") : ""} caption={t("geo.url")} value={draft.url} onChange={(url) => put({ url })} wide />
       </Part>
 
-      <FormFooter error={error}>
-        {onRemove !== undefined && (
-          <button type="button" onClick={onRemove} className={`mr-auto ${danger}`}>
-            {t("geo.remove")}
-          </button>
-        )}
+      <FormFooter removal={removal} leave={leave} busy={pending} error={error}>
         <button type="button" onClick={onCancel} disabled={!edited || pending} className={secondary}>
           {t("geo.cancel")}
         </button>

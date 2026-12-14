@@ -1,3 +1,4 @@
+import { PresetRemove } from "@/pages/PresetRemove"
 import { RequestProblem } from "@/components/RequestProblem"
 import { Navigate, useNavigate, useParams } from "react-router-dom"
 import { draftOf, freshPreset, useAddPreset, useChangePreset, usePresets } from "@/api/presets"
@@ -72,7 +73,7 @@ export function PresetPage() {
         onSave={(draft) => void change.mutateAsync({ id: held.id, draft }).then(restart).catch(() => undefined)}
         onCancel={() => { change.reset(); restart() }}
         onClose={() => navigate(back)}
-        onRemove={() => navigate(`/clients/presets/${held.id}/delete`)}
+        removal={(controls) => <PresetRemove {...controls} held={held} back={back} />}
       />
     </div>
   )

@@ -1,9 +1,9 @@
 import { ValidationMessage } from "@/components/FormValidation"
-import { FormFooter } from "@/components/FormFooter"
-import { RequestProblem } from "@/components/RequestProblem"
+import { ConfirmRemoval, FormFooter } from "@/components/FormFooter"
+import type { RemovalControls } from "@/components/FormFooter"
 import { useState } from "react"
 import axios from "axios"
-import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
+import { Navigate, useNavigate, useParams } from "react-router-dom"
 import { complaint } from "@/api/auth"
 import { usePanel } from "@/api/panel"
 import { useProxies, useProxyDraft, useRemoveProxy, useSaveProxy } from "@/api/proxies"
@@ -16,7 +16,7 @@ import type { ProxyField } from "@/components/proxyValidation"
 import { KeepQuestion } from "@/components/PortNote"
 import { useTail } from "@/components/crumbs"
 import { EditorClose, useEditorExit, useEditorRevision } from "@/components/EditorExit"
-import { danger, field, label, note, primary, secondary } from "@/components/styles"
+import { field, label, note, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import type { TextKey } from "@/i18n"
 import { same } from "@/store/draftSlice"
@@ -148,8 +148,8 @@ function ProxyForm({ start, restart }: { start: TransportProxy; restart: () => v
       <Line id="proxy-server-name" preview={t("proxies.help.serverName")} caption={t("proxies.serverName")} value={draft.serverName} fault={fault("serverName")} onChange={(serverName) => put({ serverName })} />
       <Line id="proxy-pin" preview={t("proxies.help.pin")} caption={t("proxies.pin")} value={draft.pin} fault={fault("pin")} onChange={(pin) => put({ pin })} />
     </Part>
-    <FormFooter error={server?.field ? null : save.error}>
-      {start.id > 0 && <Link to={`/proxies/${start.id}/delete`} className={`mr-auto ${danger}`}>{t("geo.remove")}</Link>}
+    <FormFooter error={server?.field ? null : save.error} leave={leave} busy={save.isPending}
+      removal={start.id > 0 ? (controls) => <ProxyRemove {...controls} held={start} back={back} /> : undefined}>
       <button type="button" className={secondary} disabled={!edited || save.isPending} onClick={() => { save.reset(); restart() }}>{t("geo.cancel")}</button>
       <button type="button" className={primary} disabled={!edited || !valid || save.isPending} onClick={() => start.opened && (start.listenPort || start.port) !== listenPort ? setAsking(true) : send()}>{t("geo.save")}</button>
     </FormFooter>
@@ -158,21 +158,10 @@ function ProxyForm({ start, restart }: { start: TransportProxy; restart: () => v
   </div>
 }
 
-export function ProxyRemove() {
+function ProxyRemove({ held, back, cancel, removed }: RemovalControls & { held: TransportProxy; back: string }) {
   const t = useText()
-  const { proxyId } = useParams()
-  const all = useProxies()
-  const held = all.data?.find((one) => one.id === Number(proxyId))
   const remove = useRemoveProxy()
-  const navigate = useNavigate()
-  const back = useSpot("/proxies")
-  useTail([{ label: held?.name ?? "", to: `/proxies/${proxyId}/edit` }, { label: t("geo.remove") }])
-  if (held === undefined) { return all.isPending ? null : <Navigate to={back} replace /> }
-  return <div className="mt-4 flex flex-col gap-4">
-    <h2 className="text-[22px] font-semibold">{t("proxies.remove", { name: held.displayName || held.name })}</h2>
-    {remove.error !== null && <div className="text-sm text-alarm"><RequestProblem error={remove.error} /></div>}
-    <div className="flex justify-end gap-2"><Link className={secondary} to={back}>{t("action.backToList")}</Link>
-      <button type="button" className={danger} disabled={remove.isPending} onClick={() => void remove.mutateAsync(held.id).then(() => navigate(back))}>{t("geo.remove")}</button>
-    </div>
-  </div>
+
+  return <ConfirmRemoval title={t("proxies.remove", { name: held.displayName || held.name })} mutation={remove} onCancel={cancel}
+    target={held.id} onSuccess={() => removed(back)} />
 }

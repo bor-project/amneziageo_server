@@ -1,4 +1,5 @@
 import { FormFooter } from "@/components/FormFooter"
+import type { Removal } from "@/components/FormFooter"
 import { useState } from "react"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
@@ -10,7 +11,7 @@ import { EntryList } from "@/components/EntryList"
 import { Flag, Hinted, Line, Links, Part } from "@/components/fields"
 import { templateItems } from "@/components/members"
 import { reachOf, reachWarnings } from "@/components/presetReach"
-import { danger, label, primary, secondary } from "@/components/styles"
+import { label, primary, secondary } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
 import type { TextKey } from "@/i18n"
 import { same } from "@/store/draftSlice"
@@ -33,7 +34,7 @@ export function PresetForm({
   onSave,
   onCancel,
   onClose,
-  onRemove,
+  removal,
 }: {
   start: PresetDraft
   held?: { uid: string; updatedUtc: string }
@@ -42,7 +43,7 @@ export function PresetForm({
   onSave: (draft: PresetDraft, leave: EditorNavigation) => void
   onCancel: () => void
   onClose: () => void
-  onRemove?: () => void
+  removal?: Removal
 }) {
   const t = useText()
   const language = useLanguage()
@@ -174,12 +175,7 @@ export function PresetForm({
         </div>
       </Part>
 
-      <FormFooter error={error}>
-        {onRemove !== undefined && (
-          <button type="button" onClick={onRemove} className={`mr-auto ${danger}`}>
-            {t("presets.remove")}
-          </button>
-        )}
+      <FormFooter removal={removal} leave={leave} busy={pending} error={error}>
         <button type="button" onClick={onCancel} disabled={!edited || pending} className={secondary}>
           {t("presets.cancel")}
         </button>

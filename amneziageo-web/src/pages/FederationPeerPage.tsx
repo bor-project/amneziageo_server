@@ -1,4 +1,4 @@
-import { FormFooter } from "@/components/FormFooter"
+import { ConfirmRemoval, FormFooter } from "@/components/FormFooter"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useRef, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
@@ -22,7 +22,7 @@ import { PeerFields, PeerRow } from "@/components/FederationServiceResult"
 import { copyText } from "@/qr"
 import { selectText } from "@/select"
 import { Glyph } from "@/components/Glyph"
-import { card, danger, primary, secondary, toolRisky } from "@/components/styles"
+import { card, primary, secondary } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
 import { useAppSelector } from "@/store/hooks"
@@ -65,7 +65,6 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
   const navigate = useNavigate()
   const cache = useQueryClient()
   const installed = useFederationRoles().data ?? []
-  const [removeOpen, setRemoveOpen] = useState(false)
   const { serverId, pairedAt, link } = peer
   const state = federationLinkState(peer)
   const checkPending = useRef(false)
@@ -117,7 +116,7 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
     <article className={`@container divide-y divide-line ${card}`}>
       <PeerRow title={t("clientInfo.connection")} icon="server">
         <Address address={peer.address} />
-        {!removeOpen && change.error && <p role="alert" className="text-sm text-alarm"><RequestProblem error={change.error} /></p>}
+        {change.variables === "check" && change.error && <p role="alert" className="text-sm text-alarm"><RequestProblem error={change.error} /></p>}
         <PeerFields>
           <div>
             <div className="flex min-h-5 flex-wrap items-center justify-between gap-x-2 text-xs text-muted">
@@ -165,16 +164,19 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
       own={!!editor.edit?.roles.find((one) => one.role === section.role)?.own}
       companion={section.role === "subscriptions" ? subscriptions[1] : undefined}
       pending={pending || editor.stale} setDraft={editor.update} />)}
-    <FormFooter message={!editor.saving && (editor.stale || editor.issue || failure) ? [
-      failure?.partial && t("federation.partialSave"),
-      failure?.section && t(sectionTitle(failure.section)),
-      t(editor.stale ? "federation.policyChanged" : editor.issue ?? complaint(failure?.error)),
-    ].filter(Boolean).join(" ") : undefined}>
-      <button type="button" className={`mr-auto self-center ${toolRisky}`} disabled={pending || editor.dirty}
-        onClick={() => {
-          change.reset()
-          setRemoveOpen(true)
-        }}>{t("federation.remove")}</button>
+    <FormFooter removeLabel="federation.remove" busy={pending || editor.dirty}
+      removal={({ cancel }) => <ConfirmRemoval title={t("federation.confirmRemove")}
+        mutation={{ ...change, error: change.variables === "remove" ? change.error : null }}
+        disabled={editor.dirty || !!editor.saving} target="remove"
+        onCancel={() => { change.reset(); cancel() }}>
+        <p className="break-all">{peer.address}</p>
+        {peer.roles.length > 1 && <p>{t("federation.removeAll")}</p>}
+      </ConfirmRemoval>}
+      message={!editor.saving && (editor.stale || editor.issue || failure) ? [
+        failure?.partial && t("federation.partialSave"),
+        failure?.section && t(sectionTitle(failure.section)),
+        t(editor.stale ? "federation.policyChanged" : editor.issue ?? complaint(failure?.error)),
+      ].filter(Boolean).join(" ") : undefined}>
       {(policy || editor.dirty) && <>
         <button type="button" className={secondary} disabled={pending || !editor.dirty}
           onClick={editor.reset}>{t("apiTokens.cancel")}</button>
@@ -188,20 +190,6 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
     {prompt}
     {editor.confirm && <ConfirmChanges editor={editor} address={peer.address} />}
     {!editor.saving && editor.created.length > 0 && <ReplicaLinks created={editor.created} onClose={() => editor.setCreated([])} />}
-    {removeOpen && <Dialog title={t("federation.confirmRemove")} onClose={() => {
-      if (!pending) { change.reset(); setRemoveOpen(false) }
-    }} actions={<>
-      <button type="button" className={secondary} disabled={pending} onClick={() => { change.reset(); setRemoveOpen(false) }}>
-        {t("apiTokens.cancel")}
-      </button>
-      <button type="button" className={danger} disabled={pending} onClick={() => change.mutate("remove")}>
-        {t(pending ? "federation.removing" : "outbounds.remove")}
-      </button>
-    </>}>
-      <p className="break-all">{peer.address}</p>
-      {peer.roles.length > 1 && <p className="mt-2">{t("federation.removeAll")}</p>}
-      {change.error && <p role="alert" className="mt-2 text-alarm"><RequestProblem error={change.error} /></p>}
-    </Dialog>}
   </div>
 }
 

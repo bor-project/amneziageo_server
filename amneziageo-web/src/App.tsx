@@ -27,17 +27,14 @@ import { About, AboutContent } from "@/pages/About"
 import { AboutText } from "@/pages/AboutText"
 import { Accounts } from "@/pages/Accounts"
 import { BalancerPage } from "@/pages/BalancerPage"
-import { BalancerRemove } from "@/pages/BalancerRemove"
 import { ClientExport, ClientInformation, ClientSettings, ClientStart, ClientView, NewClient } from "@/pages/ClientPage"
 import { ClientReleasePage } from "@/pages/ClientReleasePage"
 import { ClientReleaseRemove } from "@/pages/ClientReleaseRemove"
 import { ClientUpdates } from "@/pages/ClientUpdates"
-import { ClientRemove } from "@/pages/ClientRemove"
 import { ClientsRemove } from "@/pages/ClientsRemove"
 import { Clients } from "@/pages/Clients"
 import { ComponentPage } from "@/pages/ComponentPage"
 import { ConfigPage } from "@/pages/ConfigPage"
-import { ConfigRemove } from "@/pages/ConfigRemove"
 import { Configs } from "@/pages/Configs"
 import { Dashboard } from "@/pages/Dashboard"
 import { DefaultTemplate } from "@/pages/DefaultTemplate"
@@ -45,39 +42,31 @@ import { Diagnostics } from "@/pages/Diagnostics"
 import { Dns } from "@/pages/Dns"
 import { Geo } from "@/pages/Geo"
 import { GeoPage } from "@/pages/GeoPage"
-import { GeoRemove } from "@/pages/GeoRemove"
 import { Login } from "@/pages/Login"
 import { OwnPassword } from "@/pages/OwnPassword"
 import { OutboundPage } from "@/pages/OutboundPage"
-import { OutboundRemove } from "@/pages/OutboundRemove"
 import { Password } from "@/pages/Password"
 import { RolePage } from "@/pages/RolePage"
-import { RoleRemove } from "@/pages/RoleRemove"
 import { RouteTest } from "@/pages/RouteTest"
-import { RuleRemove } from "@/pages/RuleRemove"
 import { Rules } from "@/pages/Rules"
 import { RulePage } from "@/pages/RulePage"
 import { EntryPage } from "@/pages/EntryPage"
-import { EntryRemove } from "@/pages/EntryRemove"
 import { RoutingTable } from "@/pages/RoutingTable"
 import { PresetPage } from "@/pages/PresetPage"
-import { PresetRemove } from "@/pages/PresetRemove"
 import { Presets } from "@/pages/Presets"
 import { Proxies } from "@/pages/Proxies"
-import { ProxyPage, ProxyRemove } from "@/pages/ProxyPage"
+import { ProxyPage } from "@/pages/ProxyPage"
 import { ProxyTokenPage, ProxyTokenRemove } from "@/pages/ProxyTokenPage"
 import { PanelCertificates, PanelNames, PanelServer } from "@/pages/Settings"
 import { Servers } from "@/pages/Servers"
 import { SettingsCatalog } from "@/pages/SettingsCatalog"
 import { Subscriptions } from "@/pages/Subscriptions"
 import { TemplatePage } from "@/pages/TemplatePage"
-import { TemplateRemove } from "@/pages/TemplateRemove"
 import { Templates } from "@/pages/Templates"
 import { TokenPage } from "@/pages/TokenPage"
 import { TokenRemove } from "@/pages/TokenRemove"
 import { UserPage } from "@/pages/UserPage"
 import { UserPassword } from "@/pages/UserPassword"
-import { UserRemove } from "@/pages/UserRemove"
 import { useSpot } from "@/store/spots"
 import { useAppearance } from "@/theme/theme"
 
@@ -110,7 +99,7 @@ const router = createBrowserRouter(
               <Route element={<RequireScope scope={scopes.manageInterfaces} />}>
                 <Route path="new" element={<ConfigPage />} />
                 <Route path=":configId/edit" element={<ConfigPage />} />
-                <Route path=":configId/delete" element={<ConfigRemove />} />
+                <Route path=":configId/delete" element={<RemovalRedirect />} />
               </Route>
             </Route>
             <Route path="clients" element={<Sectioned title="nav.clients" to="/clients" items={clients} tabbed />}>
@@ -123,13 +112,13 @@ const router = createBrowserRouter(
               <Route element={<RequireScope scope={scopes.manageClients} />}>
                 <Route path="new" element={<NewClient />} />
                 <Route path="delete" element={<ClientsRemove />} />
-                <Route path=":clientId/delete" element={<ClientRemove />} />
+                <Route path=":clientId/delete" element={<RemovalRedirect client />} />
                 <Route path="templates/new" element={<TemplatePage />} />
                 <Route path="templates/:templateId/edit" element={<TemplatePage />} />
-                <Route path="templates/:templateId/delete" element={<TemplateRemove />} />
+                <Route path="templates/:templateId/delete" element={<RemovalRedirect />} />
                 <Route path="presets/new" element={<PresetPage />} />
                 <Route path="presets/:presetId/edit" element={<PresetPage />} />
-                <Route path="presets/:presetId/delete" element={<PresetRemove />} />
+                <Route path="presets/:presetId/delete" element={<RemovalRedirect />} />
               </Route>
               <Route path=":clientId" element={<ClientView />}>
                 <Route index element={<ClientStart />} />
@@ -147,7 +136,7 @@ const router = createBrowserRouter(
               <Route element={<RequireScope scope={scopes.manageProxies} />}>
                 <Route path="new" element={<ProxyPage />} />
                 <Route path=":proxyId/edit" element={<ProxyPage />} />
-                <Route path=":proxyId/delete" element={<ProxyRemove />} />
+                <Route path=":proxyId/delete" element={<RemovalRedirect />} />
                 <Route path=":proxyId/tokens/new" element={<ProxyTokenPage />} />
                 <Route path=":proxyId/tokens/:tokenId/delete" element={<ProxyTokenRemove />} />
               </Route>
@@ -160,9 +149,9 @@ const router = createBrowserRouter(
                 <Route path="addresses/new" element={<RulePage />} />
                 <Route path="rules/new" element={<EntryPage />} />
                 <Route path="rules/:entryId/edit" element={<EntryPage />} />
-                <Route path="rules/:entryId/delete" element={<EntryRemove />} />
+                <Route path="rules/:entryId/delete" element={<RemovalRedirect />} />
                 <Route path="addresses/:ruleId/edit" element={<RulePage />} />
-                <Route path="addresses/:ruleId/delete" element={<RuleRemove />} />
+                <Route path="addresses/:ruleId/delete" element={<RemovalRedirect />} />
               </Route>
               <Route path="basic" element={<Navigate to="/routing/rules" replace />} />
               <Route path="test" element={<RouteTest />} />
@@ -184,10 +173,10 @@ const router = createBrowserRouter(
                 <Route path="channels/groups/:balancerId/delete" element={<BalancerLegacy remove />} />
                 <Route path="balancers/new" element={<BalancerPage />} />
                 <Route path="balancers/:balancerId/edit" element={<BalancerPage />} />
-                <Route path="balancers/:balancerId/delete" element={<BalancerRemove />} />
+                <Route path="balancers/:balancerId/delete" element={<RemovalRedirect />} />
                 <Route path="channels/:outboundId/edit" element={<OutboundPage />} />
                 <Route path="channels/:outboundId/connections/new" element={<OutboundPage addingConnection />} />
-                <Route path="channels/:outboundId/delete" element={<OutboundRemove />} />
+                <Route path="channels/:outboundId/delete" element={<RemovalRedirect />} />
               </Route>
               <Route path="dns" element={<Dns />} />
             </Route>
@@ -240,7 +229,7 @@ const router = createBrowserRouter(
               <Route element={<RequireScope scope={scopes.manageRouting} />}>
                 <Route path="geo/new" element={<GeoPage />} />
                 <Route path="geo/:sourceId/edit" element={<GeoPage />} />
-                <Route path="geo/:sourceId/delete" element={<GeoRemove />} />
+                <Route path="geo/:sourceId/delete" element={<RemovalRedirect />} />
               </Route>
             </Route>
             <Route element={<RequireScope scope={scopes.manageAccess} />}>
@@ -251,12 +240,12 @@ const router = createBrowserRouter(
               <Route path="users/new" element={<UserPage />} />
               <Route path="users/roles/new" element={<RolePage />} />
               <Route path="users/roles/:name/edit" element={<RolePage />} />
-              <Route path="users/roles/:name/delete" element={<RoleRemove />} />
+              <Route path="users/roles/:name/delete" element={<RemovalRedirect />} />
               <Route path="users/tokens/new" element={<TokenPage />} />
               <Route path="users/tokens/:tokenId/delete" element={<TokenRemove />} />
               <Route path="users/:name/edit" element={<UserPage />} />
               <Route path="users/:name/password" element={<UserPassword />} />
-              <Route path="users/:name/delete" element={<UserRemove />} />
+              <Route path="users/:name/delete" element={<RemovalRedirect />} />
             </Route>
           </Route>
         </Route>
@@ -322,6 +311,11 @@ function Legacy({ to, services = false }: { to: string; services?: boolean }) {
   const rest = useParams()["*"]
   const query = services ? diagnosticLink(new URLSearchParams(search), "services") : search
   return <Navigate to={to + (rest ? `/${rest}` : "") + query + hash} replace />
+}
+
+function RemovalRedirect({ client = false }: { client?: boolean }) {
+  const { search, hash } = useLocation()
+  return <Navigate to={{ pathname: client ? "../settings" : "../edit", search, hash }} relative="path" replace />
 }
 
 function BalancerLegacy({ remove = false }: { remove?: boolean }) {

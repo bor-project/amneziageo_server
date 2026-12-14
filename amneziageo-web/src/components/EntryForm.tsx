@@ -1,6 +1,7 @@
 import { FieldError } from "@/components/FormValidation"
 import { missingDns, targetIssue, transportScoped } from "@/components/entryValidation"
 import { FormFooter } from "@/components/FormFooter"
+import type { Removal } from "@/components/FormFooter"
 import { useState } from "react"
 import { Dialog } from "@/components/Dialog"
 import { LinkedProxy } from "@/components/LinkedProxy"
@@ -20,13 +21,13 @@ import { Line, Links, ListArea, ListLine, Multi, Part, Pick, Switch } from "@/co
 import { Move } from "@/components/Move"
 import { connectionCaption, connectionRoot, connectionsOf } from "@/components/outboundConnections"
 import { clientTo, configTo, wayTo } from "@/components/members"
-import { danger, label, primary, secondary } from "@/components/styles"
+import { label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { same } from "@/store/draftSlice"
 
 type Way = "direct" | "block" | "server" | "balancer"
 
-export function EntryForm({ start, resume, isDefault = false, pending, error, onSave, onCancel, onClose, onRemove, onReset, onAddresses, onHandling }: {
+export function EntryForm({ start, resume, isDefault = false, pending, error, onSave, onCancel, onClose, removal, onReset, onAddresses, onHandling }: {
   start: EntryDraft
   resume?: EntryDraft
   isDefault?: boolean
@@ -35,7 +36,7 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
   onSave: (draft: EntryDraft, leave: EditorNavigation) => void
   onCancel: () => void
   onClose: () => void
-  onRemove?: () => void
+  removal?: Removal
   onReset?: () => Promise<unknown>
   onAddresses: (draft: EntryDraft, id?: number) => void
   onHandling: (draft: EntryDraft, path: string) => void
@@ -209,9 +210,8 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
 
     {criterion !== undefined && <CriterionDns criterion={criterion} entry={draft} isDefault={isDefault}
       skipRequired={skipRequired} onChange={(criterion) => put({ criterion })} />}
-    <FormFooter error={error}>
+    <FormFooter removal={isDefault ? undefined : removal} leave={leave} busy={pending} error={error}>
       {onReset && <button type="button" className={`mr-auto ${secondary}`} disabled={pending} onClick={() => setResetOpen(true)}>{t("routing.resetRule")}</button>}
-      {!isDefault && onRemove && <button type="button" className={`mr-auto ${danger}`} onClick={onRemove}>{t("rules.remove")}</button>}
       <button type="button" className={secondary} onClick={onCancel} disabled={!edited || pending}>{t("rules.cancel")}</button>
       <button type="button" className={primary} onClick={() => onSave({ ...form, name }, leave)}
         disabled={!maySave}>{t(pending ? "rules.busy" : "rules.save")}</button>
