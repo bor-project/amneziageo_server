@@ -10,11 +10,13 @@ panel.
 | `GET /api/host/boot` | `access:write` | current and next kernels, repair target, reasons, ordered steps and progress. Use `?refresh=true` to recheck |
 | `POST /api/host/boot/repair` | active built-in administrator session with `access:write` and `updates:write` | accepts the exact `target` and `plan` after a fresh check. Returns 202 on start or 409 when busy or changed. API tokens cannot start repair |
 | `GET /api/diagnostics` | `access:write` | the runtime, the system, the kernel release and what `wstunnel --version` prints |
-| `GET /api/diagnostics/log` | `access:write` | up to 500 latest events, newest first. Optional `level` matches one level, `reference` opens one event |
+| `GET /api/diagnostics/log` | `access:write` | up to 500 latest events, newest first. `level` matches one level, `orHigher=true` includes higher levels, `reference` opens one event |
 | `GET /api/diagnostics/log/level` | `access:write` | the minimum level for new journal events |
 | `PUT /api/diagnostics/log/level` | `access:write` | saves and applies a threshold such as `{"minimumLevel":"Warning"}` |
 
-The versions of the panel and of the AmneziaWG module come from `/api/health` and `/api/overview`.
+Open **Settings > Server and services > About** to see component and system versions.
+The panel also links to this information from **About** in the sidebar. VPN address conflicts remain
+in **Diagnostics > Events**. The versions of the panel and of the AmneziaWG module come from `/api/health` and `/api/overview`.
 
 ## The event log
 
@@ -25,8 +27,9 @@ The selection takes effect immediately and survives a restart. Until the first c
 `Logging:LogLevel:Default` (normally `Information`). ASP.NET Core and Entity Framework keep their own
 category filters. Console logging uses the host configuration.
 
-Use the filter next to **Refresh** to see a single level. It searches saved events as well as the latest
-buffered events and returns up to 500 matches. **All levels** restores the latest 500 events across levels.
+**Minimum display level** defaults to **All levels**, including events saved before the recording threshold
+changed. Choose **Warning** to see warnings, errors and critical events. The filter searches saved and
+buffered events and returns up to 500 matches, newest first.
 Filtering leaves the recording threshold and history unchanged. A direct link to an event bypasses the filter.
 
 Successful log cleanups, routine template refreshes and checks of unchanged geo sources use `Trace`.

@@ -75,6 +75,12 @@ public sealed class JournalApiTests : IDisposable
 
         Assert.Equal("scheduled cleanup", Assert.Single(await ReadAsync("?level=Trace").ConfigureAwait(false)).Message);
         Assert.Equal("current warning", Assert.Single(await ReadAsync("?level=Warning").ConfigureAwait(false)).Message);
+        var warnings = await ReadAsync("?level=Warning&orHigher=true").ConfigureAwait(false);
+        Assert.Equal(["current error", "current warning", "early error"], warnings.Select(entry => entry.Message));
+        var information = await ReadAsync("?level=Information&orHigher=true").ConfigureAwait(false);
+        Assert.Equal(JournalDefaults.View, information.Length);
+        Assert.Contains(information, entry => entry.Message == "visible information");
+        Assert.DoesNotContain(information, entry => entry.Level == "Trace");
         var errors = await ReadAsync("?level=Error").ConfigureAwait(false);
         Assert.Equal(["current error", "early error"], errors.Select(entry => entry.Message));
         Assert.Equal("early error", Assert.Single(await ReadAsync($"?reference={reference}&level=Trace").ConfigureAwait(false)).Message);

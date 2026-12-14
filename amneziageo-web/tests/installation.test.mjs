@@ -7,7 +7,7 @@ const hooks = registerHooks({
     return next(specifier === "@/api/scopes" ? new URL("../src/api/scopes.ts", import.meta.url).href : specifier, context)
   },
 })
-const { applicable, here, sections, settings } = await import("../src/components/menu.ts")
+const { applicable, here, sections, settings, settingsBlocks } = await import("../src/components/menu.ts")
 hooks.deregister()
 
 const roles = ["amnezia", "updates", "subscriptions", "proxy"]
@@ -28,11 +28,20 @@ test("only installed roles appear in the sidebar and settings across all 16 inst
     const pages = visible(settings)
     assert.ok(pages.includes("/settings/servers"))
     assert.ok(pages.includes("/settings/diagnostics"))
+    assert.ok(pages.includes("/settings/about"))
     assert.equal(pages.includes("/settings/geo"), installed("amnezia"))
     assert.equal(pages.includes("/settings/names"), installed("amnezia") || installed("proxy"))
     assert.ok(!pages.includes("/settings/services"))
     assert.ok(!pages.some((path) => path.startsWith("/settings/components")))
   }
+})
+
+test("About is a separate entry under Server and services", () => {
+  const group = settingsBlocks.flat().find(({ label }) => label === "settings.serverServices")
+  const about = group.items.find(({ to }) => to === "/settings/about")
+  assert.equal(about.label, "nav.about")
+  assert.equal(about.scope, "access:write")
+  assert.equal(about.or, "state:read")
 })
 
 test("standalone proxy keeps its section without exposing local templates or VPN pages", () => {

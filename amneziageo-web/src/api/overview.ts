@@ -201,11 +201,11 @@ export function useServiceEvents(enabled: boolean) {
   }, [cache, enabled])
 }
 
-export function useOverview(enabled = true) {
+export function useOverview(enabled = true, refetchInterval: number | false = 2000) {
   return useQuery({
     enabled,
     queryKey: ["overview"],
     queryFn: async () => (await client.get<Overview>("/overview")).data,
-    refetchInterval: 2000,
+    refetchInterval,
   })
 }

@@ -18,8 +18,9 @@ export interface JournalEntry {
   fault: string
 }
 
-export function useVersions() {
+export function useVersions(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ["diagnostics"],
     queryFn: async () => (await client.get<Versions>("/diagnostics")).data,
   })
@@ -53,6 +54,8 @@ export function useSaveJournalSettings() {
 export function useJournal(reference: string | null, level: string) {
   return useQuery({
     queryKey: ["diagnostics", "log", reference, level],
-    queryFn: async () => (await client.get<JournalEntry[]>("/diagnostics/log", { params: { reference, level: level || undefined } })).data,
+    queryFn: async () => (await client.get<JournalEntry[]>("/diagnostics/log", {
+      params: level ? { reference, level, orHigher: true } : { reference },
+    })).data,
   })
 }

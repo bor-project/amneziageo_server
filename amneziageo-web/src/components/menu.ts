@@ -111,6 +111,7 @@ export const settingsBlocks: { label: TextKey; items: Item[] }[][] = [
         { to: "/settings/servers", label: "servers.title", icon: "server", scope: scopes.readState },
         { to: "/settings/certificates", label: "tab.certificates", icon: "lock", scope: panelAdmin },
         { to: "/settings/diagnostics", label: "tab.diagnostics", icon: "pulse", scope: scopes.manageAccess, or: scopes.readState },
+        { to: "/settings/about", label: "nav.about", icon: "info", scope: scopes.manageAccess, or: scopes.readState },
       ],
     },
   ],
