@@ -1,3 +1,4 @@
+import { OutboundRemove } from "@/pages/OutboundRemove"
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom"
 import {
   draftOf,
@@ -91,7 +92,6 @@ function NewOutbound({ parentId }: { parentId?: number }) {
 
 function HeldOutbound({ outboundId }: { outboundId: number }) {
   const t = useText()
-  const navigate = useNavigate()
   const list = useSpot("/routing/channels")
   const outbounds = useOutbounds()
   const change = useChangeOutbound()
@@ -158,7 +158,7 @@ function HeldOutbound({ outboundId }: { outboundId: number }) {
         }}
         onCancel={() => { change.reset(); restart() }}
         onClose={() => close({ outbound: held.name })}
-        onRemove={() => navigate(`/routing/channels/${held.id}/delete`)}
+        removal={(controls) => <OutboundRemove {...controls} held={held} back={back} />}
       />
     </div>
   )

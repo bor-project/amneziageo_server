@@ -1,5 +1,6 @@
 import { FieldError } from "@/components/FormValidation"
 import { FormFooter } from "@/components/FormFooter"
+import type { Removal } from "@/components/FormFooter"
 import { useState } from "react"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
@@ -11,11 +12,11 @@ import { dnsChoice, dnsChosen, dnsPresets } from "@/components/dnsPolicy"
 import type { DnsChoice } from "@/components/dnsPolicy"
 import { EffectiveDns } from "@/components/EffectiveDns"
 import { Line, ListArea, Part, Pick } from "@/components/fields"
-import { danger, primary, secondary } from "@/components/styles"
+import { primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { same } from "@/store/draftSlice"
 
-export function RuleForm({ start, self, returning, pending, error, onSave, onCancel, onClose, onRemove }: {
+export function RuleForm({ start, self, returning, pending, error, onSave, onCancel, onClose, removal }: {
   start: TrafficRuleDraft
   self?: number
   returning?: EntryReturn
@@ -24,7 +25,7 @@ export function RuleForm({ start, self, returning, pending, error, onSave, onCan
   onSave: (draft: TrafficRuleDraft, leave: EditorNavigation) => void
   onCancel: () => void
   onClose: () => void
-  onRemove?: () => void
+  removal?: Removal
 }) {
   const t = useText()
   const [draft, setDraft] = useState(start)
@@ -75,8 +76,7 @@ export function RuleForm({ start, self, returning, pending, error, onSave, onCan
         {uses.length === 0 && returning === undefined && <div className="text-sm text-muted">{t("routing.addressUnused")}</div>}
       </div>
     </Part>
-    <FormFooter error={error}>
-      {onRemove && <button type="button" className={`mr-auto ${danger}`} onClick={onRemove}>{t("rules.remove")}</button>}
+    <FormFooter removal={removal} leave={leave} busy={pending} error={error}>
       <button type="button" className={secondary} onClick={onCancel} disabled={!edited || pending}>{t("rules.cancel")}</button>
       <button type="button" className={primary} onClick={() => onSave(draft, leave)} disabled={!edited || pending || draft.name.trim() === "" || !hasTargets || !hasDns}>
         {t(pending ? "rules.busy" : "rules.save")}

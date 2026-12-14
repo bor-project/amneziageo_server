@@ -1,5 +1,6 @@
 import { FieldError } from "@/components/FormValidation"
 import { FormFooter } from "@/components/FormFooter"
+import type { Removal } from "@/components/FormFooter"
 import { RequestDetails, RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { CopyField } from "@/components/CopyField"
@@ -29,7 +30,7 @@ import { DnsOutcome, DnsPick, DnsServers } from "@/components/DnsField"
 import { choiceKey, lacksServers } from "@/components/dnsWords"
 import { Line, LinkLine, Links, Part, Pick, Regenerate, Switch } from "@/components/fields"
 import { few, names, proxyItems, ruleItems } from "@/components/members"
-import { danger, field, label, primary, secondary } from "@/components/styles"
+import { field, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import type { Text } from "@/i18n"
 import { randomId, randomKey } from "@/keys"
@@ -46,7 +47,7 @@ export function ClientForm({
   onSave,
   onCancel,
   onClose,
-  onRemove,
+  removal,
 }: {
   start: ClientDraft
   self?: number
@@ -56,7 +57,7 @@ export function ClientForm({
   onSave: (draft: ClientDraft, leave: EditorNavigation) => void
   onCancel: () => void
   onClose: () => void
-  onRemove?: () => void
+  removal?: Removal
 }) {
   const t = useText()
   const configs = useConfigs().data ?? []
@@ -423,13 +424,8 @@ export function ClientForm({
         </div>
       </Part>
 
-      <FormFooter message={error != null ? tunnelFault(t, error) : accessFault ? t("inbound.notApplied") : undefined}
+      <FormFooter removal={removal} leave={leave} busy={pending} message={error != null ? tunnelFault(t, error) : accessFault ? t("inbound.notApplied") : undefined}
         details={<RequestDetails error={error} code={accessFault && !error ? "inbound-access-not-applied" : undefined} />}>
-        {onRemove !== undefined && (
-          <button type="button" onClick={onRemove} className={`mr-auto ${danger}`}>
-            {t("clients.remove")}
-          </button>
-        )}
         <button type="button" onClick={onCancel} disabled={!edited || pending} className={secondary}>
           {t("clients.cancel")}
         </button>

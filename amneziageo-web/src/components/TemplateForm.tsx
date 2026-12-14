@@ -1,5 +1,6 @@
 import { FieldError, ValidationMessage } from "@/components/FormValidation"
 import { FormFooter } from "@/components/FormFooter"
+import type { Removal } from "@/components/FormFooter"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useLayoutEffect, useState } from "react"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
@@ -24,7 +25,7 @@ import { HeadActions } from "@/components/Section"
 import { clientItems, presetItems, proxyItems } from "@/components/members"
 import { ResolverTrouble } from "@/components/ResolverTrouble"
 import { troubleOf } from "@/components/trouble"
-import { danger, field, label, primary, secondary } from "@/components/styles"
+import { field, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import type { Text } from "@/i18n"
 import { same } from "@/store/draftSlice"
@@ -46,7 +47,7 @@ export function TemplateForm({
   onSave,
   onCancel,
   onClose,
-  onRemove,
+  removal,
   onReset,
   onRefresh,
   onDuplicate,
@@ -60,7 +61,7 @@ export function TemplateForm({
   onSave: (draft: TemplateDraft, leave: EditorNavigation) => void
   onCancel: () => void
   onClose: () => void
-  onRemove?: () => void
+  removal?: Removal
   onReset?: () => void
   onRefresh?: () => void
   onDuplicate?: (leave: EditorNavigation) => void
@@ -357,7 +358,7 @@ export function TemplateForm({
       </fieldset>
       {routesByName && readOnly && <ResolverTrouble trouble={troubleOf(resolver)} />}
 
-      <FormFooter error={error}>
+      <FormFooter removal={readOnly || pending ? undefined : removal} leave={leave} busy={pending} error={error}>
         {activity ? (
           <span role="status" className={`inline-flex items-center gap-2 ${primary}`}>
             <Spinner />
@@ -373,11 +374,6 @@ export function TemplateForm({
           <button type="button" onClick={onClose} className={secondary}>{t("action.backToList")}</button>
         ) : (<>
 
-        {onRemove !== undefined && (
-          <button type="button" onClick={onRemove} className={`mr-auto ${danger}`}>
-            {t("templates.remove")}
-          </button>
-        )}
         <button type="button" onClick={onCancel} disabled={!edited} className={secondary}>
           {t("templates.cancel")}
         </button>

@@ -1,5 +1,6 @@
 import { FieldError, ValidationMessage } from "@/components/FormValidation"
 import { FormFooter } from "@/components/FormFooter"
+import type { Removal } from "@/components/FormFooter"
 import { RequestDetails } from "@/components/RequestProblem"
 import { useRef, useState } from "react"
 import { TunnelFirewallAccess } from "@/components/TunnelFirewallAccess"
@@ -30,7 +31,7 @@ import { Count, Flag, Hinted, Line, LinkLine, Links, ListLine, Part, Regenerate,
 import { clientItems, few, names, ruleItems } from "@/components/members"
 import { manual, useOpening } from "@/components/opening"
 import { pathFault, portFault, usePathHolders, useServicesHolders, useSocketHolders } from "@/components/ports"
-import { danger, field, label, primary, secondary } from "@/components/styles"
+import { field, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import type { Text } from "@/i18n"
 import { holds } from "@/store/authSlice"
@@ -48,7 +49,7 @@ export function ConfigForm({
   onSave,
   onCancel,
   onClose,
-  onRemove,
+  removal,
   importable = false,
 }: {
   start: ConfigDraft
@@ -61,7 +62,7 @@ export function ConfigForm({
   onSave: (draft: ConfigDraft, holding: Holding, leave: EditorNavigation) => void
   onCancel: () => void
   onClose: () => void
-  onRemove?: () => void
+  removal?: Removal
   importable?: boolean
 }) {
   const t = useText()
@@ -499,12 +500,7 @@ export function ConfigForm({
         </Part>
       )}
 
-      <FormFooter message={said} details={<RequestDetails error={error} code={faultOf} />}>
-        {onRemove !== undefined && (
-          <button type="button" onClick={onRemove} className={`mr-auto ${danger}`}>
-            {t("configs.remove")}
-          </button>
-        )}
+      <FormFooter removal={removal} leave={leave} busy={pending || read.isPending || profile.isPending} message={said} details={<RequestDetails error={error} code={faultOf} />}>
         <button type="button" onClick={onCancel} disabled={(!edited && text.length === 0) || pending || read.isPending} className={secondary}>
           {t("configs.cancel")}
         </button>

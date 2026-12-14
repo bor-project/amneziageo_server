@@ -45,7 +45,7 @@ export function FieldError({ children, id }: { children: string; id?: string }) 
   return <div id={id} className="mt-1 text-xs wrap-anywhere text-alarm"><ValidationMessage field>{children}</ValidationMessage></div>
 }
 
-export function ValidationSummary({ message, details }: { message?: string; details?: ReactNode }) {
+export function ValidationSummary({ message, details, hidden }: { message?: string; details?: ReactNode; hidden?: boolean }) {
   const first = useContext(FirstIssue)
   const present = useContext(FooterPresent)
   useLayoutEffect(() => {
@@ -54,7 +54,7 @@ export function ValidationSummary({ message, details }: { message?: string; deta
   }, [present])
 
   const text = first?.field ? first.text : message || first?.text
-  return text ? <Alert text={text} details={text === message ? details : undefined} /> : null
+  return text && !hidden ? <Alert text={text} details={text === message ? details : undefined} /> : null
 }
 
 function Alert({ text, details }: { text: string; details?: ReactNode }) {
