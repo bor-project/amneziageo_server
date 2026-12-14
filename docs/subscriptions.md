@@ -34,7 +34,7 @@ says why. `Cancel` drops what is not saved yet.
 | Base path | what follows the port and goes before the path of a subscription, `/sub/` by default |
 | Certificate | the chain and the key the subscriptions answer under, empty for the certificate of the panel |
 | Update interval | how often a client reads the subscription again, 12 hours by default, 1 to 720 |
-| Profile title | the name a client gives the subscription, empty for the host of its address |
+| Subscription name | The name sent to clients and shown on the subscription page. If left blank, the page shows the host name and the server omits the `Profile-Title` header. |
 
 On the port of the panel the listen addresses of the subscriptions do not count, and their path may not be
 `api`, `assets` or the path of the panel. A port of their own has to be let through the firewall of the host: by the
