@@ -60,13 +60,15 @@ public static class DiagnosticsEndpoints
 
     private static IResult BadLevel() => Results.BadRequest(new Failure("bad-log-level", "Unknown journal level"));
 
-    private static IResult Log(Guid? reference, string? level, PanelJournal journal, JournalRecords records, ILogger<JournalHost> logger)
+    private static IResult Log(Guid? reference, string? level, PanelJournal journal, JournalRecords records,
+        ILogger<JournalHost> logger, bool orHigher = false)
     {
         if (reference is null && string.IsNullOrEmpty(level))
         {
             return Results.Ok(journal.Latest());
         }
 
+        var selected = PanelJournal.Level(level);
         try
         {
             if (reference is { } id)
@@ -75,15 +77,15 @@ public static class DiagnosticsEndpoints
                 return Results.Ok(entry is null ? Array.Empty<JournalEntry>() : new[] { entry });
             }
 
-            return PanelJournal.Level(level) is { } selected
-                ? Results.Ok(journal.Filter(records, selected))
+            return selected is { } requested
+                ? Results.Ok(journal.Filter(records, requested, orHigher))
                 : BadLevel();
         }
         catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
         {
             logger.LogDebug(ex, "The journal file could not be read");
-            return Results.Ok(reference is null
-                ? journal.Latest().Where(entry => string.Equals(entry.Level, level, StringComparison.OrdinalIgnoreCase)).ToArray()
+            return Results.Ok(reference is null && selected is { } requested
+                ? journal.Filter(null, requested, orHigher)
                 : Array.Empty<JournalEntry>());
         }
     }

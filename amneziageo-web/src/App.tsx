@@ -23,7 +23,7 @@ import { Directions } from "@/pages/Directions"
 import { FederationApply } from "@/pages/FederationApply"
 import { FederationInvite } from "@/pages/FederationInvite"
 import { FederationPeerPage } from "@/pages/FederationPeerPage"
-import { About } from "@/pages/About"
+import { About, AboutContent } from "@/pages/About"
 import { AboutText } from "@/pages/AboutText"
 import { Accounts } from "@/pages/Accounts"
 import { BalancerPage } from "@/pages/BalancerPage"
@@ -223,6 +223,7 @@ const router = createBrowserRouter(
             <Route element={<RequireScope scope={scopes.manageAccess} or={scopes.readState} />}>
               <Route index element={<SettingsCatalog />} />
               <Route path="diagnostics" element={<Diagnostics />} />
+              <Route path="about" element={<AboutContent />} />
             </Route>
             <Route element={<RequireScope scope={scopes.readState} />}>
               <Route path="servers" element={<Servers />} />

@@ -81,11 +81,15 @@ public sealed class PanelJournal : ILoggerProvider
         }
     }
 
-    internal IReadOnlyList<JournalEntry> Filter(JournalRecords records, LogLevel level)
+    internal IReadOnlyList<JournalEntry> Filter(JournalRecords? records, LogLevel level, bool orHigher = false)
     {
-        var name = level.ToString();
-        var recent = Latest().Where(entry => entry.Level == name).ToList();
-        if (recent.Count >= JournalDefaults.View || !File.Exists(records.Location))
+        var names = orHigher
+            ? Enum.GetValues<LogLevel>()
+                .Where(item => item >= level && item < LogLevel.None)
+                .Select(item => item.ToString()).ToArray()
+            : [level.ToString()];
+        var recent = Latest().Where(entry => names.Contains(entry.Level)).ToList();
+        if (recent.Count >= JournalDefaults.View || records is null || !File.Exists(records.Location))
         {
             return recent;
         }
@@ -96,7 +100,7 @@ public sealed class PanelJournal : ILoggerProvider
             Time = DateTimeOffset.FromUnixTimeMilliseconds(entry.Time.ToUnixTimeMilliseconds()),
         }).ToDictionary();
 
-        foreach (var entry in records.Latest(JournalDefaults.View, name))
+        foreach (var entry in records.Latest(JournalDefaults.View, names))
         {
             if (seen.TryGetValue(entry, out var count) && count > 0)
             {

@@ -60,6 +60,9 @@ public sealed class JournalHostTests : IDisposable
         Assert.Equal(["pending", "same", "same", "same"],
             journal.Filter(_records, LogLevel.Error).Select(item => item.Message));
         Assert.Empty(journal.Filter(_records, LogLevel.Information));
+        Assert.Equal(4, journal.Filter(_records, LogLevel.Warning, orHigher: true).Count);
+        Assert.Equal(2, journal.Filter(null, LogLevel.Warning, orHigher: true).Count);
+        Assert.Empty(journal.Filter(_records, LogLevel.Critical, orHigher: true));
     }
 
     [Fact]

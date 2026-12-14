@@ -1,23 +1,21 @@
 import { RequestProblem } from "@/components/RequestProblem"
-import { Fragment } from "react"
 import { Link, useSearchParams } from "react-router-dom"
-import { useEmbedded, useInstallation } from "@/api/components"
+import { useInstallation } from "@/api/components"
 import { scopes } from "@/api/scopes"
 import { useJournal, useJournalSettings, useSaveJournalSettings, useVersions } from "@/api/diagnostics"
 import { tunnelAddressConflictText } from "@/api/tunnelAddressConflict"
 import type { JournalEntry } from "@/api/diagnostics"
-import { useHealth } from "@/api/health"
-import { useOverview } from "@/api/overview"
 import { AdminDetails } from "@/components/AdminDetails"
 import { CheckSpinner } from "@/components/CheckSpinner"
 import { diagnosticLink, diagnosticTab, diagnosticTabs } from "@/components/diagnosticTabs"
+import { Pick } from "@/components/fields"
 import { HostBootStatus } from "@/components/HostBootStatus"
 import { ServiceStatus } from "@/components/ServiceStatus"
 import { Tabs } from "@/components/Tabs"
 import { SortCaption } from "@/components/Rows"
 import { SortControl } from "@/components/SortControl"
 import { ariaSort, useOrder, useSorted } from "@/components/sort"
-import { card, fieldBox, secondary } from "@/components/styles"
+import { card, secondary } from "@/components/styles"
 import { useLanguage, useText } from "@/i18n"
 import { AccessHead, AccessLog } from "@/pages/AccessLog"
 import { holds } from "@/store/authSlice"
@@ -58,7 +56,7 @@ export function Diagnostics() {
       {active === "boot" && <HostBootStatus />}
       {active === "events" && (
         <div className="mt-4 flex min-w-0 flex-col gap-4">
-          {reference === null && <Versions />}
+          {reference === null && embedded("amnezia") && <AddressConflicts />}
           <Events reference={reference} showAll={showAll} />
         </div>
       )}
@@ -78,80 +76,51 @@ function RecordingLevel() {
   const save = useSaveJournalSettings()
 
   return (
-    <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-      <label htmlFor="journal-minimum" className="text-sm text-ink">{t("diagnostics.minimum")}</label>
-      {save.isPending && <CheckSpinner />}
-      <select
-        id="journal-minimum"
-        className={`w-full sm:w-44 ${fieldBox}`}
-        disabled={!settings.data || save.isPending}
-        value={save.isPending ? save.variables : settings.data?.minimumLevel ?? ""}
-        onChange={(e) => save.mutate(e.target.value)}
-      >
-        {!settings.data && <option value="" />}
-        {levels.map((level) => <option key={level}>{level}</option>)}
-      </select>
-      {(settings.isError || save.isError) && (
-        <span className="text-sm text-alarm" role="alert"><RequestProblem error={save.error ?? settings.error} /></span>
+    <Pick
+      id="journal-minimum"
+      caption={<span className="flex items-center gap-2">{t("diagnostics.minimum")}{save.isPending && <CheckSpinner />}</span>}
+      disabled={!settings.data || save.isPending}
+      value={save.isPending ? save.variables : settings.data?.minimumLevel ?? ""}
+      onChange={(value) => save.mutate(value)}
+      note={(settings.isError || save.isError) && (
+        <div className="mt-1 text-sm text-alarm" role="alert"><RequestProblem error={save.error ?? settings.error} /></div>
       )}
-    </div>
+    >
+      {!settings.data && <option value="" />}
+      {levels.map((level) => <option key={level}>{level}</option>)}
+    </Pick>
   )
 }
 
-function Versions() {
+function AddressConflicts() {
   const t = useText()
-  const embedded = useEmbedded()
   const user = useAppSelector((state) => state.auth.user)
-  const showTunnel = embedded("amnezia") && holds(user, scopes.readState)
-  const health = useHealth()
-  const tunnel = useOverview(showTunnel).data?.tunnel
-  const versions = useVersions()
-  const known = versions.data
-  const mayEdit = showTunnel && holds(user, scopes.manageRouting)
-  const conflicts = embedded("amnezia") ? known?.addressConflicts ?? [] : []
-  const rows: [string, string][] = [[t("diagnostics.panel"), health.data?.version ?? ""]]
-  if (showTunnel) {
-    rows.push([t("diagnostics.amneziawg"), tunnel === undefined ? "" : tunnel.loaded ? tunnel.version : t("diagnostics.missing")])
+  const mayEdit = holds(user, scopes.readState) && holds(user, scopes.manageRouting)
+  const { data, isError } = useVersions()
+  const conflicts = data?.addressConflicts ?? []
+
+  if (isError) {
+    return <p role="alert" className="text-sm text-alarm">{t("diagnostics.conflictsFailed")}</p>
   }
-  rows.push(
-    [t("diagnostics.runtime"), known?.runtime ?? ""],
-    [t("diagnostics.system"), known?.distribution ?? ""],
-    [t("diagnostics.kernel"), known?.kernel ?? ""],
-  )
-  if (embedded("proxy")) {
-    rows.push([t("diagnostics.wstunnel"), known === undefined ? "" : known.wstunnel.length > 0 ? known.wstunnel : t("diagnostics.missing")])
+  if (conflicts.length === 0) {
+    return null
   }
 
   return (
-    <>
-      <div className={`px-4 py-3 ${card}`}>
-        <div className="text-sm font-semibold text-ink-soft">{t("diagnostics.versions")}</div>
-        {versions.isError && <p role="alert" className="mt-2 text-sm text-alarm">{t("diagnostics.versionFailed")}</p>}
-        <div className="mt-2 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm">
-          {rows.map(([caption, value]) => (
-            <Fragment key={caption}>
-              <span className="text-faint">{caption}</span>
-              <span className="wrap-anywhere text-body">{value}</span>
-            </Fragment>
-          ))}
-        </div>
-      </div>
-
-      {conflicts.length > 0 && <div className={`px-4 py-3 ${card}`}>
-        <div className="text-sm font-semibold text-ink-soft">{t("diagnostics.addressConflicts")}</div>
-        <p role="alert" className="mt-2 text-sm text-alarm">
-          {t("diagnostics.overlap")} {t(mayEdit ? "diagnostics.checkRoutes" : "diagnostics.askAdmin")}
-        </p>
-        <AdminDetails text={[t("diagnostics.resolve"), ...conflicts
-          .filter(({ range, otherRange }) => [range, otherRange].every((value) => /^[\da-f:.]+(?:\/\d{1,3})?$/i.test(value)))
-          .map(({ range, otherRange }) => range + " / " + otherRange)].join("\n")}>
-          {conflicts.map((conflict, index) => (
-            <span className="block wrap-anywhere" key={index}>{tunnelAddressConflictText(t, conflict)}</span>
-          ))}
-        </AdminDetails>
-        {mayEdit && <Link className="text-sm text-brand-ink hover:underline" to="/routing/channels">{t("routing.linkedServers")}</Link>}
-      </div>}
-    </>
+    <div className={`px-4 py-3 ${card}`}>
+      <div className="text-sm font-semibold text-ink-soft">{t("diagnostics.addressConflicts")}</div>
+      <p role="alert" className="mt-2 text-sm text-alarm">
+        {t("diagnostics.overlap")} {t(mayEdit ? "diagnostics.checkRoutes" : "diagnostics.askAdmin")}
+      </p>
+      <AdminDetails text={[t("diagnostics.resolve"), ...conflicts
+        .filter(({ range, otherRange }) => [range, otherRange].every((value) => /^[\da-f:.]+(?:\/\d{1,3})?$/i.test(value)))
+        .map(({ range, otherRange }) => range + " / " + otherRange)].join("\n")}>
+        {conflicts.map((conflict, index) => (
+          <span className="block wrap-anywhere" key={index}>{tunnelAddressConflictText(t, conflict)}</span>
+        ))}
+      </AdminDetails>
+      {mayEdit && <Link className="text-sm text-brand-ink hover:underline" to="/routing/channels">{t("routing.linkedServers")}</Link>}
+    </div>
   )
 }
 
@@ -198,22 +167,17 @@ function Events({ reference, showAll }: { reference: string | null; showAll: () 
 
   return (
     <div className={card}>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+      <div className="@container flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
         <span className="text-sm font-semibold text-ink-soft">{t(reference === null ? "diagnostics.log" : "diagnostics.entry")}</span>
-        {reference === null && <RecordingLevel />}
         {reference === null
           ? (
-            <div className="flex w-full items-center gap-2 sm:w-auto">
-              <select
-                aria-label={t("diagnostics.filterLevel")}
-                value={level}
-                onChange={(e) => filter(e.target.value)}
-                className={`min-w-0 flex-1 sm:w-44 ${fieldBox}`}
-              >
+            <div className="grid w-full min-w-0 items-start gap-3 @min-[35rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] @2xl:w-[36rem]">
+              <RecordingLevel />
+              <Pick id="journal-display" caption={t("diagnostics.filterLevel")} value={level} onChange={filter}>
                 <option value="">{t("diagnostics.allLevels")}</option>
                 {levels.map((name) => <option key={name}>{name}</option>)}
-              </select>
-              <button type="button" onClick={() => void journal.refetch()} className={secondary}>{t("diagnostics.refresh")}</button>
+              </Pick>
+              <button type="button" onClick={() => void journal.refetch()} className={`@min-[35rem]:mt-5 ${secondary}`}>{t("diagnostics.refresh")}</button>
             </div>
           )
           : <button type="button" onClick={showAll} className={secondary}>{t("diagnostics.allEntries")}</button>}

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AmneziaGeo.Server.Core.Diagnostics;
 using Microsoft.Data.Sqlite;
 
@@ -165,16 +166,16 @@ public sealed class JournalRecords
     /// <summary>
     /// Returns the latest records, the newest first.
     /// </summary>
-    public IReadOnlyList<JournalEntry> Latest(int count, string? level = null)
+    public IReadOnlyList<JournalEntry> Latest(int count, params string[] levels)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT At, Level, Category, Message, Fault, Reference FROM Records
-            WHERE $level IS NULL OR Level = $level
+            WHERE $levels IS NULL OR Level IN (SELECT value FROM json_each($levels))
             ORDER BY Id DESC LIMIT $count
             """;
-        command.Parameters.AddWithValue("$level", (object?)level ?? DBNull.Value);
+        command.Parameters.AddWithValue("$levels", levels.Length == 0 ? DBNull.Value : JsonSerializer.Serialize(levels));
         command.Parameters.AddWithValue("$count", Math.Max(count, 0));
 
         var entries = new List<JournalEntry>();
