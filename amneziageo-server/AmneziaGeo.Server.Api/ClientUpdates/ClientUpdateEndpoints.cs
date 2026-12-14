@@ -25,7 +25,7 @@ public static class ClientUpdateEndpoints
 
         var group = routes.MapGroup("/api/client-updates").RequireScope(Scopes.ManageClientUpdates);
         group.MapGet("/", ReadAsync);
-        group.MapPut("/", SaveAsync).Recheck(ServiceChecks.Updates);
+        group.MapPut("/", SaveAsync).NotifyPeers("updates").Recheck(ServiceChecks.Updates);
         group.MapPost("/check", CheckAsync).Recheck(ServiceChecks.Updates);
         group.MapGet("/sync", async (FederationReleaseRunner runner, CancellationToken ct) =>
             SyncAnswer(await runner.StatusAsync(ct).ConfigureAwait(false)));
@@ -36,31 +36,32 @@ public static class ClientUpdateEndpoints
             await runner.RunAsync(false, ct).ConfigureAwait(false);
             return SyncAnswer(await runner.StatusAsync(ct).ConfigureAwait(false));
         });
-        group.MapGet("/releases", (int page, int size, ClientUpdateServer server, CancellationToken ct) =>
+        var releases = group.MapGroup(string.Empty).NotifyPeers("updates");
+        releases.MapGet("/releases", (int page, int size, ClientUpdateServer server, CancellationToken ct) =>
             AnswerAsync(server, async hub => Results.Ok(await hub.ListAsync(page > 0 ? page : 1, size > 0 ? size : 20, ct).ConfigureAwait(false))));
-        group.MapPost("/releases", (ReleaseDraft draft, ClientUpdateServer server, CancellationToken ct) =>
+        releases.MapPost("/releases", (ReleaseDraft draft, ClientUpdateServer server, CancellationToken ct) =>
             AnswerAsync(server, async hub => Results.Ok(await hub.CreateAsync(draft, ct).ConfigureAwait(false))));
-        group.MapGet("/releases/{tag}", (string tag, ClientUpdateServer server, CancellationToken ct) =>
+        releases.MapGet("/releases/{tag}", (string tag, ClientUpdateServer server, CancellationToken ct) =>
             AnswerAsync(server, async hub => Results.Ok(await hub.ReadAsync(tag, ct).ConfigureAwait(false))));
-        group.MapPatch("/releases/{tag}", (string tag, ReleaseChange change, ClientUpdateServer server, CancellationToken ct) =>
+        releases.MapPatch("/releases/{tag}", (string tag, ReleaseChange change, ClientUpdateServer server, CancellationToken ct) =>
             AnswerAsync(server, async hub => Results.Ok(await hub.ChangeAsync(tag, change, ct).ConfigureAwait(false))));
-        group.MapDelete("/releases/{tag}", (string tag, ClientUpdateServer server, CancellationToken ct) =>
+        releases.MapDelete("/releases/{tag}", (string tag, ClientUpdateServer server, CancellationToken ct) =>
             AnswerAsync(server, async hub =>
             {
                 await hub.DeleteAsync(tag, ct).ConfigureAwait(false);
 
                 return Results.NoContent();
             }));
-        group.MapPut("/releases/{tag}/files/{name}", (string tag, string name, string? from, HttpContext http, ClientUpdateServer server, CancellationToken ct) =>
+        releases.MapPut("/releases/{tag}/files/{name}", (string tag, string name, string? from, HttpContext http, ClientUpdateServer server, CancellationToken ct) =>
             AnswerAsync(server, async hub =>
             {
                 Unbound(http);
 
                 return Results.Ok(await hub.PutFileAsync(tag, name, http.Request.Body, from, ct).ConfigureAwait(false));
             }));
-        group.MapDelete("/releases/{tag}/files/{name}", (string tag, string name, ClientUpdateServer server, CancellationToken ct) =>
+        releases.MapDelete("/releases/{tag}/files/{name}", (string tag, string name, ClientUpdateServer server, CancellationToken ct) =>
             AnswerAsync(server, async hub => Results.Ok(await hub.DropFileAsync(tag, name, ct).ConfigureAwait(false))));
-        group.MapPost("/releases/{tag}/archive", (string tag, HttpContext http, ClientUpdateServer server, CancellationToken ct) =>
+        releases.MapPost("/releases/{tag}/archive", (string tag, HttpContext http, ClientUpdateServer server, CancellationToken ct) =>
             AnswerAsync(server, async hub =>
             {
                 Unbound(http);

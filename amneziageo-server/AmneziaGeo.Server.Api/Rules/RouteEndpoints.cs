@@ -25,7 +25,7 @@ public static class RouteEndpoints
         reading.MapGet("/{id:long}", FindAsync);
         reading.MapPost("/test", TestAsync);
 
-        var writing = routes.MapGroup("/api/routing-entries").RequireScope(Scopes.ManageRouting).Recheck(ServiceChanges.Routing);
+        var writing = routes.MapGroup("/api/routing-entries").RequireScope(Scopes.ManageRouting).NotifyPeers("amnezia", "subscriptions").Recheck(ServiceChanges.Routing);
         writing.MapGet("/draft", Draft);
         writing.MapGet("/ruleset", RulesetAsync);
         writing.MapPost("/", AddAsync);

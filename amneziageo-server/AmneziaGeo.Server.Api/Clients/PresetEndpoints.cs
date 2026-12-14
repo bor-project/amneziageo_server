@@ -25,7 +25,7 @@ public static class PresetEndpoints
         reading.MapGet("/", ListAsync);
         reading.MapGet("/{id:long}", FindAsync);
 
-        var writing = routes.MapGroup(Prefix).RequireScope(Scopes.ManageClients);
+        var writing = routes.MapGroup(Prefix).RequireScope(Scopes.ManageClients).NotifyPeers("amnezia", "subscriptions");
         writing.MapPost("/", AddAsync);
         writing.MapPost("/defaults", async (RoutingDefaultsStore store, HttpContext context, CancellationToken ct) =>
         {

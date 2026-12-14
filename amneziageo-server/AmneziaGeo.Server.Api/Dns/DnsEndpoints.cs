@@ -27,7 +27,7 @@ public static class DnsEndpoints
         reading.MapPost("/check", DnsChecks.CheckAsync);
 
         var writing = routes.MapGroup("/api/dns").RequireScope(Scopes.ManageRouting).Recheck(ServiceChanges.Routing);
-        writing.MapPut("/", SaveAsync);
+        writing.MapPut("/", SaveAsync).NotifyPeers("amnezia", "subscriptions");
         writing.MapPost("/restart", RestartAsync);
 
         return routes;

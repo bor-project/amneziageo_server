@@ -108,6 +108,7 @@ internal static class StandaloneFederation
         builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning);
         if (options.IsEnabled && FederationProtocol.Known(options.Role))
         {
+            builder.Services.AddFederationChanges();
             builder.Services.AddHostedService<FederationWorker>();
             builder.Services.AddHostedService<FederationCheckWorker>();
         }

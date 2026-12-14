@@ -158,6 +158,11 @@ internal static class FederationEndpoints
             detail, http.Address(), ct).ConfigureAwait(false);
 
         var updated = await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false);
+        if (updated is not null)
+        {
+            http.RequestServices.GetService<FederationChanges>()?.PolicyChanged(state, updated);
+        }
+
         return updated is null ? Results.NotFound() : Results.Ok(sync.Answer(updated));
     }
 
@@ -177,19 +182,25 @@ internal static class FederationEndpoints
         Refuse(409, "federation-policy-changed", "reload the server settings before applying changes");
 
     private static async Task<IResult> SetEnabledAsync(
-        Guid serverId, FederationEnabledRequest request, FederationStore store, FederationSync sync, CancellationToken ct)
+        Guid serverId, FederationEnabledRequest request, HttpContext http, FederationStore store, FederationSync sync, CancellationToken ct)
     {
         if (request.Enabled is not { } enabled || request.PairedAt is not { } pairedAt)
         {
             return InvalidPolicy();
         }
 
+        var before = await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false);
         if (!await store.SetEnabledAsync(serverId, pairedAt, enabled, ct).ConfigureAwait(false))
         {
             return PolicyChanged();
         }
 
         var state = await store.FindExchangeAsync(serverId, ct).ConfigureAwait(false);
+        if (before is not null && state is not null)
+        {
+            http.RequestServices.GetService<FederationChanges>()?.PolicyChanged(before, state);
+        }
+
         return state is null ? Results.NotFound() : Results.Ok(sync.Answer(state));
     }
 

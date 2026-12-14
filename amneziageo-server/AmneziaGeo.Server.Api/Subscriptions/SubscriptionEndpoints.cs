@@ -23,7 +23,7 @@ public static class SubscriptionEndpoints
 
         var group = routes.MapGroup("/api/subscription").RequireScope(Scopes.ManageAccess).Recheck(ServiceChanges.Subscriptions);
         group.MapGet("/", ReadAsync);
-        group.MapPut("/", SaveAsync);
+        group.MapPut("/", SaveAsync).NotifyPeers("subscriptions");
         group.MapPost("/open", OpenAsync);
 
         return routes;

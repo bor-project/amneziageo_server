@@ -38,7 +38,7 @@ public static partial class ClientEndpoints
         writing.AddEndpointFilter(InboundAccessApplication.CheckAsync);
         writing.MapGet("/draft", DraftAsync);
         writing.MapGet("/{id:long}/config", TextAsync);
-        var changing = writing.MapGroup(string.Empty).AddEndpointFilter(async (context, next) =>
+        var changing = writing.MapGroup(string.Empty).NotifyPeers("amnezia", "subscriptions").AddEndpointFilter(async (context, next) =>
         {
             var host = context.HttpContext.RequestServices.GetRequiredService<EndpointKeeper>();
             using var hold = await host.HoldAsync(context.HttpContext.RequestAborted).ConfigureAwait(false);

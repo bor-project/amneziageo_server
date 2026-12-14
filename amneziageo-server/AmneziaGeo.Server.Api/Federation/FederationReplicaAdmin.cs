@@ -41,7 +41,7 @@ internal static class FederationReplicaAdmin
         admin.MapPut("", SaveAsync).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
     }
 
-    private static async Task<IResult> ReadAsync(
+    internal static async Task<IResult> ReadAsync(
         Guid serverId, string? role, string? view, HttpContext http, FederationStore store,
         IFederationAvailability available, AppDbContext db, CancellationToken ct)
     {
@@ -112,7 +112,7 @@ internal static class FederationReplicaAdmin
             .Where(group => group.GrantId is not null || group.Members.Length > 1)];
     }
 
-    private static async Task<IResult> SaveAsync(
+    internal static async Task<IResult> SaveAsync(
         Guid serverId, string? role, string? view, FederationReplicaGrantRequest request, HttpContext http, FederationStore store,
         ClientStore clients, ConfigStore configs, AppDbContext db, IFederationAvailability available,
         FederationOperations operations, CancellationToken ct)
@@ -187,6 +187,12 @@ internal static class FederationReplicaAdmin
         if (created is null)
         {
             return Changed();
+        }
+
+        if (created.Clients.Length > 0 || created.Groups.Length > 0
+            || wanted.Length != expected.Length || groups.Length != expectedGroups.Length)
+        {
+            http.RequestServices.GetService<FederationChanges>()?.Selected(serverId, link.LinkId, kind);
         }
 
         var prefix = publicOnly ? "api/federation/public" : "api/federation";

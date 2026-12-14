@@ -27,7 +27,7 @@ internal static class ComponentEndpoints
     {
         routes.MapGet("/api/components/installed", (LocalComponents local) => Results.Ok(Embedded(local.Roles)))
             .RequireScope(Scopes.ManageAccess);
-        var group = routes.MapGroup("/api/components").RequireScope(Scopes.ReadState);
+        var group = routes.MapGroup("/api/components").RequireScope(Scopes.ReadState).NotifyPeers();
         group.MapGet("", ReadAsync);
         group.MapGet("/peers", ServerInventory.PeersAsync);
         group.MapGet("/tunnels", ServerInventory.TunnelsAsync);

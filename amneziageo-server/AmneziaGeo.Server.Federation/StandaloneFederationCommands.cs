@@ -17,7 +17,14 @@ internal static class StandaloneFederationCommands
             var scope = app.Services.CreateAsyncScope();
             await using (scope.ConfigureAwait(false))
             {
-                return await RunAsync(scope.ServiceProvider, args, ct).ConfigureAwait(false);
+                var services = scope.ServiceProvider;
+                var result = await RunAsync(services, args, ct).ConfigureAwait(false);
+                if (result == 0 && services.GetService<FederationChanges>()?.Take() is { Length: > 0 } batch)
+                {
+                    await services.GetRequiredService<FederationChangeWorker>().DispatchAsync(batch, ct).ConfigureAwait(false);
+                }
+
+                return result;
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SqliteException or JsonException)
@@ -75,7 +82,7 @@ internal static class StandaloneFederationCommands
                 Print(Compare(services, [.. peers.Select(sync.Answer)], ct));
                 return 0;
             case ["federation", ("enable" or "disable" or "check") and var command, var id] when Guid.TryParse(id, out var peerId):
-                if (await store.FindPeerAsync(peerId, ct).ConfigureAwait(false) is not { } peer)
+                if (await store.FindExchangeAsync(peerId, ct).ConfigureAwait(false) is not { } peer)
                 {
                     return Refuse("The linked server was not found.");
                 }
@@ -85,7 +92,7 @@ internal static class StandaloneFederationCommands
                     var check = services.GetRequiredService<FederationLinkCheck>();
                     await services.GetRequiredService<FederationSync>().CheckAndRefreshAsync(peerId, check, ct).ConfigureAwait(false);
                 }
-                else if (!await store.SetEnabledAsync(peerId, peer.PairedUtc, command == "enable", ct).ConfigureAwait(false))
+                else if (!await store.SetEnabledAsync(peerId, peer.Peer.PairedUtc, command == "enable", ct).ConfigureAwait(false))
                 {
                     return Refuse("The link was changed or revoked.");
                 }
@@ -93,6 +100,11 @@ internal static class StandaloneFederationCommands
                 if (await store.FindExchangeAsync(peerId, ct).ConfigureAwait(false) is not { } current)
                 {
                     return Refuse("The linked server was not found.");
+                }
+
+                if (command != "check")
+                {
+                    services.GetService<FederationChanges>()?.PolicyChanged(peer, current);
                 }
 
                 Print(services.GetRequiredService<FederationSync>().Answer(current));
@@ -198,6 +210,7 @@ internal static class StandaloneFederationCommands
                 return Refuse("The link settings have changed. Read the policy and retry.");
             }
 
+            services.GetService<FederationChanges>()?.PolicyChanged(state, updated);
             state = updated;
         }
 
@@ -298,6 +311,7 @@ internal static class StandaloneFederationCommands
             return Refuse("The grant already exists or could not be added.");
         }
 
+        services.GetService<FederationChanges>()?.Selected(peerId, link.LinkId, options.Role);
         if (publicOnly)
         {
             Console.WriteLine(new Uri(address, $"api/federation/public/{options.Role}/{token}").AbsoluteUri);
@@ -321,9 +335,13 @@ internal static class StandaloneFederationCommands
 
         var id = await ReadFileAsync(file, ct).ConfigureAwait(false);
         var grants = services.GetRequiredService<StandaloneFederationGrants>();
-        return ClientRules.IsSubscription(id) && await grants.RevokeAsync(peerId, link.LinkId, id, ct, publicOnly).ConfigureAwait(false)
-            ? 0
-            : Refuse("The publication grant was not found.");
+        if (!ClientRules.IsSubscription(id) || !await grants.RevokeAsync(peerId, link.LinkId, id, ct, publicOnly).ConfigureAwait(false))
+        {
+            return Refuse("The publication grant was not found.");
+        }
+
+        services.GetService<FederationChanges>()?.Selected(peerId, link.LinkId, role);
+        return 0;
     }
 
     private static async Task<string> ReadFileAsync(string path, CancellationToken ct)
