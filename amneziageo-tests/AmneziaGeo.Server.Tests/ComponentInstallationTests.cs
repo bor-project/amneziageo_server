@@ -364,7 +364,7 @@ public sealed class ComponentInstallationTests
 
     private static async Task<WebApplication> StartAsync(Bench bench, DirectoryInfo directory, bool monitor = false)
     {
-        var app = await PlainWireGuardApiTests.CreateAsync(bench, configureServices: services =>
+        var app = await PlainWireGuardApiTests.CreateAsync(bench, services: services =>
         {
             services.AddSingleton(new PanelHealth(string.Empty, Path.Combine(directory.FullName, "health")));
             services.AddSingleton(new UpdateOptions());

@@ -62,6 +62,7 @@ builder.Services.AddScoped<FederationSync>();
 builder.Services.AddScoped<FederationLinkCheck>();
 builder.AddFederationReplicas();
 builder.Services.AddScoped<FederationRecovery>();
+builder.Services.AddFederationChanges();
 builder.Services.AddHostedService<FederationWorker>();
 builder.Services.AddHostedService<FederationCheckWorker>();
 builder.Services.AddServiceWatch();

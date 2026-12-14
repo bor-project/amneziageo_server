@@ -211,6 +211,8 @@ public sealed partial class FederationNodesTests
         public FederationReplicaProtection Protection { get; }
         public FederationSync Sync => _sync;
         public FederationLinkCheck Check { get; }
+        public FederationChanges Changes { get; } = new();
+        public FederationNotifications Notifications { get; }
         public List<string> Calls { get; } = [];
         public bool FailReplicas { get; set; }
         public IFederationReplicaSource? ReplicaSource { get; set; }
@@ -238,6 +240,8 @@ public sealed partial class FederationNodesTests
             Installed = roles;
             Store = new FederationStore(_db);
             var signatures = new FederationSignatures(NullLogger<FederationSignatures>.Instance);
+            Notifications = new FederationNotifications(Store, Changes, signatures, this, TimeProvider.System,
+                NullLogger<FederationNotifications>.Instance);
             Check = new FederationLinkCheck(Store, this, signatures, TimeProvider.System);
             var protection = new FederationReplicaProtection(new EphemeralDataProtectionProvider(),
                 NullLogger<FederationReplicaProtection>.Instance);
@@ -315,6 +319,12 @@ public sealed partial class FederationNodesTests
                 var accepted = await _remote.Pairing.AcceptAsync(Transfer<FederationAcceptRequest>(body), token, true, ct)
                     .ConfigureAwait(false);
                 return Response(accepted.Status, accepted.Data);
+            }
+
+            if (action == "changed")
+            {
+                var ready = await _remote.Notifications.AcceptAsync(Transfer<FederationSignedMessage>(body), ct).ConfigureAwait(false);
+                return Response(ready ? 200 : 403, ready);
             }
 
             if (action == "check")

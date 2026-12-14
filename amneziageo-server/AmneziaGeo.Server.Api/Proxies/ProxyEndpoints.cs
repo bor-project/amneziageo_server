@@ -41,7 +41,7 @@ public static class ProxyEndpoints
                 Fault = runtime.Faults.GetValueOrDefault(-proxy.Id) ?? string.Empty,
             }));
         });
-        var writing = routes.MapGroup("/api/proxies").RequireScope(Scopes.ManageProxies);
+        var writing = routes.MapGroup("/api/proxies").RequireScope(Scopes.ManageProxies).NotifyPeers("proxy");
         writing.AddEndpointFilter<UdpChangesFilter>();
         writing.MapGet("/draft", (PanelSettings panel) => Results.Ok(ProxyResponse.Of(new TransportProxyEntity
         {

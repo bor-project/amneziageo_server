@@ -33,14 +33,19 @@ the agreed directions. Configure an ordinary source by address if you only need 
 The AmneziaGeo role covers configurations. A previous VPN-only link needs a fresh invitation before
 it can share profiles. The former standalone configurations role grants no access to profiles.
 
+When you save shared settings or change the profiles selected for distribution, the panel sends a
+signed notification to the affected linked servers. It identifies the link and the affected services.
+Each recipient checks its permissions and requests fresh data in the background. Saving does not wait
+for remote servers. A change to a receiving direction also triggers a local check.
 The receiving server checks the link about every 30 seconds and requests a catalog about every five minutes.
+This periodic exchange covers missed notifications and links to older versions.
 With **From us**, this server answers the recipient's requests. When all services on a link use **From us**,
 the panel shows **No recent check** after two minutes without a new check.
 With **Both directions**, both servers initiate checks. Each service follows its own direction. An enabled link uses these rules even if it
 was set to manual before the upgrade. Disabled links stay disabled. A temporary outage leaves the
 last received catalog visible for up to 24 hours. An explicit rejection clears it.
 
-New invitations exchange signing public keys. Each signed message identifies its sender, recipient, link and
+New invitations exchange signing public keys. Each signed catalog message identifies its sender, recipient, link and
 revision. The receiver enforces the paired directions and rejects stale revisions. Catalogs carry service metadata. A separate signed exchange carries explicitly granted copies. Configure VPN routes and client subscriptions through their existing settings.
 
 Links created before signed exchange keep their existing roles. To enable exchange, apply a new invitation

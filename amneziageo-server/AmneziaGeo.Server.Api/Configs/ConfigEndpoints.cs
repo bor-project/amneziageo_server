@@ -38,18 +38,18 @@ public static partial class ConfigEndpoints
         writing.MapPost("/cps/quic", QuicProfile);
         writing.MapPost("/preshared", Preshared);
         writing.MapPost("/import", Import);
-        writing.MapPost("/", AddAsync).Recheck(ServiceChanges.Interface);
-        writing.MapPost("/apply", ApplyAllAsync).Recheck(ServiceChanges.Interface);
-        writing.MapPost("/{id:long}/apply", ApplyAsync).Recheck(ServiceChanges.Interface);
-        writing.MapPost("/{id:long}/switch", SwitchAsync).Recheck(ServiceChanges.Interface);
-        writing.MapPost("/{id:long}/open", OpenAsync).Recheck(ServiceChanges.Interface);
+        writing.MapPost("/", AddAsync).Recheck(ServiceChanges.Interface).NotifyPeers("amnezia", "subscriptions");
+        writing.MapPost("/apply", ApplyAllAsync).Recheck(ServiceChanges.Interface).NotifyPeers("amnezia", "subscriptions");
+        writing.MapPost("/{id:long}/apply", ApplyAsync).Recheck(ServiceChanges.Interface).NotifyPeers("amnezia", "subscriptions");
+        writing.MapPost("/{id:long}/switch", SwitchAsync).Recheck(ServiceChanges.Interface).NotifyPeers("amnezia", "subscriptions");
+        writing.MapPost("/{id:long}/open", OpenAsync).Recheck(ServiceChanges.Interface).NotifyPeers("amnezia", "subscriptions");
         writing.MapPost("/{id:long}/default", DefaultAsync);
-        writing.MapPut("/{id:long}", ChangeAsync).Recheck(ServiceChanges.Interface);
+        writing.MapPut("/{id:long}", ChangeAsync).Recheck(ServiceChanges.Interface).NotifyPeers("amnezia", "subscriptions");
         writing.MapPost("/{id:long}/preview", PreviewAsync);
         writing.MapGet("/{id:long}/pending", PendingAsync);
-        writing.MapPost("/{id:long}/pending/apply", ApplyPendingAsync).Recheck(ServiceChanges.Interface);
+        writing.MapPost("/{id:long}/pending/apply", ApplyPendingAsync).Recheck(ServiceChanges.Interface).NotifyPeers("amnezia", "subscriptions");
         writing.MapDelete("/{id:long}/pending", CancelPendingAsync);
-        writing.MapDelete("/{id:long}", RemoveAsync).Recheck(ServiceChanges.Interface);
+        writing.MapDelete("/{id:long}", RemoveAsync).Recheck(ServiceChanges.Interface).NotifyPeers("amnezia", "subscriptions");
 
         return routes;
     }

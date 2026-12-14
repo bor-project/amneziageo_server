@@ -32,7 +32,7 @@ public static class PanelEndpoints
         reading.MapGet("/proxy-names", ProxyNamesAsync);
 
         var writing = routes.MapGroup("/api/panel").RequireScope(Scopes.ManageAccess);
-        writing.MapPut("/", SaveAsync).Recheck(ServiceChanges.Panel);
+        writing.MapPut("/", SaveAsync).NotifyPeers("amnezia", "subscriptions", "updates", "proxy").Recheck(ServiceChanges.Panel);
         writing.MapPost("/open", OpenAsync).Recheck(ServiceChanges.Panel);
         writing.MapPost("/restart", Restart);
 

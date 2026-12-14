@@ -271,6 +271,12 @@ internal static class FederationExchangeEndpoints
             return (await pairing.AcceptAsync(request, Token(http), requireSigning, ct).ConfigureAwait(false)).Answer();
         }).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
         exchange.MapPost("/check", CheckAsync).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
+        if (routes.ServiceProvider.GetService<IServiceProviderIsService>()?.IsService(typeof(FederationNotifications)) == true)
+        {
+            exchange.MapPost("/changed", FederationNotifications.ChangedAsync)
+                .WithMetadata(new RequestSizeLimitAttribute(2048));
+        }
+
         exchange.MapPost("/sync", SyncAsync).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxSyncBytes));
         if (routes.ServiceProvider.GetService<IServiceProviderIsService>()?.IsService(typeof(FederationUpdateTransfer)) == true)
         {
