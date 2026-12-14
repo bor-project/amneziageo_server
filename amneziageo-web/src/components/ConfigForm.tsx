@@ -141,8 +141,9 @@ export function ConfigForm({
   const check = useDnsCheck({ id: self, config: applied })
   const files = useResolver(false).data?.filesMode
   const ready =
-    edited &&
+    (self === undefined || edited) &&
     !pending &&
+    !read.isPending &&
     !profile.isPending &&
     (!amnezia || !isPlainObfuscation(draft.obfuscation)) &&
     draft.name.length > 0 &&
