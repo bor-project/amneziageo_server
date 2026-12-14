@@ -1,6 +1,6 @@
 # Routing rules
 
-**Routing** has four tabs: **Routing**, **Linked servers**, **Balancers** and **DNS service**. Open **Proxies** in the sidebar and **Geo data** in Settings. Save applies the edit in place. Use Close or the breadcrumbs to return to the list, with a prompt for unsaved changes.
+**Routing** has four tabs: **Routing**, **Linked servers**, **Balancers** and **DNS service**. Open **Proxy server** in the sidebar and **Geo data** in Settings. Save applies the edit in place. Use Close or the breadcrumbs to return to the list, with a prompt for unsaved changes.
 
 A row defines its destinations, filters, processing method and DNS. Rules are evaluated in table order. The pinned **Default** row handles traffic that matches none of the entries above it. A new installation uses the host route and host DNS. The row always stays enabled and last.
 

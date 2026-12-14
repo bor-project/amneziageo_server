@@ -41,7 +41,7 @@ so a local-only proxy offers no paths to a remote VPN. Use `federation remove <p
 
 ## Catalog and remote hosts
 
-Open **Proxies** from the sidebar. The public host, port and path are published to clients. The Server port is the local listener for a hosted proxy and defaults to the public port. Set a different listener when a reverse proxy, such as Nginx, accepts the public connection. Select WebSocket, HTTP or QUIC. HTTP selects GET or POST. All transports require TLS; QUIC uses TLS 1.3. The editor has no cleartext option. Certificate trust/name or an explicitly configured SHA-256 pin is required. The existing certificate files and renewal mechanism apply. HTTP GET uses the AmneziaGeo mark.
+Open **Proxy server** from the sidebar. The public host, port and path are published to clients. The Server port is the local listener for a hosted proxy and defaults to the public port. Set a different listener when a reverse proxy, such as Nginx, accepts the public connection. Select WebSocket, HTTP or QUIC. HTTP selects GET or POST. All transports require TLS; QUIC uses TLS 1.3. The editor has no cleartext option. Certificate trust/name or an explicitly configured SHA-256 pin is required. The existing certificate files and renewal mechanism apply. HTTP GET uses the AmneziaGeo mark.
 
 The public Host/port/path are advertised to clients. The server port can override the public port; paths remain unique by the existing shared-port rules, independently of Host. `originHttp` remains a legacy contract field, but cleartext origin operation is rejected by the current policy. Public CDN TLS does not replace protected origin TLS. Compatibility retains identities and selections, not permission to start an invalid connection.
 

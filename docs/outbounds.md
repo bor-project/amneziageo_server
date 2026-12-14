@@ -21,7 +21,7 @@ server where you set it.
 | AmneziaGeo | Active direct VPN endpoints and individually authorized configuration copies |
 | Updates | Latest local published client installers by channel, platform and architecture, with version, size and digest |
 | Subscriptions | Service availability, HTTPS port when applicable, and explicitly shared subscription copies |
-| Proxy | Enabled local proxy addresses, ports, transports and authentication requirements |
+| Proxy server | Enabled local proxy addresses, ports, transports and authentication requirements |
 
 If only one server has the component, create the invitation on that server and select **From us**.
 The other server can accept the service in the **To us** direction without installing it. Its
@@ -80,7 +80,7 @@ agreed during pairing.
 | Setting | Effect |
 |---|---|
 | Publish to clients | Marks the outgoing catalog for client publication. Each role starts with publication off. |
-| Server type | **Trusted** shares only selected public details. **Own** permits full copies when both servers agree and the issuer selects the profiles. |
+| Trust mode | **Partial** shares only selected public details. **Full** permits full copies when both servers agree and the issuer selects the profiles. |
 | Allow recovery | Enables individual approvals for received full copies. Starts disabled. |
 
 The receiving server stores the catalog and any authorized copies for the role automatically.
@@ -88,18 +88,18 @@ Only clients with access to a copy can retrieve it. Turning off **To us** also s
 copies and disables recovery for the service. Turning off **From us** disables publication to clients.
 
 **Subscriptions** and **AmneziaGeo** support copies when the role was negotiated with the component
-installed on both servers. Withdrawing ownership on the receiver stops its full downloads and recovery
-immediately. Withdrawing it on the issuer retires its full grants. The receiver applies the revocation
+installed on both servers. Switching to **Partial** on the receiver stops its full downloads and recovery
+immediately. Switching to **Partial** on the issuer retires its full grants. The receiver applies the revocation
 at the next successful exchange or when the snapshot expires.
 
 When upgrading a link that used the legacy trust flag, the servers keep public access within the
 negotiated roles. The upgrade clears full grants, cached full copies and pending recovery codes
-for that legacy link. Original profiles remain with the issuer. Choose **Own** on both
+for that legacy link. Original profiles remain with the issuer. Choose **Full** on both
 servers and select the profiles again to share full copies.
 
 Administrators need both `access:write` and `routing:write` to list links or start an exchange using
 `GET /api/federation/peers` and `POST /api/federation/peers/{serverId}/check`. The same scopes apply
-to `PUT /api/federation/peers/{serverId}/policy`. Changes to ownership, client publication or copy permissions require
+to `PUT /api/federation/peers/{serverId}/policy`. Changes to trust mode, client publication or copy permissions require
 `clients:write` and HTTPS.
 
 The standalone **Updates** and **Subscriptions** services expose the same settings
@@ -107,7 +107,8 @@ through their local CLI. Read the current policy with `federation policy <peer-i
 Change one permission with `federation policy <peer-id> <role> <setting> <on|off>`. The paired roles
 are `amnezia`, `updates`, `subscriptions` and `proxy`. Use `receive` for **To us** and `send` for **From us**.
 The earlier name `send-catalog` also works. The other settings are `publish-to-clients`, `own` and
-`allow-recovery`. Only permissions available for the local component and the agreed direction can change.
+`allow-recovery`. Use `own on` for **Full** trust mode and `own off` for **Partial**.
+Only permissions available for the local component and the agreed direction can change.
 
 ## Exchange catalogs from standalone update servers
 
@@ -215,10 +216,10 @@ across both views. A shared subscription can contain up to 64 profiles, subject 
 | View | Permission | Contents |
 |---|---|---|
 | Public details | Explicit selection on a paired link | Client and server public keys, assigned addresses, endpoint, allowed IP ranges, IP addresses of DNS servers, MTU and keepalive. |
-| Full copy | **Own** on both ends for the role and explicit selection | Original configuration with its client private key and connection credentials. |
+| Full copy | **Full** on both ends for the role and explicit selection | Original configuration with its client private key and connection credentials. |
 
-A public grant remains public if you select **Own** later. To send a full copy, select the publication
-separately. Withdrawing ownership retires full grants for the role and preserves its public grants. A receiving
+A public grant remains public if you select **Full** later. To send a full copy, select the publication
+separately. Switching to **Partial** retires full grants for the role and preserves its public grants. A receiving
 server stores and serves each authorized view automatically.
 
 An administrator needs `access:write`, `routing:write` and `clients:write`. Saving a grant over HTTPS
@@ -282,7 +283,7 @@ transport requests. Disable the peer on B as well to withdraw VPN access from an
 
 ## Recover a configuration on a replacement device
 
-A server marked **Own** can restore an authorized full copy while the issuer is unavailable.
+A server in **Full** trust mode can restore an authorized full copy while the issuer is unavailable.
 On the server holding the copy, open the linked server for the issuer. Enable **Allow recovery** for its
 incoming **Subscriptions** or **AmneziaGeo** role. An authorized administrator selects one cached
 member, including when the mirror holds a subscription with several configurations.
