@@ -28,7 +28,7 @@ import { Count, Flag, Hinted, Line, LinkLine, Links, ListLine, Part, Regenerate,
 import { clientItems, few, names, ruleItems } from "@/components/members"
 import { manual, useOpening } from "@/components/opening"
 import { pathFault, portFault, usePathHolders, useServicesHolders, useSocketHolders } from "@/components/ports"
-import { danger, field, footer, label, primary, secondary } from "@/components/styles"
+import { danger, field, footer, footerAlert, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import type { Text } from "@/i18n"
 import { holds } from "@/store/authSlice"
@@ -496,9 +496,10 @@ export function ConfigForm({
         </Part>
       )}
 
-      {said.length > 0 && proxy.length === 0 && <div className="text-sm text-alarm">{said}<RequestDetails error={error} code={faultOf} /></div>}
-
       <div className={footer}>
+        {said.length > 0 && proxy.length === 0 && (
+          <div role="alert" className={footerAlert}>{said}<RequestDetails error={error} code={faultOf} /></div>
+        )}
         {onRemove !== undefined && (
           <button type="button" onClick={onRemove} className={`mr-auto ${danger}`}>
             {t("configs.remove")}

@@ -27,7 +27,7 @@ import { DnsOutcome, DnsPick, DnsServers } from "@/components/DnsField"
 import { choiceKey, lacksServers } from "@/components/dnsWords"
 import { Line, LinkLine, Links, Part, Pick, Regenerate, Switch } from "@/components/fields"
 import { few, names, proxyItems, ruleItems } from "@/components/members"
-import { danger, field, footer, label, primary, secondary } from "@/components/styles"
+import { danger, field, footer, footerAlert, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import type { Text } from "@/i18n"
 import { randomId, randomKey } from "@/keys"
@@ -415,13 +415,12 @@ export function ClientForm({
         </div>
       </Part>
 
-      {(accessFault || error !== null && error !== undefined) && (
-        <div role="alert" className="text-sm text-alarm">{error !== null && error !== undefined ? tunnelFault(t, error) : t("inbound.notApplied")}
-          <RequestDetails error={error} code={accessFault && !error ? "inbound-access-not-applied" : undefined} />
-        </div>
-      )}
-
       <div className={footer}>
+        {(accessFault || error !== null && error !== undefined) && (
+          <div role="alert" className={footerAlert}>{error !== null && error !== undefined ? tunnelFault(t, error) : t("inbound.notApplied")}
+            <RequestDetails error={error} code={accessFault && !error ? "inbound-access-not-applied" : undefined} />
+          </div>
+        )}
         {onRemove !== undefined && (
           <button type="button" onClick={onRemove} className={`mr-auto ${danger}`}>
             {t("clients.remove")}
