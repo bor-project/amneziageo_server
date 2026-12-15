@@ -1,3 +1,4 @@
+import type { ReactNode } from "react"
 import { Link } from "react-router-dom"
 import type { TunnelFirewallCheck } from "@/api/firewall"
 import { AdminDetails } from "@/components/AdminDetails"
@@ -7,18 +8,17 @@ import { checkedPath, firewallNotice } from "@/components/firewallNotice"
 import { useText } from "@/i18n"
 import { shellWord } from "@/shell"
 
-export function FirewallWarnings({ checks, checking, destination, allow, staged = false, commands = false }: {
+export function FirewallWarnings({ checks, checking, destination, actionFor, commands = false }: {
   checks: TunnelFirewallCheck[]
   checking: boolean
   destination?: (name: string) => string | undefined
-  allow?: "save" | "now"
-  staged?: boolean
+  actionFor?: (group: TunnelFirewallCheck[]) => ReactNode
   commands?: boolean
 }) {
   const t = useText()
   const groups = new Map<string, TunnelFirewallCheck[]>()
   for (const check of checks) {
-    const key = [check.kind, check.interface, check.state, check.source.includes(":")].join("/")
+    const key = [check.kind, check.interface, check.state, check.source, check.destination, check.port].join("/")
     const group = groups.get(key) ?? []
     group.push(check)
     groups.set(key, group)
@@ -29,15 +29,14 @@ export function FirewallWarnings({ checks, checking, destination, allow, staged 
     const { message, advice } = notices[0]
     const evidence = notices.map((one) => one.evidence).filter(Boolean)
     const missing = group[0].state === "no-user-allow"
-    const to = missing ? destination?.(group[0].interface) : undefined
-    const action = !missing ? "admin.send" : staged ? "ports.verify" :
-      allow === "save" ? "ports.vpnOnSaveHint" : allow === "now" ? "ports.vpnRuleHint" : "admin.send"
+    const to = destination?.(group[0].interface)
+    const action = group.every(checkedPath) ? actionFor?.(group) : null
     const review = to && <Link className="py-1 text-brand-ink hover:underline" to={to}>{t("ports.vpnReview")}</Link>
     return (
       <div key={key} className="text-warn">
         {message} {checking && <CheckSpinner />}
-        {!to && t(action)}
-        <AdminDetails actionLink={review} text={[...evidence, advice].join("\n")}>
+        {!to && !action && t("admin.send")}
+        <AdminDetails actionLink={review} afterCopy={action} text={[...evidence, advice].join("\n")}>
           {commands && missing && group.filter(checkedPath).map((one) =>
             <CopyCommand key={commandFor(one)} command={commandFor(one)} />)}
         </AdminDetails>

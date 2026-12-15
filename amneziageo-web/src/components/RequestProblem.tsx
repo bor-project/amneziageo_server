@@ -15,6 +15,7 @@ const help: Partial<Record<TextKey, TextKey>> = {
   "error.noModule": "services.adminModule",
   "error.raiseFailed": "services.adminInterface",
   "error.webSocketDown": "services.adminProxy",
+  "error.tunnelAccessUnconfirmed": "admin.firewall",
   "error.firewallRefused": "admin.firewall",
   "error.forwardingOff": "admin.firewall",
   "error.componentsUnavailable": "admin.component",

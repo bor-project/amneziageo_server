@@ -355,6 +355,7 @@ const complaints: Record<string, TextKey> = {
   "backup-newer": "error.backupNewer",
   "backup-elsewhere": "error.backupElsewhere",
   "backup-large": "error.backupLarge",
+  "tunnel-access-unconfirmed": "error.tunnelAccessUnconfirmed",
   "firewall-refused": "error.firewallRefused",
 }
 

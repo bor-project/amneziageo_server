@@ -6,7 +6,7 @@ import { selectText } from "@/select"
 
 const action = "py-1 text-xs text-brand-ink hover:underline focus-visible:outline-2 focus-visible:outline-brand"
 
-export function AdminDetails({ text, actionLink, children }: { text: string; actionLink?: ReactNode; children?: ReactNode }) {
+export function AdminDetails({ text, actionLink, afterCopy, children }: { text: string; actionLink?: ReactNode; afterCopy?: ReactNode; children?: ReactNode }) {
   const t = useText()
   const id = useId()
   const content = useRef<HTMLSpanElement>(null)
@@ -35,7 +35,10 @@ export function AdminDetails({ text, actionLink, children }: { text: string; act
           onClick={() => { setExpanded(!expanded); setResult(null) }}>
           {t(expanded ? "admin.hide" : "admin.show")}
         </button>
-        <button type="button" className={action} onClick={() => void copy()}>{t("admin.copy")}</button>
+        <span className="inline-flex flex-wrap items-center gap-x-4">
+          <button type="button" className={action} onClick={() => void copy()}>{t("admin.copy")}</button>
+          {afterCopy}
+        </span>
         <span role="status">{current && t(current.copied ? "apiTokens.copied" : "admin.manual")}</span>
       </span>
       <span id={id} hidden={!expanded}>

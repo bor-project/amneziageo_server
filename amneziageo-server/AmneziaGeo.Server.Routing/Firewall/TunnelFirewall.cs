@@ -70,6 +70,47 @@ public sealed class TunnelFirewall(IHostCommands commands, ILogger<TunnelFirewal
             [.. configs.Where(config => config.IsEnabled).SelectMany(config => Check(config, resolver, fourFamily, sixFamily, Direct(plan, config.Name)))]);
     }
 
+    public async Task<FirewallSync> AllowAsync(ServerConfig config, DnsState resolver, RoutePlan? plan,
+        FirewallHost host, TunnelFirewallCheck[] requested, CancellationToken ct)
+    {
+        var before = await ReadAsync([config], resolver, ct, plan).ConfigureAwait(false);
+        if (!config.IsEnabled || requested.Length is < 1 or > 2 || requested.Any(item => item is null))
+        {
+            return new FirewallSync(host.Engine, false, "invalid tunnel access request");
+        }
+
+        var first = requested[0];
+        var selected = before.Checks.Where(check => SamePath(check, first) && check.State == first.State).Distinct().ToArray();
+        if (!NeedsAttention(first.State) || selected.Length != requested.Length || selected.Except(requested).Any())
+        {
+            return new FirewallSync(host.Engine, false, "the reported firewall rules have changed");
+        }
+
+        try
+        {
+            var result = await host.AllowTunnelAsync(config.Id, selected, ct).ConfigureAwait(false);
+            if (!result.IsDone)
+            {
+                return result;
+            }
+
+            var after = await ReadAsync([config], resolver, ct, plan).ConfigureAwait(false);
+            return selected.All(check => after.Checks.Contains(check with { State = PortState.Open }))
+                ? result
+                : new FirewallSync(host.Engine, false, "the requested traffic is not confirmed open after applying UFW rules");
+        }
+        catch (Exception ex) when (ex is HostNetworkException or IOException or UnauthorizedAccessException
+            or InvalidOperationException or Win32Exception)
+        {
+            logger.LogWarning(ex, "UFW could not allow traffic on {Interface}", config.Name);
+            return new FirewallSync(host.Engine, false, ex.Message);
+        }
+    }
+
+    private static bool SamePath(TunnelFirewallCheck a, TunnelFirewallCheck b) =>
+        a.Kind == b.Kind && a.Interface == b.Interface && a.Source == b.Source
+        && a.Destination == b.Destination && a.Port == b.Port;
+
     private static bool Direct(RoutePlan? plan, string name) =>
         plan is null || plan.Legs.Any(leg => leg.IsLive && leg.IsDirect
             && (leg.Rule.Inbounds.Count == 0 || leg.Rule.Inbounds.Contains(name, StringComparer.Ordinal)));

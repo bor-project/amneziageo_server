@@ -47,6 +47,19 @@ export function useTunnelFirewall(id?: number) {
   })
 }
 
+export function useAllowTunnel() {
+  const cache = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ id, checks }: { id: number; checks: TunnelFirewallCheck[] }) => {
+      await client.post("/firewall/tunnel/" + id + "/allow", checks)
+    },
+    onSettled: async (_data, _error, { id }) => {
+      recheckDns(cache)
+      await cache.invalidateQueries({ queryKey: ["firewall", "tunnel", id] })
+    },
+  })
+}
+
 export function usePortState(port: number, enabled: boolean, protocol: "tcp" | "udp" = "tcp") {
   return useQuery({
     queryKey: ["firewall", "port", protocol, port],
