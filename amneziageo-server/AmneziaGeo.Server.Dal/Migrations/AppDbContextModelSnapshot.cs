@@ -830,6 +830,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTimeOffset?>("ExpiresUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<long>("RuleId")
                         .HasColumnType("INTEGER");
 
@@ -1781,6 +1784,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<string>("Address")
                         .IsRequired()
                         .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("ExpiresUtc")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Name")

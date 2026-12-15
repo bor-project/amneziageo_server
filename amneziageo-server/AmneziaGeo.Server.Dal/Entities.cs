@@ -619,6 +619,8 @@ public sealed class DnsStandingEntity
 
     public string Address { get; set; } = string.Empty;
 
+    public DateTimeOffset? ExpiresUtc { get; set; }
+
     public DateTimeOffset SeenUtc { get; set; }
 }
 
@@ -636,6 +638,8 @@ public sealed class StandInEntity
     public string Address { get; set; } = string.Empty;
 
     public string Real { get; set; } = string.Empty;
+
+    public DateTimeOffset? ExpiresUtc { get; set; }
 
     public DateTimeOffset SeenUtc { get; set; }
 }

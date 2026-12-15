@@ -99,7 +99,7 @@ public class StandInTests
 
         Assert.True(first);
         Assert.False(second);
-        Assert.Equal($"add element inet amneziageo_rt stand {{ {address} : 1.2.3.4 }}\n", text);
+        Assert.Equal($"add element inet amneziageo_rt stand {{ {address} timeout 604800s : 1.2.3.4 }}\n", text);
         Assert.Equal(string.Empty, standIns.Changes());
     }
 
@@ -115,7 +115,7 @@ public class StandInTests
 
         Assert.True(waiting);
         Assert.Equal(
-            $"delete element inet amneziageo_rt stand {{ {address} }}\nadd element inet amneziageo_rt stand {{ {address} : 5.6.7.8 }}\n",
+            $"delete element inet amneziageo_rt stand {{ {address} }}\nadd element inet amneziageo_rt stand {{ {address} timeout 604800s : 5.6.7.8 }}\n",
             text);
     }
 
@@ -144,7 +144,7 @@ public class StandInTests
         standIns.Spoil();
 
         Assert.Equal(
-            $"flush map inet amneziageo_rt stand\nadd element inet amneziageo_rt stand {{ {address} : 1.1.1.1 }}\n",
+            $"flush map inet amneziageo_rt stand\nadd element inet amneziageo_rt stand {{ {address} timeout 604800s : 1.1.1.1 }}\n",
             standIns.Changes());
     }
 
@@ -164,7 +164,8 @@ public class StandInTests
 
         Assert.Equal(1, gone);
         Assert.Equal(1, standIns.Count);
-        Assert.Equal($"delete element inet amneziageo_rt stand {{ {old} }}\n", standIns.Changes());
+        Assert.Null(standIns.Real(old));
+        Assert.Empty(standIns.Changes());
     }
 
     [Fact]
@@ -211,7 +212,7 @@ public class StandInTests
         Assert.True(Range.Contains(address));
         Assert.Equal(IPAddress.Parse("1.2.3.4"), standIns.Real(address));
         Assert.InRange(answer.Lifetime, (uint)On.MinTtl, DnsDefaults.StandInSeconds);
-        Assert.Equal($"add element inet amneziageo_rt stand {{ {address} : 1.2.3.4 }}\n", host.Ruleset);
+        Assert.Equal($"add element inet amneziageo_rt stand {{ {address} timeout 600s : 1.2.3.4 }}\n", host.Ruleset);
     }
 
     [Fact]
@@ -304,7 +305,7 @@ public class StandInTests
     {
         var text = RouteRuleset.Text(Plan([]));
 
-        Assert.Contains("\tmap stand {\n\t\ttype ipv4_addr : ipv4_addr\n\t}\n", text, StringComparison.Ordinal);
+        Assert.Contains("\tmap stand {\n\t\ttype ipv4_addr : ipv4_addr\n\t\tflags timeout\n\t}\n", text, StringComparison.Ordinal);
         Assert.Contains("\t\tct state != new accept\n\t\tip daddr 198.19.0.0/16 accept\n\t\tjump decide\n", text, StringComparison.Ordinal);
         Assert.Contains("type nat hook prerouting priority dstnat; policy accept;\n\t\tiifname != { \"awg1\" } accept\n\t\tdnat ip to ip daddr map @stand\n", text, StringComparison.Ordinal);
         Assert.Contains(
@@ -336,7 +337,7 @@ public class StandInTests
 
         await sets.LayAsync(RouteRuleset.Text(plan), plan, CancellationToken.None);
 
-        Assert.EndsWith($"}}\nadd element inet amneziageo_rt stand {{ {address} : 1.2.3.4 }}\n", host.Ruleset, StringComparison.Ordinal);
+        Assert.EndsWith($"}}\nadd element inet amneziageo_rt stand {{ {address} timeout 604800s : 1.2.3.4 }}\n", host.Ruleset, StringComparison.Ordinal);
         Assert.Equal(string.Empty, standIns.Changes());
     }
 
