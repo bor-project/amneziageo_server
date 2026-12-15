@@ -55,7 +55,7 @@ export function ServiceStatus({ issuesOnly = false }: { issuesOnly?: boolean }) 
 
   function firewallDestination(name: string) {
     const config = configs.find((one) => one.name === name)
-    return able && config?.isEnabled && !config.opened ? `/interfaces/${config.id}/edit#vpn-firewall` : undefined
+    return able && config?.isEnabled ? `/interfaces/${config.id}/edit#vpn-firewall` : undefined
   }
 
   const dnsFailures = embedded("amnezia") ? report?.dnsFailures ?? [] : []

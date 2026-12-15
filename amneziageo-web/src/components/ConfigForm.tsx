@@ -398,7 +398,7 @@ export function ConfigForm({
         />
         {socket && <FieldError>{socket}</FieldError>}
         {draft.isEnabled && (
-          <TunnelFirewallAccess id={self} owner={owner} available={able} managed={opened} staged={staged} onStage={setOpening} />
+          <TunnelFirewallAccess ufw={ufw} id={self} owner={owner} available={able} managed={opened} staged={staged} onStage={setOpening} />
         )}
       </Part>
 
