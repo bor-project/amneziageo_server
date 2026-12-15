@@ -234,6 +234,35 @@ public sealed record DnsMessage(
         return DatagramLength;
     }
 
+    internal static void LimitTtl(Span<byte> packet, uint seconds, uint elapsed = 0)
+    {
+        if (packet.Length < HeaderLength || !Asked(packet, out var at))
+        {
+            return;
+        }
+
+        var count = BinaryPrimitives.ReadUInt16BigEndian(packet[6..])
+            + BinaryPrimitives.ReadUInt16BigEndian(packet[8..])
+            + BinaryPrimitives.ReadUInt16BigEndian(packet[10..]);
+        for (var i = 0; i < count; i++)
+        {
+            if (!Name(packet, ref at, out _) || at + 10 > packet.Length)
+            {
+                return;
+            }
+
+            var type = BinaryPrimitives.ReadUInt16BigEndian(packet[at..]);
+            if (type != SizeRecord)
+            {
+                var field = packet[(at + 4)..];
+                var ttl = BinaryPrimitives.ReadUInt32BigEndian(field);
+                BinaryPrimitives.WriteUInt32BigEndian(field, Math.Min(seconds, ttl > elapsed ? ttl - elapsed : 0));
+            }
+
+            at += 10 + BinaryPrimitives.ReadUInt16BigEndian(packet[(at + 8)..]);
+        }
+    }
+
     // Finds where the questions of a message end.
     private static bool Asked(ReadOnlySpan<byte> packet, out int end)
     {

@@ -41,6 +41,21 @@ public static class DnsLookup
     internal static async Task<IPAddress[]?> AskFamilyAsync(
         IDnsUpstream upstream, string ascii, DnsRecordType kind, CancellationToken ct)
     {
+        var message = await AskRecordsAsync(upstream, ascii, kind, ct).ConfigureAwait(false);
+        if (message is null)
+        {
+            return null;
+        }
+
+        return message.Code == 3 ? [] : [.. message.Answers
+            .Where(record => record.Type == kind)
+            .Select(record => record.Address)
+            .OfType<IPAddress>()];
+    }
+
+    internal static async Task<DnsMessage?> AskRecordsAsync(
+        IDnsUpstream upstream, string ascii, DnsRecordType kind, CancellationToken ct)
+    {
         var id = DnsQuestion.Id();
         var answer = await upstream.AskAsync(DnsQuestion.Packet(ascii, kind, id), false, ct).ConfigureAwait(false);
         if (answer is null || DnsMessage.Read(answer) is not { IsResponse: true, Code: 0 or 3 } message
@@ -51,10 +66,7 @@ public static class DnsLookup
             return null;
         }
 
-        return message.Code == 3 ? [] : [.. message.Answers
-            .Where(record => record.Type == kind)
-            .Select(record => record.Address)
-            .OfType<IPAddress>()];
+        return message;
     }
 
     internal static string? Ascii(string name)

@@ -596,6 +596,7 @@ public sealed class DnsHost : BackgroundService
         var asking = _time.GetUtcNow();
         var wanted = names
             .Where(one => !_asked.TryGetValue(one, out var last) || last.Again <= asking)
+            .OrderBy(one => _asked.TryGetValue(one, out var last) ? last.Again : DateTimeOffset.MinValue)
             .Take(WarmPerTick)
             .ToArray();
 
@@ -606,19 +607,29 @@ public sealed class DnsHost : BackgroundService
             return;
         }
 
-        var found = await DnsWarm.AskAsync(routes, wanted, ct, routes.ForRule).ConfigureAwait(false);
-        var answered = found.Select(one => one.Name).ToHashSet();
+        var found = await DnsWarm.AskAsync(routes, wanted, ct, routes.ForRule, _time).ConfigureAwait(false);
         var now = _time.GetUtcNow();
-        foreach (var one in wanted)
+        var answered = new Dictionary<DnsWarmName, TimeSpan>();
+        foreach (var item in found)
         {
-            _asked[one] = answered.Contains(one)
-                ? new DnsWarmTry(now + DnsWarm.Rest(lifetime), 0)
-                : Missed(one, now, lifetime);
+            var left = item.Received.AddSeconds(_settings.Limit(item.Ttl)) - now;
+            if (left <= TimeSpan.Zero)
+            {
+                continue;
+            }
+
+            _sets.Add(item.Name.Rule, item.Address, left);
+            if (!answered.TryGetValue(item.Name, out var previous) || left < previous)
+            {
+                answered[item.Name] = left;
+            }
         }
 
-        foreach (var (name, address) in found)
+        foreach (var one in wanted)
         {
-            _sets.Add(name.Rule, address, lifetime);
+            _asked[one] = answered.TryGetValue(one, out var remaining)
+                ? new DnsWarmTry(now + DnsWarm.Rest(remaining), 0)
+                : Missed(one, now, lifetime);
         }
 
         _warmAt = WarmAt(names, now);
