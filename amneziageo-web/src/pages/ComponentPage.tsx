@@ -73,7 +73,7 @@ function ComponentControls({
         {may && (!local || localProxy) && (state === "stopped" || state === "running" || change.isPending) && (
           <button
             type="button"
-            className={`inline-flex items-center gap-2 ${currentAction === "start" ? primary : secondary}`}
+            className={`inline-flex w-48 max-w-full shrink-0 items-center justify-center gap-2 ${currentAction === "start" ? primary : secondary}`}
             disabled={change.isPending || needsProxy}
             title={needsProxy && proxies.isSuccess ? t("components.enableProxy") : undefined}
             aria-busy={change.isPending}
