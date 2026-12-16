@@ -60,11 +60,18 @@ internal sealed partial class ComponentRuntime
             .WithLocal(_local.Catalog);
     }
 
-    public async Task<ComponentStatus> ChangeAsync(string role, bool run, CancellationToken ct)
+    public async Task<ComponentStatus> ChangeAsync(string role, bool run, CancellationToken ct, IServiceProvider? services = null)
     {
         await _changes.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            if (role == "proxy" && services is not null && _local.Roles.Proxy
+                && (await ReadAsync(ct).ConfigureAwait(false)).Proxy.Kind == "local")
+            {
+                return await ChangeLocalAsync(role, _local.Roles with { ProxyPaused = !run }, services, ct, run)
+                    .ConfigureAwait(false);
+            }
+
             if (_localOnly)
             {
                 return _local.Catalog.Of(role);

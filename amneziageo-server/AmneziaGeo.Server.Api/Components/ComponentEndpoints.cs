@@ -34,7 +34,8 @@ internal static class ComponentEndpoints
         group.MapPut("/{role}/installation", InstallAsync)
             .RequireScope(Scopes.ManageAccess).RequireScope(Scopes.ManageUpdates)
             .AddEndpointFilter<UdpChangesFilter>().Recheck(ServiceChanges.Installation);
-        group.MapPost("/{role}/{action}", ChangeAsync).RequireScope(Scopes.ManageAccess).Recheck(ServiceChanges.Components);
+        group.MapPost("/{role}/{action}", ChangeAsync).RequireScope(Scopes.ManageAccess)
+            .AddEndpointFilter<UdpChangesFilter>().Recheck(ServiceChanges.Components);
 
         return routes;
     }
@@ -136,13 +137,13 @@ internal static class ComponentEndpoints
         try
         {
             var run = action == "start";
-            var status = await runtime.ChangeAsync(role, run, ct).ConfigureAwait(false);
+            var status = await runtime.ChangeAsync(role, run, ct, http.RequestServices).ConfigureAwait(false);
             if (!status.Installed)
             {
                 return Refuse("component-missing", "the component is not installed", StatusCodes.Status404NotFound);
             }
 
-            if (status.Kind == "local")
+            if (status.Kind == "local" && role != "proxy")
             {
                 return Refuse("component-managed-by-panel", "the component is managed by the panel", StatusCodes.Status409Conflict);
             }

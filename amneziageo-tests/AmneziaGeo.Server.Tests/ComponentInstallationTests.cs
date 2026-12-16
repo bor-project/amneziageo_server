@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.Sockets;
+using AmneziaGeo.Server.Routing.Proxy;
 using AmneziaGeo.Server.Api.ClientUpdates;
 using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Api.Configs;
@@ -356,6 +358,78 @@ public sealed class ComponentInstallationTests
         }
     }
 
+    [Fact]
+    public async Task PausesOnlyLocalProxyListenersAndRestoresThemAfterRestart()
+    {
+        using var bench = new Bench();
+        var directory = Directory.CreateTempSubdirectory("proxy-pause-");
+        try
+        {
+            var manifest = Path.Combine(directory.FullName, "installed-roles.json");
+            new LocalRoles(true, true, true, true).Write(manifest);
+            const string path = "/api/components/proxy/";
+            await using (var app = await StartAsync(bench, directory, true).ConfigureAwait(false))
+            {
+                using var api = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+                api.DefaultRequestHeaders.Add("X-View", "read");
+                using var denied = await api.PostAsync(path + "stop", null).ConfigureAwait(false);
+                Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+                api.DefaultRequestHeaders.Remove("X-View");
+                using var empty = await api.PostAsync(path + "start", null).ConfigureAwait(false);
+                Assert.Equal(HttpStatusCode.Conflict, empty.StatusCode);
+                using var stopped = await api.PostAsync(path + "stop", null).ConfigureAwait(false);
+                Assert.Equal(HttpStatusCode.OK, stopped.StatusCode);
+                Assert.False(app.Services.GetRequiredService<FrontOptions>().Enabled);
+                Assert.True(app.Services.GetRequiredService<LocalComponents>().Roles.Proxy);
+                Assert.True(app.Services.GetRequiredService<SubscriptionState>().Current.IsEnabled);
+            }
+
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+            var certificate = ProxyEndpointTests.Certificate(directory.FullName, "proxy");
+            var store = new TransportProxyStore(bench.Db);
+            var saved = await store.SaveAsync(0, new TransportProxyEntity
+            {
+                Name = "relay", Host = "proxy.example.net", Port = port, Path = "relay",
+                Certificate = certificate.Chain, CertificateKey = certificate.Key, Pin = certificate.Pin,
+            }, default).ConfigureAwait(false);
+            await using var restarted = await StartAsync(bench, directory, true).ConfigureAwait(false);
+            using var second = new HttpClient { BaseAddress = new Uri(restarted.Urls.Single()) };
+            var local = restarted.Services.GetRequiredService<LocalComponents>();
+            Assert.True(local.Roles.ProxyPaused);
+            Assert.Equal("stopped", local.Catalog.Proxy.State);
+            using var started = await second.PostAsync(path + "start", null).ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+            Assert.Equal("running", local.Catalog.Proxy.State);
+            var endpoints = restarted.Services.GetRequiredService<ServiceServer>();
+            Assert.True(endpoints.ListensOn(port));
+            using var connection = new TcpClient();
+            await connection.ConnectAsync(IPAddress.Loopback, port).ConfigureAwait(false);
+            Assert.False(LocalRoles.Read(manifest, local.Roles).ProxyPaused);
+            using var paused = await second.PostAsync(path + "stop", null).ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.OK, paused.StatusCode);
+            Assert.False(endpoints.ListensOn(port));
+            listener.Start();
+            listener.Stop();
+            Assert.Equal("stopped", local.Catalog.Proxy.State);
+            Assert.True((await store.FindAsync(saved.Id, default).ConfigureAwait(false))!.IsEnabled);
+            var runner = Assert.IsType<ProxyEndpointTests.Fronts>(restarted.Services.GetRequiredService<IProxyRunner>());
+            runner.Down = true;
+            using var failure = await second.PostAsync(path + "start", null).ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.Conflict, failure.StatusCode);
+            Assert.True(local.Roles.ProxyPaused);
+            Assert.False(endpoints.ListensOn(port));
+            Assert.True(LocalRoles.Read(manifest, local.Roles).ProxyPaused);
+            Assert.True(restarted.Services.GetRequiredService<SubscriptionState>().Current.IsEnabled);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static async Task ChangeAsync(HttpClient api, string role, bool installed, HttpStatusCode expected = HttpStatusCode.OK)
     {
         using var response = await api.PutAsJsonAsync($"/api/components/{role}/installation", new { installed }).ConfigureAwait(false);
@@ -374,6 +448,7 @@ public sealed class ComponentInstallationTests
             services.AddSingleton<ComponentRuntime>();
             if (monitor)
             {
+                services.AddSingleton<IProxyRunner>(new ProxyEndpointTests.Fronts());
                 services.AddOverview();
                 services.AddSingleton(new ListenPlan([], [], []));
                 services.AddSingleton<ServiceWatch>();

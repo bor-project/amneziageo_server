@@ -38,7 +38,7 @@ public static class ProxyEndpoints
             return Results.Ok(proxies.Select(proxy => ProxyResponse.Of(proxy) with
             {
                 DisplayName = ProxyText.Title(proxy, naming, context.Request.Host.Host.Trim('[', ']')),
-                Fault = runtime.Faults.GetValueOrDefault(-proxy.Id) ?? string.Empty,
+                Fault = runtime.Faults.GetValueOrDefault(-proxy.Id) is { } fault && fault != "proxy-service-disabled" ? fault : string.Empty,
             }));
         });
         var writing = routes.MapGroup("/api/proxies").RequireScope(Scopes.ManageProxies).NotifyPeers("proxy");
@@ -169,7 +169,7 @@ public static class ProxyEndpoints
         {
             await SettleAsync(services, ct, previous).ConfigureAwait(false);
             await ApplyConnectionsAsync(services, saved.Id, ct).ConfigureAwait(false);
-            if (saved.IsEnabled && saved.Hosted)
+            if (saved.IsEnabled && saved.Hosted && services.GetRequiredService<FrontOptions>().Enabled)
             {
                 failure = services.GetRequiredService<ServiceServer>().Faults.GetValueOrDefault(-saved.Id) ?? string.Empty;
             }

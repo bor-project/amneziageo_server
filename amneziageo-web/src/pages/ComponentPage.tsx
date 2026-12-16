@@ -2,6 +2,7 @@ import { RequestProblem } from "@/components/RequestProblem"
 import type { ReactNode } from "react"
 import { useChangeComponent, useComponents, useEmbedded } from "@/api/components"
 import type { ComponentRole, ComponentState, InstalledComponent } from "@/api/components"
+import { useProxies } from "@/api/proxies"
 import { scopes } from "@/api/scopes"
 import { ComponentStatus } from "@/components/ComponentStatus"
 import { LinkedServers } from "./Servers"
@@ -48,6 +49,9 @@ function ComponentControls({
   const currentAction = change.isPending ? change.variables : action
   const fault = change.error ?? queryError
   const local = component.kind === "local"
+  const localProxy = local && role === "proxy"
+  const proxies = useProxies(localProxy)
+  const needsProxy = localProxy && action === "start" && !proxies.data?.some(proxy => proxy.hosted && proxy.isEnabled)
 
   return (
     <>
@@ -58,7 +62,7 @@ function ComponentControls({
         </div>
         <dl className="grid min-w-0 grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted">{t("components.state")}</dt>
-          <dd className="font-medium" aria-live="polite"><ComponentStatus state={state} /></dd>
+          <dd className="font-medium" aria-live="polite"><ComponentStatus role={role} component={component} state={state} /></dd>
           {component.kind !== "none" && (
             <>
               <dt className="text-muted">{t("components.kind")}</dt>
@@ -66,11 +70,12 @@ function ComponentControls({
             </>
           )}
         </dl>
-        {may && !local && (state === "stopped" || state === "running" || change.isPending) && (
+        {may && (!local || localProxy) && (state === "stopped" || state === "running" || change.isPending) && (
           <button
             type="button"
             className={`inline-flex items-center gap-2 ${currentAction === "start" ? primary : secondary}`}
-            disabled={change.isPending}
+            disabled={change.isPending || needsProxy}
+            title={needsProxy && proxies.isSuccess ? t("components.enableProxy") : undefined}
             aria-busy={change.isPending}
             onClick={() => change.mutate(action)}
           >

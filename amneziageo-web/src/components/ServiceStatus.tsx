@@ -159,7 +159,7 @@ function LocalServices() {
         return info?.installed && (
           <div key={role} className="flex flex-wrap items-baseline justify-between gap-x-3 rounded-lg bg-hover px-3 py-2 text-sm">
             <dt><Link to={paths[role]} className="text-brand-ink hover:underline">{t(federationRoles[role])}</Link></dt>
-            <dd><ComponentStatus state={info.state} /></dd>
+            <dd><ComponentStatus role={role} component={info} /></dd>
           </div>
         )
       })}

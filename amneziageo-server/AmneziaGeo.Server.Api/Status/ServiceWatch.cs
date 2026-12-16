@@ -205,7 +205,7 @@ public sealed class ServiceWatch : BackgroundService
     private static bool Applies(LocalRoles? roles, string kind) => kind switch
     {
         ServiceChecks.Resolver or ServiceChecks.Endpoint or "routes" => roles?.Amnezia != false,
-        ServiceChecks.Proxy => roles?.Proxy != false,
+        ServiceChecks.Proxy => roles?.ProxyActive != false,
         ServiceChecks.Updates => roles?.Updates != false,
         ServiceChecks.Subscription => roles?.Subscriptions != false,
         _ => true,
@@ -375,7 +375,7 @@ public sealed class ServiceWatch : BackgroundService
             updates,
             subscription.IsEnabled ? _certificates?.Served(configs) : null)
         {
-            Proxies = roles?.Proxy == false ? []
+            Proxies = roles?.ProxyActive == false ? []
                 : await ProxiesAsync(scope.ServiceProvider.GetRequiredService<TransportProxyStore>(), ct).ConfigureAwait(false),
             TunnelRunning = vpn && _runtime?.Running != false,
             TunnelFirewall = vpn && scope.ServiceProvider.GetService<TunnelFirewall>() is { } firewall
