@@ -7,9 +7,9 @@ import { scopes } from "@/api/scopes"
 import { AppSign } from "@/components/AppMark"
 import { Find } from "@/components/fields"
 import { Move } from "@/components/Move"
-import { RoutingSettings, RoutingToolbar } from "@/components/RoutingEditor"
+import { RoutingSettings } from "@/components/RoutingEditor"
 import { Rows } from "@/components/Rows"
-import { card } from "@/components/styles"
+import { card, primary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
 import { useAppSelector } from "@/store/hooks"
@@ -39,11 +39,16 @@ export function Proxies() {
     setParams(next, { replace: true })
   }
 
-  return <>
-    <RoutingToolbar onAdd={may && proxies.isSuccess ? () => navigate("/proxies/new") : undefined}>
-      <Find value={find} onChange={filter} className="min-w-0 flex-[1_1_12rem] sm:max-w-72" />
-    </RoutingToolbar>
-    <div className={card}>
+  return (
+    <section className={`mt-4 ${card}`}>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
+        <Find value={find} onChange={filter} className="min-w-0 flex-[1_1_12rem] sm:max-w-72" />
+        {may && proxies.isSuccess && (
+          <button type="button" className={`ml-auto shrink-0 ${primary}`} onClick={() => navigate("/proxies/new")}>
+            {t("action.add")}
+          </button>
+        )}
+      </div>
       {proxies.error !== null && <div className="p-4 text-sm text-alarm"><RequestProblem error={proxies.error} /></div>}
       {proxies.isPending && <div className="p-4 text-sm text-muted">{t("geo.loading")}</div>}
       {proxies.data !== undefined && <Rows name={table} items={shown} keyOf={(one) => one.id}
@@ -81,7 +86,7 @@ export function Proxies() {
             <RoutingSettings onClick={() => navigate(`/proxies/${one.id}/edit`)} />
           </div> },
         ]} />}
-    </div>
-    {move.error && <div className="mt-2 text-sm text-alarm"><RequestProblem error={move.error} /></div>}
-  </>
+      {move.error && <div className="p-4 text-sm text-alarm"><RequestProblem error={move.error} /></div>}
+    </section>
+  )
 }
