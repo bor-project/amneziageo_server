@@ -62,7 +62,7 @@ public sealed class FirewallApplier
             _components?.Roles.Subscriptions == false ? AmneziaGeo.Server.Core.Panel.SubscriptionDefaults.Settings with { IsEnabled = false }
                 : await _subscriptions.ReadAsync(ct).ConfigureAwait(false),
             _resolver.Settings ?? (await _dns.ReadAsync(ct).ConfigureAwait(false)) with { IsEnabled = false },
-            _proxies is null || _components?.Roles.Proxy == false ? [] : [.. (await _proxies.ListAsync(ct).ConfigureAwait(false))
+            _proxies is null || _components?.Roles.ProxyActive == false ? [] : [.. (await _proxies.ListAsync(ct).ConfigureAwait(false))
                 .Where(proxy => proxy.IsEnabled && proxy.Hosted && proxy.Opened && (proxy.Transport == "websocket" || proxy.IsHttpV2 || proxy.Transport == "quic"))
                 .Select(proxy => new FirewallPort(proxy.Transport == "quic" ? FirewallPlan.Udp : FirewallPlan.Tcp, proxy.ListenPort == 0 ? proxy.Port : proxy.ListenPort, proxy.Name))]);
 

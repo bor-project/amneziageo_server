@@ -70,7 +70,10 @@ export function useChangeComponent(role: ComponentRole) {
       cache.setQueryData<ComponentCatalog>(componentKey, (previous) =>
         previous === undefined ? previous : { ...previous, [role]: saved })
     },
-    onSettled: () => cache.invalidateQueries({ queryKey: componentKey }),
+    onSettled: async () => {
+      const keys = role === "proxy" ? [componentKey, ["proxies"], ["services"], ["overview"]] : [componentKey]
+      await Promise.all(keys.map(queryKey => cache.invalidateQueries({ queryKey })))
+    },
   })
 }
 

@@ -1,9 +1,15 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace AmneziaGeo.Server.Api.Components;
 
 internal sealed record LocalRoles(bool Amnezia, bool Proxy, bool Subscriptions, bool Updates)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ProxyPaused { get; init; }
+
+    internal bool ProxyActive => Proxy && !ProxyPaused;
+
     private static readonly JsonSerializerOptions Json = new() { RespectRequiredConstructorParameters = true };
 
     internal static LocalRoles Read(string file, LocalRoles defaults) =>
@@ -29,7 +35,7 @@ internal sealed record LocalRoles(bool Amnezia, bool Proxy, bool Subscriptions, 
     internal LocalRoles With(string role, bool installed) => role switch
     {
         "amnezia" => this with { Amnezia = installed },
-        "proxy" => this with { Proxy = installed },
+        "proxy" => this with { Proxy = installed, ProxyPaused = false },
         "subscriptions" => this with { Subscriptions = installed },
         "updates" => this with { Updates = installed },
         _ => throw new ArgumentOutOfRangeException(nameof(role)),

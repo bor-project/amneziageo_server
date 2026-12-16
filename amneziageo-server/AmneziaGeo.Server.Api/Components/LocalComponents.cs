@@ -65,7 +65,7 @@ public sealed class LocalComponents(
             _roles = roles;
             if (_proxy is not null)
             {
-                _proxy.Enabled = roles.Proxy;
+                _proxy.Enabled = roles.ProxyActive;
             }
 
             Publish(ServicesReport.None, releases ?? updates.Current);
@@ -93,7 +93,8 @@ public sealed class LocalComponents(
             releases.IsEnabled && releases.Own ? Status(report, ServiceChecks.Updates) : Embedded("stopped");
         var catalog = new ComponentCatalog(update, subscription, subscription)
         {
-            Proxy = Roles.Proxy ? Status(report, ServiceChecks.Proxy) : ComponentStatus.Missing,
+            Proxy = !Roles.Proxy ? ComponentStatus.Missing :
+                Roles.ProxyPaused ? Embedded("stopped") : Status(report, ServiceChecks.Proxy),
         };
         _catalog = catalog;
         catalog = Catalog;

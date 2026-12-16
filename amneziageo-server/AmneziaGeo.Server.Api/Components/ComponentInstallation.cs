@@ -29,55 +29,83 @@ internal sealed partial class ComponentRuntime
                 return current;
             }
 
-            var before = _local.Roles;
-            var after = before.With(role, installed);
-            var savedUpdates = role == "updates"
-                ? await services.GetRequiredService<ClientUpdateStore>().ReadAsync(ct).ConfigureAwait(false)
-                : null;
-            var vpnRunning = services.GetRequiredService<EndpointRuntime>().Running;
-            var firewall = services.GetRequiredService<FirewallApplier>();
-            var plan = await firewall.PlanAsync(ct).ConfigureAwait(false);
-            var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
-            var changedPlan = default(FirewallPlan);
-            ct.ThrowIfCancellationRequested();
-            try
-            {
-                _local.Set(after, savedUpdates);
-                await ApplyAsync(services, role, installed, savedUpdates, stopping).ConfigureAwait(false);
-                changedPlan = await firewall.PlanAsync(stopping).ConfigureAwait(false);
-                var result = await firewall.SettleAsync(plan, stopping).ConfigureAwait(false);
-                if (!result.IsDone)
-                {
-                    throw new ComponentChangeException("The firewall refused the new ports");
-                }
-
-                _local.Save(after);
-            }
-            catch (Exception ex)
-            {
-                var log = services.GetRequiredService<ILogger<ComponentRuntime>>();
-                log.LogWarning(ex, "Local component {Role} could not be changed", role);
-                _local.Set(before, savedUpdates);
-                try
-                {
-                    await ApplyAsync(services, role, vpnRunning, savedUpdates, stopping).ConfigureAwait(false);
-                    await firewall.SettleAsync(changedPlan, stopping).ConfigureAwait(false);
-                }
-                catch (Exception rollback)
-                {
-                    log.LogError(rollback, "Failed to restore component {Role}", role);
-                }
-
-                _ = services.GetService<ServiceChanges>()?.Request(ServiceChanges.Installation);
-                throw new ComponentChangeException("Local component change failed", ex);
-            }
-
-            return _local.Catalog.Of(role);
+            return await ChangeLocalAsync(role, _local.Roles.With(role, installed), services, ct).ConfigureAwait(false);
         }
         finally
         {
             _changes.Release();
         }
+    }
+
+    private async Task<ComponentStatus> ChangeLocalAsync(string role, LocalRoles after, IServiceProvider services,
+        CancellationToken ct, bool? runProxy = null)
+    {
+        var before = _local.Roles;
+        if (runProxy is { } requested && before.ProxyActive == requested && _local.Catalog.Proxy.State == Desired(requested))
+        {
+            return _local.Catalog.Proxy;
+        }
+
+        if (runProxy == true)
+        {
+            var proxies = await services.GetRequiredService<TransportProxyStore>().ListAsync(ct).ConfigureAwait(false);
+            if (!proxies.Any(proxy => proxy.Hosted && proxy.IsEnabled))
+            {
+                throw new ComponentChangeException("No enabled local proxy");
+            }
+        }
+
+        var savedUpdates = role == "updates"
+            ? await services.GetRequiredService<ClientUpdateStore>().ReadAsync(ct).ConfigureAwait(false)
+            : null;
+        var vpnRunning = services.GetRequiredService<EndpointRuntime>().Running;
+        var firewall = services.GetRequiredService<FirewallApplier>();
+        var plan = await firewall.PlanAsync(ct).ConfigureAwait(false);
+        var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+        var changedPlan = default(FirewallPlan);
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            _local.Set(after, savedUpdates);
+            await ApplyAsync(services, role, after.Amnezia, savedUpdates, stopping).ConfigureAwait(false);
+            changedPlan = await firewall.PlanAsync(stopping).ConfigureAwait(false);
+            var result = await firewall.SettleAsync(plan, stopping).ConfigureAwait(false);
+            if (!result.IsDone)
+            {
+                throw new ComponentChangeException("The firewall refused the new ports");
+            }
+
+            if (runProxy is { } run)
+            {
+                await services.GetRequiredService<ServiceWatch>().CheckAsync(stopping, fresh: true).ConfigureAwait(false);
+                if (_local.Catalog.Proxy.State != Desired(run))
+                {
+                    throw new ComponentChangeException("The proxy did not reach the requested state");
+                }
+            }
+
+            _local.Save(after);
+        }
+        catch (Exception ex)
+        {
+            var log = services.GetRequiredService<ILogger<ComponentRuntime>>();
+            log.LogWarning(ex, "Local component {Role} could not be changed", role);
+            _local.Set(before, savedUpdates);
+            try
+            {
+                await ApplyAsync(services, role, vpnRunning, savedUpdates, stopping).ConfigureAwait(false);
+                await firewall.SettleAsync(changedPlan, stopping).ConfigureAwait(false);
+            }
+            catch (Exception rollback)
+            {
+                log.LogError(rollback, "Failed to restore component {Role}", role);
+            }
+
+            _ = services.GetService<ServiceChanges>()?.Request(ServiceChanges.Installation);
+            throw new ComponentChangeException("Local component change failed", ex);
+        }
+
+        return _local.Catalog.Of(role);
     }
 
     private static async Task ApplyAsync(IServiceProvider services, string role, bool vpnRunning,

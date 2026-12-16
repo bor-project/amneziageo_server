@@ -68,7 +68,7 @@ export function Servers() {
               <div className="min-w-0">
                 <div className="text-sm font-medium text-ink">{label}</div>
                 <div className="mt-0.5 flex flex-wrap gap-x-2 text-xs" aria-live="polite">
-                  <ComponentStatus state={info.state} />
+                  <ComponentStatus role={role} component={info} />
                   {info.kind !== "none" && <span className="text-muted">{t(`components.${info.kind}`)}</span>}
                 </div>
               </div>
