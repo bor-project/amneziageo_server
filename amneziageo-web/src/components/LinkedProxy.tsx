@@ -1,13 +1,7 @@
-import type { DiscoveredProxy, Outbound } from "@/api/outbounds"
+import type { Outbound } from "@/api/outbounds"
+import { proxyLabel } from "@/components/outboundConnections"
 import { Pick } from "@/components/fields"
 import { useText } from "@/i18n"
-
-const transportNames: Record<string, string> = { websocket: "WebSocket", http: "HTTP", xhttp: "XHTTP", quic: "QUIC" }
-
-export function proxyLabel(proxy: DiscoveredProxy) {
-  const host = proxy.host.includes(":") ? `[${proxy.host}]` : proxy.host
-  return `${proxy.name} · ${transportNames[proxy.transport] ?? proxy.transport} · ${host}:${proxy.port}${proxy.path ? "/" + proxy.path : ""}`
-}
 
 export function LinkedProxy({ outbound, value, onChange }: {
   outbound: Outbound
