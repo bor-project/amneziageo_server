@@ -1,9 +1,7 @@
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Api.Status;
-using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Auth;
-using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Updates;
@@ -27,15 +25,8 @@ public static class ClientUpdateEndpoints
         group.MapGet("/", ReadAsync);
         group.MapPut("/", SaveAsync).NotifyPeers("updates").Recheck(ServiceChecks.Updates);
         group.MapPost("/check", CheckAsync).Recheck(ServiceChecks.Updates);
-        group.MapGet("/sync", async (FederationReleaseRunner runner, CancellationToken ct) =>
-            SyncAnswer(await runner.StatusAsync(ct).ConfigureAwait(false)));
-        group.MapPut("/sync", async (ReleaseSyncSetting setting, FederationReleaseRunner runner, CancellationToken ct) =>
-            SyncAnswer(await runner.SetAsync(setting.Automatic, ct).ConfigureAwait(false)));
-        group.MapPost("/sync", async (FederationReleaseRunner runner, CancellationToken ct) =>
-        {
-            await runner.RunAsync(false, ct).ConfigureAwait(false);
-            return SyncAnswer(await runner.StatusAsync(ct).ConfigureAwait(false));
-        });
+        var synchronization = group.MapGroup("/sync").NotifyPeers("updates").Recheck(ServiceChecks.Updates);
+        synchronization.MapReleaseSync();
         var releases = group.MapGroup(string.Empty).NotifyPeers("updates");
         releases.MapGet("/releases", (int page, int size, ClientUpdateServer server, CancellationToken ct) =>
             AnswerAsync(server, async hub => Results.Ok(await hub.ListAsync(page > 0 ? page : 1, size > 0 ? size : 20, ct).ConfigureAwait(false))));
@@ -72,9 +63,6 @@ public static class ClientUpdateEndpoints
         return routes;
     }
 
-    private static IResult SyncAnswer(ReleaseSyncStatus? status) =>
-        status is null ? Results.Conflict() : Results.Ok(status);
-
     private static async Task<IResult> ReadAsync(
         ClientUpdateStore store,
         ClientUpdateState state,
@@ -91,63 +79,48 @@ public static class ClientUpdateEndpoints
     private static async Task<IResult> SaveAsync(
         ClientUpdateRequest request,
         ClientUpdateStore store,
-        ConfigStore configs,
         ClientUpdateServer server,
         ClientUpdateState state,
-        SubscriptionState subscriptions,
+        IReleaseSettingsHost settingsHost,
+        ReleaseSyncState sync,
         PanelSettings panel,
         HttpContext http,
         CancellationToken ct)
     {
-        var held = await store.ReadAsync(ct).ConfigureAwait(false);
-        var draft = ClientUpdateAnswers.Draft(request, held);
-        if (draft.Own && draft.Path.Length == 0)
+        if (!sync.Start())
         {
-            draft = draft with { Path = PanelDefaults.FreshPath() };
+            return ReleaseSyncConfiguration.Busy();
         }
 
-        if (draft.Own && draft.Token.Length == 0)
+        try
         {
-            draft = draft with { Token = UpdateToken.Make() };
-        }
-
-        if (ClientUpdateRules.Check(draft, panel) is { } fault)
-        {
-            return Refuse(fault.Code, fault.Message);
-        }
-
-        if (draft.IsEnabled && draft.Own)
-        {
-            var port = draft.PortOr(panel.Port);
-            var subscription = subscriptions.Current;
-            if (subscription.IsEnabled && subscription.Separate && subscription.Port == port
-                && string.Equals(Head(subscription.Path), Head(draft.Path), StringComparison.OrdinalIgnoreCase))
+            var held = await store.ReadAsync(ct).ConfigureAwait(false);
+            var draft = ClientUpdateAnswers.Draft(request, held);
+            if (draft.Own && draft.Path.Length == 0)
             {
-                return Refuse("updates-path-taken", $"the subscriptions answer under '/{Head(draft.Path)}/' on TCP port {port}");
+                draft = draft with { Path = PanelDefaults.FreshPath() };
             }
 
-            if (await configs.SocketUnderAsync(port == panel.Port ? null : port, draft.Path, ct).ConfigureAwait(false) is { } socket)
+            if (draft.Own && draft.Token.Length == 0)
             {
-                return Refuse(
-                    "updates-path-taken",
-                    $"the websocket of {socket.Name} comes under '/{ConfigServices.WebSocketPath(socket)}' on TCP port {ConfigServices.Port(socket)}");
+                draft = draft with { Token = UpdateToken.Make() };
             }
-        }
 
-        if (await new TransportProxyStore(http.RequestServices.GetRequiredService<AppDbContext>()).UnderAsync(draft.PortOr(panel.Port), draft.Path, null, ct).ConfigureAwait(false) is { } proxy)
+            if (await settingsHost.ApplyAsync(draft, ct).ConfigureAwait(false) is { } problem)
+            {
+                return problem;
+            }
+
+            var saved = await store.SaveAsync(draft, CancellationToken.None).ConfigureAwait(false);
+            sync.Invalidate();
+            var status = await StatusAsync(server, ct).ConfigureAwait(false);
+            var answer = ClientUpdateAnswers.Settings(saved, state, status, panel, http.Request.Host.Host);
+            return Results.Ok(answer);
+        }
+        finally
         {
-            return Results.Json(new Failure("updates-path-taken", "the path is used by proxy " + proxy.Name), statusCode: StatusCodes.Status400BadRequest);
+            sync.Finish();
         }
-
-        var refused = await server.ApplyAsync(draft, ct).ConfigureAwait(false);
-        if (refused.Length > 0)
-        {
-            return Refuse(refused, state.Detail.Length > 0 ? state.Detail : "the host did not serve the releases of the client");
-        }
-
-        var saved = await store.SaveAsync(draft, ct).ConfigureAwait(false);
-
-        return Results.Ok(ClientUpdateAnswers.Settings(saved, state, await StatusAsync(server, ct).ConfigureAwait(false), panel, http.Request.Host.Host));
     }
 
     // Asks the service apart now and answers as a read does.
@@ -210,9 +183,4 @@ public static class ClientUpdateEndpoints
             limit.MaxRequestBodySize = null;
         }
     }
-
-    private static string Head(string path) => path.Trim('/').Split('/')[0];
-
-    private static IResult Refuse(string code, string message) =>
-        Results.Json(new Failure(code, message), statusCode: StatusCodes.Status400BadRequest);
 }

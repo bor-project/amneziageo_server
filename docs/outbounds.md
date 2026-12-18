@@ -169,11 +169,32 @@ channel and advertises up to 24 installers total. An advertised installer is the
 its combination. Each server continues serving its own release files.
 ### Synchronize client installers
 
-In **Updates**, select **Sync now** to check all linked sources that allow catalog reception.
-**Download new releases automatically** starts off. Enable it to copy client installers after scheduled
-catalog checks. This setting controls file downloads. Catalog checks continue while the link is enabled.
+In **Updates**, select **Sync now** to check linked servers that allow catalog reception and
+public GitHub repositories added under **Release synchronization**. The standalone update server
+provides the same controls after token login. Configure the source where the files are stored.
 
-On a standalone recipient with a writable release directory, use the same CLI function.
+* **Add source** accepts an HTTPS repository link such as
+  [bor-project/amneziageo](https://github.com/bor-project/amneziageo). Choose Stable, Beta, or both.
+  Up to eight repositories can be configured. Add only publishers you trust.
+* **Add default** adds the official client repository, enables Stable and automatic downloads,
+  and makes the local panel's store the default update server for clients. It keeps existing
+  local paths, ports, credentials, repositories and additional client addresses. When switching
+  from an external service, the panel generates a separate local path and token.
+  A standalone server keeps its own listener and credentials.
+* **Restore previous settings** returns to the server and sources saved before the first
+  application of the defaults. Repeating the action to add defaults keeps this snapshot.
+  Restoring leaves the downloaded files in their storage directory.
+* Automatic downloads start off. Enabling them starts a check. GitHub catalogs refresh hourly,
+  including on servers without links. A manual check refreshes immediately. Scheduled checks
+  of linked servers continue on their own schedule.
+
+The server checks GitHub's release metadata over HTTPS, verifies the SHA-256 digest of
+`update.json`, and compares installer sizes and digests against both the manifest and the API.
+These checks rely on the repository owner's control of releases. They do not establish an
+independent publisher signature. Clients receive the local release URLs. GitHub credentials
+are not accepted. See [private repository access options (Russian)](ru/github-private-releases.md).
+
+The standalone server also provides these commands.
 
 ~~~bash
 federation releases status
@@ -187,7 +208,7 @@ The sync command reports the number of files downloaded or skipped and lists con
 An automatic run writes its result to the service journal.
 
 For each channel, platform, architecture and variant, the receiver selects the highest version in
-the signed catalogs. It skips newer or identical local copies. Two different hashes for the same
+the signed peer catalogs and verified GitHub manifests. It skips newer or identical local copies. Two different hashes for the same
 installer block that release. A manual request and a scheduled run share the same download lock.
 The server can try another mirror with matching metadata if a transfer fails.
 

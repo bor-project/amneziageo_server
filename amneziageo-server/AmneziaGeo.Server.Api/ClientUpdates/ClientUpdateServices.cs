@@ -17,6 +17,7 @@ public static class ClientUpdateServices
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddSingleton<ClientUpdateState>();
+        services.AddScoped<IReleaseSettingsHost, ClientUpdateSettingsHost>();
         services.AddReleaseSynchronization(provider =>
         {
             var state = provider.GetRequiredService<ClientUpdateState>();

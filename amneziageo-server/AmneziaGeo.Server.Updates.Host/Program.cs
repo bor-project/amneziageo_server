@@ -75,6 +75,7 @@ var app = builder.Build();
 if (federationFault is null)
 {
     app.MapFederationExchange(requireSigning: true);
+    app.MapStandaloneReleaseSync(options.Path, token);
 }
 else
 {
