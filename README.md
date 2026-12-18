@@ -46,6 +46,10 @@ The reference by section, written together with the code:
 - [install](docs/install.md) and [docker](docs/docker.md) - how the panel goes on a server;
 - [updates](docs/updates.md) - how it updates itself.
 
+## Contact
+
+[bor.project.mail@gmail.com](mailto:bor.project.mail@gmail.com)
+
 ## License
 
 [GPL-3.0 or later](LICENSE). The [terms of use](TERMS.md), the [privacy notes](PRIVACY.md) and the [third-party components](THIRD-PARTY.md) lie in the root of the repository; the panel shows them at the first sign-in and on the page About.
