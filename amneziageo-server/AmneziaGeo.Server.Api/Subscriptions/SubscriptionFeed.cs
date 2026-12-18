@@ -182,6 +182,8 @@ public sealed class SubscriptionFeed : ISubscriptionSource
         }
 
         var identities = new Dictionary<long, ServiceTlsIdentity?>();
+        var running = _runningPanel ?? settings;
+        var updateSources = await UpdatesOffer.ConfigAsync(_services, running, host, endpoints, null, ct).ConfigureAwait(false);
         var feed = ClientFeed.Of(
             endpoints,
             members,
@@ -194,7 +196,7 @@ public sealed class SubscriptionFeed : ISubscriptionSource
             Trust,
             Accounting,
             proxyLists,
-            UpdatesOffer.Config(_services, _runningPanel ?? settings, host));
+            updateSources);
         if (keep)
         {
             await KeepAsync(

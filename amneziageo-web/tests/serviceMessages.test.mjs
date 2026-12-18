@@ -72,3 +72,36 @@ test("malformed paths and unsupported server diagnostics do not leak raw details
     assert.equal(serviceIssue(t, "ru", { code: "interface-down", detail: "no-module" }).advice, t("services.adminModule"))
   }
 })
+
+test("VPN update warnings identify the affected source and keep panel access restricted", () => {
+  for (const [language, words] of [["ru", ru], ["en", en]]) {
+    const t = translate(words)
+    for (const [code, key] of [
+      ["updates-vpn-closed", "services.updatesVpnClosed"],
+      ["updates-vpn-unbound", "services.updatesVpnUnbound"],
+      ["updates-vpn-unknown", "services.updatesVpnUnknown"],
+    ]) {
+      for (const shared of [true, false]) {
+        const path = shared ? { name: "ag785", port: 17850, family: 4 } : { name: "awg-vpn.1", port: 8444, family: 6 }
+        const fault = { code, detail: [path.name, path.port, path.family].join(" ") }
+        const { message, advice, command } = serviceIssue(t, language, fault, shared)
+        assert.equal(message, t(key, path))
+        for (const term of [path.name, "IPv" + path.family, "TCP " + path.port]) assert.ok(message.includes(term))
+        assert.equal(advice, t(shared ? "services.adminUpdatesShared" : "services.adminUpdatesSeparate"))
+        assert.match(advice, shared ? /отдельный порт|separate update port/ : /TCP/)
+        assert.match(advice, /VPN/)
+        assert.equal(command, undefined)
+        assert.equal(firewallCheck(fault), undefined)
+      }
+    }
+  }
+})
+
+test("VPN update warnings reject invalid interface names, ports, address families and extra details", () => {
+  for (const detail of ["ag785 17850 4?secret", "https://secret 8444 4", "-i 8444 6", ".. 8444 4",
+    "ag785 65536 4", "ag785 0 4", "ag785 8444 5", "ag785 8444", "ag785 8444 6 extra"]) {
+    const result = serviceIssue(translate(en), "en", { code: "updates-vpn-closed", detail }, false)
+    assert.equal(result.message, en["services.unknownFault"])
+    assert.equal(result.advice, en["services.adminCheck"])
+  }
+})

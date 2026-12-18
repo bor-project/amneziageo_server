@@ -351,6 +351,7 @@ public sealed class ClientUpdateServer : IHostedService, IAsyncDisposable
         });
 
         var app = builder.Build();
+        _state.Certificate = certificate;
         app.Run(async context =>
         {
             if (!await UpdateApi.TryAnswerAsync(context, settings.Prefix, _state.Store, Holds).ConfigureAwait(false))
@@ -406,6 +407,7 @@ public sealed class ClientUpdateServer : IHostedService, IAsyncDisposable
 
     private async Task HaltAsync()
     {
+        _state.Certificate = null;
         _remote?.Dispose();
         _remote = null;
         var app = _app;

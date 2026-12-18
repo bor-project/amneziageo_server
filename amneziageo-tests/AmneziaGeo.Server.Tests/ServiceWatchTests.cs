@@ -57,6 +57,43 @@ public class ServiceWatchTests
         Assert.Equal(dns, Assert.Single(services[2].Notes).Firewall);
     }
 
+    [Theory]
+    [InlineData(8443, true)]
+    [InlineData(17851, false)]
+    public void ReleaseAccessWarningsNameTheTunnelWithoutOfferingToOpenIt(int port, bool shared)
+    {
+        var config = Awg1 with { Address = ["10.217.85.1/24", "fd85::1/64"], Opened = false };
+        var rules = $":INPUT DROP [0:0]\n-A INPUT -j ufw-before-input\n"
+            + $"-A ufw-user-input -i eth0 -p tcp --dport {port} -j ACCEPT\n";
+        var four = new TunnelFirewallFamily(rules, "");
+        var dns = new DnsState();
+        var checks = TunnelFirewall.Check(config, dns, four, null, updatePort: port).ToArray();
+        var updates = new ClientUpdateFacts(true, true, port, shared, "", "");
+        var facts = Fine(config) with { TunnelFirewall = checks, Updates = updates };
+        var health = ServiceChecks.Of(facts, Now);
+        var service = Assert.Single(health, one => one.Kind == ServiceChecks.Updates);
+        Assert.True(service.Works);
+        Assert.Equal(2, service.Notes.Count);
+        Assert.Equal("updates-vpn-closed", service.Notes[0].Code);
+        Assert.Equal($"awg1 {port} 4", service.Notes[0].Detail);
+        Assert.Equal("updates-vpn-unknown", service.Notes[1].Code);
+        Assert.Equal($"awg1 {port} 6", service.Notes[1].Detail);
+        Assert.All(service.Notes, note => Assert.Null(note.Firewall));
+
+        var plan = new ListenPlan([], [], []);
+        var restricted = facts with { PanelListeners = plan };
+        var changed = ServiceChecks.Of(restricted, Now);
+        var result = Assert.Single(changed, one => one.Kind == ServiceChecks.Updates);
+        var expected = shared ? "updates-vpn-unbound" : "updates-vpn-closed";
+        Assert.Equal(expected, result.Notes[0].Code);
+
+        var opened = checks.Select(one => one with { State = PortState.Open }).ToArray();
+        var restored = facts with { TunnelFirewall = opened };
+        var healthy = ServiceChecks.Of(restored, Now);
+        var cleared = Assert.Single(healthy, one => one.Kind == ServiceChecks.Updates);
+        Assert.Empty(cleared.Notes);
+    }
+
     [Fact]
     public void ProxiesKeepTheirListenersAndCatalogIds()
     {

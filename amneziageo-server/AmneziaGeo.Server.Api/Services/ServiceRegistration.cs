@@ -75,7 +75,8 @@ public static class ServiceRegistration
         services.AddSingleton<IHelloFeature, SourcesOffer>();
         services.AddSingleton<IHelloFeature, PresetsOffer>();
         services.AddSingleton<IHelloFeature, DnsOffer>();
-        services.AddSingleton<IHelloFeature, UpdatesOffer>();
+        services.AddSingleton<UpdatesOffer>();
+        services.AddSingleton<IHelloFeature>(provider => provider.GetRequiredService<UpdatesOffer>());
         services.AddSingleton<IHelloFeature, ConfigsOffer>();
         services.AddSingleton<IHelloFeature, DefaultOffer>();
         services.AddSingleton<IHelloFeature, UpdateOffer>();

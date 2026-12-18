@@ -137,7 +137,8 @@ public static class ClientUpdateAnswers
             return settings.Address.Length > 0 ? settings.Address.TrimEnd('/') + "/" : string.Empty;
         }
 
-        var named = host.Contains(':', StringComparison.Ordinal) ? $"[{host}]" : host;
+        var bare = host.Trim('[', ']');
+        var named = bare.Contains(':', StringComparison.Ordinal) ? $"[{bare}]" : bare;
 
         return string.Create(CultureInfo.InvariantCulture, $"https://{named}:{settings.PortOr(panel.Port)}{settings.Prefix}/");
     }
