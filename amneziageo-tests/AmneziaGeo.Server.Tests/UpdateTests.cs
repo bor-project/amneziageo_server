@@ -190,6 +190,20 @@ public sealed class UpdateTests : IDisposable
         Assert.Equal("https://updates.test/internal/server/v2.0.1.3-test.1/", release?.Files.AbsoluteUri);
     }
 
+    [Fact]
+    public async Task TestDoesNotOfferAReleaseForAnotherArchitecture()
+    {
+        const string tag = "v2.0.1.3-test.1";
+        using var key = RSA.Create(3072);
+        var arch = UpdateModes.Arch() == "x64" ? "arm64" : "x64";
+        var data = TestManifest(tag, arch);
+        var signature = key.SignData(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var http = new HttpClient(new Files(TestFiles(tag, data, signature)));
+        var feed = new UpdateFeed(http, new UpdateOptions { TestBaseUrl = "https://updates.test/internal" }, UpdateOptions.Test);
+
+        Assert.Null(await feed.NewestAsync(key.ExportSubjectPublicKeyInfoPem(), CancellationToken.None));
+    }
+
     [Theory]
     [InlineData("v2.0.1.3-test.2", false)]
     [InlineData("v2.0.1.3-test.1", true)]
@@ -240,11 +254,18 @@ public sealed class UpdateTests : IDisposable
         Assert.Equal(UpdateOptions.Test, stable.Status().Channel);
     }
 
-    private static byte[] TestManifest(string tag) => Encoding.UTF8.GetBytes(new JsonObject
+    private static byte[] TestManifest(string tag, string? arch = null) => Encoding.UTF8.GetBytes(new JsonObject
     {
         ["version"] = "2.0.1.3",
         ["channel"] = UpdateOptions.Test,
         ["tag"] = tag,
+        ["packages"] = new JsonArray(new JsonObject
+        {
+            ["name"] = $"amneziageo-server-2.0.1.3-linux-{arch ?? UpdateModes.Arch()}.tar.gz",
+            ["arch"] = arch ?? UpdateModes.Arch(),
+            ["size"] = 1,
+            ["sha256"] = new string('a', 64),
+        }),
     }.ToJsonString());
 
     private static Dictionary<string, byte[]> TestFiles(string tag, byte[] manifest, byte[] signature)

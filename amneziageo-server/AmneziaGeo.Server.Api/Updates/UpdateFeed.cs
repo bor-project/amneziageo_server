@@ -129,6 +129,11 @@ public sealed partial class UpdateFeed
             {
                 throw new InvalidDataException($"the signed manifest does not describe test release {tag}");
             }
+
+            if (parsed.PackageFor(UpdateModes.Arch()) is null)
+            {
+                return null;
+            }
         }
         else if (!string.Equals(parsed.Channel, UpdateOptions.Stable, StringComparison.OrdinalIgnoreCase)
             && (_channel != UpdateOptions.Beta || !string.Equals(parsed.Channel, UpdateOptions.Beta, StringComparison.OrdinalIgnoreCase)))
