@@ -21,7 +21,7 @@ internal sealed class StandaloneFederationSource(
     public async Task<FederationReplicaDocument[]> BuildAsync(FederationExchangeState state, int version, CancellationToken ct)
     {
         if (state.Credentials is not { } link || !options.IsEnabled
-            || version != FederationReplicaSync.PublicVersion || options.Role != "subscriptions")
+            || !FederationReplicaSync.SupportsPublic(version) || options.Role != "subscriptions")
         {
             return [];
         }

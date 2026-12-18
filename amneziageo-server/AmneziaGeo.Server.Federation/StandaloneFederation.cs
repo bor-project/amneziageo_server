@@ -165,6 +165,10 @@ internal static class StandaloneFederation
             FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
             FederationReplicaDelivery.WriteSubscriptionAsync(http, token, store, protection, settings, time, ct));
 
+        app.MapMethods("/api/federation/subscriptions/{token}", [HttpMethods.Head],
+            (HttpContext http, string token, IServiceScopeFactory scopes, LinkedProfileChanges changes) =>
+                FederationReplicaDelivery.WatchSubscriptionAsync(http, token, scopes, changes, () => settings));
+
         app.MapGet("/api/federation/configs/{token}", (HttpContext http, string token, FederationStore store,
             FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
             FederationReplicaDelivery.WriteConfigAsync(http, token, null, store, protection, settings, time, ct, options.Role));

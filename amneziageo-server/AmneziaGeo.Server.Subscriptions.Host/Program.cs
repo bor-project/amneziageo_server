@@ -79,6 +79,7 @@ var chain = new X509Certificate2Collection(certificates.OfType<X509Certificate2>
 
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.None);
 builder.Services.AddSingleton<ISubscriptionSource>(publications);
+builder.Services.AddSingleton<SubscriptionChanges>();
 builder.AddStandaloneFederation(directory, "subscriptions", settings, publications);
 builder.Services.AddSingleton<DeviceHolds>();
 builder.Services.AddSingleton(services => SubscriptionPage.Of(services.GetRequiredService<IWebHostEnvironment>()));
@@ -100,6 +101,8 @@ var app = builder.Build();
 await app.PrepareStandaloneFederationAsync(CancellationToken.None).ConfigureAwait(false);
 app.MapStandaloneFederation();
 var scopes = app.Services.GetRequiredService<IServiceScopeFactory>();
+var changes = app.Services.GetRequiredService<SubscriptionChanges>();
+using var watch = publications.WatchChanges(changes, app.Logger);
 app.MapFallback("{**path}", context =>
 {
     if (context.Request.Path == "/health" && HttpMethods.IsGet(context.Request.Method))

@@ -140,6 +140,12 @@ public static class SubscriptionAnswer
         }
 
         var id = Asked(context.Request.Path, settings);
+        if (id is not null && settings.IsEnabled && HttpMethods.IsHead(context.Request.Method) && Named(context, settings.Domains))
+        {
+            await WatchAsync(context, id, settings, scopes).ConfigureAwait(false);
+            return;
+        }
+
         if (id is null || !HttpMethods.IsGet(context.Request.Method) || !Named(context, settings.Domains))
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -178,6 +184,44 @@ public static class SubscriptionAnswer
         await WriteNativeFeedAsync(context, feed.Body, settings, feed.Usage).ConfigureAwait(false);
     }
 
+    private static async Task WatchAsync(
+        HttpContext context,
+        string id,
+        SubscriptionSettings settings,
+        IServiceScopeFactory scopes)
+    {
+        var changes = FindChanges(scopes);
+        if (changes is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        await changes.WatchAsync(context, ReadAsync).ConfigureAwait(false);
+
+        async Task<string?> ReadAsync(CancellationToken ct)
+        {
+            using var scope = scopes.CreateScope();
+            var source = scope.ServiceProvider.GetRequiredService<ISubscriptionSource>();
+            var host = context.Request.Host.Host;
+            return await source.RevisionAsync(id, host, settings, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static SubscriptionChanges? FindChanges(IServiceScopeFactory scopes)
+    {
+        using var scope = scopes.CreateScope();
+        return scope.ServiceProvider.GetService<SubscriptionChanges>();
+    }
+
+    internal static void WriteRevision(HttpContext context, string revision)
+    {
+        var headers = context.Response.Headers;
+        headers.ETag = "\"" + revision + "\"";
+        headers[MarkHeader] = MarkFormat;
+        headers.Vary = "Accept";
+    }
+
     /// <summary>
     /// Writes a native subscription feed.
     /// </summary>
@@ -188,10 +232,9 @@ public static class SubscriptionAnswer
 
         var headers = context.Response.Headers;
         headers.CacheControl = "no-store";
-        headers.Vary = "Accept";
-        headers.ETag = "\"" + Revision(body) + "\"";
+        var revision = Revision(body);
+        WriteRevision(context, revision);
         headers["Profile-Update-Interval"] = settings.UpdateHours.ToString(CultureInfo.InvariantCulture);
-        headers[MarkHeader] = MarkFormat;
         if (usage is not null)
         {
             headers["Subscription-Userinfo"] = usage;

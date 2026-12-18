@@ -85,7 +85,32 @@ public sealed class SubscriptionFeed : ISubscriptionSource
     /// Returns what a subscription hands out, null when no client carries it, naming the configurations with the host
     /// the subscription is read at for an endpoint that names none.
     /// </summary>
-    public async Task<ClientFeed?> ReadAsync(string id, string host, CancellationToken ct)
+    public Task<ClientFeed?> ReadAsync(string id, string host, CancellationToken ct) =>
+        ReadAsync(id, host, keep: true, ct);
+
+    /// <inheritdoc />
+    public async Task<string?> RevisionAsync(
+        string id,
+        string host,
+        SubscriptionSettings settings,
+        CancellationToken ct)
+    {
+        var feed = await ReadAsync(id, host, keep: false, ct).ConfigureAwait(false);
+        if (feed is null || _subscriptions?.Current is { } current
+            && (settings.Rebinds(current) || current.Prefix != settings.Prefix
+                || !current.Domains.SequenceEqual(settings.Domains, StringComparer.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        return SubscriptionAnswer.Revision(feed.Body);
+    }
+
+    private async Task<ClientFeed?> ReadAsync(
+        string id,
+        string host,
+        bool keep,
+        CancellationToken ct)
     {
         var members = await _clients.SubscribedAsync(id, ct).ConfigureAwait(false);
         if (members.Count == 0)
@@ -94,7 +119,7 @@ public sealed class SubscriptionFeed : ISubscriptionSource
         }
 
         var endpoints = await _configs.ListAsync(ct).ConfigureAwait(false);
-        return await BuildAsync(endpoints, members, host, keep: true, ct).ConfigureAwait(false);
+        return await BuildAsync(endpoints, members, host, keep, ct).ConfigureAwait(false);
     }
 
     internal Task<ClientFeed> ReplicaAsync(ServerConfig endpoint, TunnelClient member, CancellationToken ct) =>

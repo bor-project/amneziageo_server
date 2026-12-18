@@ -145,7 +145,7 @@ public sealed class ServiceDesk
                 await UpAsync(context).ConfigureAwait(false);
                 break;
             case Wanted.Subscription:
-                await _slots.AnswerAsync(() => SubscriptionAnswer.WriteAsync(context, _subscriptions.Current, _scopes), context.RequestAborted)
+                await _slots.AnswerAsync(() => SubscriptionAnswer.WriteAsync(context, _subscriptions.Current, _scopes), context.RequestAborted, context.Response)
                     .ConfigureAwait(false);
                 break;
             default:

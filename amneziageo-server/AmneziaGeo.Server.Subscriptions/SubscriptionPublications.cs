@@ -2,6 +2,7 @@ using System.Text.Json;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Core.Crypto;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
 
 namespace AmneziaGeo.Server.Subscriptions;
 
@@ -47,6 +48,39 @@ public sealed class SubscriptionPublications : ISubscriptionSource
 
         _directory = Path.GetFullPath(directory);
         _file = Path.Combine(_directory, fileName);
+    }
+
+    /// <summary>
+    /// Observes commits from the standalone publish command.
+    /// </summary>
+    public FileSystemWatcher? WatchChanges(SubscriptionChanges changes, ILogger logger)
+    {
+        var watcher = new FileSystemWatcher();
+        try
+        {
+            watcher.Path = _directory;
+            watcher.Filter = Path.GetFileName(_file) + "*";
+            watcher.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName;
+            watcher.Changed += Changed;
+            watcher.Deleted += Changed;
+            watcher.Renamed += Changed;
+            watcher.Error += (_, args) =>
+            {
+                var error = args.GetException();
+                logger.LogWarning(error, "A subscription publication may have been missed");
+                changes.Published();
+            };
+            watcher.EnableRaisingEvents = true;
+            return watcher;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException or ArgumentException)
+        {
+            watcher.Dispose();
+            logger.LogWarning(ex, "Subscription notifications will check for changes on the next request");
+            return null;
+        }
+
+        void Changed(object sender, FileSystemEventArgs args) => changes.Published();
     }
 
     /// <summary>

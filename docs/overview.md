@@ -15,24 +15,35 @@ right `state:read`. The answer carries the numbers of the host and the window th
 | Connections | `inuse` of `TCP`, `UDP` in `/proc/net/sockstat` and of `TCP6`, `UDP6` in `/proc/net/sockstat6` |
 | Uptime | `/proc/uptime` for the host, the start of the process for the panel |
 | Process | the working set and the threads of the panel |
-| Addresses | the unicast addresses of every interface that is up |
+| Addresses | IPv4 and IPv6 addresses for the panel, hidden until the user selects the eye icon. Public DNS records or local addresses can appear depending on the panel address. |
 
 The head of the page reads `/sys/module/amneziawg`: the version the module reports and the interfaces
 whose `uevent` carries `DEVTYPE=amneziawg`. Beside the version of the panel it shows the release newer than the
 panel, see [updates.md](updates.md).
 
 Overview shows current service failures and links to their settings. The full status and listener list is
-under **Settings → Server and services → Services**. The header indicator links to that list.
+under [Settings → Diagnostics → Services](diagnostics.md#services). The header indicator links to that list.
 
 The card `Backup` beside the uptime downloads a copy of the database for a role with `backup:read` and restores
 the panel from such a file for a role with `access:write`, after a question; see [install.md](install.md).
+
+## Stop and start AmneziaWG
+
+`GET /api/panel/awg` requires `state:read`. Use `PUT /api/panel/awg` with `interfaces:write`
+and `{"running":false}` to stop the managed interfaces. The panel keeps running and saves this
+choice across restarts. Clients using these interfaces lose their connection, including access
+to the panel through the tunnel. Keep another path to the panel available.
+
+Send `{"running":true}` to start enabled interfaces with enabled clients. Check `settled` to see
+whether the running state matches the requested state. Neither operation changes the saved
+interface or client keys.
 
 ## The services
 
 The panel checks services at startup, after relevant settings are applied and when the resolver, subscription
 service or update service signals a change. It schedules a check when a certificate warning is due or a WebSocket
 front has restarted. To check changes made outside the panel, such as a host firewall edit, select
-**Check services** on **Overview** or **Settings → Services**. The last fault stays visible with a spinner
+**Check services** on **Overview** or **Settings → Diagnostics → Services**. The last fault stays visible with a spinner
 while the check runs. Saving again during a check queues another pass with the latest settings.
 
 `GET /api/overview/services` returns the last report and the service kinds under review in `checking`.

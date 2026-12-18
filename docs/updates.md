@@ -11,6 +11,10 @@ newest entries for a stable or beta release with a signed manifest. Test reads
 and the SHA-256 digests of the packages. Docker test manifests include the archive for each published
 architecture. See [release channels](release-channels.md) for builds and publication.
 
+Test checks the first tag in the `releases` array. An empty array or a signed release without a package
+for this host architecture means no update is available. A missing array, an invalid signature or a
+manifest that does not match the tag fails the check. The panel never falls back to GitHub for Test.
+
 The panel normally checks for a newer release a minute after startup and every 12 hours. Each request can
 wait up to 12 seconds and be retried within a total of 60 seconds. A failed check is reported by
 `GET /api/update` in `fault`.
@@ -30,7 +34,7 @@ Set these values in `server.env`. The console installer also accepts `AMNEZIAGEO
 test base URL. Set `AMNEZIAGEO_TEST_UPDATE_TAG` before an installation and choose Test to install a
 specific tag listed in the feed.
 
-A test build enables Test under **Settings → Server → Update channel** the first time it starts.
+A test build enables Test under **Settings → Server settings → Update channel** the first time it starts.
 The panel keeps eligibility and the selected channel in `update/test-channel`. An installation that
 switches to a stable build supporting this feature can still select Test. A server installed from stable
 offers the **Receive beta updates** switch until test is enabled.

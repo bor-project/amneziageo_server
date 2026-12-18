@@ -21,7 +21,7 @@ private key: whoever reads a subscription takes the private keys of its clients.
 
 ## The settings
 
-The subscriptions are set on the **Subscriptions** tab of **Settings**. `Save` takes hold at once: the panel
+Open **Subscriptions** from the sidebar where the subscription component is installed. The settings below apply to the built-in service. `Save` takes hold at once: the panel
 binds the port of the subscriptions anew and, when the host refuses it, keeps the settings it had before and
 says why. `Cancel` drops what is not saved yet.
 
@@ -222,6 +222,19 @@ profile's plain-text `vpn://` link. The feed's `ETag` changes when the feed body
 releases a hold with `POST` or `DELETE /sub/<id>/hold`, an `X-Hwid` header and the member public key in
 `{"key":"<publicKey>"}`.
 
+### Watch a subscription
+
+The panel, standalone service and authorized full replicas support conditional `HEAD` requests
+at the HTTPS subscription URL. Send the previous strong `ETag` in `If-None-Match`. The server
+checks access and waits up to 25 seconds. A change returns HTTP 200 with the new `ETag` and
+`X-AmneziaGeo-Subscription: 1`. An unchanged subscription returns HTTP 304. Neither response
+contains configuration data. A client can then use `GET` and verify the downloaded content
+against the announced revision.
+
+After a disconnect, repeat the request with the last applied revision. A different revision
+is reported immediately. Clients with public access to individual profiles use the signed
+[linked server requests](outbounds.md) instead. A public copy cannot restore a lost private key.
+
 ### Replicate a publication
 
 Link this service under the **Subscriptions** role using the [federation CLI](configurations.md#replicate-with-linked-servers).
@@ -230,6 +243,13 @@ the server can only receive these details. Full copies require **Full** on both 
 `grant` for the publication. The recipient tracks updates and can serve the last accepted snapshot
 for up to 24 hours during an outage. The original URL and device hold access remain with the issuer.
 
-The public URL returns an ordered JSON list. Append `/{memberId}` to read a single entry by its
-stable ID. A client needs a matching local profile and keys to use public changes. Initial setup
-requires a full profile from an authorized owner. See [the two views and their permissions](outbounds.md#replicate-subscriptions-and-configurations).
+The public URL returns a JSON object with `view`, `role` and an ordered `profiles` array. Append
+`/{memberId}` to a public subscription URL to read a single entry by its stable ID. A client needs
+a matching local profile and keys to apply public updates. Initial setup requires a full profile
+from an authorized owner.
+
+In the panel, open the recipient under **Subscriptions** and enable **From us**. Use **Subscriptions
+to share** to grant **Without keys** or **With keys** access. A full grant requires **Full** trust on
+both sides. An entire-subscription grant includes future members and follows the source order.
+Individual grants apply to the selected profiles. Enable **Publish to clients** with a public grant
+to advertise its backup address to the app. See [the two views and their permissions](outbounds.md#replicate-subscriptions-and-configurations).

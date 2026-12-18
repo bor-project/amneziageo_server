@@ -1009,6 +1009,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("TransportProofs")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("PeerId", "TokenHash");
 
                     b.HasIndex("ReceivedUtc");

@@ -99,7 +99,7 @@ public sealed partial class FederationNodesTests
         Assert.Equal(!receiving, active.SendCatalog);
         var consumer = receiving ? panel : infobar;
         await PollAsync(consumer, ct).ConfigureAwait(false);
-        Assert.Equal(["check", "sync", "replicate-v3"], consumer.Calls);
+        Assert.Equal(["check", "sync", "replicate-v4"], consumer.Calls);
     }
 
     [Fact]

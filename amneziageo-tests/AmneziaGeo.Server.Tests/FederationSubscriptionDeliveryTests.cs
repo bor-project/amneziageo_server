@@ -27,11 +27,18 @@ public sealed class FederationSubscriptionDeliveryTests
     private static readonly string Hash = Base64Url.EncodeToString(RefreshTokenStore.Fingerprint(Token));
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    public async Task OnlyOwnersReceiveNativeFeedsAndMembersStayBoundAcrossSnapshots(bool publicOnly, bool group)
+    [InlineData(true, false, 3)]
+    [InlineData(true, true, 3)]
+    [InlineData(false, false, 3)]
+    [InlineData(false, true, 3)]
+    [InlineData(true, false, 4)]
+    [InlineData(true, true, 4)]
+    [InlineData(false, false, 4)]
+    [InlineData(false, true, 4)]
+    public async Task OnlyOwnersReceiveNativeFeedsAndMembersStayBoundAcrossSnapshots(
+        bool publicOnly,
+        bool group,
+        int version)
     {
         var ct = TestContext.Current.CancellationToken;
         var endpoint = ConfigDefaults.Fresh("awg0") with { Id = 7, Host = "vpn.example", Address = ["10.0.0.1/24"] };
@@ -45,7 +52,8 @@ public sealed class FederationSubscriptionDeliveryTests
         var now = DateTimeOffset.UtcNow;
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var issuer = new FederationSigningIdentity(Guid.NewGuid(), key.ExportPkcs8PrivateKey());
-        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        var database = $"Data Source={Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=false;Foreign Keys=True";
+        using var connection = new SqliteConnection(database);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
         await db.Database.MigrateAsync(ct).ConfigureAwait(false);
@@ -57,9 +65,12 @@ public sealed class FederationSubscriptionDeliveryTests
         var protection = new FederationReplicaProtection(new EphemeralDataProtectionProvider(),
             NullLogger<FederationReplicaProtection>.Instance);
         var local = new Receiver();
-        using var services = new ServiceCollection().AddLogging().AddSingleton<IFederationAvailability>(local).BuildServiceProvider();
+        var changes = new LinkedProfileChanges();
+        using var services = new ServiceCollection().AddLogging().AddSingleton<IFederationAvailability>(local)
+            .AddDbContext<AppDbContext>(options => options.UseSqlite(database)).AddScoped<FederationStore>()
+            .AddSingleton(protection).AddSingleton(TimeProvider.System).BuildServiceProvider();
         var sync = new FederationReplicaSync(store, null!, new FederationSignatures(NullLogger<FederationSignatures>.Instance),
-            local, protection, TimeProvider.System, NullLogger<FederationReplicaSync>.Instance, local);
+            local, protection, TimeProvider.System, NullLogger<FederationReplicaSync>.Instance, local, changes);
         var settings = new SubscriptionSettings { IsEnabled = true };
 
         var full = StandaloneFederationSource.Document(Hash, original, publicOnly: false)!;
@@ -102,10 +113,27 @@ public sealed class FederationSubscriptionDeliveryTests
                 Encoding.UTF8.GetString(Convert.FromBase64String(answer.Body)));
         }
 
+        var head = new DefaultHttpContext { RequestServices = services, RequestAborted = ct };
+        head.Request.Scheme = "https";
+        head.Request.Method = HttpMethods.Head;
+        head.Request.Headers.IfNoneMatch = answer.Revision;
+        var scopes = services.GetRequiredService<IServiceScopeFactory>();
+        var pending = FederationReplicaDelivery.WatchSubscriptionAsync(head, Token, scopes, changes, () => settings);
+        if (!publicOnly)
+        {
+            Assert.False(pending.IsCompleted);
+        }
+
         var next = original with { Version = 2, Configs = group ? [second, first] : [second] };
         Assert.Equal(200, await ApplyAsync(2, [StandaloneFederationSource.Document(Hash, next, publicOnly)!]).ConfigureAwait(false));
+        var timeout = TimeSpan.FromSeconds(5);
+        await pending.WaitAsync(timeout, ct).ConfigureAwait(false);
+        var expectedStatus = publicOnly ? 404 : 200;
+        Assert.Equal(expectedStatus, head.Response.StatusCode);
         Assert.Equal(409, await ApplyAsync(1, [view]).ConfigureAwait(false));
         var updated = await ReadAsync(publicOnly).ConfigureAwait(false);
+        var expectedRevision = publicOnly ? string.Empty : updated.Revision;
+        Assert.Equal(expectedRevision, head.Response.Headers.ETag.ToString());
         Assert.NotEqual(answer.Revision, updated.Revision);
         Assert.Equal(group ? 200 : 404, (await ReadAsync(publicOnly, first.MemberId).ConfigureAwait(false)).Status);
         await store.RecordExchangeAttemptAsync(issuer.ServerId, Link, now, "unauthorized", ct).ConfigureAwait(false);
@@ -151,9 +179,11 @@ public sealed class FederationSubscriptionDeliveryTests
 
         async Task<int> ApplyAsync(long revision, FederationReplicaDocument[] copies)
         {
-            var message = new FederationReplicaMessage(3, issuer.ServerId, receiver, Link, revision, now,
-                FederationSignatures.NewNonce(), null, copies);
-            return (await sync.AcceptAsync(FederationSignatures.SignDocument(issuer, message), ct, 3).ConfigureAwait(false)).Status;
+            var nonce = FederationSignatures.NewNonce();
+            var message = new FederationReplicaMessage(version, issuer.ServerId, receiver, Link, revision, now, nonce, null, copies);
+            var signed = FederationSignatures.SignDocument(issuer, message);
+            var result = await sync.AcceptAsync(signed, ct, version).ConfigureAwait(false);
+            return result.Status;
         }
 
         async Task<(int Status, string Body, string Revision)> ReadAsync(bool partial, long? id = null)

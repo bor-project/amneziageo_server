@@ -207,14 +207,17 @@ public sealed partial class FederationNodesTests
     private sealed class Node : IFederationAvailability, IFederationCatalogSource, IFederationReplicaSource,
         IFederationTransport, IDisposable
     {
-        private readonly AppDbContext _db = new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite("Data Source=:memory:").Options);
+        private readonly AppDbContext _db;
         public FederationReplicaProtection Protection { get; }
         public FederationSync Sync => _sync;
         public FederationLinkCheck Check { get; }
         public FederationChanges Changes { get; } = new();
+        public LinkedProfileChanges ProfileChanges { get; } = new();
         public FederationNotifications Notifications { get; }
         public List<string> Calls { get; } = [];
         public bool FailReplicas { get; set; }
+        public bool LegacyPublicOnly { get; set; }
+        public bool MissingBoundRoute { get; set; }
         public IFederationReplicaSource? ReplicaSource { get; set; }
         public AppDbContext Database => _db;
         private readonly FederationSync _sync;
@@ -236,6 +239,9 @@ public sealed partial class FederationNodesTests
         /// </summary>
         public Node(string host, params string[] roles)
         {
+            var connection = $"Data Source={Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=False";
+            var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
+            _db = new AppDbContext(options);
             Address = $"https://{host}.example.test/";
             Installed = roles;
             Store = new FederationStore(_db);
@@ -248,7 +254,7 @@ public sealed partial class FederationNodesTests
             Protection = protection;
             Recovery = new FederationRecovery(Store, protection, TimeProvider.System, NullLogger<FederationRecovery>.Instance, this);
             _replicas = new FederationReplicaSync(Store, this, signatures, this, protection, TimeProvider.System,
-                NullLogger<FederationReplicaSync>.Instance, this);
+                NullLogger<FederationReplicaSync>.Instance, this, ProfileChanges);
             _sync = new FederationSync(Store, this, signatures, this, this, TimeProvider.System, NullLogger<FederationSync>.Instance, _replicas);
             Pairing = new FederationPairing(Store, this, this, new FederationOperations(), signatures, _sync, TimeProvider.System);
         }
@@ -333,7 +339,12 @@ public sealed partial class FederationNodesTests
                 return Response(pulse is null ? 403 : 200, pulse);
             }
 
-            if (action == "replicate-v3" && FailReplicas)
+            if (action == "replicate-v4" && _remote.MissingBoundRoute)
+            {
+                return Response(404, null);
+            }
+
+            if (action is "replicate-v3" or "replicate-v4" && FailReplicas)
             {
                 return Response(503, null);
             }
@@ -342,13 +353,19 @@ public sealed partial class FederationNodesTests
             var reply = action switch
             {
                 "sync" => await _remote._sync.AcceptAsync(request, ct).ConfigureAwait(false),
+                "replicate-v4" => await _remote._replicas.AcceptAsync(request, ct, FederationReplicaSync.BoundVersion).ConfigureAwait(false),
                 "replicate-v3" => await _remote._replicas.AcceptAsync(request, ct, FederationReplicaSync.PublicVersion).ConfigureAwait(false),
                 _ => throw new InvalidOperationException(action),
             };
             return Response(reply.Status, reply.Data);
 
-            FederationReply<T> Response(int status, object? data) =>
-                new((HttpStatusCode)status, data is null ? default : Transfer<T>(data));
+            FederationReply<T> Response(int status, object? data)
+            {
+                var bound = action == "sync" && !LegacyPublicOnly && !_remote.LegacyPublicOnly;
+                var result = data is null ? default : Transfer<T>(data);
+                var code = (HttpStatusCode)status;
+                return new FederationReply<T>(code, result, bound);
+            }
         }
 
         private static T Transfer<T>(object? value) => JsonSerializer.Deserialize<T>(

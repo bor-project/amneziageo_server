@@ -26,6 +26,36 @@ internal static class FederationReplicaDelivery
             .ConfigureAwait(false);
     }
 
+    internal static Task WatchSubscriptionAsync(
+        HttpContext context,
+        string token,
+        IServiceScopeFactory scopes,
+        LinkedProfileChanges changes,
+        Func<SubscriptionSettings> current)
+    {
+        return changes.Subscriptions.WatchAsync(context, ReadRevisionAsync);
+
+        async Task<string?> ReadRevisionAsync(CancellationToken ct)
+        {
+            using var scope = scopes.CreateScope();
+            var services = scope.ServiceProvider;
+            var store = services.GetRequiredService<FederationStore>();
+            var protection = services.GetRequiredService<FederationReplicaProtection>();
+            var time = services.GetRequiredService<TimeProvider>();
+            var settings = current();
+            var document = await ReadAsync(context, token, store, protection, settings, time, "subscriptions", ct, watch: true)
+                .ConfigureAwait(false);
+            var active = current();
+            if (document?.Body is not { } body || !active.IsEnabled
+                || !active.Domains.SequenceEqual(settings.Domains, StringComparer.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            return SubscriptionAnswer.Revision(body);
+        }
+    }
+
     internal static async Task WriteConfigAsync(
         HttpContext context, string token, long? memberId, FederationStore store, FederationReplicaProtection protection,
         SubscriptionSettings settings, TimeProvider time, CancellationToken ct, string? role = null)
@@ -75,14 +105,23 @@ internal static class FederationReplicaDelivery
     }
 
     private static async Task<FederationReplicaDocument?> ReadAsync(
-        HttpContext context, string token, FederationStore store, FederationReplicaProtection protection,
-        SubscriptionSettings settings, TimeProvider time, string? role, CancellationToken ct, bool publicOnly = false)
+        HttpContext context,
+        string token,
+        FederationStore store,
+        FederationReplicaProtection protection,
+        SubscriptionSettings settings,
+        TimeProvider time,
+        string? role,
+        CancellationToken ct,
+        bool publicOnly = false,
+        bool watch = false)
     {
         var headers = context.Response.Headers;
         headers.CacheControl = "no-store";
         headers["Referrer-Policy"] = "no-referrer";
         headers.XContentTypeOptions = "nosniff";
-        if (!HttpMethods.IsGet(context.Request.Method) || !context.Request.IsHttps || !settings.IsEnabled
+        var method = watch ? HttpMethods.IsHead(context.Request.Method) : HttpMethods.IsGet(context.Request.Method);
+        if (!method || !context.Request.IsHttps || !settings.IsEnabled
             || !FederationProtocol.ValidToken(token)
             || (settings.Domains.Count > 0 && !settings.Domains.Contains(context.Request.Host.Host, StringComparer.OrdinalIgnoreCase)))
         {

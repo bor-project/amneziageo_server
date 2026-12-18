@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Awg.Client;
 
 namespace AmneziaGeo.Server.Subscriptions;
@@ -11,6 +12,19 @@ public interface ISubscriptionSource
     /// Reads the current feed.
     /// </summary>
     Task<ClientFeed?> ReadAsync(string id, string host, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the revision without recording a configuration download.
+    /// </summary>
+    async Task<string?> RevisionAsync(
+        string id,
+        string host,
+        SubscriptionSettings settings,
+        CancellationToken ct)
+    {
+        var feed = await ReadAsync(id, host, ct).ConfigureAwait(false);
+        return feed is null ? null : SubscriptionAnswer.Revision(feed.Body);
+    }
 
     /// <summary>
     /// Checks membership by public key.

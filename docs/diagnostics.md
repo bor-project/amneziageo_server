@@ -2,8 +2,17 @@
 
 See [Checking the next boot](install.md#checking-the-next-boot) for kernel and AmneziaWG diagnostics, host commands and recovery.
 
-The **Diagnostics** tab of **Settings** shows what the panel runs on and the latest records of the log of the
-panel.
+Open **Settings → Diagnostics** to check service status, read the event or connection log, or check server startup.
+
+## Services
+
+Access to the **Services** tab requires `state:read`. It shows installed components, their status and the latest service checks. **Check services** requests a new report. See [the services](overview.md#the-services) for the corresponding API.
+
+The Overview and header link to `/settings/diagnostics?tab=services`. The legacy path `/settings/services` redirects to that tab. Issue links open settings or a specific event when the role can access the destination.
+
+## Server startup and event log
+
+These tabs require `access:write`. **Connections** is also available with that permission when AmneziaGeo runs as part of the panel.
 
 | Route | Right | Returns |
 |---|---|---|
@@ -20,7 +29,7 @@ in **Diagnostics > Events**. The versions of the panel and of the AmneziaWG modu
 
 ## The event log
 
-Open **Settings > Diagnostics > Event log**. **Minimum log level** controls which new events the panel
+Open **Settings → Diagnostics → Events**. **Minimum log level** controls which new events the panel
 keeps in memory and writes to `journal.db`. The levels in ascending order are `Trace`, `Debug`, `Information`,
 `Warning`, `Error` and `Critical`. For example, `Warning` also records errors and critical events.
 The selection takes effect immediately and survives a restart. Until the first change the panel uses

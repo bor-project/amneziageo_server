@@ -27,12 +27,19 @@ public sealed partial class FederationNodesTests
         FederationReplicaMintedGroup Group,
         ServiceProvider Services);
 
-    private static async Task<SharedSubscription> ShareSubscriptionAsync(
+    private static Task<SharedSubscription> ShareSubscriptionAsync(
         Node source,
         Node receiver,
+        CancellationToken ct) =>
+        ShareSubscriptionInDirectionAsync(source, receiver, "send", ct);
+
+    private static async Task<SharedSubscription> ShareSubscriptionInDirectionAsync(
+        Node source,
+        Node receiver,
+        string direction,
         CancellationToken ct)
     {
-        var outgoing = new FederationRole("subscriptions", "send");
+        var outgoing = new FederationRole("subscriptions", direction);
         await PairNodesAsync(source, receiver, [outgoing], ct).ConfigureAwait(false);
         var db = source.Database;
         var configs = new ConfigStore(db);
@@ -214,7 +221,7 @@ public sealed partial class FederationNodesTests
         Assert.Equal(["changed"], source.Calls);
         Assert.Empty(receiver.Calls);
         await DispatchAsync(receiver, ct).ConfigureAwait(false);
-        Assert.Equal(["check", "sync", "replicate-v3"], receiver.Calls);
+        Assert.Equal(["check", "sync", "replicate-v4"], receiver.Calls);
         var current = (await receiver.Store.FindExchangeAsync(source.Id, ct).ConfigureAwait(false))!;
         var service = Assert.Single(receiver.Sync.Answer(current).Services);
         Assert.Equal(1, service.Subscriptions);
