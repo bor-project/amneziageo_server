@@ -4,6 +4,7 @@ import type { FederationPeer, FederationPolicy, FederationReplicationRole, Feder
 import { federationRoles } from "@/components/federationWords"
 import { FederationServiceResult, PeerFields, PeerRow } from "@/components/FederationServiceResult"
 import { Help, Knob, Switch } from "@/components/fields"
+import { changePermission, type Permission } from "@/components/peerDraft"
 import { field, label } from "@/components/styles"
 import { useText } from "@/i18n"
 
@@ -13,8 +14,6 @@ const publishHint = {
   updates: "federation.publishUpdates",
   proxy: "federation.publishProxy",
 } as const
-
-type Permission = "receiveEnabled" | "sendCatalog" | "publishToClients" | "own" | "allowRecovery"
 
 function sharesProfiles(role: FederationRole): role is FederationReplicationRole {
   return role === "amnezia" || role === "subscriptions"
@@ -35,16 +34,7 @@ export function FederationPolicyCard({ peer, edit, canShare, services, locked, s
   const canEditCopies = canShare && https
 
   function change(role: FederationRole, permission: Permission, value: boolean) {
-    setDraft({
-      ...edit,
-      roles: edit.roles.map((one) => {
-        if (one.role !== role) { return one }
-        if (permission === "receiveEnabled" && !value) { return { ...one, receiveEnabled: false, allowRecovery: false } }
-        if (permission === "own" && !value) { return { ...one, own: false, allowRecovery: false } }
-        if (permission === "sendCatalog" && !value) { return { ...one, sendCatalog: false, publishToClients: false } }
-        return { ...one, [permission]: value }
-      }),
-    })
+    setDraft(changePermission(edit, role, permission, value))
   }
 
   const restricted = canShare && !https ? t("federation.replicaHttps") : undefined

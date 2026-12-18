@@ -246,7 +246,7 @@ internal static class StandaloneFederationCommands
         var edited = setting switch
         {
             "receive" => selected with { ReceiveEnabled = enabled, AllowRecovery = enabled && selected.AllowRecovery },
-            "send" or "send-catalog" => selected with { SendCatalog = enabled, PublishToClients = enabled && selected.PublishToClients },
+            "send" or "send-catalog" => selected with { SendCatalog = enabled },
             "publish-to-clients" => selected with { PublishToClients = enabled },
             "own" => selected with { Own = enabled, AllowRecovery = enabled && selected.AllowRecovery },
             "allow-recovery" => selected with { AllowRecovery = enabled },

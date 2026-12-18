@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
-  addsAccess, policyChanged, remainingLimit, selectionDelta, staleSelection, updateSelections,
+  addsAccess, changePermission, policyChanged, remainingLimit, selectionDelta, staleSelection, updateSelections,
 } from "../src/components/peerDraft.ts"
 
 const original = {
@@ -49,4 +49,18 @@ test("publication is an independent change and restoring true defaults clears ed
   assert.equal(changed({ receiveEnabled: false }), true)
   assert.equal(changed({ publishToClients: true }), true)
   assert.equal(changed({ sendCatalog: false }), true)
+})
+
+test("pausing and resuming a sender preserves each role's publication choice", () => {
+  for (const publishToClients of [true, false]) {
+    const sender = { role: "subscriptions", sendCatalog: true, publishToClients, receiveCatalog: false }
+    const proxy = { role: "proxy", sendCatalog: true, publishToClients: !publishToClients }
+    const saved = { roles: [sender, proxy] }
+    const paused = changePermission(saved, "subscriptions", "sendCatalog", false)
+    assert.deepEqual(paused.roles, [{ ...sender, sendCatalog: false }, proxy])
+    assert.equal(policyChanged(paused, saved), true)
+    const resumed = changePermission(structuredClone(paused), "subscriptions", "sendCatalog", true)
+    assert.deepEqual(resumed, saved)
+    assert.equal(policyChanged(resumed, saved), false)
+  }
 })

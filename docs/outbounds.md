@@ -79,13 +79,14 @@ agreed during pairing.
 
 | Setting | Effect |
 |---|---|
-| Publish to clients | Marks the outgoing catalog for client publication. Each role starts with publication off. |
+| Publish to clients | Makes the service available to clients through the outgoing catalog. |
 | Trust mode | **Partial** shares only selected public details. **Full** permits full copies when both servers agree and the issuer selects the profiles. |
 | Allow recovery | Enables individual approvals for received full copies. Starts disabled. |
 
 The receiving server stores the catalog and any authorized copies for the role automatically.
 Only clients with access to a copy can retrieve it. Turning off **To us** also stops serving received
-copies and disables recovery for the service. Turning off **From us** disables publication to clients.
+copies and disables recovery for the service. Turning off **From us** pauses publication to clients.
+When you resume sending, the service uses its previous **Publish to clients** setting.
 
 **Subscriptions** and **AmneziaGeo** support copies when the role was negotiated with the component
 installed on both servers. Switching to **Partial** on the receiver stops its full downloads and recovery

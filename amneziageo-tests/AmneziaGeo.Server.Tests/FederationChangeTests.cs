@@ -3,6 +3,7 @@ using AmneziaGeo.Server.Api.Dns;
 using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Subscriptions;
+using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Panel;
@@ -19,36 +20,176 @@ namespace AmneziaGeo.Server.Tests;
 
 public sealed partial class FederationNodesTests
 {
+    private sealed record SharedSubscription(
+        ServerConfig Endpoint,
+        TunnelClient First,
+        TunnelClient Second,
+        FederationReplicaMintedGroup Group,
+        ServiceProvider Services);
+
+    private static async Task<SharedSubscription> ShareSubscriptionAsync(
+        Node source,
+        Node receiver,
+        CancellationToken ct)
+    {
+        var outgoing = new FederationRole("subscriptions", "send");
+        await PairNodesAsync(source, receiver, [outgoing], ct).ConfigureAwait(false);
+        var db = source.Database;
+        var configs = new ConfigStore(db);
+        var clients = new ClientStore(db);
+        var ledger = new TrafficLedger();
+        var templates = new TemplateStore(db);
+        var dns = new DnsStore(db);
+        var state = new DnsState();
+        var holders = new DnsHolders();
+        var panel = new PanelStore(db);
+        var feed = new SubscriptionFeed(clients, configs, templates, ledger, dns, state, holders, panel);
+        var subscriptions = new SubscriptionState { Current = new SubscriptionSettings { IsEnabled = true } };
+        source.ReplicaSource = new FederationReplicaFeeds(source.Store, clients, configs, subscriptions, feed, ledger);
+        var draft = ConfigDefaults.Fresh("awg0") with { Host = "vpn.example.test" };
+        var endpoint = (await configs.AddAsync(draft, ct).ConfigureAwait(false)).Record!;
+        var anchor = ClientDefaults.Fresh(endpoint.Id, "first");
+        var first = (await clients.AddAsync(anchor, ct).ConfigureAwait(false)).Record!;
+        var sibling = ClientDefaults.Fresh(endpoint.Id, "second") with { SubscriptionId = first.SubscriptionId };
+        var second = (await clients.AddAsync(sibling, ct).ConfigureAwait(false)).Record!;
+        var initial = (await source.Store.FindExchangeAsync(receiver.Id, ct).ConfigureAwait(false))!;
+        var link = initial.Credentials!.LinkId;
+        var version = FederationStore.ReplicaGroupVersion(first.SubscriptionId, [first.Id, second.Id]);
+        var selection = new FederationReplicaGroupSelection(first.Id, null, version);
+        var grants = await source.Store.SetReplicaSelectionsAsync(receiver.Id, link, [], [],
+            [selection], [], ct, publicOnly: true).ConfigureAwait(false);
+        var group = Assert.Single(grants!.Groups);
+        await PollAsync(receiver, ct).ConfigureAwait(false);
+        var services = new ServiceCollection().AddSingleton(source.Changes).AddSingleton(source.Store)
+            .AddSingleton(source.Sync).AddSingleton<IFederationAvailability>(source)
+            .AddSingleton(ledger).AddSingleton(feed).AddSingleton(configs).AddSingleton(clients).BuildServiceProvider();
+        return new SharedSubscription(endpoint, first, second, group, services);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PausingSubscriptionDeliveryKeepsPublicationChoiceForBothProfiles(bool publish)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var source = new Node("source", "subscriptions");
+        using var receiver = new Node("receiver", "subscriptions");
+        var (endpoint, first, second, group, provider) = await ShareSubscriptionAsync(source, receiver, ct).ConfigureAwait(false);
+        using var services = provider;
+        var scopes = services.GetRequiredService<IServiceScopeFactory>();
+        var feature = new LinkedNodesOffer(scopes, TimeProvider.System, NullLogger<LinkedNodesOffer>.Instance);
+        var operations = new FederationOperations();
+        var audit = new AuditStore(source.Database);
+        if (!publish)
+        {
+            await SaveAsync(true, false).ConfigureAwait(false);
+        }
+
+        await CheckOffersAsync(publish).ConfigureAwait(false);
+        await SaveAsync(false, publish).ConfigureAwait(false);
+        await CheckOffersAsync(false).ConfigureAwait(false);
+        await SaveAsync(true, null).ConfigureAwait(false);
+        await CheckOffersAsync(publish).ConfigureAwait(false);
+        var copy = await ReadSubscriptionAsync(receiver, group.Token, ct).ConfigureAwait(false);
+        Assert.Equal(200, copy.Status);
+        Assert.DoesNotContain(first.PrivateKey, copy.Body);
+        Assert.DoesNotContain(second.PrivateKey, copy.Body);
+        var received = await receiver.Store.FindExchangeAsync(source.Id, ct).ConfigureAwait(false);
+        Assert.NotNull(received);
+        var answer = receiver.Sync.Answer(received);
+        var service = Assert.Single(answer.Services);
+        Assert.Equal(1, service.Subscriptions);
+        Assert.Equal(2, service.Profiles);
+
+        async Task SaveAsync(bool send, bool? publication)
+        {
+            var before = await source.Store.FindExchangeAsync(receiver.Id, ct).ConfigureAwait(false);
+            Assert.NotNull(before);
+            var change = new FederationRolePolicyRequest("subscriptions", send, null, false, null, null, PublishToClients: publication);
+            var request = new FederationPolicyRequest(before.Policy.Revision, before.Peer.PairedUtc, null, [change]);
+            if (publish)
+            {
+                var forbidden = await ApplyAsync(request, "https", false).ConfigureAwait(false);
+                var insecure = await ApplyAsync(request, "http", true).ConfigureAwait(false);
+                Assert.Equal(403, forbidden);
+                Assert.Equal(403, insecure);
+                var pending = source.Changes.Take();
+                Assert.Empty(pending);
+            }
+
+            var status = await ApplyAsync(request, "https", true).ConfigureAwait(false);
+            Assert.Equal(200, status);
+            var after = await source.Store.FindExchangeAsync(receiver.Id, ct).ConfigureAwait(false);
+            Assert.NotNull(after);
+            var card = source.Sync.Answer(after);
+            var role = Assert.Single(card.Policy.Roles);
+            Assert.Equal(send, role.SendCatalog);
+            Assert.Equal(publish, role.PublishToClients);
+            Assert.False(role.Own);
+            Assert.False(role.ReceiveCatalog);
+            await DispatchAsync(source, ct).ConfigureAwait(false);
+            await DispatchAsync(receiver, ct).ConfigureAwait(false);
+        }
+
+        async Task<int?> ApplyAsync(
+            FederationPolicyRequest request,
+            string scheme,
+            bool manageClients)
+        {
+            var http = new DefaultHttpContext { RequestServices = services };
+            http.Request.Scheme = scheme;
+            var permissions = new HashSet<string> { Scopes.ManageAccess, Scopes.ManageRouting };
+            if (manageClients)
+            {
+                permissions.Add(Scopes.ManageClients);
+            }
+
+            http.Items["amneziageo.caller"] = new Principal(1, "operator", AuthScheme.Password, 1, permissions, "operator");
+            var result = await FederationEndpoints.UpdatePolicyAsync(receiver.Id, request, http, source.Store,
+                source, operations, source.Sync, audit, TimeProvider.System, ct).ConfigureAwait(false);
+            var response = Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
+            return response.StatusCode;
+        }
+
+        async Task CheckOffersAsync(bool expected)
+        {
+            foreach (var member in new[] { first, second })
+            {
+                var http = new DefaultHttpContext();
+                var peer = new HelloPeer(member, endpoint, null, http);
+                var result = await feature.OfferAsync(peer, ct).ConfigureAwait(false);
+                var offer = Assert.IsType<LinkedOffers>(result);
+                if (expected)
+                {
+                    var node = Assert.Single(offer.Catalog.Nodes);
+                    var access = Assert.Single(offer.Access.Entries);
+                    Assert.Equal(receiver.Id, node.Server);
+                    Assert.Equal(receiver.Id, access.Server);
+                    Assert.Equal(member.Id, offer.Catalog.Member);
+                    Assert.Equal("profile", node.Id);
+                    var address = receiver.Address + LinkedProfileAccess.Path;
+                    Assert.Equal(address, access.Address);
+                }
+                else
+                {
+                    Assert.Empty(offer.Catalog.Nodes);
+                    Assert.Empty(offer.Access.Entries);
+                }
+            }
+        }
+    }
+
     [Fact]
     public async Task SelectionChangesWakeTheConsumerAndRevokeTheOldPass()
     {
         var ct = TestContext.Current.CancellationToken;
         using var source = new Node("source", "subscriptions");
         using var receiver = new Node("receiver", "subscriptions");
-        await PairNodesAsync(source, receiver, [new("subscriptions", "send")], ct).ConfigureAwait(false);
+        var (endpoint, first, second, group, provider) = await ShareSubscriptionAsync(source, receiver, ct).ConfigureAwait(false);
+        using var services = provider;
         var db = source.Database;
-        var configs = new ConfigStore(db);
-        var clients = new ClientStore(db);
-        var ledger = new TrafficLedger();
-        var feed = new SubscriptionFeed(clients, configs, new TemplateStore(db), ledger, new DnsStore(db),
-            new DnsState(), new DnsHolders(), new PanelStore(db));
-        source.ReplicaSource = new FederationReplicaFeeds(source.Store, clients, configs,
-            new SubscriptionState { Current = new SubscriptionSettings { IsEnabled = true } }, feed, ledger);
-        var draft = ConfigDefaults.Fresh("awg0") with { Host = "vpn.example.test" };
-        var endpoint = (await configs.AddAsync(draft, ct).ConfigureAwait(false)).Record!;
-        var first = (await clients.AddAsync(ClientDefaults.Fresh(endpoint.Id, "first"), ct).ConfigureAwait(false)).Record!;
-        var sibling = ClientDefaults.Fresh(endpoint.Id, "second") with { SubscriptionId = first.SubscriptionId };
-        var second = (await clients.AddAsync(sibling, ct).ConfigureAwait(false)).Record!;
-        var initial = (await source.Store.FindExchangeAsync(receiver.Id, ct).ConfigureAwait(false))!;
-        var link = initial.Credentials!.LinkId;
-        var version = FederationStore.ReplicaGroupVersion(first.SubscriptionId, [first.Id, second.Id]);
-        var grants = await source.Store.SetReplicaSelectionsAsync(receiver.Id, link, [], [],
-            [new(first.Id, null, version)], [], ct, publicOnly: true).ConfigureAwait(false);
-        var group = Assert.Single(grants!.Groups);
-        await PollAsync(receiver, ct).ConfigureAwait(false);
-        using var services = new ServiceCollection().AddSingleton(source.Changes).AddSingleton(source.Store)
-            .AddSingleton(source.Sync).AddSingleton<IFederationAvailability>(source)
-            .AddSingleton(ledger).AddSingleton(feed).BuildServiceProvider();
+        var clients = services.GetRequiredService<ClientStore>();
+        var configs = services.GetRequiredService<ConfigStore>();
         var http = new DefaultHttpContext { RequestServices = services };
         http.Request.Scheme = "https";
         var feature = new LinkedNodesOffer(services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System,
