@@ -10,6 +10,7 @@ import { useFailure } from "@/api/failure"
 import { useOpenPort, usePortState } from "@/api/firewall"
 import { scopes } from "@/api/scopes"
 import { DnsMark } from "@/components/DnsMark"
+import { Glyph } from "@/components/Glyph"
 import { RowActions } from "@/components/RowActions"
 import { Rows } from "@/components/Rows"
 import { Find, Knob } from "@/components/fields"
@@ -103,20 +104,27 @@ export function Configs() {
               lead: true,
               body: "font-semibold text-ink",
               cell: (one) => (
-                <span className="flex min-w-0 items-center gap-2">
-                  {may ? (
-                    <Link to={`/interfaces/${one.id}/edit`} className="truncate hover:text-brand-ink">
-                      {one.name}
-                    </Link>
-                  ) : (
-                    <span className="truncate">{one.name}</span>
-                  )}
-                  {one.isDefault && (
-                    <span className="shrink-0 rounded-full bg-chip px-2 py-0.5 text-xs font-normal text-chip-ink">
-                      {t("configs.default").toLowerCase()}
-                    </span>
-                  )}
-                  <DnsMark checking={checkingDns} findings={findingsOf(report, "config", one.id)} view="config" />
+                <span className="block wide:[container-type:inline-size]">
+                  <span className="flex min-w-0 items-center gap-1 @max-[64px]:flex-wrap">
+                    {may ? (
+                      <Link to={`/interfaces/${one.id}/edit`} title={one.name} className="min-w-0 truncate hover:text-brand-ink">
+                        {one.name}
+                      </Link>
+                    ) : (
+                      <span title={one.name} className="min-w-0 truncate">{one.name}</span>
+                    )}
+                    {one.isDefault && (
+                      <span
+                        role="img"
+                        aria-label={t("configs.default")}
+                        title={t("configs.default")}
+                        className="shrink-0 text-brand-ink"
+                      >
+                        <Glyph name="star" className="size-3.5" />
+                      </span>
+                    )}
+                    <DnsMark checking={checkingDns} findings={findingsOf(report, "config", one.id)} view="config" />
+                  </span>
                 </span>
               ),
             },
