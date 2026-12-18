@@ -1,4 +1,3 @@
-import { FieldError } from "@/components/FormValidation"
 import { FormFooter } from "@/components/FormFooter"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
@@ -80,7 +79,6 @@ export function FederationApply() {
         {available.isPending && <div role="status" className="text-sm text-muted">{t("apiTokens.loading")}</div>}
         {available.error && <div role="alert" className="text-sm text-alarm"><RequestProblem error={available.error} /></div>}
         {available.data && <FederationRoleFields disabled={pending} offered={offered} roles={selected} onChange={setRoles} />}
-          {available.isSuccess && !selected.length && <FieldError>{t("validation.services")}</FieldError>}
       </div>
     )}
     <FormFooter error={error}>

@@ -1,4 +1,3 @@
-import { FieldError } from "@/components/FormValidation"
 import { FormFooter } from "@/components/FormFooter"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useRef, useState } from "react"
@@ -82,7 +81,6 @@ export function FederationInvite() {
       {available.data && <FederationRoleFields disabled={pending}
         offered={offered}
         roles={roles} onChange={setRoles} />}
-      {available.isSuccess && !roles.length && (choice !== null || address !== document.baseURI) && <FieldError>{t("validation.services")}</FieldError>}
     </div>
     <FormFooter error={error}>
       <Link to={back} className={secondary}>{t("apiTokens.cancel")}</Link>
