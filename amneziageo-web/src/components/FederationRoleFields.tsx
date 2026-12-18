@@ -44,6 +44,9 @@ export function FederationRoleFields({ offered, roles, onChange, disabled }: {
         </div>
       })}
     </div>
+    {offered.length > 0 && roles.length === 0 && (
+      <p className="mt-2 text-xs text-muted" role="status">{t("validation.services")}</p>
+    )}
   </fieldset>
 }
 
