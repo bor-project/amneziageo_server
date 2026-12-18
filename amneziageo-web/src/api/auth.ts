@@ -119,6 +119,7 @@ const complaints: Record<string, TextKey> = {
   "update-unknown": "error.updateUnknown",
   "update-blocked": "error.updateBlocked",
   "wrong-password": "error.wrongPassword",
+  "password-reused": "error.passwordReused",
   locked: "error.locked",
   disabled: "error.disabled",
   "no-password": "error.noPassword",
@@ -366,8 +367,9 @@ export async function signIn(user: string, password: string): Promise<Session> {
   return session
 }
 
-export async function changePassword(current: string, next: string): Promise<Session> {
-  const session = (await client.post<Session>("/auth/password", { current, next })).data
+export async function changePassword(current: string | null, next: string): Promise<Session> {
+  const data = current === null ? { next } : { current, next }
+  const session = (await client.post<Session>("/auth/password", data)).data
   keep(session)
 
   return session
