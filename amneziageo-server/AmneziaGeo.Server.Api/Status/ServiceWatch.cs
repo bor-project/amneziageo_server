@@ -353,6 +353,15 @@ public sealed class ServiceWatch : BackgroundService
             : [];
         var subscription = roles?.Subscriptions == false ? _subscriptions.Current with { IsEnabled = false } : _subscriptions.Current;
         var updates = roles?.Updates == false ? null : Updates();
+        var updatePort = updates is { IsEnabled: true, Own: true, Fault.Length: 0 } ? updates.Port : 0;
+        var checks = (IReadOnlyList<TunnelFirewallCheck>)Array.Empty<TunnelFirewallCheck>();
+        if (vpn && scope.ServiceProvider.GetService<TunnelFirewall>() is { } firewall)
+        {
+            var plan = scope.ServiceProvider.GetService<RoutePlans>()?.Held;
+            var status = await firewall.ReadAsync(configs, _resolver, ct, plan, updatePort).ConfigureAwait(false);
+            checks = status.Checks;
+        }
+
         var settings = vpn ? _resolver.Settings : null;
         var resolver = new ResolverFacts(
             settings?.IsEnabled == true,
@@ -378,9 +387,8 @@ public sealed class ServiceWatch : BackgroundService
             Proxies = roles?.ProxyActive == false ? []
                 : await ProxiesAsync(scope.ServiceProvider.GetRequiredService<TransportProxyStore>(), ct).ConfigureAwait(false),
             TunnelRunning = vpn && _runtime?.Running != false,
-            TunnelFirewall = vpn && scope.ServiceProvider.GetService<TunnelFirewall>() is { } firewall
-                ? (await firewall.ReadAsync(configs, _resolver, ct, scope.ServiceProvider.GetService<RoutePlans>()?.Held).ConfigureAwait(false)).Checks
-                : [],
+            TunnelFirewall = checks,
+            PanelListeners = scope.ServiceProvider.GetService<ListenPlan>(),
         };
     }
 

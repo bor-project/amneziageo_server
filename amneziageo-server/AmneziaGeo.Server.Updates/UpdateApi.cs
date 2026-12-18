@@ -78,16 +78,51 @@ public static class UpdateApi
 
     private static string[] Segments(PathString path) => (path.Value ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries);
 
-    private static async Task<IResult> RouteAsync(HttpContext context, string[] rest, ReleaseStore? store, Func<HttpContext, bool> allowed)
+    /// <summary>
+    /// Serves public release files without entering the management API.
+    /// </summary>
+    public static async Task<bool> TryDownloadAsync(
+        HttpContext context,
+        string prefix,
+        ReleaseStore store)
+    {
+        var path = context.Request.Path;
+        if (!Under(path, prefix, out var rest) || Download(context, rest, store) is not { } result)
+        {
+            return false;
+        }
+
+        await result.ExecuteAsync(context).ConfigureAwait(false);
+        return true;
+    }
+
+    private static IResult? Download(HttpContext context, string[] rest, ReleaseStore? store)
     {
         var method = context.Request.Method;
-        var reading = HttpMethods.IsGet(method) || HttpMethods.IsHead(method);
-        switch (rest)
+        if (!HttpMethods.IsGet(method) && !HttpMethods.IsHead(method))
         {
-            case [var channel, var name] when reading && channel != "releases" && channel != "status":
-                return Serve(store, held => held.Resolve(channel, name), context);
-            case ["releases", var tag, var name] when reading:
-                return Serve(store, held => held.ResolveIn(tag, name), context);
+            return null;
+        }
+
+        return rest switch
+        {
+            [var channel, var name] when channel != "releases" && channel != "status" =>
+                Serve(store, held => held.Resolve(channel, name), context),
+            ["releases", var tag, var name] => Serve(store, held => held.ResolveIn(tag, name), context),
+            _ => null,
+        };
+    }
+
+    private static async Task<IResult> RouteAsync(
+        HttpContext context,
+        string[] rest,
+        ReleaseStore? store,
+        Func<HttpContext, bool> allowed)
+    {
+        var method = context.Request.Method;
+        if (Download(context, rest, store) is { } download)
+        {
+            return download;
         }
 
         if (!allowed(context))

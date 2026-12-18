@@ -1,9 +1,6 @@
 using AmneziaGeo.Server.Core.Tls;
-using System.Buffers.Text;
 using System.Globalization;
 using System.Security.Cryptography;
-using System.Text.Json;
-using AmneziaGeo.Server.Api.ClientUpdates;
 using AmneziaGeo.Server.Api.Dns;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Subscriptions;
@@ -442,80 +439,6 @@ public sealed class DnsOffer : IHelloFeature
 
         return new DnsFeature(mode, line.Servers, _state.IsRunning ? offered : []);
     }
-}
-
-/// <summary>
-/// Tells the client where it reads the releases of its own application, while the panel offers them.
-/// </summary>
-public sealed class UpdatesOffer : IHelloFeature
-{
-    private readonly ClientUpdateState _state;
-
-    private readonly PanelSettings _panel;
-
-    /// <summary>
-    /// ctor
-    /// </summary>
-    public UpdatesOffer(ClientUpdateState state, PanelSettings panel)
-    {
-        _state = state;
-        _panel = panel;
-    }
-
-    /// <inheritdoc/>
-    public string Name => FeatureNames.Updates;
-
-    /// <inheritdoc/>
-    public ValueTask<object?> OfferAsync(HelloPeer peer, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(peer);
-
-        return ValueTask.FromResult<object?>(For(_state, _panel, peer.Context.Request.Host.Host, Pin(peer.Context)));
-    }
-
-    /// <summary>
-    /// Encodes the sources delivered with a configuration.
-    /// </summary>
-    internal static string? Config(IServiceProvider? services, PanelSettings panel, string host)
-    {
-        if (services?.GetService<ClientUpdateState>() is not { } state || For(state, panel, host) is not { } feature)
-        {
-            return null;
-        }
-
-        return Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(feature.Sources, JsonSerializerOptions.Web));
-    }
-
-    private static UpdatesFeature? For(ClientUpdateState state, PanelSettings panel, string host, string ownPin = "")
-    {
-        var settings = state.Current;
-        if (!settings.IsEnabled)
-        {
-            return null;
-        }
-
-        var sources = new List<UpdateSourceFeature>();
-        var url = ClientUpdateAnswers.Url(settings, panel, host);
-        if ((!settings.Own || state.Store is not null)
-            && Uri.TryCreate(url, UriKind.Absolute, out var primaryAddress) && primaryAddress.UserInfo.Length == 0)
-        {
-            sources.Add(new UpdateSourceFeature(url, settings.Default, settings.Own ? ownPin : state.Pin));
-        }
-
-        sources.AddRange(settings.AdditionalSources.Select(source => new UpdateSourceFeature(DirectoryUrl(source.Url), false, source.Pin)));
-        var distinct = sources.DistinctBy(source => DirectoryUrl(source.Url), StringComparer.Ordinal).ToArray();
-        return distinct.FirstOrDefault() is { } primary
-            ? new UpdatesFeature(primary.Url, primary.Default, primary.Pin, distinct)
-            : null;
-    }
-
-    private static string DirectoryUrl(string url) => new Uri(url).GetLeftPart(UriPartial.Path).TrimEnd('/') + "/";
-
-    // Returns the SHA-256 of the certificate the port answered under, empty without one.
-    private static string Pin(HttpContext context) =>
-        context.Features.Get<ISslStreamFeature>()?.SslStream.LocalCertificate is { } certificate
-            ? Convert.ToHexStringLower(SHA256.HashData(certificate.GetRawCertData()))
-            : string.Empty;
 }
 
 /// <summary>

@@ -23,8 +23,21 @@ export function proxyIssue(t: Text, code: string) {
   return t(key === "error.failed" ? "services.proxyFault" : key)
 }
 
-export function serviceIssue(t: Text, language: string, fault: ServiceFault) {
+export function serviceIssue(t: Text, language: string, fault: ServiceFault, shared = true) {
   const { code, detail } = fault
+  if (code === "updates-vpn-closed" || code === "updates-vpn-unbound" || code === "updates-vpn-unknown") {
+    const path = /^(?!-|\.{1,2} )([\p{L}\p{N}_.-]{1,15}) ([1-9]\d{0,4}) ([46])$/u.exec(detail)
+    if (!path || Number(path[2]) > 65535) {
+      return { message: t("services.unknownFault"), advice: t("services.adminCheck") }
+    }
+    const [, name, port, family] = path
+    const key = code === "updates-vpn-unknown" ? "services.updatesVpnUnknown" :
+      code === "updates-vpn-closed" ? "services.updatesVpnClosed" : "services.updatesVpnUnbound"
+    return {
+      message: t(key, { name, port, family }),
+      advice: t(shared ? "services.adminUpdatesShared" : "services.adminUpdatesSeparate"),
+    }
+  }
   const why = certificateWhy(code, detail, t, language)
   if (why) {
     return { message: why + " " + t("services.certificateImpact"), advice: t("services.adminCertificate") }

@@ -226,7 +226,7 @@ function Service({ one, to, checking, destination }: {
   const reference = serviceReference(one, t)
 
   function issue(fault: ServiceFault) {
-    const { message, advice, command } = serviceIssue(t, language, fault)
+    const { message, advice, command } = serviceIssue(t, language, fault, one.shared)
     const details = [reference, message, advice].filter(Boolean).join("\n")
     return (
       <div key={fault.code + ":" + fault.detail}>

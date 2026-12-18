@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Updates;
 
@@ -14,6 +15,8 @@ public sealed class ClientUpdateState
     private volatile string _fault = string.Empty;
 
     private volatile string _detail = string.Empty;
+
+    internal WebCertificate? Certificate { get; set; }
 
     public event Action? AddressChanged;
 

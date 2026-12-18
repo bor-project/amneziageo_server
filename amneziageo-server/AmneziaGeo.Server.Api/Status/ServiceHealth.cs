@@ -1,7 +1,9 @@
 using System.Globalization;
+using System.Net;
 using System.Text.Json.Serialization;
 using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Api.Services;
+using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Core.Proxy;
@@ -177,6 +179,8 @@ public sealed record ServiceFacts(
     public IReadOnlyList<ProxyFacts> Proxies { get; init; } = [];
 
     public bool TunnelRunning { get; init; } = true;
+
+    public ListenPlan? PanelListeners { get; init; }
 
     public IReadOnlyList<TunnelFirewallCheck> TunnelFirewall { get; init; } = [];
 }
@@ -537,15 +541,39 @@ public static class ServiceChecks
             faults.Add(new ServiceFault(updates.Fault == UpdatesDirectory ? UpdatesDirectory : PortRefused, updates.Fault));
         }
 
-        if (updates.Shared)
+        var notes = new HashSet<ServiceFault>();
+        foreach (var check in facts.TunnelFirewall.Where(item => item.Kind == "updates" && item.Port == updates.Port))
         {
-            return new ServiceHealth(Updates, string.Empty, [], true, [], faults, now);
+            if (!IPAddress.TryParse(check.Destination, out var address))
+            {
+                continue;
+            }
+
+            var code = updates.Shared && facts.PanelListeners?.Accepts(address, updates.Port) == false
+                ? "updates-vpn-unbound"
+                : TunnelFirewall.NeedsAttention(check.State) ? "updates-vpn-closed"
+                : check.State == PortState.Unknown ? "updates-vpn-unknown" : null;
+            if (code is not null)
+            {
+                var family = address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 4 : 6;
+                var detail = $"{check.Interface} {check.Port} {family}";
+                var note = new ServiceFault(code, detail);
+                notes.Add(note);
+            }
         }
 
-        var port = new ServicePort(FirewallPlan.Tcp, updates.Port);
-        Wall(facts, port, faults);
+        var ports = new List<ServicePort>();
+        if (!updates.Shared)
+        {
+            var port = new ServicePort(FirewallPlan.Tcp, updates.Port);
+            Wall(facts, port, faults);
+            ports.Add(port);
+        }
 
-        return new ServiceHealth(Updates, string.Empty, [port], false, [], faults, now);
+        return new ServiceHealth(Updates, string.Empty, ports, updates.Shared, [], faults, now)
+        {
+            Notes = [.. notes],
+        };
     }
 
     private static ServiceHealth OfCertificate(CertificateFacts certificate, DateTimeOffset now)

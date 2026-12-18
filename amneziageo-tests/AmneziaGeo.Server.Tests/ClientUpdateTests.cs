@@ -1,4 +1,9 @@
 using System.Buffers.Text;
+using System.Net;
+using System.Security.Cryptography;
+using AmneziaGeo.Server.Api.Web;
+using AmneziaGeo.Server.Routing.Host;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Text.Json;
 using AmneziaGeo.Server.Api.ClientUpdates;
 using AmneziaGeo.Server.Api.Services;
@@ -328,7 +333,9 @@ public sealed class ClientUpdateTests : IDisposable
         var state = new ClientUpdateState { Current = reloaded, Pin = primaryPin };
         using var services = new ServiceCollection().AddSingleton(state).BuildServiceProvider();
         var peer = Peer("vpn.example.net");
-        var text = ClientText.Text(peer.Endpoint, peer.Client, updateSources: UpdatesOffer.Config(services, Panel, "vpn.example.net"));
+        var offered = await UpdatesOffer.ConfigAsync(
+            services, Panel, "vpn.example.net", [peer.Endpoint], peer.Client, CancellationToken.None).ConfigureAwait(false);
+        var text = ClientText.Text(peer.Endpoint, peer.Client, updateSources: offered);
         const string prefix = "# AmneziaGeo Update Sources = ";
         var encoded = Assert.Single(text.Split('\n'), line => line.StartsWith(prefix, StringComparison.Ordinal))[prefix.Length..];
         Assert.Matches("^[A-Za-z0-9_-]+$", encoded);
@@ -341,6 +348,122 @@ public sealed class ClientUpdateTests : IDisposable
             new UpdateSourceFeature("https://backup.example.net/releases/", false, backupPin),
             new UpdateSourceFeature("https://archive.example.net/", false, string.Empty),
         ], sources);
+    }
+
+    [Theory]
+    [InlineData(0, "10.217.85.1", "10.217.85.2", "iptables-save", "ufw")]
+    [InlineData(17851, "[fd85::1]", "fd85::2", "ip6tables-save", "ufw6")]
+    public async Task HelloTracksAccessToTheReleasePortWithoutChangingUfw(
+        int separate,
+        string host,
+        string from,
+        string command,
+        string prefix)
+    {
+        var panel = Panel with { Port = 17850 };
+        var port = separate == 0 ? panel.Port : separate;
+        var tools = new Tools();
+        var firewall = new TunnelFirewall(tools, NullLogger<TunnelFirewall>.Instance);
+        var outside = $":INPUT DROP [0:0]\n-A INPUT -j {prefix}-before-input\n"
+            + $"-A {prefix}-user-input -i eth0 -p tcp -m tcp --dport {port} -j ACCEPT\n";
+        var allow = $"-A {prefix}-user-input -i ag785 -s {from} -p tcp -m tcp --dport {port} -j ACCEPT\n";
+        var denied = $"-A {prefix}-user-input -i ag785 -p tcp -m tcp --dport {port} -j REJECT\n";
+        var url = $"https://{host}:{port}/catalog/";
+        var backupPin = new string('b', 64);
+        var alias = new ClientUpdateSource($"https://{host}:{port}/catalog", "");
+        var backup = new ClientUpdateSource("https://backup.example.net/catalog", backupPin);
+        var other = new ClientUpdateSource($"https://{host}:17852/files", "");
+        var settings = ClientUpdateDefaults.Settings with { IsEnabled = true, Port = separate, Path = "catalog" };
+        var certificate = WebCertificate.MadeUp();
+        var certificates = new PanelCertificates(certificate);
+        var store = new ReleaseStore(_folder.FullName);
+        var state = new ClientUpdateState { Current = settings, Store = store, Certificate = certificate };
+        var offer = new UpdatesOffer(state, panel, firewall, certificates: certificates);
+        var endpoint = ConfigDefaults.Fresh("ag785") with { Address = ["10.217.85.1/24", "fd85::1/64"], Opened = false };
+        var client = ClientDefaults.Fresh(1, "mobile") with { Address = ["10.217.85.2/32", "fd85::2/128"] };
+        var context = new DefaultHttpContext();
+        context.Request.Host = new HostString(host, 443);
+        context.Connection.RemoteIpAddress = IPAddress.Parse(from);
+        var peer = new HelloPeer(client, endpoint, null, context);
+        var ct = CancellationToken.None;
+
+        tools.Answers[command] = new CommandResult(0, outside, "");
+        var none = await offer.OfferAsync(peer, ct).ConfigureAwait(false);
+        Assert.Null(none);
+
+        state.Current = settings with { AdditionalSources = [alias, backup, other, backup] };
+        var blocked = await offer.OfferAsync(peer, ct).ConfigureAwait(false);
+        var fallback = Assert.IsType<UpdatesFeature>(blocked);
+        Assert.Equal("https://backup.example.net/catalog/", fallback.Url);
+        Assert.Equal(backupPin, fallback.Pin);
+        Assert.False(fallback.Default);
+        Assert.Equal(2, fallback.Sources.Count);
+        Assert.Equal(fallback.Url, fallback.Sources[0].Url);
+        Assert.Equal($"https://{host}:17852/files/", fallback.Sources[1].Url);
+
+        using var services = new ServiceCollection().AddSingleton(state).AddSingleton(offer).BuildServiceProvider();
+        var config = await UpdatesOffer.ConfigAsync(services, panel, host, [endpoint], client, ct).ConfigureAwait(false);
+        var decoded = Base64Url.DecodeFromChars(config!);
+        var exported = JsonSerializer.Deserialize<UpdateSourceFeature[]>(decoded, JsonSerializerOptions.Web);
+        Assert.Equal(fallback.Sources, exported);
+
+        var opened = outside + allow;
+        tools.Answers[command] = new CommandResult(0, opened, "");
+        var allowed = await offer.OfferAsync(peer, ct).ConfigureAwait(false);
+        var restored = Assert.IsType<UpdatesFeature>(allowed);
+        Assert.Equal(url, restored.Url);
+        Assert.True(restored.Default);
+        Assert.Equal(3, restored.Sources.Count);
+        var leaf = certificate.Current();
+        var hash = leaf.GetCertHash(HashAlgorithmName.SHA256);
+        var expected = Convert.ToHexStringLower(hash);
+        Assert.Equal(expected, restored.Pin);
+        Assert.Equal(fallback.Sources[0], restored.Sources[1]);
+
+        var rejected = outside + denied + allow;
+        tools.Answers[command] = new CommandResult(0, rejected, "");
+        var again = await offer.OfferAsync(peer, ct).ConfigureAwait(false);
+        var limited = Assert.IsType<UpdatesFeature>(again);
+        Assert.Equal(fallback.Sources, limited.Sources);
+
+        tools.Answers[command] = new CommandResult(1, "", "permission denied");
+        var unknown = await offer.OfferAsync(peer, ct).ConfigureAwait(false);
+        var retained = Assert.IsType<UpdatesFeature>(unknown);
+        Assert.Equal(url, retained.Url);
+        var read = $"{command} -t filter";
+        Assert.All(tools.Calls, call => Assert.Equal(read, call));
+    }
+
+    [Fact]
+    public async Task PanelBindingsOnlyRestrictTheSharedVpnAddress()
+    {
+        var store = new ReleaseStore(_folder.FullName);
+        var settings = ClientUpdateDefaults.Settings with { IsEnabled = true, Path = "catalog" };
+        var state = new ClientUpdateState { Current = settings, Store = store };
+        var endpoint = new IPEndPoint(IPAddress.Loopback, Panel.Port);
+        var plan = new ListenPlan([], [endpoint], []);
+        var offer = new UpdatesOffer(state, Panel, listen: plan);
+        var peer = Peer("10.217.85.1");
+        peer = peer with { Endpoint = peer.Endpoint with { Address = ["10.217.85.1/24"] } };
+        var ct = CancellationToken.None;
+        var blocked = await offer.OfferAsync(peer, ct).ConfigureAwait(false);
+        Assert.Null(blocked);
+
+        state.Current = settings with { Port = 17851 };
+        var allowed = await offer.OfferAsync(peer, ct).ConfigureAwait(false);
+        var separate = Assert.IsType<UpdatesFeature>(allowed);
+        Assert.Equal("https://10.217.85.1:17851/catalog/", separate.Url);
+
+        state.Current = settings;
+        var external = Peer("vpn.example.net");
+        var outside = await offer.OfferAsync(external, ct).ConfigureAwait(false);
+        var named = Assert.IsType<UpdatesFeature>(outside);
+        Assert.Equal("https://vpn.example.net:8443/catalog/", named.Url);
+
+        state.Current = settings with { Source = ClientUpdateDefaults.Address, Address = "https://updates.example.net/" };
+        var remote = await offer.OfferAsync(peer, ct).ConfigureAwait(false);
+        var standalone = Assert.IsType<UpdatesFeature>(remote);
+        Assert.Equal("https://updates.example.net/", standalone.Url);
     }
 
     // A client of an endpoint that asked the hello through the host given.
