@@ -29,15 +29,24 @@ public sealed class ClientUpdateStore
     /// </summary>
     public async Task<ClientUpdateSettings> ReadAsync(CancellationToken ct)
     {
-        var held = await _db.ClientUpdates.AsNoTracking().FirstOrDefaultAsync(row => row.Id == Row, ct).ConfigureAwait(false);
+        var current = await ReadWithSyncAsync(ct).ConfigureAwait(false);
+        return current.Settings;
+    }
 
-        return held is null ? ClientUpdateDefaults.Settings : Read(held);
+    public async Task<(ClientUpdateSettings Settings, string? Sync)> ReadWithSyncAsync(CancellationToken ct)
+    {
+        var held = await _db.ClientUpdates.AsNoTracking().FirstOrDefaultAsync(row => row.Id == Row, ct).ConfigureAwait(false);
+        var settings = held is null ? ClientUpdateDefaults.Settings : Read(held);
+        return (settings, held?.ReleaseSyncJson);
     }
 
     /// <summary>
     /// Saves the settings of the releases.
     /// </summary>
-    public async Task<ClientUpdateSettings> SaveAsync(ClientUpdateSettings settings, CancellationToken ct)
+    public async Task<ClientUpdateSettings> SaveAsync(
+        ClientUpdateSettings settings,
+        CancellationToken ct,
+        string? synchronization = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
@@ -49,6 +58,11 @@ public sealed class ClientUpdateStore
         }
 
         Write(held, settings);
+        if (synchronization is not null)
+        {
+            held.ReleaseSyncJson = synchronization;
+        }
+
         held.UpdatedUtc = _time.GetUtcNow();
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
 

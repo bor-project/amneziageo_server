@@ -5,6 +5,7 @@ import type { StoreStatus } from "@/api/clientUpdates"
 import { useFailure } from "@/api/failure"
 import { ReleaseStorage } from "@/components/ReleaseStorage"
 import { ReleaseList } from "@/components/ReleaseList"
+import { ReleaseSync } from "@/components/ReleaseSync"
 import { Part, Shown } from "@/components/fields"
 import { field, label, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
@@ -46,6 +47,8 @@ export function Home() {
           {failed !== null && <div className="mt-1 text-xs text-alarm"><RequestProblem error={failed} /></div>}
         </div>
       </Part>
+
+      <ReleaseSync disabled={false} />
 
       <div className="mt-5">
         <ReleaseList may />

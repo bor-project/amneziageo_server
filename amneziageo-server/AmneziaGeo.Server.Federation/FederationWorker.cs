@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Updates;
 using AmneziaGeo.Server.Dal;
 
 namespace AmneziaGeo.Server.Api.Federation;
@@ -62,9 +63,12 @@ internal sealed class FederationWorker(IServiceScopeFactory scopes, FederationOp
                 }
             }
 
-            if (updates)
+            var state = scope.ServiceProvider.GetService<ReleaseSyncState>();
+            var now = time.GetUtcNow();
+            if (state is not null && (updates || state.Due(now) && !state.Running
+                && scope.ServiceProvider.GetService<Func<ReleaseStore?>>()?.Invoke() is not null))
             {
-                scope.ServiceProvider.GetService<ReleaseSyncState>()?.Wake();
+                state.Wake();
             }
         }
     }

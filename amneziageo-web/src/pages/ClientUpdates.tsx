@@ -256,9 +256,7 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
         </Part>
       )}
 
-      {settings.isEnabled && settings.source === own && owned && draft.isEnabled && (
-        <ReleaseSync disabled={!may || !live || save.isPending} />
-      )}
+      <ReleaseSync disabled={!may || kept !== null || save.isPending} />
 
       <Part title={t("clientUpdates.additionalSources")}>
         <div className="flex flex-col gap-3 sm:col-span-2">

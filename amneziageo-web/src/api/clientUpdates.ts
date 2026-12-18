@@ -13,6 +13,10 @@ export interface ReleaseRoad {
 
 let road: ReleaseRoad = { http: client, base: "/client-updates", home: "/updates" }
 
+export function releaseRoad(): ReleaseRoad {
+  return road
+}
+
 export function takeReleaseRoad(next: ReleaseRoad): void {
   road = next
 }
