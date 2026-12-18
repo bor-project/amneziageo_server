@@ -34,7 +34,7 @@ internal sealed record FederationPolicyRequest(
                 ReceiveEnabled = role.ReceiveEnabled ?? existing.ReceiveEnabled,
                 Own = own,
                 AllowRecovery = role.AllowRecovery ?? (own && role.ReceiveEnabled != false && existing.AllowRecovery),
-                PublishToClients = role.PublishToClients ?? (send && existing.PublishToClients),
+                PublishToClients = role.PublishToClients ?? existing.PublishToClients,
             });
         }
 
@@ -98,9 +98,17 @@ internal static class FederationEndpoints
         return (await pairing.PairAsync(request, ct, requireSigning: true, publishToClients: CanPublish(http)).ConfigureAwait(false)).Answer();
     }
 
-    private static async Task<IResult> UpdatePolicyAsync(
-        Guid serverId, FederationPolicyRequest request, HttpContext http, FederationStore store,
-        IFederationAvailability available, FederationOperations operations, FederationSync sync, IAuditLog audit, TimeProvider time, CancellationToken ct)
+    internal static async Task<IResult> UpdatePolicyAsync(
+        Guid serverId,
+        FederationPolicyRequest request,
+        HttpContext http,
+        FederationStore store,
+        IFederationAvailability available,
+        FederationOperations operations,
+        FederationSync sync,
+        IAuditLog audit,
+        TimeProvider time,
+        CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
         if (http.Caller() is not { } caller)
@@ -171,6 +179,7 @@ internal static class FederationEndpoints
         {
             var existing = current.Roles.SingleOrDefault(item => item.Role == role.Role);
             return existing is null || existing.Own != role.Own || existing.PublishToClients != role.PublishToClients
+                || role.PublishToClients && existing.SendCatalog != role.SendCatalog
                 || existing.ReceiveReplicas != role.ReceiveReplicas
                 || existing.ServeReplicas != role.ServeReplicas || existing.AllowRecovery != role.AllowRecovery;
         });

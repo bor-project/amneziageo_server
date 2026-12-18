@@ -35,7 +35,10 @@ public sealed class FederationPolicyCommandTests : IDisposable
             await AddPeerAsync(app, peer, "updates", "send", link, ct).ConfigureAwait(false);
             await AssertCommandOutputAsync(app, peer, ct).ConfigureAwait(false);
             Assert.Equal(0, await RunPolicyAsync(app, peer, ct, "--manual").ConfigureAwait(false));
-            Assert.Equal(0, await RunPolicyAsync(app, peer, ct, "updates", "send-catalog", "off").ConfigureAwait(false));
+            var publish = await RunPolicyAsync(app, peer, ct, "updates", "publish-to-clients", "on").ConfigureAwait(false);
+            Assert.Equal(0, publish);
+            var pause = await RunPolicyAsync(app, peer, ct, "updates", "send-catalog", "off").ConfigureAwait(false);
+            Assert.Equal(0, pause);
             Assert.Equal(2, await RunPolicyAsync(app, peer, ct, "updates", "receive-catalog", "on").ConfigureAwait(false));
             Assert.Equal(2, await RunPolicyAsync(app, peer, ct, "updates", "trusted", "on").ConfigureAwait(false));
             Assert.Equal(2, await RunPolicyAsync(app, peer, ct, "configs", "trusted", "on").ConfigureAwait(false));
@@ -47,13 +50,18 @@ public sealed class FederationPolicyCommandTests : IDisposable
             var role = Assert.Single(policy.Roles);
             Assert.Equal("updates", role.Role);
             Assert.False(role.SendCatalog);
+            Assert.True(role.PublishToClients);
             Assert.False(role.ReceiveCatalog);
             Assert.False(role.Own);
             Assert.Equal(0, await RunPolicyAsync(app, peer, ct, "--auto").ConfigureAwait(false));
             Assert.False((await ReadPolicyAsync(app, peer, ct).ConfigureAwait(false)).AutomaticRefresh);
             Assert.Equal(2, await RunPolicyAsync(app, peer, ct, "updates", "receive", "on").ConfigureAwait(false));
-            Assert.Equal(0, await RunPolicyAsync(app, peer, ct, "updates", "send", "on").ConfigureAwait(false));
-            Assert.True(Assert.Single((await ReadPolicyAsync(app, peer, ct).ConfigureAwait(false)).Roles).SendCatalog);
+            var resume = await RunPolicyAsync(app, peer, ct, "updates", "send", "on").ConfigureAwait(false);
+            Assert.Equal(0, resume);
+            var resumed = await ReadPolicyAsync(app, peer, ct).ConfigureAwait(false);
+            var active = Assert.Single(resumed.Roles);
+            Assert.True(active.SendCatalog);
+            Assert.True(active.PublishToClients);
         }
     }
 

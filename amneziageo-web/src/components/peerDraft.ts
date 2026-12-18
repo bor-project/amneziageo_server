@@ -1,5 +1,6 @@
 import type {
   FederationPolicy, FederationReplicaGroupSelection, FederationReplication, FederationReplicationRole, FederationReplicationView,
+  FederationRole,
 } from "@/api/federation"
 
 export interface ReplicaSection {
@@ -37,6 +38,19 @@ export function updateSelections(edits: ReplicaDraft[], edit: ReplicaDraft) {
   const changed = addsAccess(edit) || edit.clientIds.length !== edit.expectedClientIds.length
     || edit.groups.length !== edit.expectedGroupIds.length
   return changed ? [...others, edit] : others
+}
+
+export type Permission = "receiveEnabled" | "sendCatalog" | "publishToClients" | "own" | "allowRecovery"
+
+export function changePermission(edit: FederationPolicy, role: FederationRole, permission: Permission, value: boolean): FederationPolicy {
+  const roles = edit.roles.map((one) => {
+    if (one.role !== role) { return one }
+    if (!value && (permission === "receiveEnabled" || permission === "own")) {
+      return { ...one, [permission]: false, allowRecovery: false }
+    }
+    return { ...one, [permission]: value }
+  })
+  return { ...edit, roles }
 }
 
 export function policyChanged(edit: FederationPolicy, policy: FederationPolicy) {

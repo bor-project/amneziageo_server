@@ -81,7 +81,6 @@ public sealed record FederationPeerPolicy(long Revision, bool AutomaticRefresh, 
             ReceiveReplicas = false,
             ServeReplicas = false,
             AllowRecovery = false,
-            PublishToClients = false,
         })],
     };
 
@@ -91,10 +90,9 @@ public sealed record FederationPeerPolicy(long Revision, bool AutomaticRefresh, 
     }
 
     private static bool Fits(FederationRolePolicy role, PairedRole limit) => role.Role == limit.Role
-        && (!role.SendCatalog || limit.Send)
+        && (limit.Send || !role.SendCatalog && !role.PublishToClients)
         && (role.ReceiveEnabled != true || limit.Receive)
         && (!role.ReceiveCatalog || limit.Receive)
-        && (!role.PublishToClients || role.SendCatalog)
         && (!role.Own || limit.Profiles)
         && (!role.ReceiveReplicas || limit.ReceiveReplicas)
         && (!role.ServeReplicas || role.ReceiveReplicas)

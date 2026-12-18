@@ -8,6 +8,26 @@ namespace AmneziaGeo.Server.Tests;
 public sealed partial class FederationNodesTests
 {
     [Fact]
+    public void OmittingPublicationPreservesThePreferenceOnlyForPairedSenders()
+    {
+        const string send = """[{"role":"subscriptions","direction":"send"}]""";
+        const string receive = """[{"role":"subscriptions","direction":"receive"}]""";
+        var role = new FederationRolePolicy("subscriptions", true, false, false, false, PublishToClients: true);
+        var current = new FederationPeerPolicy(1, false, [role]);
+        var pause = new FederationRolePolicyRequest("subscriptions", false, null, false, null, null);
+        var request = new FederationPolicyRequest(1, DateTimeOffset.UtcNow, null, [pause]);
+        var saved = request.Read(current);
+        Assert.NotNull(saved);
+        var paused = saved.ForDirections(send);
+        Assert.NotNull(paused);
+        var settings = Assert.Single(paused.Roles);
+        Assert.False(settings.SendCatalog);
+        Assert.True(settings.PublishToClients);
+        var invalid = saved.ForDirections(receive);
+        Assert.Null(invalid);
+    }
+
+    [Fact]
     public void PolicyRequestDistinguishesUserChoiceFromObsoleteReceiveFlags()
     {
         const string roles = """[{"role":"subscriptions","direction":"both"}]""";
@@ -130,7 +150,7 @@ public sealed partial class FederationNodesTests
         async Task SetDirectionsAsync(bool receive, bool send)
         {
             Assert.True(await panel.UpdateAsync(role => role.Role == "subscriptions"
-                ? role with { ReceiveEnabled = receive, SendCatalog = send, PublishToClients = send && role.PublishToClients } : role, ct).ConfigureAwait(false));
+                ? role with { ReceiveEnabled = receive, SendCatalog = send } : role, ct).ConfigureAwait(false));
         }
 
         async Task AssertDeliveryAsync(int panelStatus, int infobarStatus)
