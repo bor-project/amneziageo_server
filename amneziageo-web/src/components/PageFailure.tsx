@@ -8,14 +8,16 @@ export function PageFailure() {
   const [time] = useState(() => new Date().toISOString())
 
   return (
-    <main className="mx-auto max-w-xl p-4 sm:pt-16">
-      <section role="alert" className={`${card} space-y-3 p-5 text-sm text-ink`}>
-        <h1 className="font-semibold">{t("page.renderFailed")}</h1>
-        <p>{t("page.renderAdvice")}</p>
-        <button type="button" className={primary} onClick={() => window.location.reload()}>
+    <main className="px-4 py-4 sm:px-5 sm:pt-16">
+      <section role="alert" className={`${card} mx-auto grid max-w-[1240px] min-w-0 grid-cols-1 gap-x-6 gap-y-3 p-4 text-sm wrap-anywhere text-ink sm:p-5 lg:grid-cols-[minmax(0,1fr)_auto]`}>
+        <h1 className="text-base font-semibold">{t("page.renderFailed")}</h1>
+        <p className="max-w-prose">{t("page.renderAdvice")}</p>
+        <button type="button" className={`${primary} w-full sm:w-auto sm:justify-self-start lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:self-center lg:max-w-72`} onClick={() => window.location.reload()}>
           {t("update.reloadPanel")}
         </button>
-        <AdminDetails text={time + "\n" + t("page.renderAdmin")} />
+        <div className="lg:col-span-2">
+          <AdminDetails text={time + "\n" + t("page.renderAdmin")} />
+        </div>
       </section>
     </main>
   )
