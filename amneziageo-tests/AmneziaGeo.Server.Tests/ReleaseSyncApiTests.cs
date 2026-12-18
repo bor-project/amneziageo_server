@@ -247,7 +247,7 @@ public sealed class ReleaseSyncApiTests : IDisposable
         var catalog = new ReleaseStore(bench.DatabasePath + ".mirror");
         var app = await PlainWireGuardApiTests.CreateAsync(bench,
             configure: panel => panel.MapClientUpdates(),
-            configureServices: services =>
+            services: services =>
             {
                 services.AddSingleton(catalog);
                 services.AddSingleton<IFederationAvailability, StandaloneUpdateCatalog>();

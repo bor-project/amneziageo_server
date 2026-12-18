@@ -180,7 +180,7 @@ public sealed class TunnelFirewallTests
                 await next(context).ConfigureAwait(false);
             });
             server.MapFirewall();
-        }, configureServices: services =>
+        }, services: services =>
         {
             services.AddSingleton<IHostCommands>(tools);
             services.AddSingleton(new FirewallHost(tools, new Ledger(), "ufw"));
