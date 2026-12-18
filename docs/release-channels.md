@@ -36,6 +36,8 @@ python3 deploy/stage-test-release.py --x64-only v1.12.0.2-test.1 /var/tmp/test-s
 
 Keep the staging directory owned by the publisher account with mode 0700. Run the publisher on srvapp. It verifies the staged assets, signs the manifest and updates the index on the external disk shared with nginx.
 
+The publisher keeps the three most recent releases per product by default. To change the retention limit, set `max_versions` in `/etc/amneziageo-test/publisher.json` on srvapp. A release for selected platforms becomes the current release. Only devices with a compatible package in that release receive the offer.
+
 ```sh
 amneziageo-publish-test publish server v1.12.0.2-test.1 /var/tmp/test-stage/release
 ```

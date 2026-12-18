@@ -23,6 +23,8 @@ internal sealed record ProfileStamp(string Purpose, Guid Issuer, string Subscrip
 internal static class LinkedProfileAccess
 {
     internal const string Path = "api/federation/public/member";
+    internal const string ChangesPath = "/" + Path + "/changes";
+    internal const string CurrentPath = "/" + Path + "/current";
     internal const string Purpose = "profile-read-v1";
 
     internal static string Subscription(Guid issuer, string subscription) =>
@@ -31,22 +33,95 @@ internal static class LinkedProfileAccess
     internal static string Digest(FederationPublicProfile profile) =>
         Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(profile, FederationProtocol.Json)));
 
-    internal static FederationPublicProfile Sign(FederationSigningIdentity identity, string role, ServerConfig endpoint,
-        TunnelClient client, FederationPublicProfile profile, long revision)
+    internal static FederationPublicProfile Sign(
+        FederationSigningIdentity identity,
+        string role,
+        ServerConfig endpoint,
+        TunnelClient client,
+        FederationPublicProfile profile,
+        long revision,
+        List<FederationSignedMessage>? transport = null)
     {
-        var stamp = Stamp(identity.ServerId, role, endpoint, client, profile, revision);
+        var bind = transport is not null;
+        var (stamp, bound) = Stamps(identity.ServerId, role, endpoint, client, profile, revision, bind);
+        if (bound is not null)
+        {
+            var signed = FederationSignatures.SignDocument(identity, bound);
+            transport!.Add(signed);
+        }
+
         return profile with { Proof = FederationSignatures.SignDocument(identity, stamp) };
     }
 
-    internal static ProfileStamp Stamp(Guid issuer, string role, ServerConfig endpoint, TunnelClient client,
-        FederationPublicProfile profile, long revision)
+    internal static ProfileStamp Stamp(
+        Guid issuer,
+        string role,
+        ServerConfig endpoint,
+        TunnelClient client,
+        FederationPublicProfile profile,
+        long revision) =>
+        Stamps(issuer, role, endpoint, client, profile, revision, false).Stamp;
+
+    private static (ProfileStamp Stamp, ProfileStamp? Bound) Stamps(
+        Guid issuer,
+        string role,
+        ServerConfig endpoint,
+        TunnelClient client,
+        FederationPublicProfile profile,
+        long revision,
+        bool bind)
     {
         var digest = Digest(profile);
+        var subscription = Subscription(issuer, client.SubscriptionId);
+        var psk = ClientText.Preshared(endpoint, client);
         var shared = PeerToken.Shared(endpoint.PrivateKey, client.PublicKey);
-        var binding = HMACSHA256.HashData(shared, Encoding.UTF8.GetBytes("profile-keys-v1:" + ClientText.Preshared(endpoint, client)));
-        CryptographicOperations.ZeroMemory(shared);
-        return new ProfileStamp("profile-v1", issuer, Subscription(issuer, client.SubscriptionId),
-            client.Id, endpoint.Id, revision, role, digest, Convert.ToHexStringLower(binding));
+        try
+        {
+            var keys = "profile-keys-v1:" + psk;
+            var binding = Binding(shared, keys);
+            var stamp = new ProfileStamp("profile-v1", issuer, subscription, client.Id, endpoint.Id, revision, role, digest, binding);
+            if (!bind)
+            {
+                return (stamp, null);
+            }
+
+            var fields = ClientText.ObfuscationFields(endpoint.Obfuscation);
+            var entries = fields.Select(pair => pair.Key.ToLowerInvariant() + "=" + pair.Value.Trim()).Order(StringComparer.Ordinal);
+            var parameters = string.Join("\n", entries);
+            var transport = "profile-keys-v2:" + psk + "\n" + parameters;
+            var bound = stamp with { Purpose = "profile-v2", Binding = Binding(shared, transport) };
+            return (stamp, bound);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(shared);
+        }
+    }
+
+    private static string Binding(byte[] shared, string text)
+    {
+        var payload = Encoding.UTF8.GetBytes(text);
+        try
+        {
+            var hash = HMACSHA256.HashData(shared, payload);
+            return Convert.ToHexStringLower(hash);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(payload);
+        }
+    }
+
+    internal static ProfileStamp? VerifiedBinding(
+        FederationSignedMessage proof,
+        ProfileStamp stamp,
+        FederationExchangeState state,
+        FederationSignatures signatures)
+    {
+        var bound = signatures.VerifyDocument<ProfileStamp>(proof, state, 2048);
+        return bound is { Purpose: "profile-v2", Role: "subscriptions" }
+            && FederationCatalogContract.FileDigest(bound.Binding)
+            && bound == stamp with { Purpose = "profile-v2", Binding = bound.Binding } ? bound : null;
     }
 
     internal static bool ValidProof(FederationPublicProfile profile, string role, FederationExchangeState state,
@@ -64,41 +139,157 @@ internal static class LinkedProfileAccess
 
     internal static void MapLinkedProfiles(this IEndpointRouteBuilder routes)
     {
-        routes.MapPost("/" + Path, ReadAsync).WithMetadata(new RequestSizeLimitAttribute(4096));
+        var limit = new RequestSizeLimitAttribute(4096);
+        var path = "/" + Path;
+        routes.MapPost(path, ReadAsync).WithMetadata(limit);
+        routes.MapPost(CurrentPath, CurrentAsync).WithMetadata(limit);
+        routes.MapPost(ChangesPath, LinkedProfileChanges.WatchAsync).WithMetadata(limit);
     }
 
-    internal static async Task<IResult> ReadAsync(FederationSignedMessage request, HttpContext http, FederationStore store,
-        FederationSignatures signatures, FederationReplicaProtection protection, IFederationAvailability available,
-        ILoggerFactory logs, TimeProvider time, CancellationToken ct)
+    private static async Task<IResult> CurrentAsync(
+        FederationSignedMessage request,
+        HttpContext http,
+        IServiceScopeFactory scopes,
+        TimeProvider time,
+        CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
-        var now = time.GetUtcNow();
-        if (!http.Request.IsHttps || await store.FindExchangeAsync(request.SenderId, ct).ConfigureAwait(false) is not { } state
-            || state.Error == "unauthorized"
-            || signatures.VerifyDocument<ProfilePass>(request, state, 2048) is not { Purpose: Purpose } pass
-            || pass.Issuer != request.SenderId || pass.Link != state.Credentials?.LinkId
-            || pass.Recipient != await store.GetIdentityAsync(ct).ConfigureAwait(false)
-            || pass.Expires <= now.UtcTicks || pass.Expires > (now + FederationSync.CacheLifetime + FederationSignatures.MessageLifetime).UtcTicks
-            || pass.Role is not ("subscriptions" or "amnezia") || !FederationProtocol.ValidToken(pass.Grant)
-            || !Base64Url.IsValid(pass.Grant) || !await available.HasAsync(pass.Role, ct).ConfigureAwait(false)
-            || FederationReplicaSync.Direction(state, pass.Role) is not ("receive" or "both")
-            || !state.Policy.Roles.Any(item => item.Role == pass.Role && item.ReceiveReplicas && item.ServeReplicas)
-            || await store.FindReplicaAsync(Base64Url.DecodeFromChars(pass.Grant), now - FederationReplicaSync.CacheLifetime,
-                ct, pass.Role, publicOnly: true, source: pass.Issuer, linkId: pass.Link).ConfigureAwait(false) is not { } replica
-            || FederationReplicaDelivery.ReadCached(replica, protection, logs.CreateLogger("LinkedProfiles")) is not { } document
-            || !FederationReplicaSync.ValidPublicDocument(document)
-            || document.PublicProfiles!.SingleOrDefault(item => item.MemberId == pass.Member) is not { Proof: { } proof } profile
-            || profile.ClientPublicKey != pass.ClientKey || profile.ServerPublicKey != pass.ServerKey
-            || signatures.VerifyDocument<ProfileStamp>(proof, state, 2048) is not { Purpose: "profile-v1" } stamp
-            || stamp.Issuer != pass.Issuer || stamp.Subscription != pass.Subscription || stamp.Role != pass.Role
-            || stamp.Member != pass.Member || stamp.Vpn != pass.Vpn
-            || stamp.Revision < (now - FederationSync.CacheLifetime).UtcTicks
-            || stamp.Revision > (now + FederationSignatures.MessageLifetime).UtcTicks
-            || stamp.Digest != Digest(profile with { Proof = null }))
+        if (!http.Request.IsHttps)
         {
             return Results.NotFound();
         }
 
-        return Results.Json(profile, FederationProtocol.Json);
+        var current = await CurrentMemberAsync(request, scopes, time, ct).ConfigureAwait(false);
+        return current is { } member ? Results.Json(member.Profile, FederationProtocol.Json) : Results.NotFound();
+    }
+
+    internal static async Task<IResult> ReadAsync(
+        FederationSignedMessage request,
+        HttpContext http,
+        FederationStore store,
+        FederationSignatures signatures,
+        FederationReplicaProtection protection,
+        IFederationAvailability available,
+        ILoggerFactory logs,
+        TimeProvider time,
+        CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        if (!http.Request.IsHttps)
+        {
+            return Results.NotFound();
+        }
+
+        var logger = logs.CreateLogger("LinkedProfiles");
+        var result = await AuthorizeAsync(request, store, signatures, protection, available, logger, time, false, ct)
+            .ConfigureAwait(false);
+        return result is { } member ? Results.Json(member.Profile, FederationProtocol.Json) : Results.NotFound();
+    }
+
+    internal static async Task<(FederationPublicProfile Profile, ProfileStamp Stamp, long Expires)?> CurrentMemberAsync(
+        FederationSignedMessage request,
+        IServiceScopeFactory scopes,
+        TimeProvider time,
+        CancellationToken ct)
+    {
+        var scope = scopes.CreateAsyncScope();
+        await using (scope.ConfigureAwait(false))
+        {
+            var services = scope.ServiceProvider;
+            var store = services.GetRequiredService<FederationStore>();
+            var signatures = services.GetRequiredService<FederationSignatures>();
+            var protection = services.GetRequiredService<FederationReplicaProtection>();
+            var available = services.GetRequiredService<IFederationAvailability>();
+            var logger = services.GetRequiredService<ILogger<LinkedProfileChanges>>();
+            return await AuthorizeAsync(request, store, signatures, protection, available, logger, time, true, ct)
+                .ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<(FederationPublicProfile Profile, ProfileStamp Stamp, long Expires)?> AuthorizeAsync(
+        FederationSignedMessage request,
+        FederationStore store,
+        FederationSignatures signatures,
+        FederationReplicaProtection protection,
+        IFederationAvailability available,
+        ILogger logger,
+        TimeProvider time,
+        bool currentSubscription,
+        CancellationToken ct)
+    {
+        var now = time.GetUtcNow();
+        var cutoff = now - FederationReplicaSync.CacheLifetime;
+        var state = await store.FindExchangeAsync(request.SenderId, ct).ConfigureAwait(false);
+        if (state?.Credentials is not { } link || state.Error == "unauthorized"
+            || signatures.VerifyDocument<ProfilePass>(request, state, 2048) is not { Purpose: Purpose } pass
+            || pass.Issuer != request.SenderId || pass.Link != link.LinkId || pass.Vpn <= 0
+            || !Curve25519.IsKey(pass.ServerKey)
+            || pass.Expires <= now.UtcTicks || pass.Expires > (now + FederationSync.CacheLifetime + FederationSignatures.MessageLifetime).UtcTicks
+            || pass.Role is not ("subscriptions" or "amnezia") || currentSubscription && pass.Role != "subscriptions"
+            || !FederationProtocol.ValidToken(pass.Grant) || !Base64Url.IsValid(pass.Grant)
+            || FederationReplicaSync.Direction(state, pass.Role) is not ("receive" or "both")
+            || !state.Policy.Roles.Any(item => item.Role == pass.Role && item.ReceiveReplicas && item.ServeReplicas)
+            || pass.Role == "subscriptions" && !Published(state, logger, cutoff)
+            || pass.Recipient != await store.GetIdentityAsync(ct).ConfigureAwait(false)
+            || !await available.HasAsync(pass.Role, ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var grant = Base64Url.DecodeFromChars(pass.Grant);
+        var replica = await store.FindReplicaAsync(grant, cutoff, ct, pass.Role, publicOnly: true,
+            source: pass.Issuer, linkId: pass.Link).ConfigureAwait(false);
+        now = time.GetUtcNow();
+        if (replica is null || pass.Expires <= now.UtcTicks
+            || FederationReplicaDelivery.ReadCached(replica, protection, logger) is not { } document
+            || !FederationReplicaSync.ValidPublicDocument(document)
+            || document.PublicProfiles!.SingleOrDefault(item => item.MemberId == pass.Member) is not { Proof: not null } profile
+            || profile.ClientPublicKey != pass.ClientKey
+            || VerifiedStamp(profile, pass.Role, state, signatures, now) is not { } stamp
+            || stamp.Subscription != pass.Subscription)
+        {
+            return null;
+        }
+
+        if (currentSubscription && replica.TransportProofs is { } stored)
+        {
+            var profiles = document.PublicProfiles!;
+            var index = Array.IndexOf(profiles, profile);
+            if (protection.Read(document.TokenHash, stored) is not { } json
+                || ReadProofs(json, logger) is not { } proofs || proofs.Length != profiles.Length
+                || proofs[index] is not { } proof || VerifiedBinding(proof, stamp, state, signatures) is not { } bound)
+            {
+                return null;
+            }
+
+            return (profile with { Proof = proof }, bound, pass.Expires);
+        }
+
+        return profile.ServerPublicKey == pass.ServerKey && stamp.Vpn == pass.Vpn
+            ? (profile, stamp, pass.Expires) : null;
+    }
+
+    private static FederationSignedMessage[]? ReadProofs(string json, ILogger logger)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<FederationSignedMessage[]>(json, FederationProtocol.Json);
+        }
+        catch (JsonException ex)
+        {
+            logger.LogWarning(ex, "Invalid stored federation transport proofs");
+            return null;
+        }
+    }
+
+    private static bool Published(FederationExchangeState state, ILogger logger, DateTimeOffset cutoff)
+    {
+        if (state.LastSuccessAt is not { } checkedAt || checkedAt < cutoff || state.ReceivedJson is not { } json)
+        {
+            return false;
+        }
+
+        var catalogs = FederationSync.ReadCatalogs(json, logger);
+        return catalogs.Any(item => item.Role == "subscriptions" && item.Available && item.PublishToClients);
     }
 }

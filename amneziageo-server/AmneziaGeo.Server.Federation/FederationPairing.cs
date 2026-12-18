@@ -309,6 +309,11 @@ internal static class FederationExchangeEndpoints
         }
 
         var reply = await sync.AcceptAsync(request, ct).ConfigureAwait(false);
+        if (reply.Data is not null && http.Request.Headers[FederationReplicaSync.VersionHeader] == "4")
+        {
+            http.Response.Headers[FederationReplicaSync.VersionHeader] = "4";
+        }
+
         return reply.Data is { } data ? Results.Ok(data) : Results.StatusCode(reply.Status);
     }
 

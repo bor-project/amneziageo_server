@@ -133,6 +133,8 @@ internal sealed class FederationPublicReplicaEntity
 
     public required string Body { get; set; }
 
+    public string? TransportProofs { get; set; }
+
     public required string Role { get; set; }
 
     public DateTime ReceivedUtc { get; set; }

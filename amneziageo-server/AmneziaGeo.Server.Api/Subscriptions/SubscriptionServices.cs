@@ -18,6 +18,7 @@ public static class SubscriptionServices
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddSingleton<SubscriptionState>();
+        services.AddSingleton<SubscriptionChanges>();
         services.AddSingleton<CertificateVerdicts>();
         services.AddSingleton<SubscriptionCertificates>();
         services.AddSingleton<DeviceHolds>();

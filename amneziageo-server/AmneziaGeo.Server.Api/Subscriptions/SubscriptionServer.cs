@@ -302,7 +302,7 @@ public sealed class SubscriptionServer : IHostedService, IAsyncDisposable
         var app = builder.Build();
         app.Run(context => _certificates?.OnRequest(context).IsGood == false
             ? Unanswered(context)
-            : _slots.AnswerAsync(() => SubscriptionAnswer.WriteAsync(context, _state.Current, _scopes), context.RequestAborted));
+            : _slots.AnswerAsync(() => SubscriptionAnswer.WriteAsync(context, _state.Current, _scopes), context.RequestAborted, context.Response));
 
         return app;
     }

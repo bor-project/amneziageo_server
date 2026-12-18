@@ -39,7 +39,7 @@ public sealed partial class FederationNodesTests
 
         await PollAsync(infobar, ct).ConfigureAwait(false);
         await PollAsync(panel, ct).ConfigureAwait(false);
-        var calls = new[] { "check", "sync", "replicate-v3" };
+        var calls = new[] { "check", "sync", "replicate-v4" };
         Assert.Equal(direction == "send" ? [] : calls, infobar.Calls);
         Assert.Equal(direction == "receive" ? [] : calls, panel.Calls);
         await AssertDirectionAsync(infobar, panel, direction != "send").ConfigureAwait(false);
@@ -79,7 +79,7 @@ public sealed partial class FederationNodesTests
         await PollAsync(infobar, ct).ConfigureAwait(false);
         await PollAsync(panel, ct).ConfigureAwait(false);
         Assert.Equal(["check", "sync"], infobar.Calls);
-        Assert.Equal(["check", "sync", "replicate-v3"], panel.Calls);
+        Assert.Equal(["check", "sync", "replicate-v4"], panel.Calls);
         var source = (await infobar.Store.FindExchangeAsync(panel.Id, ct).ConfigureAwait(false))!;
         var target = (await panel.Store.FindExchangeAsync(infobar.Id, ct).ConfigureAwait(false))!;
         Assert.Equal("proxy", Assert.Single(infobar.Sync.Answer(source).Exchange.Catalogs).Role);
@@ -91,7 +91,7 @@ public sealed partial class FederationNodesTests
         Assert.Empty(panel.Calls);
         Assert.True(await panel.Store.SetEnabledAsync(infobar.Id, target.Peer.PairedUtc, true, ct).ConfigureAwait(false));
         await PollAsync(panel, ct).ConfigureAwait(false);
-        Assert.Equal(["check", "sync", "replicate-v3"], panel.Calls);
+        Assert.Equal(["check", "sync", "replicate-v4"], panel.Calls);
         var restored = (await panel.Store.FindExchangeAsync(infobar.Id, ct).ConfigureAwait(false))!;
         Assert.Equal("online", restored.Link.Status);
         Assert.Equal(target.Policy.Roles, restored.Policy.Roles);
@@ -285,7 +285,7 @@ public sealed partial class FederationNodesTests
         var initial = (await panel.Store.FindExchangeAsync(infobar.Id, ct).ConfigureAwait(false))!;
         var state = await panel.Sync.CheckAndRefreshAsync(infobar.Id, panel.Check, ct).ConfigureAwait(false);
         var expected = initial.Policy.Roles.Any(role => role.ReceiveReplicas)
-            ? new[] { "check", "sync", "replicate-v3" } : ["check", "sync"];
+            ? new[] { "check", "sync", "replicate-v4" } : ["check", "sync"];
         Assert.Equal(expected, panel.Calls);
         var peer = panel.Sync.Answer(state!);
         Assert.Equal("online", peer.Link.Status);

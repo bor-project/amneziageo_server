@@ -282,7 +282,8 @@ firewall, endpoints, websocket fronts, BBR and the resolver of the clients. Its 
 | `install --answers <file>` | puts the panel on the host with the answers of a file |
 | `install --resume` | continues the unfinished installation with its saved answers |
 | `restore <file>` | puts a backup a panel downloaded in place of the database |
-| `update`, `update beta` | moves the panel to the newest release of its channel, of the test channel for `beta` |
+| `update`, `update beta` | install the latest release from the current channel or from Beta, respectively |
+| `update channel [stable\|beta\|test]` | show or select the [panel update channel](updates.md#release-sources) |
 | `rollback` | goes back to the release before |
 | `uninstall` | takes the panel off the host, its database and settings when asked to, the short commands of the menu with it |
 | `settings` | what the panel answers under, its endpoints and what the host carries |
@@ -332,7 +333,7 @@ settings of existing standalone roles.
 
 Run `amneziageo-server` to see the installed roles and their current state. A stopped role remains in the
 menu. Open a role to start or stop it or view its logs. **Install** is available for adding roles.
-Open **Settings → Servers** in the panel to see installed roles, their installation type and runtime state.
+Open **Settings → Linked servers → This server** in the panel to see installed roles, their installation type and runtime state.
 Administrators can start or stop standalone roles from their pages.
 Run the terminal menu on the Docker host. The web panel in Docker manages Docker roles through
 its existing Docker socket. Use the host terminal menu to manage native services on a mixed host.
@@ -403,8 +404,8 @@ autostart setting.
 | the token, the path of the web interface | `token`, `web-path` in `/etc/amneziageo-updates` | the same |
 
 The releases answer at the root of the port, `https://<name>:<port>/`. The web interface answers under a path of
-sixteen letters and digits of its own, `https://<name>:<port>/<path>/`; it is signed into with the token and shows the
-releases alone: their list, a new release of files or of a zip, a change and a removal. Open **Client Updates
+sixteen letters and digits, `https://<name>:<port>/<path>/`. Sign in with the server token to manage
+releases and [synchronize installers](outbounds.md#synchronize-client-installers). Open **Client Updates
 Service** or run `amneziageo-server updates` for install, update, update to a beta, roll back, uninstall,
 a new token, a new path of the web interface, the port, the settings, start, stop, restart, the status, the log,
 the autostart, the certificates of Let's Encrypt and the firewall. On a host without the panel its items go as

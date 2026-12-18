@@ -90,7 +90,7 @@ public sealed partial class FederationNodesTests
     public async Task PublicPassServesOnlyItsMemberAndExpiresOnRevocation(string role)
     {
         var ct = TestContext.Current.CancellationToken;
-        using var source = new Node("source", role);
+        using var source = new Node("source", role) { LegacyPublicOnly = true };
         using var mirror = new Node("mirror", role);
         await ConnectAsync(source, mirror, ct).ConfigureAwait(false);
         var invite = await source.InviteAsync(new(role, "send"), ct).ConfigureAwait(false);

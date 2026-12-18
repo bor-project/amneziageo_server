@@ -9,9 +9,14 @@ that inherit it from this linked server. Use the configuration section to paste 
 configuration or choose a file. Import fills the endpoint, interface addresses, DNS, keys, MTU, Keepalive and
 supported AmneziaWG settings. Review or edit the populated fields before saving.
 
+Select **Import a configuration** for a VPN tunnel. **Create invitation** and **Apply invitation** open
+separate forms for service exchange. The starting page determines which role is selected initially.
+The [signature packet profile](configs.md#signature-packet-profiles) controls I1 through I5 for AmneziaWG.
+Generating a QUIC profile for a linked server requires `POST /api/outbounds/cps/quic` and `routing:write`.
+
 ## Exchange between linked servers
 
-In **Routing → Linked servers**, create an invitation on one server and apply it on the other. Use each
+In **Settings → Linked servers**, create an invitation on one server and apply it on the other. Use each
 server's HTTPS address, including the panel path when configured. Use the local federation CLI on servers
 installed without a panel. Choose the roles and directions for the link. Each direction is relative to the
 server where you set it.
@@ -53,6 +58,31 @@ using the same panel addresses, roles and directions. Removing a peer revokes it
 with this panel. If a database restore rolls back the exchange counters, remove the link from both panels
 and pair them with a fresh invitation.
 
+### Client discovery through hello
+
+The authenticated `hello` response includes a versioned `linkedNodes` catalog for the requesting
+profile. The issuing server checks the client, VPN interface, traffic allowance, exchange direction,
+publication settings and the last successful exchange. Entries expire 24 hours after that exchange.
+For a proxy, the destination must match the interface host and port or permit all destinations.
+
+Each catalog carries at most 128 entries identified by server, role and resource ID. Each entry
+describes the address, transport, authentication requirement, signing public key and expiry.
+A host can advertise multiple roles. The catalog contains no private keys, preshared keys,
+passwords or invitation tokens. Separate `linkedProfileAccess` and `linkedVpn` fields carry
+profile permissions and backup VPN details for the same revision. Legacy clients can still use
+the original service fields.
+
+For each published subscription profile, clients can send the signed pass from `hello` to
+`POST /api/federation/public/member/changes` over HTTPS. The linked server compares the profile digest
+in `If-None-Match` with its copy and waits up to 25 seconds for a change. It returns a signed notice
+when the contents differ, including after a missed update. The client checks the current profile
+through `POST /api/federation/public/member/current` with the same pass. Both requests require a valid
+grant for that member and client key. When both servers support replica version 4, the issuer signs
+a fingerprint of the shared keys and AmneziaWG settings. This lets the client check those settings
+before switching to another interface. With version 3, the interface and server key must stay the same.
+Disabling **From us** or **Publish to clients** on the issuer stops access once the linked server
+receives the change. An expired pass requires a fresh `hello`.
+
 ### Check or pause a link
 
 On either server, open the linked server and select **Check** beside **Status**. The panel checks the
@@ -66,8 +96,17 @@ In **Synchronization**, use **To us** to receive data and **From us** to send it
 Each direction agreed during pairing starts on. Other directions stay off and cannot be selected.
 Turning off both directions pauses this service. Other services on the link keep their own settings.
 When all services are off, scheduled checks stop. Links paused before an upgrade stay paused.
-Removing a link also works while the peer is offline. When it checks again, it sees the revocation.
-Use a new invitation to pair the servers again.
+The panel checks reachability with a signed HTTPS request. **Server available** means that the
+peer answered that check. The result of each service exchange is displayed separately.
+**Server unreachable** reports a failed check. **Link disabled on this server** and
+**Link disabled on the other server** identify where the exchange was paused.
+**Link removed on the other server** indicates a revocation that requires a new invitation.
+
+### Remove a link
+
+Either panel can remove the link from the linked server details. Select **Remove link** and confirm.
+The operation applies to every role in the pair. It revokes access locally while the peer is offline,
+and the peer learns about the revocation on its next check. Installed services and original profiles remain.
 
 On a standalone server, use `federation check <peer-id>`, `federation disable <peer-id>`,
 `federation enable <peer-id>` or `federation remove <peer-id>`.
@@ -168,6 +207,7 @@ release is newer, the versions and file metadata match, the remote release is ol
 version has conflicting file metadata. Each catalog considers the eight newest local release tags per
 channel and advertises up to 24 installers total. An advertised installer is the latest candidate for
 its combination. Each server continues serving its own release files.
+
 ### Synchronize client installers
 
 In **Updates**, select **Sync now** to check linked servers that allow catalog reception and
@@ -195,6 +235,12 @@ These checks rely on the repository owner's control of releases. They do not est
 independent publisher signature. Clients receive the local release URLs. GitHub credentials
 are not accepted. See [private repository access options (Russian)](ru/github-private-releases.md).
 
+In the panel, use `/api/client-updates/sync` with the `client-updates:write` permission.
+On the standalone server, use `/sync` under `Updates__Path` with the server's own bearer token.
+Use `GET` for status and `POST` for a single run. Use `PUT` to set `automatic` and optionally
+replace the `github` list. Append `/defaults` or `/restore` to the sync URL and send a `POST`
+to apply the default source settings or restore the previous settings.
+
 The standalone server also provides these commands.
 
 ~~~bash
@@ -209,8 +255,9 @@ The sync command reports the number of files downloaded or skipped and lists con
 An automatic run writes its result to the service journal.
 
 For each channel, platform, architecture and variant, the receiver selects the highest version in
-the signed peer catalogs and verified GitHub manifests. It skips newer or identical local copies. Two different hashes for the same
-installer block that release. A manual request and a scheduled run share the same download lock.
+the signed peer catalogs and verified GitHub manifests. It skips newer or identical local copies.
+Conflicting sizes or SHA-256 digests for the same installer block that release.
+Manual and scheduled runs share the same download lock.
 The server can try another mirror with matching metadata if a transfer fails.
 
 A public installer URL receives an anonymous HTTPS request. Other transfers use a signed request
@@ -252,7 +299,7 @@ Use **Check** or wait for the next scheduled exchange. Public links under
 `api/federation/public/subscriptions/{token}` and `api/federation/public/configs/{token}` return JSON
 metadata. Public data contains no private keys, preshared keys, proxy credentials, or original subscription
 tokens. A public link cannot be used to import a VPN profile or recover a key. Both servers must support
-replica protocol v3 to exchange public detail copies. Append `/{memberId}` to a public subscription
+replica protocol v3 or v4 to exchange public details. Append `/{memberId}` to a public subscription
 URL for the public fields of one member. The member ID stays the same when profiles change order.
 The response ETag changes with the selected public data. A missing or revoked member returns HTTP 404.
 
@@ -278,8 +325,9 @@ the receiving side stops delivery there. A former recipient may retain a disclos
 key to revoke its VPN access.
 
 Received copies cannot be granted onward. Update, proxy and previous VPN-only links do not exchange subscriptions or
-configuration exports. Manual import of a full mirror link is available now. Automatic selection of a backup
-URL by the client is tracked separately.
+configuration exports. To import a subscription on a new device, supply its original URL or an authorized
+full subscription mirror URL. The client can automatically refresh existing profiles from approved public
+mirrors while retaining local keys. To recover one profile, see [device recovery](#recover-a-configuration-on-a-replacement-device).
 
 ## Prepare a backup VPN node for a client
 
@@ -287,7 +335,7 @@ URL by the client is tracked separately.
 2. On the backup server B, add a client on an active interface. Enter that public key and choose an unused
    tunnel address on B. Leave the key field blank only when creating an unrelated client with a new key pair.
 3. Link the two servers with **AmneziaGeo** installed on both. B must send its catalog to A.
-   On B enable **Share catalog** and **Publish to clients**, then select the new client under **Public details**.
+   On B enable **From us** and **Publish to clients**, then select the new client under **Public configuration details**.
    On A choose **To us** when pairing with B.
 4. On A select **Check** and refresh the client's hello on A before testing a primary outage.
 

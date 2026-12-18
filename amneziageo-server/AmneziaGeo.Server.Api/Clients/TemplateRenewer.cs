@@ -1,5 +1,6 @@
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Dal;
+using AmneziaGeo.Server.Subscriptions;
 
 namespace AmneziaGeo.Server.Api.Clients;
 
@@ -17,6 +18,7 @@ public sealed class TemplateRenewer
     private readonly ILogger<TemplateRenewer> _logger;
 
     private readonly ClientRoutingUpdates? _updates;
+    private readonly SubscriptionChanges? _changes;
 
     /// <summary>
     /// ctor
@@ -25,13 +27,16 @@ public sealed class TemplateRenewer
         TemplateStore store,
         TemplateRefresher refresher,
         TimeProvider time,
-        ILogger<TemplateRenewer> logger, ClientRoutingUpdates? updates = null)
+        ILogger<TemplateRenewer> logger,
+        ClientRoutingUpdates? updates = null,
+        SubscriptionChanges? changes = null)
     {
         _store = store;
         _refresher = refresher;
         _time = time;
         _logger = logger;
         _updates = updates;
+        _changes = changes;
     }
 
     /// <summary>
@@ -55,6 +60,7 @@ public sealed class TemplateRenewer
         if (renewed.Count > 0)
         {
             _updates?.Refresh();
+            _changes?.Published();
         }
 
         return renewed;

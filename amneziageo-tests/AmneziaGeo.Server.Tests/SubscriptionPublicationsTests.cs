@@ -2,12 +2,14 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Subscriptions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AmneziaGeo.Server.Tests;
 
@@ -27,6 +29,150 @@ public sealed class SubscriptionPublicationsTests
     };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task WatchReleasesTheSlotAndSeesExternalPublicationsAndRevocation()
+    {
+        using var directory = new PublicationDirectory();
+        var store = directory.Open();
+        var publisher = directory.Open();
+        var (first, client) = Sample();
+        await publisher.PublishAsync(first, Ct).ConfigureAwait(false);
+        using var services = Services(store);
+        var settings = SubscriptionDefaults.Settings with { IsEnabled = true, Domains = [Host] };
+        var path = settings.Prefix + Id;
+        var initial = await ReadAsync(services, settings, path).ConfigureAwait(false);
+        var tag = initial.Response.Headers.ETag.ToString();
+        Assert.NotEmpty(tag);
+        var scopes = services.GetRequiredService<IServiceScopeFactory>();
+        var changes = services.GetRequiredService<SubscriptionChanges>();
+        using var watcher = store.WatchChanges(changes, NullLogger.Instance);
+        Assert.NotNull(watcher);
+        using var slots = new AnswerSlots(1);
+        using var body = new MemoryStream();
+        var request = Head(tag);
+        request.Response.Body = body;
+        var pending = slots.AnswerAsync(() => SubscriptionAnswer.WriteAsync(request, settings, scopes), Ct, request.Response);
+        Assert.False(pending.IsCompleted);
+        Assert.Equal(0, slots.Taken);
+        var renamed = client with { Name = "renamed" };
+        var (next, _) = Sample(renamed, version: 2);
+        await publisher.PublishAsync(next, Ct).ConfigureAwait(false);
+        var timeout = TimeSpan.FromSeconds(5);
+        await pending.WaitAsync(timeout, Ct).ConfigureAwait(false);
+        var updated = await ReadAsync(services, settings, path).ConfigureAwait(false);
+        var current = updated.Response.Headers.ETag.ToString();
+        Assert.NotEqual(tag, current);
+        Assert.Equal(200, request.Response.StatusCode);
+        Assert.Equal(0, body.Length);
+        Assert.Equal(current, request.Response.Headers.ETag.ToString());
+        Assert.Equal("1", request.Response.Headers[SubscriptionAnswer.MarkHeader].ToString());
+
+        var missed = Head(tag);
+        await SubscriptionAnswer.WriteAsync(missed, settings, scopes).WaitAsync(timeout, Ct).ConfigureAwait(false);
+        Assert.Equal(200, missed.Response.StatusCode);
+        Assert.Equal(current, missed.Response.Headers.ETag.ToString());
+
+        var revoke = Head(current);
+        var waiting = SubscriptionAnswer.WriteAsync(revoke, settings, scopes);
+        Assert.False(waiting.IsCompleted);
+        var disabled = next with { Version = 3, IsEnabled = false };
+        await publisher.PublishAsync(disabled, Ct).ConfigureAwait(false);
+        await waiting.WaitAsync(timeout, Ct).ConfigureAwait(false);
+        Assert.Equal(404, revoke.Response.StatusCode);
+        Assert.Empty(revoke.Response.Headers.ETag.ToString());
+
+        DefaultHttpContext Head(string tag)
+        {
+            var http = new DefaultHttpContext { RequestServices = services, RequestAborted = Ct };
+            http.Request.Scheme = "https";
+            http.Request.Method = HttpMethods.Head;
+            http.Request.Host = new HostString(Host);
+            http.Request.Path = path;
+            http.Request.Headers.IfNoneMatch = tag;
+            return http;
+        }
+    }
+
+    [Theory]
+    [InlineData("http", Host, "\"00000000000000000000000000000000\"")]
+    [InlineData("https", "unlisted.example", "\"00000000000000000000000000000000\"")]
+    [InlineData("https", Host, "")]
+    [InlineData("https", Host, "*")]
+    [InlineData("https", Host, "W/\"00000000000000000000000000000000\"")]
+    [InlineData("https", Host, "\"0000000000000000000000000000000g\"")]
+    public async Task WatchRequiresHttpsAnAllowedNameAndAStrongRevision(
+        string scheme,
+        string host,
+        string validator)
+    {
+        using var directory = new PublicationDirectory();
+        var store = directory.Open();
+        var (first, _) = Sample();
+        await store.PublishAsync(first, Ct).ConfigureAwait(false);
+        using var services = Services(store);
+        var scopes = services.GetRequiredService<IServiceScopeFactory>();
+        var settings = SubscriptionDefaults.Settings with { IsEnabled = true, Domains = [Host] };
+        var http = new DefaultHttpContext { RequestServices = services, RequestAborted = Ct };
+        http.Request.Scheme = scheme;
+        http.Request.Method = HttpMethods.Head;
+        http.Request.Host = new HostString(host);
+        http.Request.Path = settings.Prefix + Id;
+        http.Request.Headers.IfNoneMatch = validator;
+        await SubscriptionAnswer.WriteAsync(http, settings, scopes).ConfigureAwait(false);
+        Assert.Equal(404, http.Response.StatusCode);
+        Assert.False(http.Response.Headers.ContainsKey(SubscriptionAnswer.MarkHeader));
+        Assert.False(http.Response.Headers.ContainsKey("ETag"));
+    }
+
+    [Fact]
+    public async Task WatchRechecksPublicationDuringReadAndReturnsNotModifiedOnTimeout()
+    {
+        const string known = "00000000000000000000000000000000";
+        const string latest = "0123456789abcdef0123456789abcdef";
+        var clock = new WatchClock();
+        var changes = new SubscriptionChanges(clock);
+        var http = new DefaultHttpContext { RequestAborted = Ct };
+        http.Request.Scheme = "https";
+        http.Request.Method = HttpMethods.Head;
+        http.Request.Headers.IfNoneMatch = "\"" + known + "\"";
+        var reads = 0;
+        await changes.WatchAsync(http, _ =>
+        {
+            if (++reads == 1)
+            {
+                changes.Published();
+                return Task.FromResult<string?>(known);
+            }
+
+            return Task.FromResult<string?>(latest);
+        }).ConfigureAwait(false);
+        Assert.Equal(2, reads);
+        Assert.Equal(200, http.Response.StatusCode);
+        var current = http.Response.Headers.ETag.ToString();
+        http.Request.Headers.IfNoneMatch = current;
+        await changes.WatchAsync(http, _ =>
+        {
+            clock.Advance();
+            return Task.FromResult<string?>(latest);
+        }).ConfigureAwait(false);
+        Assert.Equal(304, http.Response.StatusCode);
+        Assert.Equal(current, http.Response.Headers.ETag.ToString());
+
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        http.RequestAborted = cancel.Token;
+        var pending = changes.WatchAsync(http, _ => Task.FromResult<string?>(latest));
+        Assert.False(pending.IsCompleted);
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending).ConfigureAwait(false);
+    }
+
+    private sealed class WatchClock : TimeProvider
+    {
+        private long _timestamp;
+        public override long GetTimestamp() => _timestamp;
+        public void Advance() => _timestamp += 30 * TimestampFrequency;
+    }
 
     [Fact]
     public async Task PublicationVersionsPersistAndRetriesKeepTheirMeaning()
@@ -282,6 +428,7 @@ public sealed class SubscriptionPublicationsTests
     {
         var services = new ServiceCollection()
             .AddSingleton<ISubscriptionSource>(store)
+            .AddSingleton<SubscriptionChanges>()
             .AddSingleton<DeviceHolds>();
         if (page is not null)
         {

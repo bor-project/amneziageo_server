@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Api.Configs;
+using AmneziaGeo.Server.Subscriptions;
 using AmneziaGeo.Server.Api.Federation;
 
 namespace AmneziaGeo.Server.Api;
@@ -14,7 +15,14 @@ internal static class FederationChangeEndpoints
                 && result is IStatusCodeHttpResult { StatusCode: null or >= 200 and < 300 }
                 && !context.Arguments.OfType<ConfigRequest>().Any(request => request.Defer))
             {
-                var changes = context.HttpContext.RequestServices.GetService<FederationChanges>();
+                var services = context.HttpContext.RequestServices;
+                var changes = services.GetService<FederationChanges>();
+                if (roles.Any(role => role is "subscriptions" or "proxy" or "updates")
+                    || context.HttpContext.Request.RouteValues["role"] is "subscriptions" or "proxy" or "updates")
+                {
+                    services.GetService<SubscriptionChanges>()?.Published();
+                }
+
                 if (roles.Length > 0)
                 {
                     changes?.Publish(roles);

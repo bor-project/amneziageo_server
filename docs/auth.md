@@ -255,5 +255,5 @@ leaves the role only for another role. An account the panel does not hold (`unkn
 their own rights away (`self`) and the last administrator (`last-admin`) are refused before anything is changed;
 a new role refused this way is not kept. Rights changed without `users` are judged the same way, with the accounts
 that hold the role now. The settings of a role name its accounts, which take the role there, and its tokens; the
-list of roles counts both, the page that removes a role names both, and the role of an account and of a token is a
+list of roles counts both, the removal prompt in the role card footer lists both, and the role of an account and of a token is a
 link to it.

@@ -9,6 +9,7 @@ internal static class FederationReplicaFeedEndpoints
     {
         var group = routes.MapGroup("/api/federation");
         group.MapGet("/subscriptions/{token}", WriteSubscriptionAsync);
+        group.MapMethods("/subscriptions/{token}", [HttpMethods.Head], WatchSubscriptionAsync);
         group.MapGet("/configs/{token}", WriteOneConfigAsync);
         group.MapGet("/configs/{token}/{memberId:long}", WriteMemberConfigAsync);
         group.MapGet("/public/subscriptions/{token}", WritePublicSubscriptionAsync);
@@ -18,6 +19,15 @@ internal static class FederationReplicaFeedEndpoints
 
         return routes;
     }
+
+    private static Task WatchSubscriptionAsync(
+        HttpContext context,
+        string token,
+        IServiceScopeFactory scopes,
+        LinkedProfileChanges changes,
+        SubscriptionState state) =>
+        FederationReplicaDelivery.WatchSubscriptionAsync(context, token, scopes, changes,
+            () => state.Current with { Domains = [] });
 
     private static Task WriteSubscriptionAsync(HttpContext context, string token, FederationStore store,
         FederationReplicaProtection protection, SubscriptionState state, TimeProvider time, CancellationToken ct) =>

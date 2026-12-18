@@ -32,12 +32,12 @@ internal sealed class FederationReplicaFeeds(
                 continue;
             }
 
-            if (version == FederationReplicaSync.PublicVersion && FederationReplicaSync.CanSendOriginals(state, role))
+            if (FederationReplicaSync.SupportsPublic(version) && FederationReplicaSync.CanSendOriginals(state, role))
             {
                 await AddRoleAsync(replicas, state.Peer.Id, link.LinkId, role, version, ct, publicOnly: false, null).ConfigureAwait(false);
             }
 
-            if (version == FederationReplicaSync.PublicVersion && FederationReplicaSync.CanSendPublic(state, role))
+            if (FederationReplicaSync.SupportsPublic(version) && FederationReplicaSync.CanSendPublic(state, role))
             {
                 var signing = state.Policy.Roles.Any(item => item.Role == role && item.PublishToClients)
                     ? await store.GetSigningIdentityAsync(ct).ConfigureAwait(false) : null;
@@ -51,15 +51,23 @@ internal sealed class FederationReplicaFeeds(
     private async Task AddRoleAsync(List<FederationReplicaDocument> replicas, Guid peerId, string linkId, string role,
         int version, CancellationToken ct, bool publicOnly, FederationSigningIdentity? signing)
     {
-        await AddClientsAsync(replicas, peerId, linkId, role, ct, publicOnly, signing).ConfigureAwait(false);
+        var bind = signing is not null && role == "subscriptions" && version == FederationReplicaSync.BoundVersion;
+        await AddClientsAsync(replicas, peerId, linkId, role, ct, publicOnly, signing, bind).ConfigureAwait(false);
         if (role == "subscriptions" && version >= FederationReplicaSync.ExpandedVersion)
         {
-            await AddGroupsAsync(replicas, peerId, linkId, ct, publicOnly, signing).ConfigureAwait(false);
+            await AddGroupsAsync(replicas, peerId, linkId, ct, publicOnly, signing, bind).ConfigureAwait(false);
         }
     }
 
     private async Task AddClientsAsync(
-        List<FederationReplicaDocument> replicas, Guid peerId, string linkId, string role, CancellationToken ct, bool publicOnly, FederationSigningIdentity? signing)
+        List<FederationReplicaDocument> replicas,
+        Guid peerId,
+        string linkId,
+        string role,
+        CancellationToken ct,
+        bool publicOnly,
+        FederationSigningIdentity? signing,
+        bool bind)
     {
         var grants = await store.GetReplicaGrantsAsync(peerId, linkId, ct, role, publicOnly).ConfigureAwait(false);
         var outgoing = new List<FederationReplicaDocument>(grants.Length);
@@ -78,7 +86,10 @@ internal sealed class FederationReplicaFeeds(
             {
                 if (await feed.PublicReplicaAsync(endpoint, member, ct).ConfigureAwait(false) is { } profile)
                 {
-                    outgoing.Add(PublicDocument(hash, role, [WithProof(profile, signing, endpoint, member, role)]));
+                    var bindings = bind ? new List<FederationSignedMessage>(1) : null;
+                    var signed = WithProof(profile, signing, endpoint, member, role, bindings);
+                    var document = PublicDocument(hash, role, [signed], bindings);
+                    outgoing.Add(document);
                 }
 
                 continue;
@@ -98,8 +109,14 @@ internal sealed class FederationReplicaFeeds(
         AddCurrent(replicas, outgoing, current.Select(item => item.TokenHash));
     }
 
-    private async Task AddGroupsAsync(List<FederationReplicaDocument> replicas, Guid peerId, string linkId,
-        CancellationToken ct, bool publicOnly, FederationSigningIdentity? signing)
+    private async Task AddGroupsAsync(
+        List<FederationReplicaDocument> replicas,
+        Guid peerId,
+        string linkId,
+        CancellationToken ct,
+        bool publicOnly,
+        FederationSigningIdentity? signing,
+        bool bind)
     {
         var grants = await store.GetReplicaGroupGrantsAsync(peerId, linkId, ct, publicOnly).ConfigureAwait(false);
         var outgoing = new List<FederationReplicaDocument>(grants.Length);
@@ -127,6 +144,7 @@ internal sealed class FederationReplicaFeeds(
             var ids = new List<long>(members.Count);
             var links = new List<string>(members.Count);
             var profiles = new List<FederationPublicProfile>(members.Count);
+            var bindings = bind ? new List<FederationSignedMessage>(members.Count) : null;
             var bytes = 0;
             var copies =
                 from endpoint in endpoints
@@ -139,7 +157,8 @@ internal sealed class FederationReplicaFeeds(
                 {
                     if (await feed.PublicReplicaAsync(endpoint, member, ct).ConfigureAwait(false) is { } view)
                     {
-                        profiles.Add(WithProof(view, signing, endpoint, member, "subscriptions"));
+                        var signed = WithProof(view, signing, endpoint, member, "subscriptions", bindings);
+                        profiles.Add(signed);
                     }
 
                     continue;
@@ -166,8 +185,17 @@ internal sealed class FederationReplicaFeeds(
                 }
 
                 var hash = Base64Url.EncodeToString(grant.TokenHash);
-                outgoing.Add(publicOnly ? PublicDocument(hash, "subscriptions", [.. profiles])
-                    : new FederationReplicaDocument(hash, new ClientFeed(links, 0, 0, 0).Body, [.. ids]));
+                if (publicOnly)
+                {
+                    var document = PublicDocument(hash, "subscriptions", [.. profiles], bindings);
+                    outgoing.Add(document);
+                }
+                else
+                {
+                    var full = new ClientFeed(links, 0, 0, 0);
+                    var document = new FederationReplicaDocument(hash, full.Body, [.. ids]);
+                    outgoing.Add(document);
+                }
             }
         }
 
@@ -175,14 +203,27 @@ internal sealed class FederationReplicaFeeds(
         AddCurrent(replicas, outgoing, current.Select(item => item.TokenHash));
     }
 
-    private FederationPublicProfile WithProof(FederationPublicProfile profile, FederationSigningIdentity? signing,
-        ServerConfig endpoint, TunnelClient member, string role) =>
-        signing is null ? profile : LinkedProfileAccess.Sign(signing, role, endpoint, member, profile,
-            (clock ?? TimeProvider.System).GetUtcNow().UtcTicks);
-
-    private static FederationReplicaDocument PublicDocument(string hash, string role, FederationPublicProfile[] profiles)
+    private FederationPublicProfile WithProof(
+        FederationPublicProfile profile,
+        FederationSigningIdentity? signing,
+        ServerConfig endpoint,
+        TunnelClient member,
+        string role,
+        List<FederationSignedMessage>? bindings)
     {
-        var document = new FederationReplicaDocument(hash, Role: role == "amnezia" ? role : null, PublicProfiles: profiles);
+        var revision = (clock ?? TimeProvider.System).GetUtcNow().UtcTicks;
+        return signing is null ? profile : LinkedProfileAccess.Sign(signing, role, endpoint, member, profile, revision, bindings);
+    }
+
+    private static FederationReplicaDocument PublicDocument(
+        string hash,
+        string role,
+        FederationPublicProfile[] profiles,
+        List<FederationSignedMessage>? bindings)
+    {
+        var explicitRole = role == "amnezia" ? role : null;
+        var proofs = bindings?.ToArray();
+        var document = new FederationReplicaDocument(hash, Role: explicitRole, PublicProfiles: profiles, TransportProofs: proofs);
         if (!FederationReplicaSync.ValidPublicDocument(document))
         {
             throw new InvalidDataException("A federated public configuration exceeds the export limit.");

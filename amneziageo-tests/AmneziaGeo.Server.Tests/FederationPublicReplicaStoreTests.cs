@@ -178,6 +178,47 @@ public sealed class FederationPublicReplicaStoreTests
             "SELECT COUNT(*) AS Value FROM FederationReplicaSelections").SingleAsync(ct).ConfigureAwait(false));
     }
 
+    [Fact]
+    public async Task TransportProofMigrationPreservesTheOriginalReplicaThroughUpgradeAndRollback()
+    {
+        const string previous = "20261218110000_ReleaseSynchronization";
+        var ct = TestContext.Current.CancellationToken;
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        using var db = CreateContext(connection);
+        var migrations = db.GetService<IMigrator>();
+        await migrations.MigrateAsync(previous, ct).ConfigureAwait(false);
+        var store = new FederationStore(db);
+        var peer = await AddPeerAsync(store, SubscriptionsBoth, ct).ConfigureAwait(false);
+        var token = RefreshTokenStore.Fingerprint("profile-grant");
+        var received = Now.UtcDateTime;
+        const string original = "protected-profile-v1";
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO FederationPublicReplicas(PeerId, TokenHash, LinkId, Body, Role, ReceivedUtc)
+            VALUES ({peer}, {token}, {Link}, {original}, 'subscriptions', {received})
+            """, ct).ConfigureAwait(false);
+        await migrations.MigrateAsync(cancellationToken: ct).ConfigureAwait(false);
+        var migrated = await store.FindReplicaAsync(token, Now, ct, publicOnly: true).ConfigureAwait(false);
+        Assert.NotNull(migrated);
+        Assert.Null(migrated.TransportProofs);
+        Assert.Equal(original, migrated.Body);
+        var next = migrated with { Body = "next-profile-v1", TransportProofs = "protected-profile-v2" };
+        var accepted = await store.ReceiveReplicasAsync(peer, Link, 1, Now, [next], ct, publicVersion: true)
+            .ConfigureAwait(false);
+        Assert.True(accepted);
+        var replica = await store.FindReplicaAsync(token, Now, ct, publicOnly: true).ConfigureAwait(false);
+        Assert.Equal(next, replica);
+        await migrations.MigrateAsync(previous, ct).ConfigureAwait(false);
+        var retained = await db.Database.SqlQueryRaw<string>("SELECT Body AS Value FROM FederationPublicReplicas")
+            .SingleAsync(ct).ConfigureAwait(false);
+        Assert.Equal(next.Body, retained);
+        await migrations.MigrateAsync(cancellationToken: ct).ConfigureAwait(false);
+        var upgrade = await store.FindReplicaAsync(token, Now, ct, publicOnly: true).ConfigureAwait(false);
+        Assert.NotNull(upgrade);
+        Assert.Equal(next.Body, upgrade.Body);
+        Assert.Null(upgrade.TransportProofs);
+    }
+
     private static AppDbContext CreateContext(SqliteConnection connection) =>
         new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
 

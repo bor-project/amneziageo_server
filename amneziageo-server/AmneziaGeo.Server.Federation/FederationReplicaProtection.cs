@@ -43,6 +43,7 @@ internal static class FederationReplicaServices
             .PersistKeysToFileSystem(new DirectoryInfo(directory));
         builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
         builder.Services.AddSingleton<FederationReplicaProtection>();
+        builder.Services.AddSingleton<LinkedProfileChanges>();
         builder.Services.AddScoped<FederationReplicaSync>();
     }
 }

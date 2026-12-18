@@ -20,6 +20,7 @@ using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Dns;
 using AmneziaGeo.Server.Routing.Firewall;
 using AmneziaGeo.Server.Routing.Proxy;
+using AmneziaGeo.Server.Subscriptions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -34,6 +35,43 @@ namespace AmneziaGeo.Server.Tests;
 #pragma warning disable xUnit1030
 public partial class ServiceTests
 {
+    [Fact]
+    public async Task SharedSubscriptionPortSignalsTheSameRevisionThatGetDelivers()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await SharedPortFixture.CreateAsync().ConfigureAwait(false);
+        var (_, client) = await fixture.EndpointAsync().ConfigureAwait(false);
+        var faults = await fixture.Services.SettleAsync(ct).ConfigureAwait(false);
+        Assert.Empty(faults);
+        await fixture.SaveSubscriptionsAsync(fixture.Port, "sub", HttpStatusCode.OK).ConfigureAwait(false);
+        var url = $"https://localhost:{fixture.Port}/sub/{client.SubscriptionId}";
+        using var initial = await fixture.Tls.GetAsync(url, ct).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.OK, initial.StatusCode);
+        var original = initial.Headers.ETag;
+        Assert.NotNull(original);
+
+        using var request = new HttpRequestMessage(HttpMethod.Head, url);
+        request.Headers.IfNoneMatch.Add(original);
+        var pending = fixture.Tls.SendAsync(request, ct);
+        await Task.Delay(100, ct).ConfigureAwait(false);
+        Assert.False(pending.IsCompleted);
+
+        var renamed = client with { Name = "renamed" };
+        var changed = await fixture.Bench.Clients.ChangeAsync(client.Id, renamed, ct).ConfigureAwait(false);
+        Assert.True(changed.IsOk, changed.Message);
+        await fixture.SaveSubscriptionsAsync(fixture.Port, "sub", HttpStatusCode.OK).ConfigureAwait(false);
+
+        var timeout = TimeSpan.FromSeconds(5);
+        using var signal = await pending.WaitAsync(timeout, ct).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.OK, signal.StatusCode);
+        Assert.NotEqual(original, signal.Headers.ETag);
+        var body = await signal.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        Assert.Empty(body);
+        using var current = await fixture.Tls.GetAsync(url, ct).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.OK, current.StatusCode);
+        Assert.Equal(current.Headers.ETag, signal.Headers.ETag);
+    }
+
     [Fact]
     public async Task SharedSubscriptionPortServesTlsHelloAndBothWebSocketPaths()
     {
@@ -233,7 +271,7 @@ public partial class ServiceTests
         private WebApplication? _api;
         private HttpClient? _control;
 
-        public Bench Bench { get; } = new();
+        public Bench Bench { get; } = new(configure: services => services.AddSingleton<SubscriptionChanges>());
         public int Port { get; } = Free();
         public SubscriptionState State { get; } = new();
         public ServiceServer Services { get; }
@@ -387,6 +425,8 @@ public partial class ServiceTests
             builder.Services.AddSingleton(Bench.Db);
             builder.Services.AddSingleton(Bench.Configs);
             builder.Services.AddSingleton(new SubscriptionStore(Bench.Db, Bench.Clock));
+            var changes = Bench.Services.GetRequiredService<SubscriptionChanges>();
+            builder.Services.AddSingleton(changes);
             builder.Services.AddSingleton(State);
             builder.Services.AddSingleton(Subscriptions);
             builder.Services.AddSingleton(Services);
