@@ -5,7 +5,10 @@ using AmneziaGeo.Server.Updates;
 
 namespace AmneziaGeo.Server.Api.Federation;
 
-internal sealed record ReleaseSyncSetting(bool Automatic, GitHubReleaseSource[]? Github = null);
+internal sealed record ReleaseSyncSetting(
+    bool Automatic,
+    GitHubReleaseSource[]? Github = null,
+    bool? LinkedOnly = null);
 
 internal sealed record ReleaseSyncStatus(
     bool Automatic,
@@ -14,7 +17,8 @@ internal sealed record ReleaseSyncStatus(
     FederationReleaseResult? Last,
     GitHubReleaseSource[] Github,
     bool CanRestore,
-    bool Available);
+    bool Available,
+    bool LinkedOnly = false);
 
 internal sealed record ReleaseSyncSnapshot(ClientUpdateSettings Server, bool Automatic, GitHubReleaseSource[] Github);
 
@@ -103,6 +107,16 @@ internal sealed class ReleaseSyncConfiguration
                     return Failure("updates-off", "The local update server is unavailable.", 409);
                 }
 
+                if (update.LinkedOnly is { } linkedOnly)
+                {
+                    if (_host is not null)
+                    {
+                        return InvalidSource();
+                    }
+
+                    next = held with { LinkedOnly = linkedOnly };
+                }
+
                 var sources = update.Github ?? options.Github;
                 if (Normalize(sources) is not { } valid)
                 {
@@ -118,7 +132,7 @@ internal sealed class ReleaseSyncConfiguration
                     return Failure("updates-no-restore", "No previous configuration is available.", 409);
                 }
 
-                next = backup.Server;
+                next = _host is null ? held : backup.Server with { LinkedOnly = held.LinkedOnly };
                 options = new ReleaseSyncOptions(backup.Automatic, backup.Github);
             }
             else
@@ -164,6 +178,11 @@ internal sealed class ReleaseSyncConfiguration
                 throw;
             }
 
+            if (_host is null && _releases() is { } standalone)
+            {
+                standalone.LinkedOnly = next.LinkedOnly;
+            }
+
             _state.Invalidate();
             wake = options.Automatic && _releases() is not null;
             return null;
@@ -190,6 +209,7 @@ internal sealed class ReleaseSyncConfiguration
             Address = string.Empty,
             Path = path,
             Token = token,
+            LinkedOnly = held.LinkedOnly,
             AdditionalSources = held.AdditionalSources,
         };
     }

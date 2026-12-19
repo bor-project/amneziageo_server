@@ -234,6 +234,9 @@ public sealed class ClientUpdateTests : IDisposable
         var unserved = await offer.OfferAsync(peer, CancellationToken.None);
         state.Store = new ReleaseStore(_folder.FullName, TimeProvider.System);
         var served = await offer.OfferAsync(peer, CancellationToken.None);
+        state.Current = own with { LinkedOnly = true };
+        var hidden = await offer.OfferAsync(peer, CancellationToken.None).ConfigureAwait(false);
+        Assert.Null(hidden);
         state.Current = own with { Source = ClientUpdateDefaults.Address, Address = "https://updates.example.net/u", Default = false };
         state.Pin = pin;
         var apart = await offer.OfferAsync(peer, CancellationToken.None);

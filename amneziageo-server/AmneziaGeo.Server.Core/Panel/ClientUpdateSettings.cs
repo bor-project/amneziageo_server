@@ -16,6 +16,11 @@ public sealed record ClientUpdateSettings
     public bool IsEnabled { get; init; }
 
     /// <summary>
+    /// Restricts downloads to linked servers.
+    /// </summary>
+    public bool LinkedOnly { get; init; }
+
+    /// <summary>
     /// Where the releases come from: a store of the panel or a service that stands apart.
     /// </summary>
     public string Source { get; init; } = ClientUpdateDefaults.Own;
@@ -79,6 +84,7 @@ public sealed record ClientUpdateSettings
         ArgumentNullException.ThrowIfNull(other);
 
         return IsEnabled != other.IsEnabled
+            || LinkedOnly != other.LinkedOnly
             || !string.Equals(Source, other.Source, StringComparison.Ordinal)
             || !string.Equals(Address, other.Address, StringComparison.Ordinal)
             || !string.Equals(Token, other.Token, StringComparison.Ordinal)

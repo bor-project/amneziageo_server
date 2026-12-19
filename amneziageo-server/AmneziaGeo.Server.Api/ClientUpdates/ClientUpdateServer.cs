@@ -263,7 +263,8 @@ public sealed class ClientUpdateServer : IHostedService, IAsyncDisposable
             return string.Empty;
         }
 
-        var store = new ReleaseStore(DirectoryOf(settings), _time);
+        var directory = DirectoryOf(settings);
+        var store = new ReleaseStore(directory, _time) { LinkedOnly = settings.LinkedOnly };
         var status = store.Status();
         if (!status.Writable)
         {

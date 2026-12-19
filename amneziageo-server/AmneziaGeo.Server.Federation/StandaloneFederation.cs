@@ -48,6 +48,9 @@ internal static class StandaloneFederation
         await using (db.ConfigureAwait(false))
         {
             await db.Database.MigrateAsync(ct).ConfigureAwait(false);
+            var store = new ClientUpdateStore(db);
+            var settings = await store.ReadAsync(ct).ConfigureAwait(false);
+            releases.LinkedOnly = settings.LinkedOnly;
         }
 
         builder.AddStandaloneExchange(options);

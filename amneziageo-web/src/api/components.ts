@@ -63,6 +63,7 @@ export function useChangeComponent(role: ComponentRole) {
   const cache = useQueryClient()
 
   return useMutation({
+    mutationKey: ["power", role],
     mutationFn: async (action: ComponentAction) =>
       (await client.post<InstalledComponent>(`/components/${role}/${action}`, null, { timeout: 130000 })).data,
     onMutate: () => cache.cancelQueries({ queryKey: componentKey }),
@@ -73,6 +74,30 @@ export function useChangeComponent(role: ComponentRole) {
     onSettled: async () => {
       const keys = role === "proxy" ? [componentKey, ["proxies"], ["services"], ["overview"]] : [componentKey]
       await Promise.all(keys.map(queryKey => cache.invalidateQueries({ queryKey })))
+    },
+  })
+}
+
+export function useSetEmbedded(role: "subscriptions" | "updates") {
+  const cache = useQueryClient()
+  const key = role === "updates" ? "client-updates" : "subscription"
+  return useMutation({
+    mutationKey: ["power", role],
+    mutationFn: async (enabled: boolean) =>
+      (await client.put(`/${key}/enabled/${enabled}`, null, { timeout: 130000 })).data,
+    onMutate: () => cache.cancelQueries({ queryKey: [key], exact: true }),
+    onSuccess: async (saved) => {
+      await cache.cancelQueries({ queryKey: [key], exact: true })
+      cache.setQueryData([key], saved)
+      if (role === "updates") {
+        await cache.invalidateQueries({ queryKey: ["client-releases"], refetchType: "none" })
+      }
+    },
+    onError: () => cache.invalidateQueries({ queryKey: [key], exact: true }),
+    onSettled: async () => {
+      const keys = role === "updates" ? [["client-updates", "sync"]] : [["client-config"], ["firewall", "port"]]
+      await Promise.all([componentKey, ["services"], ["overview"], ...keys]
+        .map(queryKey => cache.invalidateQueries({ queryKey })))
     },
   })
 }

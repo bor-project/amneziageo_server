@@ -10,8 +10,13 @@ import { chip, label, secondary, tool } from "@/components/styles"
 import { useText } from "@/i18n"
 
 export function ReleaseSync({ disabled }: { disabled: boolean }) {
+  const sync = useReleaseSync()
+  return <SyncSettings disabled={disabled} sync={sync} />
+}
+
+export function SyncSettings({ disabled, sync }: { disabled: boolean; sync: ReturnType<typeof useReleaseSync> }) {
   const t = useText()
-  const { status, change } = useReleaseSync()
+  const { status, change } = sync
   const state = status.data && releaseSyncState(
     status.data, change.isPending ? change.variables : undefined, disabled || status.isError,
   )

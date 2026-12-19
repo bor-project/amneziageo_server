@@ -5,6 +5,8 @@ import { useComponents, useInstallComponent } from "@/api/components"
 import type { FederationRole } from "@/api/federation"
 import { useTunnelSummaries } from "@/api/outbounds"
 import { scopes } from "@/api/scopes"
+import { useIsMutating } from "@tanstack/react-query"
+import { ComponentPower } from "@/components/ComponentPower"
 import { ComponentStatus } from "@/components/ComponentStatus"
 import { Dialog } from "@/components/Dialog"
 import { PeerRows } from "@/components/FederationPeers"
@@ -38,6 +40,7 @@ export function Servers() {
   const catalog = useComponents()
   const vpnInstalled = catalog.data?.amnezia?.installed === true
   const change = useInstallComponent()
+  const switching = useIsMutating({ mutationKey: ["power"] }) > 0
   const [confirm, setConfirm] = useState<FederationRole | null>(null)
 
   function setInstalled(role: FederationRole, installed: boolean) {
@@ -57,7 +60,8 @@ export function Servers() {
         {roles.map((role) => {
           const info = catalog.data[role]
           if (!info) { return null }
-          const separate = info.kind === "docker" || info.kind === "package"
+          const kind = info.kind
+          const separate = kind === "docker" || kind === "package"
           const may = !separate && !catalog.error && holds(user, [scopes.manageAccess, scopes.manageUpdates, ...permissions[role]])
           const busy = change.isPending && change.variables.role === role
           const label = t(federationRoles[role])
@@ -69,13 +73,14 @@ export function Servers() {
                 <div className="text-sm font-medium text-ink">{label}</div>
                 <div className="mt-0.5 flex flex-wrap gap-x-2 text-xs" aria-live="polite">
                   <ComponentStatus role={role} component={info} />
-                  {info.kind !== "none" && <span className="text-muted">{t(`components.${info.kind}`)}</span>}
+                  {separate && <span className="text-muted">{t(`components.${kind}`)}</span>}
                 </div>
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 max-sm:w-full">
+              <ComponentPower role={role} component={info} disabled={change.isPending || catalog.isError} />
               {info.installed && <Link className={link} to={paths[role]}>{t("action.settings")}</Link>}
-              {may && <button type="button" className={action} aria-label={`${verb} ${label}`} disabled={change.isPending}
+              {may && <button type="button" className={action} aria-label={`${verb} ${label}`} disabled={change.isPending || switching}
                 onClick={() => {
                   change.reset()
                   if (info.installed) { setConfirm(role) } else { setInstalled(role, true) }

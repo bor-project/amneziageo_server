@@ -23,7 +23,10 @@ public static class ClientUpdateEndpoints
 
         var group = routes.MapGroup("/api/client-updates").RequireScope(Scopes.ManageClientUpdates);
         group.MapGet("/", ReadAsync);
-        group.MapPut("/", SaveAsync).NotifyPeers("updates").Recheck(ServiceChecks.Updates);
+        group.MapPut("/", (ClientUpdateRequest request, [AsParameters] SaveContext context) =>
+            SaveAsync(context, request, request.IsEnabled)).NotifyPeers("updates").Recheck(ServiceChecks.Updates);
+        group.MapPut("/enabled/{enabled:bool}", (bool enabled, [AsParameters] SaveContext context) =>
+            SaveAsync(context, null, enabled)).NotifyPeers("updates").Recheck(ServiceChecks.Updates);
         group.MapPost("/check", CheckAsync).Recheck(ServiceChecks.Updates);
         var synchronization = group.MapGroup("/sync").NotifyPeers("updates").Recheck(ServiceChecks.Updates);
         synchronization.MapReleaseSync();
@@ -76,26 +79,30 @@ public static class ClientUpdateEndpoints
         return Results.Ok(ClientUpdateAnswers.Settings(settings, state, await StatusAsync(server, ct).ConfigureAwait(false), panel, http.Request.Host.Host));
     }
 
+    private sealed record SaveContext(
+        ClientUpdateStore Store,
+        ClientUpdateServer Server,
+        ClientUpdateState State,
+        IReleaseSettingsHost SettingsHost,
+        ReleaseSyncState Sync,
+        PanelSettings Panel,
+        HttpContext Http,
+        CancellationToken Cancellation);
+
     private static async Task<IResult> SaveAsync(
-        ClientUpdateRequest request,
-        ClientUpdateStore store,
-        ClientUpdateServer server,
-        ClientUpdateState state,
-        IReleaseSettingsHost settingsHost,
-        ReleaseSyncState sync,
-        PanelSettings panel,
-        HttpContext http,
-        CancellationToken ct)
+        SaveContext input,
+        ClientUpdateRequest? request,
+        bool enabled)
     {
-        if (!sync.Start())
+        if (!input.Sync.Start())
         {
             return ReleaseSyncConfiguration.Busy();
         }
 
         try
         {
-            var held = await store.ReadAsync(ct).ConfigureAwait(false);
-            var draft = ClientUpdateAnswers.Draft(request, held);
+            var held = await input.Store.ReadAsync(input.Cancellation).ConfigureAwait(false);
+            var draft = request is null ? held with { IsEnabled = enabled } : ClientUpdateAnswers.Draft(request, held);
             if (draft.Own && draft.Path.Length == 0)
             {
                 draft = draft with { Path = PanelDefaults.FreshPath() };
@@ -106,20 +113,20 @@ public static class ClientUpdateEndpoints
                 draft = draft with { Token = UpdateToken.Make() };
             }
 
-            if (await settingsHost.ApplyAsync(draft, ct).ConfigureAwait(false) is { } problem)
+            if (await input.SettingsHost.ApplyAsync(draft, input.Cancellation).ConfigureAwait(false) is { } problem)
             {
                 return problem;
             }
 
-            var saved = await store.SaveAsync(draft, CancellationToken.None).ConfigureAwait(false);
-            sync.Invalidate();
-            var status = await StatusAsync(server, ct).ConfigureAwait(false);
-            var answer = ClientUpdateAnswers.Settings(saved, state, status, panel, http.Request.Host.Host);
+            var saved = await input.Store.SaveAsync(draft, CancellationToken.None).ConfigureAwait(false);
+            input.Sync.Invalidate();
+            var status = await StatusAsync(input.Server, input.Cancellation).ConfigureAwait(false);
+            var answer = ClientUpdateAnswers.Settings(saved, input.State, status, input.Panel, input.Http.Request.Host.Host);
             return Results.Ok(answer);
         }
         finally
         {
-            sync.Finish();
+            input.Sync.Finish();
         }
     }
 

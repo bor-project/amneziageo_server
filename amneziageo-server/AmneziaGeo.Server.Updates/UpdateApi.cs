@@ -197,7 +197,7 @@ public static class UpdateApi
             return Off();
         }
 
-        if (resolve(store) is not { } path)
+        if (store.LinkedOnly || resolve(store) is not { } path)
         {
             return Results.NotFound();
         }

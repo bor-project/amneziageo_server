@@ -11,7 +11,10 @@ namespace AmneziaGeo.Server.Api.Federation;
 internal sealed record FederationCatalog(string Role, bool Available, FederationCatalogItem[] Items,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PublishToClients = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ServicePort = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ServicePath = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ServicePath = null)
+{
+    internal bool LinkedOnly { get; init; }
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record FederationCatalogItem(

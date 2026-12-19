@@ -1,3 +1,4 @@
+import { useIsMutating } from "@tanstack/react-query"
 import { FormFooter } from "@/components/FormFooter"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
@@ -13,7 +14,7 @@ import { scopes } from "@/api/scopes"
 import { draftOf, useSaveSubscription, useSubscription } from "@/api/subscription"
 import type { Subscription, SubscriptionDraft } from "@/api/subscription"
 import { KeepQuestion, PortNote } from "@/components/PortNote"
-import { Count, Flag, Line, Multi, Part, Pick, Switch } from "@/components/fields"
+import { Count, Flag, Line, Multi, Part, Pick } from "@/components/fields"
 import { manual, useOpening } from "@/components/opening"
 import { socketFault } from "@/components/ports"
 import { label, primary, secondary } from "@/components/styles"
@@ -51,7 +52,8 @@ function Editor({ settings, may }: { settings: Subscription; may: boolean }) {
   const [fault, setFault] = useState<TextKey | null>(null)
   const save = useSaveSubscription()
   const saved = draftOf(settings)
-  const draft = kept ?? saved
+  const switching = useIsMutating({ mutationKey: ["power", "subscriptions"] }) > 0
+  const draft = kept ? { ...kept, isEnabled: saved.isEnabled } : saved
   const domain = domainOf(draft, settings.certificateRoot)
   const { able, reach, ufw } = useOpening(scopes.manageAccess)
   const [opening, setOpening] = useState(false)
@@ -133,15 +135,6 @@ function Editor({ settings, may }: { settings: Subscription; may: boolean }) {
     <div className="mt-4 flex flex-col gap-4">
       {prompt}
       <Part title={t("subscription.partServing")}>
-        <div className="sm:col-span-2">
-          <Switch
-            id="subscription-enabled"
-            caption={t("subscription.enabled")}
-            value={draft.isEnabled}
-            onChange={(isEnabled) => set({ isEnabled })}
-          />
-        </div>
-
         <div className="sm:col-span-2">
           <Flag
             id="subscription-separate"
@@ -283,7 +276,7 @@ function Editor({ settings, may }: { settings: Subscription; may: boolean }) {
         <button
           type="button"
           className={primary}
-          disabled={!may || (kept === null && !opening) || save.isPending || blocked || socket.length > 0}
+          disabled={!may || switching || (kept === null && !opening) || save.isPending || blocked || socket.length > 0}
           onClick={go}
         >
           {t("settings.save")}
