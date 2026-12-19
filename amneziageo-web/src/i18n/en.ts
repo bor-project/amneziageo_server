@@ -987,7 +987,7 @@ export const en = {
   "presets.removeNote": "Clients that already got the list keep it",
   "error.badEntry": "Enter a domain, IP address or subnet, or choose a geo list from the suggestions.",
   "error.tooManyEntries": "A template carries at most 256 entries",
-  "clients.generatePair": "Generate a key pair automatically",
+  "clients.generatePair": "Leave blank to use a new key pair",
   "clients.preshared": "Preshared key",
   "clients.interfacePreshared": "Uses the interface key",
   "clients.note": "Note",
