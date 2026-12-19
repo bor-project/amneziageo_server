@@ -1,3 +1,4 @@
+import { useIsMutating } from "@tanstack/react-query"
 import { ValidationMessage } from "@/components/FormValidation"
 import { FormFooter } from "@/components/FormFooter"
 import { RequestProblem } from "@/components/RequestProblem"
@@ -23,7 +24,7 @@ import { AdminDetails } from "@/components/AdminDetails"
 import { ReleaseStorage } from "@/components/ReleaseStorage"
 import { ReleaseList } from "@/components/ReleaseList"
 import { ReleaseSync } from "@/components/ReleaseSync"
-import { Count, Flag, Line, Part, Regenerate, Shown, Switch } from "@/components/fields"
+import { Count, Flag, Line, Part, Regenerate, Shown } from "@/components/fields"
 import { socketFault } from "@/components/ports"
 import { label, primary, secondary } from "@/components/styles"
 import { bytes } from "@/format"
@@ -63,7 +64,8 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
   const save = useSaveClientUpdates()
   const check = useCheckClientUpdates()
   const saved = draftOf(settings)
-  const draft = kept ?? saved
+  const switching = useIsMutating({ mutationKey: ["power", "updates"] }) > 0
+  const draft = kept ? { ...kept, isEnabled: saved.isEnabled } : saved
   const owned = draft.source === own
   const vpn = useEmbedded()("amnezia") && holds(user, scopes.readState)
   const configs = useConfigs(vpn).data ?? []
@@ -121,15 +123,6 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
     <div className="mt-4 flex flex-col gap-4">
       {prompt}
       <Part title={t("clientUpdates.partServing")}>
-        <div className="sm:col-span-2">
-          <Switch
-            id="client-updates-enabled"
-            caption={t("clientUpdates.enabled")}
-            value={draft.isEnabled}
-            onChange={(isEnabled) => set({ isEnabled })}
-          />
-        </div>
-
         <div className="sm:col-span-2">
           <div className={label}>{t("clientUpdates.source")}</div>
           <div className="mt-1.5 flex flex-wrap gap-5">
@@ -199,12 +192,19 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
           </div>
 
           {draft.path.length > 0 && (
-            <Shown id="client-updates-url" caption={t("clientUpdates.url")} value={urlOf(port, draft.path)} wide />
+            <Shown id="client-updates-url" caption={t("clientUpdates.url")} value={urlOf(port, draft.path)} disabled={draft.linkedOnly} wide />
           )}
 
-          <div className="sm:col-span-2">
+          <div className="flex flex-wrap gap-4 sm:col-span-2">
+            <Flag
+              id="client-updates-linked-only"
+              caption={t("clientUpdates.linkedOnly")}
+              value={draft.linkedOnly}
+              onChange={(linkedOnly) => set({ linkedOnly })}
+            />
             <Flag
               id="client-updates-default"
+              disabled={draft.linkedOnly}
               caption={t("clientUpdates.default")}
               value={draft.default}
               onChange={(value) => set({ default: value })}
@@ -259,7 +259,7 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
       <ReleaseSync disabled={!may || kept !== null || save.isPending} />
 
       <Part title={t("clientUpdates.additionalSources")}>
-        <div className="flex flex-col gap-3 sm:col-span-2">
+        <fieldset disabled={owned && draft.linkedOnly} className="flex min-w-0 flex-col gap-3 sm:col-span-2">
           {draft.additionalSources.map((source, index) => (
             <div key={index} className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
               <Line
@@ -293,7 +293,7 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
           >
             {t("clientUpdates.addSource")}
           </button>
-        </div>
+        </fieldset>
       </Part>
 
       {refused !== null && (
@@ -316,7 +316,7 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
         <button
           type="button"
           className={primary}
-          disabled={!may || kept === null || save.isPending || socket.length > 0 || tokenMissing}
+          disabled={!may || switching || kept === null || save.isPending || socket.length > 0 || tokenMissing}
           onClick={() => void keep()}
         >
           {t("settings.save")}

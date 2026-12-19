@@ -5,8 +5,9 @@ import type { StoreStatus } from "@/api/clientUpdates"
 import { useFailure } from "@/api/failure"
 import { ReleaseStorage } from "@/components/ReleaseStorage"
 import { ReleaseList } from "@/components/ReleaseList"
-import { ReleaseSync } from "@/components/ReleaseSync"
-import { Part, Shown } from "@/components/fields"
+import { SyncSettings } from "@/components/ReleaseSync"
+import { useReleaseSync } from "@/api/releaseSync"
+import { Flag, Part, Shown } from "@/components/fields"
 import { field, label, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { copyText } from "@/qr"
@@ -19,7 +20,10 @@ export function Home() {
     queryFn: async () => (await http.get<StoreStatus>("/status")).data,
   })
   const failed = useFailure(status)
+  const sync = useReleaseSync()
+  const { change } = sync
   const [copied, setCopied] = useState(false)
+  const current = sync.status.data
   const url = `${window.location.origin}${releases}`
 
   async function copy() {
@@ -29,7 +33,14 @@ export function Home() {
   return (
     <div className="mt-4 flex flex-col gap-4">
       <Part title={t("updates.server")}>
-        <div className="sm:col-span-2">
+        {current?.available && <Flag
+          id="client-updates-linked-only"
+          caption={t("clientUpdates.linkedOnly")}
+          value={current.linkedOnly}
+          disabled={change.isPending || sync.status.isError || current.running}
+          onChange={(linkedOnly) => change.mutate({ automatic: current.automatic, linkedOnly })}
+        />}
+        <fieldset disabled={!current || current.linkedOnly} className="min-w-0 sm:col-span-2">
           <label className={label} htmlFor="updates-address">
             {t("updates.address")}
           </label>
@@ -39,7 +50,7 @@ export function Home() {
               {copied ? t("clientUpdates.copied") : t("clientUpdates.copy")}
             </button>
           </div>
-        </div>
+        </fieldset>
 
         <div className="sm:col-span-2">
           <Shown id="updates-directory" caption={t("clientUpdates.directory")} value={status.data?.directory ?? ""} />
@@ -48,7 +59,7 @@ export function Home() {
         </div>
       </Part>
 
-      <ReleaseSync disabled={false} />
+      <SyncSettings disabled={false} sync={sync} />
 
       <div className="mt-5">
         <ReleaseList may />

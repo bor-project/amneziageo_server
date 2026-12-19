@@ -25,6 +25,7 @@ namespace AmneziaGeo.Server.Api.ClientUpdates;
 /// <param name="DefaultDirectory">The directory the store takes when the settings name none.</param>
 /// <param name="Url">The address the clients read the releases at.</param>
 /// <param name="AdditionalSources">Additional release sources advertised to clients.</param>
+/// <param name="LinkedOnly">Restricts downloads to linked servers.</param>
 public sealed record ClientUpdateResponse(
     bool IsEnabled,
     string Source,
@@ -43,7 +44,8 @@ public sealed record ClientUpdateResponse(
     int PanelPort,
     string DefaultDirectory,
     string Url,
-    IReadOnlyList<ClientUpdateSource> AdditionalSources);
+    IReadOnlyList<ClientUpdateSource> AdditionalSources,
+    bool LinkedOnly = false);
 
 /// <summary>
 /// The settings the releases of the client are changed with; a token left out keeps the one held.
@@ -57,7 +59,8 @@ public sealed record ClientUpdateRequest(
     int? Port,
     string? Path,
     bool? Default,
-    IReadOnlyList<ClientUpdateSource?>? AdditionalSources = null);
+    IReadOnlyList<ClientUpdateSource?>? AdditionalSources = null,
+    bool? LinkedOnly = null);
 
 /// <summary>
 /// Turns the settings of the releases into what the panel reads and back.
@@ -91,7 +94,8 @@ public static class ClientUpdateAnswers
             panel.Port,
             ClientUpdateServer.DefaultDirectory,
             Url(settings, panel, host),
-            settings.AdditionalSources);
+            settings.AdditionalSources,
+            settings.LinkedOnly);
     }
 
     /// <summary>
@@ -105,6 +109,7 @@ public static class ClientUpdateAnswers
         return new ClientUpdateSettings
         {
             IsEnabled = request.IsEnabled,
+            LinkedOnly = request.LinkedOnly ?? held.LinkedOnly,
             Source = Trim(request.Source) is { Length: > 0 } source ? source : ClientUpdateDefaults.Own,
             Address = Trim(request.Address),
             Token = request.Token is null ? held.Token : request.Token.Trim(),
@@ -127,7 +132,7 @@ public static class ClientUpdateAnswers
         ArgumentNullException.ThrowIfNull(panel);
         ArgumentNullException.ThrowIfNull(host);
 
-        if (!settings.IsEnabled)
+        if (!settings.IsEnabled || (settings.Own && settings.LinkedOnly))
         {
             return string.Empty;
         }

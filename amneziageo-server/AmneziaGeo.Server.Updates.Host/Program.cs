@@ -10,7 +10,7 @@ var federationCommand = args is ["federation", ..];
 var builder = WebApplication.CreateSlimBuilder(federationCommand ? [] : args);
 var options = new UpdatesOptions();
 builder.Configuration.GetSection(UpdatesOptions.Section).Bind(options);
-var store = new ReleaseStore(options.Directory);
+var store = new ReleaseStore(options.Directory) { LinkedOnly = true };
 var federationFault = await ConfigureFederationAsync(builder, store).ConfigureAwait(false);
 if (federationCommand)
 {

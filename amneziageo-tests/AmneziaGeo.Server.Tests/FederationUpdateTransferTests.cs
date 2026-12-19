@@ -23,7 +23,7 @@ public sealed partial class FederationNodesTests
         var directory = Directory.CreateTempSubdirectory("ag-update-transfer-");
         try
         {
-            var releases = new ReleaseStore(directory.FullName);
+            var releases = new ReleaseStore(directory.FullName) { LinkedOnly = true };
             var tag = new ReleaseTag(new Version(2, 0, 3, 0), ReleaseChannel.Stable, 0);
             var name = ReleaseSlots.Of(tag.Version).First().Name;
             var bytes = RandomNumberGenerator.GetBytes(128 * 1024 + 1);
@@ -32,7 +32,12 @@ public sealed partial class FederationNodesTests
             await File.WriteAllBytesAsync(file, bytes, ct).ConfigureAwait(false);
             _ = releases.Read(tag.ToString());
             var item = Assert.Single(FederationUpdateCatalog.ReadReleases(releases, ct));
-            var signed = new FederationCatalog("updates", true, [item]);
+            var offered = new FederationCatalog("updates", true, [item], true, 8443, "feed") { LinkedOnly = true };
+            var outgoing = FederationSync.ForExchange([offered]);
+            var signed = Assert.Single(outgoing);
+            Assert.False(signed.PublishToClients);
+            Assert.Null(signed.ServicePort);
+            Assert.Null(signed.ServicePath);
             var state = (await provider.Store.FindExchangeAsync(mirror.Id, ct).ConfigureAwait(false))!;
             var linkId = state.Credentials!.LinkId;
             var issuer = await provider.Store.GetSigningIdentityAsync(ct).ConfigureAwait(false);

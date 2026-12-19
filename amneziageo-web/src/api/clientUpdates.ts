@@ -54,6 +54,7 @@ export interface ClientUpdateSource {
 
 export interface ClientUpdateDraft {
   isEnabled: boolean
+  linkedOnly: boolean
   source: string
   address: string
   token: string
@@ -143,11 +144,13 @@ export function useSaveClientUpdates() {
   const queryClient = useQueryClient()
 
   return useMutation({
+    mutationKey: ["settings", "updates"],
     mutationFn: async (draft: ClientUpdateDraft) => (await client.put<ClientUpdates>("/client-updates", sent(draft))).data,
     onSuccess: async (saved) => {
       queryClient.setQueryData(["client-updates"], saved)
       await queryClient.invalidateQueries({ queryKey: ["client-updates", "sync"] })
-      await queryClient.invalidateQueries({ queryKey: ["client-releases"] })
+      await queryClient.invalidateQueries({ queryKey: ["components"] })
+      await queryClient.invalidateQueries({ queryKey: ["client-releases"], refetchType: saved.isEnabled ? "active" : "none" })
       await queryClient.invalidateQueries({ queryKey: ["services"] })
     },
   })
@@ -247,6 +250,7 @@ export function fileFault(error: unknown): FileFault | null {
 export function draftOf(one: ClientUpdates): ClientUpdateDraft {
   return {
     isEnabled: one.isEnabled,
+    linkedOnly: one.linkedOnly ?? false,
     source: one.source,
     address: one.address,
     token: one.token,

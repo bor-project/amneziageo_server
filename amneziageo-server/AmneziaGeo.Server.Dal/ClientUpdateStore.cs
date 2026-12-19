@@ -72,6 +72,7 @@ public sealed class ClientUpdateStore
     private static ClientUpdateSettings Read(ClientUpdateEntity row) => new()
     {
         IsEnabled = row.IsEnabled,
+        LinkedOnly = row.LinkedOnly,
         Source = row.Source.Length > 0 ? row.Source : ClientUpdateDefaults.Own,
         Address = row.Address,
         Token = row.Token,
@@ -85,6 +86,7 @@ public sealed class ClientUpdateStore
     private static void Write(ClientUpdateEntity row, ClientUpdateSettings settings)
     {
         row.IsEnabled = settings.IsEnabled;
+        row.LinkedOnly = settings.LinkedOnly;
         row.Source = settings.Source;
         row.Address = settings.Address;
         row.Token = settings.Token;

@@ -36,6 +36,15 @@ namespace AmneziaGeo.Server.Tests;
 public partial class ServiceTests
 {
     [Fact]
+    public async Task SubscriptionPowerPreservesTheSavedListener()
+    {
+        await using var fixture = await SharedPortFixture.CreateAsync().ConfigureAwait(false);
+        await fixture.SaveSubscriptionsAsync(fixture.Port, "sub", HttpStatusCode.OK).ConfigureAwait(false);
+        await fixture.SetPowerAsync(false).ConfigureAwait(false);
+        await fixture.SetPowerAsync(true).ConfigureAwait(false);
+    }
+
+    [Fact]
     public async Task SharedSubscriptionPortSignalsTheSameRevisionThatGetDelivers()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -371,6 +380,19 @@ public partial class ServiceTests
                 await resume.Task.ConfigureAwait(false);
             };
             return (entered.Task, () => resume.TrySetResult());
+        }
+
+        public async Task SetPowerAsync(bool enabled)
+        {
+            var url = enabled ? "/api/subscription/enabled/true" : "/api/subscription/enabled/false";
+            using var response = await _control!.PutAsync(url, null).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            var current = await _control.GetFromJsonAsync<SubscriptionResponse>("/api/subscription").ConfigureAwait(false);
+            Assert.NotNull(current);
+            Assert.Equal(enabled, current.IsEnabled);
+            Assert.Equal(Port, current.Port);
+            Assert.Equal("/sub/", current.Path);
+            Assert.Equal("AG682", current.Title);
         }
 
         public async Task SaveSubscriptionsAsync(int port, string path, HttpStatusCode expected)

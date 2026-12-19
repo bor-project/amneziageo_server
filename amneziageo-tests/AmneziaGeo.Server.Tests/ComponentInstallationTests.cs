@@ -196,6 +196,8 @@ public sealed class ComponentInstallationTests
                 using var off = await api.GetAsync("/downloads/status").ConfigureAwait(false);
                 Assert.Equal(HttpStatusCode.NotFound, off.StatusCode);
                 api.DefaultRequestHeaders.Add("X-View", "read");
+                using var deniedPower = await api.PutAsync("/api/client-updates/enabled/true", null).ConfigureAwait(false);
+                Assert.Equal(HttpStatusCode.Forbidden, deniedPower.StatusCode);
                 using var denied = await api.PutAsJsonAsync("/api/client-updates", request).ConfigureAwait(false);
                 Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
                 Assert.False(Directory.Exists(folder));
@@ -227,8 +229,23 @@ public sealed class ComponentInstallationTests
                 await ChangeAsync(api, "updates", true).ConfigureAwait(false);
                 Assert.NotEqual("stopped", local.Catalog.Updates.State);
                 Assert.NotNull(restarted.Services.GetRequiredService<ClientUpdateServer>().Hub);
-                using var disabled = await api.PutAsJsonAsync("/api/client-updates", request with { IsEnabled = false }).ConfigureAwait(false);
+                var restricted = request with { LinkedOnly = true };
+                using var edit = await api.PutAsJsonAsync("/api/client-updates", restricted).ConfigureAwait(false);
+                edit.EnsureSuccessStatusCode();
+                using var disabled = await api.PutAsync("/api/client-updates/enabled/false", null).ConfigureAwait(false);
                 disabled.EnsureSuccessStatusCode();
+                using var started = await api.PutAsync("/api/client-updates/enabled/true", null).ConfigureAwait(false);
+                started.EnsureSuccessStatusCode();
+                var current = await started.Content.ReadFromJsonAsync<ClientUpdateResponse>().ConfigureAwait(false);
+                Assert.NotNull(current);
+                Assert.True(current.IsEnabled);
+                Assert.True(current.LinkedOnly);
+                Assert.True(current.Default);
+                Assert.Empty(current.Url);
+                Assert.Equal("downloads", current.Path);
+                Assert.Equal(folder, current.Directory);
+                using var finalStop = await api.PutAsync("/api/client-updates/enabled/false", null).ConfigureAwait(false);
+                finalStop.EnsureSuccessStatusCode();
                 using var off = await api.GetAsync("/downloads/status").ConfigureAwait(false);
                 Assert.Equal(HttpStatusCode.NotFound, off.StatusCode);
             }

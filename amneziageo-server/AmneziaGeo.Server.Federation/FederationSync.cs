@@ -272,7 +272,8 @@ internal sealed class FederationSync(
             catalogs[index] = proxy with { Items = items };
         }
 
-        return [.. catalogs.Select(item => item.PublishToClients ? item : item with { ServicePort = null, ServicePath = null })];
+        return [.. catalogs.Select(item => item.PublishToClients && !item.LinkedOnly
+            ? item : item with { PublishToClients = false, ServicePort = null, ServicePath = null })];
     }
 
     private static FederationCatalog[] FilterReceived(FederationExchangeState state, FederationCatalog[] received)

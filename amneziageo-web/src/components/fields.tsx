@@ -16,13 +16,19 @@ export function Part({ title, children }: { title: ReactNode; children: ReactNod
 }
 
 // A value shown the way a field is, not to be changed.
-export function Shown({ id, caption, value, wide = false }: { id: string; caption: string; value: string; wide?: boolean }) {
+export function Shown({ id, caption, value, wide = false, disabled = false }: {
+  id: string
+  caption: string
+  value: string
+  wide?: boolean
+  disabled?: boolean
+}) {
   return (
     <div className={wide ? "sm:col-span-2" : ""}>
       <label className={label} htmlFor={id}>
         {caption}
       </label>
-      <input id={id} value={value} readOnly className={`mt-1 ${field}`} />
+      <input id={id} value={value} readOnly disabled={disabled} className={`mt-1 ${field}`} />
     </div>
   )
 }
@@ -323,18 +329,21 @@ export function Flag({
   id,
   caption,
   value,
+  disabled = false,
   onChange,
 }: {
   id: string
   caption: ReactNode
   value: boolean
+  disabled?: boolean
   onChange: (value: boolean) => void
 }) {
   return (
-    <label className="flex items-center gap-2 text-sm text-muted" htmlFor={id}>
+    <label className="flex items-center gap-2 text-sm text-muted has-disabled:opacity-50" htmlFor={id}>
       <input
         id={id}
         type="checkbox"
+        disabled={disabled}
         checked={value}
         onChange={(e) => onChange(e.target.checked)}
         className="size-4 accent-brand"

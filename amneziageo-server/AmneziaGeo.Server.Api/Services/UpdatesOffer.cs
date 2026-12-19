@@ -98,7 +98,7 @@ public sealed class UpdatesOffer : IHelloFeature
         CancellationToken ct)
     {
         var settings = _state.Current;
-        if (!settings.IsEnabled)
+        if (!settings.IsEnabled || (settings.Own && settings.LinkedOnly))
         {
             return null;
         }

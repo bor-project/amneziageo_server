@@ -18,6 +18,7 @@ export interface SyncResult {
 
 export interface SyncStatus {
   automatic: boolean
+  linkedOnly: boolean
   sources: string[]
   github: GitHubSource[]
   available: boolean
@@ -26,7 +27,7 @@ export interface SyncStatus {
   last: SyncResult | null
 }
 
-export type SyncAction = "run" | "defaults" | "restore" | { automatic: boolean; github?: GitHubSource[] }
+export type SyncAction = "run" | "defaults" | "restore" | { automatic: boolean; linkedOnly?: boolean; github?: GitHubSource[] }
 
 const queryKey = ["client-updates", "sync"]
 
@@ -51,6 +52,7 @@ export function useReleaseSync() {
     refetchOnWindowFocus: true,
   })
   const change = useMutation({
+    mutationKey: ["settings", "updates"],
     mutationFn: async (action: SyncAction) => {
       if (typeof action === "object") {
         return (await http.put<SyncStatus>(path, action)).data

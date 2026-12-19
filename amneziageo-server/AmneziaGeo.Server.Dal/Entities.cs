@@ -954,6 +954,8 @@ public sealed class ClientUpdateEntity
 
     public string AdditionalSourcesJson { get; set; } = "[]";
 
+    public bool LinkedOnly { get; set; }
+
     public string? ReleaseSyncJson { get; set; }
 
     public DateTimeOffset UpdatedUtc { get; set; }

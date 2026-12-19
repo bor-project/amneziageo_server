@@ -120,6 +120,17 @@ public sealed partial class ReleaseStore
     /// </summary>
     public string Directory { get; }
 
+    private volatile bool _linkedOnly;
+
+    /// <summary>
+    /// Restricts downloads to linked servers.
+    /// </summary>
+    public bool LinkedOnly
+    {
+        get => _linkedOnly;
+        set => _linkedOnly = value;
+    }
+
     /// <summary>
     /// Returns what the store says about itself, probing that its directory reads and writes.
     /// </summary>

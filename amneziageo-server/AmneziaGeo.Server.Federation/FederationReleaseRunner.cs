@@ -122,7 +122,8 @@ internal sealed class FederationReleaseRunner
         var last = local is null ? null : state.Last(local);
         var canRestore = options.Previous is not null;
         var available = local is not null;
-        return new ReleaseSyncStatus(options.Automatic, names, state.Running, last, options.Github, canRestore, available);
+        var linkedOnly = local?.LinkedOnly == true;
+        return new ReleaseSyncStatus(options.Automatic, names, state.Running, last, options.Github, canRestore, available, linkedOnly);
     }
 
     internal async Task<ReleaseSyncStatus?> SetAsync(bool automatic, CancellationToken ct)
