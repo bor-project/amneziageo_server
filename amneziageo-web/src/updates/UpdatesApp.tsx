@@ -14,11 +14,16 @@ import { useAppearance } from "@/theme/theme"
 import { Frame } from "./Frame"
 import { Home } from "./Home"
 import { TokenLogin } from "./TokenLogin"
+import { version } from "./http"
 import { useToken } from "./session"
+
+function RenderFailure() {
+  return <PageFailure routes={router.routes} server={version} />
+}
 
 const router = createBrowserRouter(
   createRoutesFromElements(
-    <Route element={<Root />} errorElement={<PageFailure />}>
+    <Route element={<Root />} ErrorBoundary={RenderFailure}>
       <Route path="/login" element={<TokenLogin />} />
       <Route element={<Signed />}>
         <Route element={<Frame />}>
