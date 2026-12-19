@@ -988,7 +988,7 @@ export const ru: Dictionary = {
   "presets.removeNote": "Клиенты, которые уже получили список, сохранят его",
   "error.badEntry": "Введите домен, IP-адрес, подсеть или выберите геосписок из подсказок.",
   "error.tooManyEntries": "В шаблоне не больше 256 записей",
-  "clients.generatePair": "Создать пару ключей автоматически",
+  "clients.generatePair": "Оставьте пустым для новой пары ключей",
   "clients.preshared": "Общий ключ",
   "clients.interfacePreshared": "Используется ключ интерфейса",
   "clients.note": "Заметка",

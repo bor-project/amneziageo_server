@@ -191,7 +191,7 @@ export function ClientForm({
             onChange={(isEnabled) => put({ isEnabled })}
           />
         </div>
-        <div className="sm:col-span-2">
+        <div className="min-w-0">
           <Pick
             id="client-interface"
             caption={t("clients.endpointName")}
@@ -243,18 +243,17 @@ export function ClientForm({
             placeholder={t("clients.generatePair")}
             fault={keyFault}
             onChange={setPublicKey}
-            wide
           />
         ) : (
-          <div className="min-w-0 sm:col-span-2">
+          <div className="min-w-0">
             <CopyField title={t("configs.public")} value={start.publicKey} />
           </div>
         )}
 
         {legacy ? (
-          <Line id="client-address" caption={t("clients.address")} value={listed} onChange={setText} wide fault={edited && parts(listed).length === 0 ? t("error.badClientAddress") : ""} />
+          <Line id="client-address" caption={t("clients.address")} value={listed} onChange={setText} fault={edited && parts(listed).length === 0 ? t("error.badClientAddress") : ""} />
         ) : (
-          <div className="sm:col-span-2">
+          <div className="min-w-0">
             <label className={label} htmlFor="client-address">
               {t("clients.address")}
             </label>
