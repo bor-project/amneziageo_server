@@ -565,14 +565,14 @@ function Toggle<T extends string>({
   onChange: (value: T) => void
 }) {
   return (
-    <div className="flex gap-0.5 rounded-lg border border-line-input bg-input p-0.5">
+    <div className="grid max-w-full auto-cols-fr grid-flow-col gap-0.5 rounded-lg border border-line-input bg-input p-0.5">
       {options.map(([key, caption]) => (
         <button
           key={key}
           type="button"
           aria-pressed={value === key}
           onClick={() => onChange(key)}
-          className={`rounded-md px-3 py-1.25 text-[13px] ${value === key ? "bg-chip font-medium text-chip-ink" : "text-muted hover:text-ink"}`}
+          className={`rounded-md px-3 py-1.25 text-[13px] font-medium max-[360px]:px-2 ${value === key ? "bg-chip text-chip-ink" : "text-muted hover:text-ink"}`}
         >
           {caption}
         </button>
