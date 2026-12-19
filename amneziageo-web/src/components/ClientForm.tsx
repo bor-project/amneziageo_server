@@ -195,6 +195,11 @@ export function ClientForm({
           <Pick
             id="client-interface"
             caption={t("clients.endpointName")}
+            action={draft.configId > 0 && (
+              <Link to={`/interfaces/${draft.configId}/edit`} className="text-xs text-brand-ink hover:text-brand-lit">
+                {t("action.goTo")}
+              </Link>
+            )}
             value={draft.configId === 0 ? "" : String(draft.configId)}
             onChange={(value) => pick(Number(value))}
             disabled={pending}
@@ -209,13 +214,6 @@ export function ClientForm({
 
           {edited && draft.configId === 0 && <FieldError>{t("validation.clientConfig")}</FieldError>}
           {moving && draft.isEnabled && config && !config.isEnabled && <FieldError>{t("validation.clientEnabledConfig")}</FieldError>}
-          {draft.configId > 0 && (
-            <div className="mt-1 flex justify-end">
-              <Link to={`/interfaces/${draft.configId}/edit`} className="text-sm text-brand-ink hover:text-brand-lit">
-                {t("action.goTo")}
-              </Link>
-            </div>
-          )}
         </div>
 
         <Line
@@ -290,6 +288,18 @@ export function ClientForm({
           <Pick
             id="client-template"
             caption={t("clients.template")}
+            action={(
+              <Link
+                to={
+                  draft.templateId === null
+                    ? "/clients/templates/default"
+                    : `/clients/templates/${draft.templateId}/edit`
+                }
+                className="text-xs text-brand-ink hover:text-brand-lit"
+              >
+                {t("action.goTo")}
+              </Link>
+            )}
             value={draft.templateId === null ? "" : String(draft.templateId)}
             onChange={(value) => put({ templateId: value === "" ? null : Number(value) })}
           >
@@ -301,18 +311,6 @@ export function ClientForm({
             ))}
           </Pick>
 
-          <div className="mt-1 flex justify-end">
-            <Link
-              to={
-                draft.templateId === null
-                  ? "/clients/templates/default"
-                  : `/clients/templates/${draft.templateId}/edit`
-              }
-              className="text-sm text-brand-ink hover:text-brand-lit"
-            >
-              {t("action.goTo")}
-            </Link>
-          </div>
         </div>
 
         <DnsPick id="client-dns-mode" level="client" mode={draft.dnsMode} above={above} onChange={(dnsMode) => put({ dnsMode })} />

@@ -249,6 +249,7 @@ export function Hinted({ caption, text }: { caption: string; text: string }) {
 export function Pick({
   id,
   caption,
+  action,
   value,
   onChange,
   children,
@@ -258,6 +259,7 @@ export function Pick({
 }: {
   id: string
   caption: ReactNode
+  action?: ReactNode
   value: string
   onChange: (value: string) => void
   children: ReactNode
@@ -267,9 +269,18 @@ export function Pick({
 }) {
   return (
     <div className={wide ? "sm:col-span-2" : ""}>
-      <label className={label} htmlFor={id}>
-        {caption}
-      </label>
+      {action ? (
+        <div className="flex flex-wrap items-center justify-between gap-x-2">
+          <label className={label} htmlFor={id}>
+            {caption}
+          </label>
+          {action}
+        </div>
+      ) : (
+        <label className={label} htmlFor={id}>
+          {caption}
+        </label>
+      )}
       <select
         id={id}
         value={value}
