@@ -1,3 +1,5 @@
+import { queryClient } from "@/api/queryClient"
+import type { Health } from "@/api/health"
 import { PageFailure } from "@/components/PageFailure"
 import {
   Navigate,
@@ -81,9 +83,13 @@ const moved: { from: string; to: string }[] = [
   { from: "routing/ruleset", to: "/routing" },
 ]
 
+function RenderFailure() {
+  return <PageFailure routes={router.routes} server={queryClient.getQueryData<Health>(["health"])?.version} />
+}
+
 const router = createBrowserRouter(
   createRoutesFromElements(
-    <Route element={<Root />} errorElement={<PageFailure />}>
+    <Route element={<Root />} ErrorBoundary={RenderFailure}>
       <Route path="/login" element={<Login />} />
       <Route path="/password" element={<Password />} />
       <Route element={<RequireAuth />}>

@@ -6,6 +6,7 @@ import type { Config } from "@/api/configs"
 import { usePanel } from "@/api/panel"
 import { scopes } from "@/api/scopes"
 import { useSubscription } from "@/api/subscription"
+import { InvalidPanelPath } from "./pageReport"
 import { useText } from "@/i18n"
 import type { Text } from "@/i18n"
 import { holds } from "@/store/authSlice"
@@ -42,6 +43,9 @@ export function usePathHolders(mine: { proxy?: number; config?: number } = {}): 
     .filter((one) => one.id !== mine.proxy && (mine.config === undefined || one.legacyConfigId !== mine.config))
     .map((one) => ({ port: one.listenPort || one.port, path: one.path, name: one.name }))
 
+  if (may && panel !== undefined && typeof panel?.path !== "string") {
+    throw new InvalidPanelPath(panel?.path)
+  }
   if (may && panel !== undefined && bare(panel.path).length > 0) {
     held.push({ port: panel.port, path: bare(panel.path), name: t("ports.panel") })
   }

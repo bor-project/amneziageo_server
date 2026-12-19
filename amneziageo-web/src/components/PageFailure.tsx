@@ -1,11 +1,22 @@
 import { useState } from "react"
+import { matchRoutes, useLocation, useRouteError } from "react-router-dom"
+import type { RouteObject } from "react-router-dom"
+import { pageFrames, pageReport } from "./pageReport"
 import { AdminDetails } from "@/components/AdminDetails"
 import { card, primary } from "@/components/styles"
 import { useText } from "@/i18n"
 
-export function PageFailure() {
+export function PageFailure({ routes, server }: { routes: RouteObject[]; server?: string }) {
   const t = useText()
+  const error = useRouteError()
+  const { pathname } = useLocation()
   const [time] = useState(() => new Date().toISOString())
+  const matches = matchRoutes(routes, pathname) ?? []
+  const route = matches.map(({ route }) => route.path).filter(Boolean).join("/")
+  const stack = pageFrames(error)
+  const report = pageReport(t, {
+    time, route: "/" + route.replace(/^\/+/, ""), panel: import.meta.env.VITE_PANEL_VERSION, server, error,
+  })
 
   return (
     <main className="px-4 py-4 sm:px-5 sm:pt-16">
@@ -16,7 +27,14 @@ export function PageFailure() {
           {t("update.reloadPanel")}
         </button>
         <div className="lg:col-span-2">
-          <AdminDetails text={time + "\n" + t("page.renderAdmin")} />
+          <AdminDetails text={report}>
+            {stack.length > 0 && (
+              <details className="mt-2 text-xs">
+                <summary className="cursor-pointer text-brand-ink">{t("page.stack")}</summary>
+                <code className="mt-1 block whitespace-pre-wrap wrap-anywhere select-text">{stack.join("\n")}</code>
+              </details>
+            )}
+          </AdminDetails>
         </div>
       </section>
     </main>
