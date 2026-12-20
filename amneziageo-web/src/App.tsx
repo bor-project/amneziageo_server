@@ -30,6 +30,7 @@ import { AboutText } from "@/pages/AboutText"
 import { Accounts } from "@/pages/Accounts"
 import { BalancerPage } from "@/pages/BalancerPage"
 import { ClientExport, ClientInformation, ClientSettings, ClientStart, ClientView, NewClient } from "@/pages/ClientPage"
+import { ReleaseSourcePage } from "@/pages/ReleaseSourcePage"
 import { ClientReleasePage } from "@/pages/ClientReleasePage"
 import { ClientReleaseRemove } from "@/pages/ClientReleaseRemove"
 import { ClientUpdates } from "@/pages/ClientUpdates"
@@ -198,6 +199,7 @@ const router = createBrowserRouter(
               <Route index element={<ComponentPage role="updates"><ClientUpdates /></ComponentPage>} />
               <Route element={<RequireScope scope={scopes.manageAccess} />}>
                 <Route element={<RequireScope scope={scopes.manageClientUpdates} />}>
+                  <Route path="sources/:sourceId" element={<ReleaseSourcePage />} />
                   <Route path="new" element={<ClientReleasePage />} />
                   <Route path=":tag/edit" element={<ClientReleasePage />} />
                   <Route path=":tag/delete" element={<ClientReleaseRemove />} />

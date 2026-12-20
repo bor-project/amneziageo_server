@@ -5,6 +5,7 @@ import type { StoreStatus } from "@/api/clientUpdates"
 import { useFailure } from "@/api/failure"
 import { ReleaseStorage } from "@/components/ReleaseStorage"
 import { ReleaseList } from "@/components/ReleaseList"
+import { DownloadToken } from "@/components/ReleaseToken"
 import { SyncSettings } from "@/components/ReleaseSync"
 import { useReleaseSync } from "@/api/releaseSync"
 import { Flag, Part, Shown } from "@/components/fields"
@@ -51,6 +52,7 @@ export function Home() {
             </button>
           </div>
         </fieldset>
+        <DownloadToken sync={sync} disabled={false} />
 
         <div className="sm:col-span-2">
           <Shown id="updates-directory" caption={t("clientUpdates.directory")} value={status.data?.directory ?? ""} />

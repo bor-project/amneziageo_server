@@ -71,10 +71,22 @@ public sealed class ClientUpdateStore
         return Read(held);
     }
 
+    private static string? DownloadHash(string? json)
+    {
+        if (json is null)
+        {
+            return null;
+        }
+
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.TryGetProperty("DownloadTokenHash", out var hash) ? hash.GetString() : null;
+    }
+
     private static ClientUpdateSettings Read(ClientUpdateEntity row) => new()
     {
         IsEnabled = row.IsEnabled,
         LinkedOnly = row.LinkedOnly,
+        DownloadTokenHash = DownloadHash(row.ReleaseSyncJson),
         Source = row.Source.Length > 0 ? row.Source : ClientUpdateDefaults.Own,
         Address = row.Address,
         Token = row.Token,

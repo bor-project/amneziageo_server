@@ -45,6 +45,8 @@ export function Box({ caption, children }: { caption: string; children: ReactNod
 export function Line({
   id,
   caption,
+  captionAction,
+  password = false,
   value,
   onChange,
   wide = false,
@@ -57,6 +59,8 @@ export function Line({
 }: {
   id: string
   caption: ReactNode
+  captionAction?: ReactNode
+  password?: boolean
   value: string
   onChange: (value: string) => void
   wide?: boolean
@@ -69,6 +73,8 @@ export function Line({
 }) {
   const input = (
     <input
+      type={password ? "password" : "text"}
+      autoComplete={password ? "new-password" : undefined}
       aria-invalid={fault.length > 0 || undefined}
       aria-describedby={fault.length > 0 ? `${id}-error` : undefined}
       id={id}
@@ -83,9 +89,12 @@ export function Line({
 
   return (
     <div className={wide ? "sm:col-span-2" : ""}>
-      <label className={label} htmlFor={id}>
-        {caption}
-      </label>
+      {captionAction ? (
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+          <label className={label} htmlFor={id}>{caption}</label>
+          {captionAction}
+        </div>
+      ) : <label className={label} htmlFor={id}>{caption}</label>}
       {after === undefined ? (
         input
       ) : (

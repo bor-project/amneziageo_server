@@ -14,39 +14,22 @@ using Microsoft.Data.Sqlite;
 
 namespace AmneziaGeo.Server.Tests;
 
-public sealed class ReleaseSyncApiTests : IDisposable
+public sealed partial class ReleaseSyncApiTests : IDisposable
 {
     private const string Sync = "/api/client-updates/sync";
     private const string Official = ReleaseSyncConfiguration.Official;
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("amneziageo-sync-api-");
 
-    [Fact]
-    public void ResetReadsUpdatedTerminalSettingsAndKeepsOtherSources()
+    private static async Task<ReleaseSyncStatus> AddDefaultAsync(
+        HttpClient client,
+        string path,
+        ReleasePreset preset)
     {
-        var file = Path.Combine(_folder.FullName, "github-defaults");
-        File.WriteAllLines(file, new[] { Official, "beta", "manual" });
-        var preset = ReleasePreset.Read(_folder.FullName);
-        var other = new GitHubReleaseSource("https://github.com/acme/client", false, true);
-        var original = new ReleaseSyncOptions(true, [other]);
-        var applied = ReleaseSyncConfiguration.ApplyPreset(original, preset);
-        Assert.False(applied.Github[1].Automatic);
-        Assert.False(applied.Github[1].Stable);
-        File.WriteAllLines(file, new[] { Official, "both", "auto" });
-        var updated = ReleasePreset.Read(_folder.FullName);
-        var reset = ReleaseSyncConfiguration.ApplyPreset(applied, updated);
-        Assert.True(reset.Automatic);
-        Assert.Equal(2, reset.Github.Length);
-        Assert.Equal(other, reset.Github[0]);
-        Assert.True(reset.Github[1].Stable);
-        Assert.True(reset.Github[1].Beta);
-        Assert.Null(reset.Github[1].Automatic);
-        const string replacement = "https://github.com/acme/new";
-        File.WriteAllLines(file, new[] { replacement, "stable", "auto" });
-        var changed = ReleasePreset.Read(_folder.FullName);
-        var switched = ReleaseSyncConfiguration.ApplyPreset(reset, changed);
-        Assert.Equal(2, switched.Github.Length);
-        Assert.Equal(other, switched.Github[0]);
-        Assert.Equal(replacement, switched.Github[1].Url);
+        using var response = await client.PostAsJsonAsync(path, preset).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        var status = await response.Content.ReadFromJsonAsync<ReleaseSyncStatus>().ConfigureAwait(false);
+        Assert.NotNull(status);
+        return status;
     }
 
     public void Dispose()
@@ -60,7 +43,7 @@ public sealed class ReleaseSyncApiTests : IDisposable
     }
 
     [Fact]
-    public async Task DefaultsKeepTheFirstSnapshotAndRestoreTheServerAndAllSources()
+    public async Task RemovingAndAddingDefaultsPreservesOtherSourcesAndReleases()
     {
         using var bench = new Bench();
         var store = new ClientUpdateStore(bench.Db);
@@ -85,10 +68,9 @@ public sealed class ReleaseSyncApiTests : IDisposable
             using var api = Client(app);
             var first = await api.GetFromJsonAsync<ReleaseSyncStatus>(Sync).ConfigureAwait(false);
             Assert.False(first!.Available);
-            Assert.False(first.CanRestore);
+            Assert.NotNull(first.Preset);
 
-            var applied = await PostAsync(api, Sync + "/defaults").ConfigureAwait(false);
-            Assert.True(applied.CanRestore);
+            var applied = await AddDefaultAsync(api, Sync + "/defaults", first.Preset).ConfigureAwait(false);
             Assert.True(applied.Available);
             Assert.False(applied.Automatic);
             Assert.Equal(alternate, applied.Github[0]);
@@ -96,8 +78,8 @@ public sealed class ReleaseSyncApiTests : IDisposable
             var expected = new GitHubReleaseSource(Official, true, false) { IsDefault = true, Automatic = true };
             Assert.Equal(expected, applied.Github[1]);
 
-            var repeated = await PostAsync(api, Sync + "/defaults").ConfigureAwait(false);
-            Assert.Equal(applied.Github, repeated.Github);
+            using var repeated = await api.PostAsJsonAsync(Sync + "/defaults", first.Preset).ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.BadRequest, repeated.StatusCode);
             var local = await store.ReadAsync(default).ConfigureAwait(false);
             Assert.True(local.IsEnabled);
             Assert.True(local.Default);
@@ -110,7 +92,7 @@ public sealed class ReleaseSyncApiTests : IDisposable
             var status = await api.GetStringAsync(Sync).ConfigureAwait(false);
             Assert.DoesNotContain(original.Token, status, StringComparison.Ordinal);
             Assert.DoesNotContain(extra.Url, status, StringComparison.Ordinal);
-            var update = new ReleaseSyncSetting(false, [expected with { Automatic = null }]);
+            var update = new ReleaseSyncSetting(false, [alternate]);
             using var changed = await api.PutAsJsonAsync(Sync, update).ConfigureAwait(false);
             changed.EnsureSuccessStatusCode();
         }
@@ -119,22 +101,23 @@ public sealed class ReleaseSyncApiTests : IDisposable
         await using (restarted.ConfigureAwait(false))
         {
             using var api = Client(restarted);
-            var restored = await PostAsync(api, Sync + "/restore").ConfigureAwait(false);
-            Assert.False(restored.CanRestore);
-            Assert.False(restored.Automatic);
-            Assert.False(restored.Available);
-            var repository = Assert.Single(restored.Github);
+            var removed = await api.GetFromJsonAsync<ReleaseSyncStatus>(Sync).ConfigureAwait(false);
+            Assert.NotNull(removed);
+            Assert.True(removed.Available);
+            Assert.NotNull(removed.Preset);
+            var repository = Assert.Single(removed.Github);
             Assert.Equal(alternate, repository);
+            var reapplied = await AddDefaultAsync(api, Sync + "/defaults", removed.Preset).ConfigureAwait(false);
+            Assert.Equal(2, reapplied.Github.Length);
+            Assert.Equal(alternate, reapplied.Github[0]);
+            Assert.True(reapplied.Github[1].IsDefault);
             var saved = await store.ReadAsync(default).ConfigureAwait(false);
             var additional = Assert.Single(saved.AdditionalSources);
             Assert.Equal(extra, additional);
-            var comparable = saved with { AdditionalSources = original.AdditionalSources };
-            Assert.Equal(original, comparable);
+            Assert.Equal(original.Token, saved.Token);
             var release = new ReleaseStore(_folder.FullName);
             var page = release.List(1, 10);
             Assert.Equal(1, page.Total);
-            using var again = await api.PostAsync(Sync + "/restore", null).ConfigureAwait(false);
-            Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
         }
     }
 
@@ -244,7 +227,20 @@ public sealed class ReleaseSyncApiTests : IDisposable
             using var rejected = await client.PostAsync(path + "/defaults", null).ConfigureAwait(false);
             Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
             admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            var status = await PostAsync(admin, path + "/defaults").ConfigureAwait(false);
+            var initial = await admin.GetFromJsonAsync<ReleaseSyncStatus>(path).ConfigureAwait(false);
+            Assert.NotNull(initial?.Preset);
+            var config = Path.Combine(_folder.FullName, "github-defaults");
+            string[] lines = [Official, "both", "manual"];
+            File.WriteAllLines(config, lines);
+            using var stale = await admin.PostAsJsonAsync(path + "/defaults", initial.Preset).ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+            var fresh = await admin.GetFromJsonAsync<ReleaseSyncStatus>(path).ConfigureAwait(false);
+            Assert.NotNull(fresh?.Preset);
+            Assert.False(fresh.Preset.Automatic);
+            Assert.True(fresh.Preset.Source.Beta);
+            Assert.Empty(fresh.Github);
+            File.Delete(config);
+            var status = await AddDefaultAsync(admin, path + "/defaults", initial.Preset).ConfigureAwait(false);
             Assert.True(status.Automatic);
             Assert.True(status.Running || status.Last is not null);
             using var timeout = new CancellationTokenSource(15000);
@@ -263,9 +259,24 @@ public sealed class ReleaseSyncApiTests : IDisposable
             Assert.Equal(0, again.Last?.Downloaded);
             Assert.Equal(1, again.Last?.Skipped);
             Assert.Empty(handler.Pending);
-            var restored = await PostAsync(admin, path + "/restore").ConfigureAwait(false);
-            Assert.Empty(restored.Github);
-            Assert.False(restored.Automatic);
+            var remove = new ReleaseSyncSetting(false, []);
+            using var removed = await admin.PutAsJsonAsync(path, remove).ConfigureAwait(false);
+            removed.EnsureSuccessStatusCode();
+            var downloadToken = UpdateToken.Make();
+            var protect = new ReleaseSyncSetting(false, DownloadToken: downloadToken);
+            using var protectedStore = await admin.PutAsJsonAsync(path, protect).ConfigureAwait(false);
+            protectedStore.EnsureSuccessStatusCode();
+            using var blocked = await client.GetAsync(prefix + "/stable/update.json").ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.Unauthorized, blocked.StatusCode);
+            using var reader = Client(app);
+            reader.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", downloadToken);
+            var permitted = await reader.GetStringAsync(prefix + "/stable/update.json").ConfigureAwait(false);
+            Assert.Equal(manifest, permitted);
+            using var management = await reader.GetAsync(path).ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.Unauthorized, management.StatusCode);
+            var clear = new ReleaseSyncSetting(false, DownloadToken: "");
+            using var cleared = await admin.PutAsJsonAsync(path, clear).ConfigureAwait(false);
+            cleared.EnsureSuccessStatusCode();
             var privateMode = new ReleaseSyncSetting(false, LinkedOnly: true);
             using var refused = await client.PutAsJsonAsync(path, privateMode).ConfigureAwait(false);
             Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
@@ -292,7 +303,75 @@ public sealed class ReleaseSyncApiTests : IDisposable
         }
     }
 
-    private static async Task<WebApplication> PanelAsync(Bench bench)
+    [Fact]
+    public async Task SourceCredentialsStayWithTheirOriginalAddressAndCanBeRemoved()
+    {
+        using var bench = new Bench();
+        var store = new ClientUpdateStore(bench.Db);
+        var settings = new ClientUpdateSettings
+        {
+            IsEnabled = true, Directory = _folder.FullName, Path = "feed", Token = UpdateToken.Make(),
+        };
+        await store.SaveAsync(settings, default).ConfigureAwait(false);
+        var app = await PanelAsync(bench).ConfigureAwait(false);
+        await using (app.ConfigureAwait(false))
+        {
+            using var api = Client(app);
+            var secret = UpdateToken.Make();
+            var write = new { automatic = false, github = new[] { new { url = Official, stable = true, beta = false, token = secret } } };
+            using var response = await api.PutAsJsonAsync(Sync, write).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            Assert.DoesNotContain(secret, body, StringComparison.Ordinal);
+            Assert.Contains("\"hasToken\":true", body, StringComparison.Ordinal);
+            var saved = await store.ReadWithSyncAsync(default).ConfigureAwait(false);
+            Assert.DoesNotContain(secret, saved.Sync, StringComparison.Ordinal);
+            var original = new GitHubReleaseSource(Official, true, true);
+            var change = new ReleaseSyncSetting(false, [original]);
+            using var changed = await api.PutAsJsonAsync(Sync, change).ConfigureAwait(false);
+            changed.EnsureSuccessStatusCode();
+            var kept = await api.GetStringAsync(Sync).ConfigureAwait(false);
+            Assert.Contains("\"hasToken\":true", kept, StringComparison.Ordinal);
+            var other = original with { Url = "https://github.com/acme/another" };
+            var replace = change with { Github = [other] };
+            using var replaced = await api.PutAsJsonAsync(Sync, replace).ConfigureAwait(false);
+            replaced.EnsureSuccessStatusCode();
+            var moved = await api.GetStringAsync(Sync).ConfigureAwait(false);
+            Assert.DoesNotContain("\"hasToken\":true", moved, StringComparison.Ordinal);
+            using var added = await api.PutAsJsonAsync(Sync, write).ConfigureAwait(false);
+            added.EnsureSuccessStatusCode();
+            var clear = new { automatic = false, github = new[] { new { url = Official, stable = true, beta = false, token = "" } } };
+            using var cleared = await api.PutAsJsonAsync(Sync, clear).ConfigureAwait(false);
+            cleared.EnsureSuccessStatusCode();
+            var result = await api.GetStringAsync(Sync).ConfigureAwait(false);
+            Assert.DoesNotContain("\"hasToken\":true", result, StringComparison.Ordinal);
+            var duplicate = new ReleaseSyncSetting(false, DownloadToken: settings.Token);
+            using var denied = await api.PutAsJsonAsync(Sync, duplicate).ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
+            var password = new ReleaseSyncSetting(false, DownloadToken: secret);
+            using var secured = await api.PutAsJsonAsync(Sync, password).ConfigureAwait(false);
+            secured.EnsureSuccessStatusCode();
+            var visible = await api.GetStringAsync(Sync).ConfigureAwait(false);
+            Assert.Contains("\"hasDownloadToken\":true", visible, StringComparison.Ordinal);
+            Assert.DoesNotContain(secret, visible, StringComparison.Ordinal);
+        }
+
+        var restarted = await PanelAsync(bench).ConfigureAwait(false);
+        await using (restarted.ConfigureAwait(false))
+        {
+            var state = restarted.Services.GetRequiredService<ClientUpdateState>();
+            Assert.True(state.Store?.HasDownloadToken);
+            using var api = Client(restarted);
+            var reset = new ReleaseSyncSetting(false, DownloadToken: "");
+            using var saved = await api.PutAsJsonAsync(Sync, reset).ConfigureAwait(false);
+            saved.EnsureSuccessStatusCode();
+            Assert.False(state.Store?.HasDownloadToken);
+        }
+    }
+
+    private static async Task<WebApplication> PanelAsync(
+        Bench bench,
+        HttpMessageHandler? handler = null)
     {
         var catalog = new ReleaseStore(bench.DatabasePath + ".mirror");
         var app = await PlainWireGuardApiTests.CreateAsync(bench,
@@ -306,6 +385,10 @@ public sealed class ReleaseSyncApiTests : IDisposable
                 services.AddSingleton<FederationOperations>();
                 services.AddSingleton<FederationSignatures>();
                 services.AddScoped<FederationSync>();
+                if (handler is not null)
+                {
+                    services.AddHttpClient<GitHubReleaseFeed>().ConfigurePrimaryHttpMessageHandler(() => handler);
+                }
             }).ConfigureAwait(false);
         var server = app.Services.GetRequiredService<ClientUpdateServer>();
         await server.StartAsync(default).ConfigureAwait(false);

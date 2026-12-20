@@ -406,7 +406,7 @@ public sealed class MenuUpdatesTests : IDisposable
     }
 
     [Fact]
-    public async Task TheMenuOfAHostOfTheServerAlone_ListsItsEighteenItems()
+    public async Task TheStandaloneUpdatesMenuIncludesReleaseDefaults()
     {
         Skip.IfNot(OperatingSystem.IsLinux());
 
@@ -416,7 +416,7 @@ public sealed class MenuUpdatesTests : IDisposable
         Assert.Contains("AmneziaGeo Client Updates Server", told, StringComparison.Ordinal);
         Assert.Contains("   7. Reset UI Path", told, StringComparison.Ordinal);
         Assert.Contains("  18. Firewall Management", told, StringComparison.Ordinal);
-        Assert.DoesNotContain("19.", told, StringComparison.Ordinal);
+        Assert.Contains("  19. GitHub release defaults", told, StringComparison.Ordinal);
     }
 
     [Theory]

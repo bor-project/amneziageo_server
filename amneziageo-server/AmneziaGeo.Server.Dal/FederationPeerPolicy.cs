@@ -1,10 +1,20 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace AmneziaGeo.Server.Dal;
 
+/// <summary>
+/// Remembers update directions while synchronization is paused.
+/// </summary>
+public sealed record FederationUpdatePause(bool Receive, bool Send, bool Removed);
+
 public sealed record FederationRolePolicy(string Role, bool SendCatalog, bool ReceiveCatalog,
     bool ReceiveReplicas, bool ServeReplicas, bool Own = false, bool AllowRecovery = false, bool PublishToClients = false,
-    bool? ReceiveEnabled = null);
+    bool? ReceiveEnabled = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FederationUpdatePause? UpdatePause { get; init; }
+}
 
 public sealed record FederationPeerPolicy(long Revision, bool AutomaticRefresh, FederationRolePolicy[] Roles)
 {
@@ -61,6 +71,7 @@ public sealed record FederationPeerPolicy(long Revision, bool AutomaticRefresh, 
             var receive = limit.Receive && role.ReceiveEnabled != false;
             return role with
             {
+                UpdatePause = role.Role == "updates" && !receive && !role.SendCatalog ? role.UpdatePause : null,
                 ReceiveCatalog = receive,
                 ReceiveReplicas = receive && limit.Profiles,
                 ServeReplicas = receive && limit.Profiles,

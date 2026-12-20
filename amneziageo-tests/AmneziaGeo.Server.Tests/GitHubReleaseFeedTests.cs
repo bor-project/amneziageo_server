@@ -14,6 +14,7 @@ public sealed class GitHubReleaseFeedTests : IDisposable
 {
     private const string Repository = "https://github.com/bor-project/amneziageo";
     private const string Catalog = "https://api.github.com/repos/bor-project/amneziageo/releases?per_page=100";
+    private const string Assets = "https://api.github.com/repos/bor-project/amneziageo/releases/assets/";
     private const string Downloads = Repository + "/releases/download/";
     private const string Stable = "v2.0.10.0";
     private const string Beta = "v2.0.10.1-beta.11";
@@ -59,6 +60,87 @@ public sealed class GitHubReleaseFeedTests : IDisposable
     {
         var normalized = GitHubReleaseSource.Normalize(input);
         Assert.Equal(expected, normalized);
+    }
+
+    [Fact]
+    public async Task UsesBearerForPrivateMetadataAndAssetsButNeverForSignedRedirects()
+    {
+        const string cdn = "https://release-assets.githubusercontent.com/asset?temporary=example";
+        const string token = "test-read-token";
+        var source = Default with { Token = token };
+        var release = new Fixture(Stable);
+        var row = release.Row();
+        _requests.Bearer = token;
+        _requests.Page(Catalog, [row]);
+        _requests.File(Assets + "1001", release.Manifest);
+        _requests.Redirect(Assets + "1002", cdn);
+        _requests.File(cdn, release.Bytes);
+        _requests.NotModified();
+
+        var offer = await _feed.ReadAsync(source, CancellationToken.None).ConfigureAwait(false);
+        var item = Assert.Single(offer.Items);
+        using var output = new MemoryStream();
+        await _feed.DownloadAsync(offer.ServerId, item, output, CancellationToken.None).ConfigureAwait(false);
+        var bytes = output.ToArray();
+        Assert.Equal(release.Bytes, bytes);
+        var repeated = await _feed.ReadAsync(source, CancellationToken.None).ConfigureAwait(false);
+        Assert.Equal(offer.Items, repeated.Items);
+        Assert.Empty(_requests.Pending);
+
+        var json = JsonSerializer.Serialize(source);
+        var catalog = JsonSerializer.Serialize(offer);
+        var description = source.ToString();
+        Assert.DoesNotContain(token, json);
+        Assert.DoesNotContain(token, catalog);
+        Assert.DoesNotContain(token, description);
+        Assert.Contains("\"HasToken\":true", json);
+    }
+
+    [Fact]
+    public async Task NeverReusesCredentialsOrPrivateMetadataAfterTokenRotation()
+    {
+        var release = new Fixture(Stable);
+        var row = release.Row();
+        foreach (var token in new[] { "token-one", "token-two", null })
+        {
+            var source = Default with { Token = token };
+            var url = token is null ? release.ManifestUrl : Assets + "1001";
+            _requests.Bearer = token;
+            _requests.Page(Catalog, [row]);
+            _requests.File(url, release.Manifest);
+            var offer = await _feed.ReadAsync(source, CancellationToken.None).ConfigureAwait(false);
+            Assert.Single(offer.Items);
+            Assert.False(_requests.SentETag);
+            Assert.Empty(_requests.Pending);
+        }
+    }
+
+    [Fact]
+    public async Task DoesNotRetryPrivateSourceWithoutTokenOnAccessDenied()
+    {
+        const string token = "revoked-token";
+        var source = Default with { Token = token };
+        _requests.Bearer = token;
+        var response = new HttpResponseMessage(HttpStatusCode.Unauthorized) { ReasonPhrase = token };
+        var step = (Catalog, response);
+        _requests.Pending.Enqueue(step);
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(
+            () => _feed.ReadAsync(source, CancellationToken.None)).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.Unauthorized, exception.StatusCode);
+        Assert.DoesNotContain(token, exception.Message);
+        Assert.Empty(_requests.Pending);
+    }
+
+    [Fact]
+    public async Task RejectsMissingAssetIdRatherThanFallingBackToBrowserUrl()
+    {
+        var source = Default with { Token = "test-read-token" };
+        var release = new Fixture(Stable, "missing-id");
+        var row = release.Row();
+        _requests.Bearer = source.Token;
+        _requests.Page(Catalog, [row]);
+        await Assert.ThrowsAsync<InvalidDataException>(() => _feed.ReadAsync(source, CancellationToken.None)).ConfigureAwait(false);
+        Assert.Empty(_requests.Pending);
     }
 
     [Fact]
@@ -204,6 +286,8 @@ public sealed class GitHubReleaseFeedTests : IDisposable
         var failure = Assert.Single(failures);
         Assert.Equal(expected, item.Id);
         Assert.Equal(broken, failure);
+        var code = _feed.ChannelError(first.ServerId, broken);
+        Assert.Equal("invalid", code);
 
         var repairedTag = brokenBeta ? Beta : Stable;
         var repaired = new Fixture(repairedTag);
@@ -214,9 +298,37 @@ public sealed class GitHubReleaseFeedTests : IDisposable
         var second = await _feed.ReadAsync(source, CancellationToken.None).ConfigureAwait(false);
         var nextFailures = _feed.FailedChannels(second.ServerId);
         Assert.Empty(nextFailures);
+        var resolved = _feed.ChannelError(second.ServerId, broken);
+        Assert.Null(resolved);
         Assert.Equal(2, second.Items.Length);
         Assert.Empty(_requests.Pending);
         Assert.False(_requests.SentETag);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "http-401")]
+    [InlineData(HttpStatusCode.Forbidden, "http-403")]
+    public async Task KeepsTheHttpStatusForTheRejectedChannel(
+        HttpStatusCode status,
+        string expected)
+    {
+        var stable = new Fixture(Stable);
+        var beta = new Fixture(Beta);
+        var page = new[] { stable.Row(), beta.Row() };
+        _requests.Page(Catalog, page);
+        _requests.File(stable.ManifestUrl, stable.Manifest);
+        var denied = _requests.File(beta.ManifestUrl, []);
+        denied.StatusCode = status;
+        denied.ReasonPhrase = "private diagnostic";
+        var source = Default with { Beta = true };
+        var result = await _feed.ReadAsync(source, CancellationToken.None).ConfigureAwait(false);
+        var item = Assert.Single(result.Items);
+        Assert.Equal(stable.Id, item.Id);
+        var failed = _feed.ChannelError(result.ServerId, ReleaseChannel.Beta);
+        var healthy = _feed.ChannelError(result.ServerId, ReleaseChannel.Stable);
+        Assert.Equal(expected, failed);
+        Assert.Null(healthy);
+        Assert.Empty(_requests.Pending);
     }
 
     [Fact]
@@ -301,9 +413,17 @@ public sealed class GitHubReleaseFeedTests : IDisposable
             var asset = problem == "installer" ? bad : hash;
             _assets =
             [
-                new { name = "update.json", size = Manifest.Length, digest = "sha256:" + descriptor, state = "uploaded" },
                 new
                 {
+                    id = problem == "missing-id" ? 0 : 1001,
+                    name = "update.json",
+                    size = Manifest.Length,
+                    digest = "sha256:" + descriptor,
+                    state = "uploaded",
+                },
+                new
+                {
+                    id = 1002,
                     name = installer,
                     size = problem == "size" ? 9 : Bytes.Length,
                     digest = problem == "missing" ? null : "sha256:" + asset,
@@ -326,6 +446,7 @@ public sealed class GitHubReleaseFeedTests : IDisposable
     internal sealed class Requests : HttpMessageHandler
     {
         internal Queue<(string Url, HttpResponseMessage Reply)> Pending { get; } = new();
+        internal string? Bearer { get; set; }
         internal bool SentETag { get; private set; }
 
         internal void Page(string url, IEnumerable<object> releases)
@@ -362,7 +483,19 @@ public sealed class GitHubReleaseFeedTests : IDisposable
         {
             var (url, reply) = Pending.Dequeue();
             Assert.Equal(url, request.RequestUri?.AbsoluteUri);
-            Assert.Null(request.Headers.Authorization);
+            if (request.RequestUri?.Host == "api.github.com" && Bearer is not null)
+            {
+                Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+                Assert.Equal(Bearer, request.Headers.Authorization?.Parameter);
+                var mediaType = url.StartsWith(Assets, StringComparison.Ordinal) ? "application/octet-stream" : "application/vnd.github+json";
+                var accept = Assert.Single(request.Headers.Accept);
+                Assert.Equal(mediaType, accept.MediaType);
+            }
+            else
+            {
+                Assert.Null(request.Headers.Authorization);
+            }
+
             Assert.NotEmpty(request.Headers.UserAgent);
             SentETag |= request.Headers.IfNoneMatch.Count != 0;
             if (reply.StatusCode == HttpStatusCode.NotModified)

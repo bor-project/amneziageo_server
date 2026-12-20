@@ -6,8 +6,7 @@ using Microsoft.AspNetCore.Http.Features;
 namespace AmneziaGeo.Server.Updates;
 
 /// <summary>
-/// Answers the requests of the releases under a prefix: the manifests and the files answer everyone, the rest answers
-/// whoever holds the token.
+/// Serves downloads and management requests under a release prefix.
 /// </summary>
 public static class UpdateApi
 {
@@ -79,7 +78,7 @@ public static class UpdateApi
     private static string[] Segments(PathString path) => (path.Value ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>
-    /// Serves public release files without entering the management API.
+    /// Serves release files without entering the management API.
     /// </summary>
     public static async Task<bool> TryDownloadAsync(
         HttpContext context,
@@ -197,13 +196,33 @@ public static class UpdateApi
             return Off();
         }
 
-        if (store.LinkedOnly || resolve(store) is not { } path)
+        if (store.LinkedOnly)
+        {
+            return Results.NotFound();
+        }
+
+        if (store.HasDownloadToken)
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            if (!store.AllowsDownload(context))
+            {
+                return Results.Unauthorized();
+            }
+        }
+
+        if (resolve(store) is not { } path)
         {
             return Results.NotFound();
         }
 
         var name = Path.GetFileName(path);
         if (name == ReleaseManifest.FileName)
+        {
+            var directory = Path.GetDirectoryName(path);
+            context.Response.Headers["X-AmneziaGeo-Release-Tag"] = Path.GetFileName(directory);
+        }
+
+        if (!store.HasDownloadToken && name == ReleaseManifest.FileName)
         {
             context.Response.Headers.CacheControl = "no-cache";
         }

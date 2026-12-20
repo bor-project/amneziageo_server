@@ -50,10 +50,13 @@ internal static class StandaloneFederation
             await db.Database.MigrateAsync(ct).ConfigureAwait(false);
             var store = new ClientUpdateStore(db);
             var settings = await store.ReadAsync(ct).ConfigureAwait(false);
+            releases.SetDownloadTokenHash(settings.DownloadTokenHash);
             releases.LinkedOnly = settings.LinkedOnly;
         }
 
         builder.AddStandaloneExchange(options);
+        var stateDirectory = Path.GetDirectoryName(options.Database)!;
+        builder.AddFederationKeys(stateDirectory);
         builder.Services.AddSingleton(releases);
         builder.Services.AddReleaseSynchronization(_ => () => releases);
         builder.Services.AddSingleton<StandaloneUpdateCatalog>();

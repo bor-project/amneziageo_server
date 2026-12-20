@@ -76,6 +76,11 @@ internal sealed class ClientUpdateSettingsHost : IReleaseSettingsHost
             return null;
         }
 
+        if (refused == "updates-download-token")
+        {
+            return ReleaseSyncConfiguration.InvalidDownloadToken();
+        }
+
         var detail = _state.Detail.Length > 0 ? _state.Detail : "the host did not serve the releases of the client";
         return Refuse(refused, detail);
     }

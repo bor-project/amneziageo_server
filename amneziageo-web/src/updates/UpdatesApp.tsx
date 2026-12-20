@@ -8,6 +8,7 @@ import {
   createBrowserRouter,
   createRoutesFromElements,
 } from "react-router-dom"
+import { ReleaseSourcePage } from "@/pages/ReleaseSourcePage"
 import { ClientReleasePage } from "@/pages/ClientReleasePage"
 import { ClientReleaseRemove } from "@/pages/ClientReleaseRemove"
 import { useAppearance } from "@/theme/theme"
@@ -28,6 +29,7 @@ const router = createBrowserRouter(
       <Route element={<Signed />}>
         <Route element={<Frame />}>
           <Route index element={<Home />} />
+          <Route path="sources/:sourceId" element={<ReleaseSourcePage />} />
           <Route path="new" element={<ClientReleasePage />} />
           <Route path=":tag/edit" element={<ClientReleasePage />} />
           <Route path=":tag/delete" element={<ClientReleaseRemove />} />

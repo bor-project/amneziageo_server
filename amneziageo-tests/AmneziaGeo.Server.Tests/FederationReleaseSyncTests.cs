@@ -251,10 +251,136 @@ public sealed class FederationReleaseSyncTests : IDisposable
         Assert.Equal(1, (await SyncAsync([Source(Installer())]).ConfigureAwait(false)).Downloaded);
     }
 
-    private Task<FederationReleaseResult> SyncAsync(FederationReleaseSource[] sources,
-        Func<Guid, FederationCatalogItem, Stream, CancellationToken, Task>? download = null, CancellationToken ct = default) =>
-        FederationReleaseSync.RunAsync(new ReleaseStore(_folder.FullName),
-            _ => Task.FromResult(sources), download ?? WriteAsync, NullLogger.Instance, ct);
+    [Fact]
+    public async Task ReportsPublishedFilesOnlyForTheirActualSources()
+    {
+        var item = Installer();
+        var primary = Source(item);
+        var duplicate = Source(item);
+        var old = Source(Installer(Older));
+        var empty = Source();
+        var reports = new Dictionary<Guid, FederationReleaseResult>();
+        var total = await SyncAsync([old, primary, duplicate, empty], report: reports.Add).ConfigureAwait(false);
+
+        Assert.Equal(1, total.Downloaded);
+        Assert.Equal(0, total.Skipped);
+        Assert.Equal(4, reports.Count);
+        Assert.Equal(1, reports[primary.ServerId].Downloaded);
+        Assert.Equal(1, reports[duplicate.ServerId].Skipped);
+        Assert.Equal(1, reports[old.ServerId].Skipped);
+        Assert.Equal(0, reports[empty.ServerId].Skipped);
+        Assert.All(reports.Values, report => Assert.Null(report.Error));
+
+        reports.Clear();
+        var again = await SyncAsync([old, primary, duplicate], Unexpected, report: reports.Add).ConfigureAwait(false);
+        Assert.Equal(1, again.Skipped);
+        Assert.All(reports.Values, report => Assert.Equal(1, report.Skipped));
+    }
+
+    [Fact]
+    public async Task ReportsEachFailedMirrorEvenWhenTheNextOneWorks()
+    {
+        var item = Installer();
+        var first = Source(item);
+        var second = Source(item);
+        var third = Source(item);
+        var reports = new Dictionary<Guid, FederationReleaseResult>();
+        var total = await SyncAsync([first, second, third], DownloadAsync, report: reports.Add).ConfigureAwait(false);
+
+        Assert.Equal(1, total.Downloaded);
+        Assert.Equal(0, total.Failed);
+        Assert.Null(total.Error);
+        var denied = reports[first.ServerId];
+        Assert.Equal(1, denied.Failed);
+        Assert.Equal(0, denied.Skipped);
+        Assert.Equal("http-401", denied.Error);
+        var failed = Assert.Single(denied.FailedIds);
+        Assert.Equal(item.Id, failed);
+        Assert.Equal("timeout", reports[second.ServerId].Error);
+        Assert.Equal(1, reports[third.ServerId].Downloaded);
+        Assert.Null(reports[third.ServerId].Error);
+
+        Task DownloadAsync(
+            Guid peer,
+            FederationCatalogItem offer,
+            Stream body,
+            CancellationToken ct)
+        {
+            if (peer == first.ServerId)
+            {
+                throw new HttpRequestException("private diagnostic", null, System.Net.HttpStatusCode.Unauthorized);
+            }
+
+            if (peer == second.ServerId)
+            {
+                throw new OperationCanceledException("source timed out");
+            }
+
+            return WriteAsync(peer, offer, body, ct);
+        }
+    }
+
+    [Fact]
+    public async Task ReportsOnlyConflictingSourcesAndSkipsOlderVersions()
+    {
+        var item = Installer();
+        var primary = Source(item);
+        var digest = new string('b', 64);
+        var conflicting = Source(item with { Sha256 = digest });
+        var older = Source(Installer(Older));
+        var reports = new Dictionary<Guid, FederationReleaseResult>();
+        var total = await SyncAsync([primary, conflicting, older], Unexpected, report: reports.Add).ConfigureAwait(false);
+
+        Assert.Equal(1, total.Conflicts);
+        Assert.Equal("conflict", reports[primary.ServerId].Error);
+        Assert.Equal("conflict", reports[conflicting.ServerId].Error);
+        Assert.Equal(1, reports[primary.ServerId].Conflicts);
+        Assert.Equal(1, reports[conflicting.ServerId].Conflicts);
+        Assert.Null(reports[older.ServerId].Error);
+        Assert.Equal(1, reports[older.ServerId].Skipped);
+    }
+
+    [Fact]
+    public async Task DoesNotCountDiscardedStagesAsDownloaded()
+    {
+        var x64 = Source(Installer());
+        var arm = Source(Installer(arch: "arm64"));
+        var reports = new Dictionary<Guid, FederationReleaseResult>();
+        var total = await SyncAsync([x64, arm], DownloadAsync, report: reports.Add).ConfigureAwait(false);
+
+        Assert.Equal(1, total.Failed);
+        Assert.Equal(0, total.Downloaded);
+        Assert.Equal(0, reports[x64.ServerId].Downloaded);
+        Assert.Equal(1, reports[x64.ServerId].Skipped);
+        Assert.Null(reports[x64.ServerId].Error);
+        Assert.Equal(1, reports[arm.ServerId].Failed);
+        Assert.Equal("invalid", reports[arm.ServerId].Error);
+
+        Task DownloadAsync(
+            Guid peer,
+            FederationCatalogItem offer,
+            Stream body,
+            CancellationToken ct)
+        {
+            if (peer == arm.ServerId)
+            {
+                throw new InvalidDataException("rejected file");
+            }
+
+            return WriteAsync(peer, offer, body, ct);
+        }
+    }
+
+    private Task<FederationReleaseResult> SyncAsync(
+        FederationReleaseSource[] sources,
+        Func<Guid, FederationCatalogItem, Stream, CancellationToken, Task>? download = null,
+        CancellationToken ct = default,
+        Action<Guid, FederationReleaseResult>? report = null)
+    {
+        var store = new ReleaseStore(_folder.FullName);
+        var transfer = download ?? WriteAsync;
+        return FederationReleaseSync.RunAsync(store, _ => Task.FromResult(sources), transfer, NullLogger.Instance, ct, report);
+    }
 
     private static Task Unexpected(Guid id, FederationCatalogItem file, Stream output, CancellationToken ct) =>
         throw new InvalidOperationException("unexpected download: " + file.Id);

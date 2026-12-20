@@ -1,9 +1,31 @@
+using System.Text.Json.Serialization;
+
 namespace AmneziaGeo.Server.Api.Federation;
 
 internal sealed record GitHubReleaseSource(string Url, bool Stable, bool Beta)
 {
+    [JsonIgnore]
+    internal string Id
+    {
+        get
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes($"{Kind}:{Url}");
+            var hash = System.Security.Cryptography.SHA256.HashData(bytes);
+            return Convert.ToHexStringLower(hash);
+        }
+    }
+
+    public bool Enabled { get; init; } = true;
     public bool IsDefault { get; init; }
     public bool? Automatic { get; init; }
+
+    public string Kind { get; init; } = "github";
+    public bool HasToken => !string.IsNullOrEmpty(Token);
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWriting)]
+    public string? Token { get; init; }
+
+    public override string ToString() => Uri.TryCreate(Url, UriKind.Absolute, out var address) ? address.Authority : Kind;
 
     internal const string Prefix = "https://github.com/";
 
