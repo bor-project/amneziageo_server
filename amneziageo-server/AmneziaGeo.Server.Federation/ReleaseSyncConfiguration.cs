@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using System.Text.Json;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Dal;
@@ -8,7 +9,11 @@ namespace AmneziaGeo.Server.Api.Federation;
 internal sealed record ReleaseSyncSetting(
     bool Automatic,
     GitHubReleaseSource[]? Github = null,
-    bool? LinkedOnly = null);
+    bool? LinkedOnly = null,
+    string? DownloadToken = null)
+{
+    public override string ToString() => nameof(ReleaseSyncSetting);
+}
 
 internal sealed record ReleaseSyncStatus(
     bool Automatic,
@@ -16,19 +21,35 @@ internal sealed record ReleaseSyncStatus(
     bool Running,
     FederationReleaseResult? Last,
     GitHubReleaseSource[] Github,
-    bool CanRestore,
     bool Available,
     bool LinkedOnly = false,
-    ReleasePreset? Preset = null);
+    ReleasePreset? Preset = null,
+    bool CanCancel = false,
+    bool Cancelled = false,
+    bool HasDownloadToken = false)
+{
+    public ReleaseItemStatus[] Items { get; init; } = [];
+}
 
-internal sealed record ReleaseSyncSnapshot(ClientUpdateSettings Server, bool Automatic, GitHubReleaseSource[] Github);
+internal sealed record ReleaseLinkedSetting(
+    string Id,
+    bool? Enabled = null,
+    bool? Automatic = null,
+    bool Remove = false);
 
 internal sealed record ReleaseSyncOptions(
     bool Automatic,
     GitHubReleaseSource[] Github,
-    ReleaseSyncSnapshot? Previous = null)
+    Dictionary<string, string>? ProtectedTokens = null,
+    string? DownloadTokenHash = null,
+    Dictionary<Guid, bool>? LinkedAutomatic = null,
+    bool? LinkedDefault = null)
 {
-    internal bool Scheduled => Automatic || Github.Any(source => source.Automatic == true);
+    internal bool Scheduled => (LinkedDefault ?? Automatic) || Github.Any(source => source.Enabled && (source.Automatic ?? Automatic))
+        || LinkedAutomatic?.ContainsValue(true) == true;
+
+    internal bool Auto(Guid id) => LinkedAutomatic?.TryGetValue(id, out var value) == true
+        ? value : LinkedDefault ?? Automatic;
 }
 
 internal interface IReleaseSettingsHost
@@ -41,6 +62,7 @@ internal sealed class ReleaseSyncConfiguration
     internal const string Official = "https://github.com/bor-project/amneziageo";
     private const int SourceLimit = 8;
     private readonly ClientUpdateStore _store;
+    private readonly IDataProtector _credentials;
     private readonly Func<ReleaseStore?> _releases;
     private readonly ReleaseSyncState _state;
     private readonly ILogger<ReleaseSyncConfiguration> _logger;
@@ -50,6 +72,7 @@ internal sealed class ReleaseSyncConfiguration
     /// ctor
     /// </summary>
     public ReleaseSyncConfiguration(
+        IDataProtectionProvider protection,
         ClientUpdateStore store,
         Func<ReleaseStore?> releases,
         ReleaseSyncState state,
@@ -57,6 +80,7 @@ internal sealed class ReleaseSyncConfiguration
         IReleaseSettingsHost? host = null)
     {
         _store = store;
+        _credentials = protection.CreateProtector("AmneziaGeo.ReleaseSource.Token.v1");
         _releases = releases;
         _state = state;
         _logger = logger;
@@ -73,8 +97,22 @@ internal sealed class ReleaseSyncConfiguration
     {
         if (json is not null)
         {
-            return JsonSerializer.Deserialize<ReleaseSyncOptions>(json)
+            var stored = JsonSerializer.Deserialize<ReleaseSyncOptions>(json)
                 ?? throw new InvalidDataException("Invalid release synchronization settings.");
+            if (stored.ProtectedTokens is { } tokens)
+            {
+                foreach (var (index, source) in stored.Github.Index())
+                {
+                    if (tokens.TryGetValue(source.Url, out var encrypted))
+                    {
+                        var protector = _credentials.CreateProtector(source.Url);
+                        var token = protector.Unprotect(encrypted);
+                        stored.Github[index] = source with { Token = token };
+                    }
+                }
+            }
+
+            return stored;
         }
 
         var local = _releases();
@@ -90,7 +128,7 @@ internal sealed class ReleaseSyncConfiguration
 
     internal async Task<IResult?> ChangeAsync(
         ReleaseSyncSetting? update,
-        bool restore,
+        ReleasePreset? confirmed,
         CancellationToken ct)
     {
         if (!_state.Start())
@@ -103,6 +141,7 @@ internal sealed class ReleaseSyncConfiguration
         {
             var (held, json) = await _store.ReadWithSyncAsync(ct).ConfigureAwait(false);
             var options = Options(json);
+            var before = options;
             var next = held;
             if (update is not null)
             {
@@ -121,54 +160,73 @@ internal sealed class ReleaseSyncConfiguration
                     next = held with { LinkedOnly = linkedOnly };
                 }
 
+                if (update.DownloadToken is { } readToken)
+                {
+                    if (_releases() is null || !ValidToken(readToken) || readToken.Length > 0 && readToken == held.Token)
+                    {
+                        return InvalidDownloadToken();
+                    }
+
+                    var hash = ReleaseStore.DownloadHash(readToken);
+                    next = next with { DownloadTokenHash = hash };
+                    options = options with { DownloadTokenHash = hash };
+                }
+
                 var sources = update.Github ?? options.Github;
-                if (Normalize(sources) is not { } valid || valid.Count(source => source.IsDefault) > 1)
+                if (Normalize(sources, options.Github) is not { } valid || valid.Count(source => source.IsDefault) > 1)
                 {
                     return InvalidSource();
                 }
 
                 if (update.Github is null && update.Automatic != options.Automatic)
                 {
+                    options = options with { LinkedDefault = null, LinkedAutomatic = null };
                     valid = valid.Select(source => source with { Automatic = null }).ToArray();
                 }
 
                 options = options with { Automatic = update.Automatic, Github = valid };
             }
-            else if (restore)
-            {
-                if (options.Previous is not { } backup)
-                {
-                    return Failure("updates-no-restore", "No previous configuration is available.", 409);
-                }
-
-                next = _host is null ? held : backup.Server with { LinkedOnly = held.LinkedOnly };
-                options = new ReleaseSyncOptions(backup.Automatic, backup.Github);
-            }
             else
             {
                 var preset = Preset();
-                var defaults = ApplyPreset(options, preset);
-                if (defaults.Github.Length > SourceLimit)
+                if (confirmed?.Source is not { Kind: "github" } input || confirmed.Automatic != preset.Automatic
+                    || input.Url != preset.Source.Url || input.Stable != preset.Source.Stable || input.Beta != preset.Source.Beta)
+                {
+                    return Failure("updates-preset-changed", "The default source has changed. Check its settings again.", 409);
+                }
+
+                if (options.Github.Length >= SourceLimit || !ValidToken(input.Token)
+                    || options.Github.Any(source => source.IsDefault || source.Url == input.Url))
                 {
                     return InvalidSource();
                 }
 
-                var backup = options.Previous ?? new ReleaseSyncSnapshot(held, options.Automatic, options.Github);
-                var adding = defaults.Github.Length > options.Github.Length;
-                options = defaults with { Previous = backup };
-                if (adding && _host is not null && _releases() is null)
+                var automatic = options.Github.Length == 0 ? preset.Automatic : options.Automatic;
+                var source = preset.Source with
+                {
+                    IsDefault = true,
+                    Automatic = preset.Automatic == automatic ? null : preset.Automatic,
+                    Token = input.Token,
+                };
+                options = options with
+                {
+                    LinkedDefault = options.LinkedDefault ?? options.Automatic,
+                    Automatic = automatic,
+                    Github = [.. options.Github, source],
+                };
+                if (_host is not null && _releases() is null)
                 {
                     next = LocalDefaults(held);
                 }
             }
 
-            var serialized = JsonSerializer.Serialize(options);
+            var serialized = Serialize(options);
             if (json == serialized && next == held && (update is not null || _releases() is not null))
             {
                 return null;
             }
 
-            var apply = update is null && _host is not null && next != held;
+            var apply = _host is not null && next != held;
             if (apply && await _host!.ApplyAsync(next, ct).ConfigureAwait(false) is { } problem)
             {
                 return problem;
@@ -191,17 +249,93 @@ internal sealed class ReleaseSyncConfiguration
 
             if (_host is null && _releases() is { } standalone)
             {
+                standalone.SetDownloadTokenHash(next.DownloadTokenHash);
                 standalone.LinkedOnly = next.LinkedOnly;
             }
 
-            _state.Invalidate();
-            wake = options.Scheduled && _releases() is not null;
+            _state.SettingsChanged(before, options);
+            wake = update?.DownloadToken is null && options.Scheduled && _releases() is not null;
             return null;
         }
         finally
         {
             _state.Finish();
             if (wake)
+            {
+                _state.Wake();
+            }
+        }
+    }
+
+    internal async Task<IResult?> ChangeLinkedAsync(
+        ReleaseLinkedSetting update,
+        ReleaseLinkedSources links,
+        CancellationToken ct)
+    {
+        var fields = (update.Enabled.HasValue ? 1 : 0) + (update.Automatic.HasValue ? 1 : 0) + (update.Remove ? 1 : 0);
+        if (!Guid.TryParseExact(update.Id, "N", out var id) || fields != 1)
+        {
+            return InvalidSource();
+        }
+
+        if (!_state.Start())
+        {
+            return Busy();
+        }
+
+        var wake = false;
+        try
+        {
+            var peers = await links.ListAsync(ct).ConfigureAwait(false);
+            if (peers.SingleOrDefault(item => item.Id == id) is not { } peer)
+            {
+                return Results.NotFound();
+            }
+
+            var (held, json) = await _store.ReadWithSyncAsync(ct).ConfigureAwait(false);
+            var options = Options(json);
+            var automatic = options.LinkedAutomatic ?? [];
+            if (update.Automatic is { } value)
+            {
+                if (!peer.Enabled || !peer.Receive)
+                {
+                    return Failure("updates-source-disabled", "The source does not supply updates.", 409);
+                }
+
+                automatic[id] = value;
+                wake = value;
+            }
+            else
+            {
+                var problem = await links.ChangeAsync(id, update.Enabled, update.Remove, ct).ConfigureAwait(false);
+                if (problem is not null)
+                {
+                    return problem;
+                }
+
+                wake = update.Enabled == true && peer.Receive && options.Auto(id);
+            }
+
+            if (update.Automatic.HasValue || update.Remove && automatic.Remove(id))
+            {
+                var next = options with { LinkedAutomatic = automatic };
+                var serialized = Serialize(next);
+                await _store.SaveAsync(held, CancellationToken.None, serialized).ConfigureAwait(false);
+            }
+
+            if (update.Remove)
+            {
+                var key = id.ToString("N");
+                _state.Forget(key);
+            }
+
+            _state.Invalidate();
+            return null;
+        }
+        finally
+        {
+            _state.Finish();
+            if (wake && _releases() is not null)
             {
                 _state.Wake();
             }
@@ -221,6 +355,7 @@ internal sealed class ReleaseSyncConfiguration
             Path = path,
             Token = token,
             LinkedOnly = held.LinkedOnly,
+            DownloadTokenHash = held.DownloadTokenHash,
             AdditionalSources = held.AdditionalSources,
         };
     }
@@ -231,54 +366,65 @@ internal sealed class ReleaseSyncConfiguration
         return ReleasePreset.Read(directory);
     }
 
-    internal static ReleaseSyncOptions ApplyPreset(
-        ReleaseSyncOptions options,
-        ReleasePreset preset)
+    private string Serialize(ReleaseSyncOptions options)
     {
-        var items = options.Github.ToList();
-        var index = items.FindIndex(source => source.IsDefault);
-        var matching = items.FindIndex(source => source.Url.Equals(preset.Source.Url, StringComparison.OrdinalIgnoreCase));
-        if (matching >= 0)
+        var tokens = new Dictionary<string, string>();
+        foreach (var source in options.Github)
         {
-            if (index >= 0 && index != matching)
+            if (source.Token is { Length: > 0 } token)
             {
-                items[index] = items[index] with { IsDefault = false };
+                var protector = _credentials.CreateProtector(source.Url);
+                tokens[source.Url] = protector.Protect(token);
             }
-
-            index = matching;
-        }
-        var automatic = options.Github.Length == 0 ? preset.Automatic : options.Automatic;
-        var source = preset.Source with { IsDefault = true, Automatic = preset.Automatic == automatic ? null : preset.Automatic };
-        if (index >= 0)
-        {
-            items[index] = source;
-        }
-        else
-        {
-            items.Add(source);
         }
 
-        return options with { Automatic = automatic, Github = [.. items] };
+        var stored = options with { ProtectedTokens = tokens.Count == 0 ? null : tokens };
+        return JsonSerializer.Serialize(stored);
     }
 
-    private static GitHubReleaseSource[]? Normalize(GitHubReleaseSource[] sources)
+    private static bool ValidToken(string? value) =>
+        value is null || value.Length <= 4096 && value.All(c => c is >= '!' and <= '~');
+
+    internal static IResult InvalidDownloadToken() =>
+        Failure("updates-download-token", "Use a separate download token without spaces.", 400);
+
+    private static GitHubReleaseSource[]? Normalize(
+        GitHubReleaseSource[] sources,
+        GitHubReleaseSource[] previous)
     {
         if (sources.Length > SourceLimit)
         {
             return null;
         }
 
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var names = new HashSet<string>(StringComparer.Ordinal);
         var result = new List<GitHubReleaseSource>();
         foreach (var source in sources)
         {
-            if (source is null || !source.Stable && !source.Beta ||
-                GitHubReleaseSource.Normalize(source.Url) is not { } url || !names.Add(url))
+            if (source is null || !source.Stable && !source.Beta || !ValidToken(source.Token))
             {
                 return null;
             }
 
-            var normalized = source with { Url = url };
+            var url = source.Kind switch
+            {
+                "github" => GitHubReleaseSource.Normalize(source.Url),
+                "server" => ServerReleaseFeed.Normalize(source.Url),
+                _ => null,
+            };
+            if (url is null || !names.Add(url))
+            {
+                return null;
+            }
+
+            var held = previous.FirstOrDefault(item => item.Url == url && item.Kind == source.Kind);
+            var token = source.Token ?? held?.Token;
+            var normalized = source with
+            {
+                Url = url,
+                IsDefault = held?.IsDefault == true,
+                Token = token is { Length: > 0 } ? token : null,
+            };
             result.Add(normalized);
         }
 
@@ -289,7 +435,7 @@ internal sealed class ReleaseSyncConfiguration
         Failure("updates-sync-busy", "Release synchronization is busy.", 409);
 
     private static IResult InvalidSource() =>
-        Failure("updates-github-source", "Select a channel and up to eight distinct public GitHub repositories.", 400);
+        Failure("updates-github-source", "Select a channel and up to eight distinct release sources.", 400);
 
     private static IResult Failure(string code, string message, int status)
     {

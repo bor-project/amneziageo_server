@@ -117,13 +117,15 @@ app.MapFallback("{**path}", async context =>
         return;
     }
 
-    if (!await UpdateApi.TryAnswerAsync(context, options.Path, store, asking => UpdateToken.Holds(asking, token)).ConfigureAwait(false))
+    if (!await UpdateApi.TryAnswerAsync(context, options.Path, store, MayManage).ConfigureAwait(false))
     {
         context.Response.StatusCode = StatusCodes.Status404NotFound;
     }
 });
 
 await app.RunAsync().ConfigureAwait(false);
+
+bool MayManage(HttpContext context) => federationFault is null && UpdateToken.Holds(context, token);
 
 return 0;
 

@@ -220,6 +220,25 @@ public sealed class ClientUpdateTests : IDisposable
         Assert.False(replaced.Default);
     }
 
+    [Theory]
+    [InlineData("address", "https://updates.example.org/feed/", "kept")]
+    [InlineData("address", "https://other.example.org/feed", "")]
+    [InlineData("address", "https://updates.example.org/other", "")]
+    [InlineData("address", "https://updates.example.org:8445/feed", "")]
+    [InlineData("own", "", "")]
+    public void AManagementTokenBelongsToOneService(string source, string address, string expected)
+    {
+        var held = ClientUpdateDefaults.Settings with
+        {
+            Source = ClientUpdateDefaults.Address,
+            Address = "https://updates.example.org/feed",
+            Token = "kept",
+        };
+        var request = new ClientUpdateRequest(true, source, address, null, null, null, null, null);
+        var draft = ClientUpdateAnswers.Draft(request, held);
+        Assert.Equal(expected, draft.Token);
+    }
+
     [Fact]
     public async Task TheHelloNamesTheReleasesWhileTheyAreServed()
     {

@@ -18,6 +18,8 @@ public static class ClientUpdateServices
 
         services.AddSingleton<ClientUpdateState>();
         services.AddScoped<IReleaseSettingsHost, ClientUpdateSettingsHost>();
+        services.AddHttpContextAccessor();
+        services.AddScoped<IReleaseLinkedAccess, ReleaseLinkedAccess>();
         services.AddReleaseSynchronization(provider =>
         {
             var state = provider.GetRequiredService<ClientUpdateState>();

@@ -7415,7 +7415,7 @@ github_defaults() {
     show) printf '%s\n' "${current[@]}"; return ;;
     menu)
       printf '%s\n' "${current[@]}"
-      url=$(ask "Public GitHub URL (empty to cancel):") || return
+      url=$(ask "GitHub repository URL (empty to cancel):") || return
       [ -n "$url" ] || return 0
       channel=$(ask "Channel (stable/beta/both):") || return
       sync=$(ask "Synchronization (auto/manual):") || return
@@ -7431,7 +7431,7 @@ github_defaults() {
         ! ${BASH_REMATCH[1]} =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ||
         $slug = . || $slug = .. || $slug = *.git ||
         ! $channel =~ ^(stable|beta|both)$ || ! $sync =~ ^(auto|manual)$ ]]; then
-    bad "Expected a public GitHub repository, stable/beta/both and auto/manual"
+    bad "Expected a GitHub repository URL, stable/beta/both and auto/manual"
     return 1
   fi
   tmp=$(mktemp "$dir/.github-defaults.XXXXXX") || return 1

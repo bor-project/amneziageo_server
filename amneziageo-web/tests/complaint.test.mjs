@@ -22,6 +22,8 @@ test("API errors use localized advice even when the status is generic", () => {
     ["no-dns-outbound", "error.noDnsOutbound"], ["proxy-path-taken", "error.proxyPathTaken"],
     ["update-channel-save-failed", "error.channelSaveFailed"], ["no-rights", "error.noRights"],
     ["updates-github-source", "error.githubSource"], ["updates-sync-busy", "error.syncBusy"],
+    ["updates-sync-inactive", "error.syncInactive"], ["updates-preset-changed", "error.presetChanged"],
+    ["updates-download-token", "error.downloadToken"],
     ["updates-no-restore", "error.noRestore"],
     ["test-channel-unavailable", "error.testUnavailable"], ["client-limits-not-applied", "error.trafficNotApplied"],
   ]) {

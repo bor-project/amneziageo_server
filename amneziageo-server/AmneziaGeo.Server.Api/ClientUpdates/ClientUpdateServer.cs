@@ -152,6 +152,10 @@ public sealed class ClientUpdateServer : IHostedService, IAsyncDisposable
     public async Task<string> ApplyAsync(ClientUpdateSettings settings, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        if (ReleaseStore.MatchesDownloadToken(settings.DownloadTokenHash, settings.Token))
+        {
+            return "updates-download-token";
+        }
 
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -255,6 +259,12 @@ public sealed class ClientUpdateServer : IHostedService, IAsyncDisposable
             return string.Empty;
         }
 
+        if (ReleaseStore.MatchesDownloadToken(settings.DownloadTokenHash, settings.Token))
+        {
+            _state.Detail = "Set a management token different from the download token.";
+            return "updates-download-token";
+        }
+
         if (!settings.Own)
         {
             _remote = Remote(settings);
@@ -265,6 +275,7 @@ public sealed class ClientUpdateServer : IHostedService, IAsyncDisposable
 
         var directory = DirectoryOf(settings);
         var store = new ReleaseStore(directory, _time) { LinkedOnly = settings.LinkedOnly };
+        store.SetDownloadTokenHash(settings.DownloadTokenHash);
         var status = store.Status();
         if (!status.Writable)
         {

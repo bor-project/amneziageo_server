@@ -21,6 +21,12 @@ public sealed record ClientUpdateSettings
     public bool LinkedOnly { get; init; }
 
     /// <summary>
+    /// Verifies direct downloads.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? DownloadTokenHash { get; init; }
+
+    /// <summary>
     /// Where the releases come from: a store of the panel or a service that stands apart.
     /// </summary>
     public string Source { get; init; } = ClientUpdateDefaults.Own;
@@ -85,6 +91,7 @@ public sealed record ClientUpdateSettings
 
         return IsEnabled != other.IsEnabled
             || LinkedOnly != other.LinkedOnly
+            || DownloadTokenHash != other.DownloadTokenHash
             || !string.Equals(Source, other.Source, StringComparison.Ordinal)
             || !string.Equals(Address, other.Address, StringComparison.Ordinal)
             || !string.Equals(Token, other.Token, StringComparison.Ordinal)

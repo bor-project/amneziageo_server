@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using AmneziaGeo.Server.Updates;
 using static AmneziaGeo.Server.Api.Federation.FederationUpdateCatalog;
 
@@ -7,7 +9,16 @@ namespace AmneziaGeo.Server.Api.Federation;
 internal sealed record FederationReleaseSource(Guid ServerId, FederationCatalogItem[] Items);
 
 internal sealed record FederationReleaseResult(
-    int Downloaded, int Skipped, int Conflicts, int Failed, string[] ConflictIds, string[] FailedIds);
+    int Downloaded,
+    int Skipped,
+    int Conflicts,
+    int Failed,
+    string[] ConflictIds,
+    string[] FailedIds)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Error { get; init; }
+}
 
 internal static class FederationReleaseSync
 {
@@ -19,11 +30,23 @@ internal static class FederationReleaseSync
         internal bool Needed => Status is "newer" or "missing";
     }
 
+    internal static string ErrorCode(Exception error) => error switch
+    {
+        HttpRequestException { StatusCode: { } status } => $"http-{(int)status}",
+        HttpRequestException => "unavailable",
+        TimeoutException or OperationCanceledException => "timeout",
+        InvalidDataException or JsonException => "invalid",
+        ReleaseRefused { Code: "release-conflict" } => "conflict",
+        _ => "download",
+    };
+
     internal static async Task<FederationReleaseResult> RunAsync(
         ReleaseStore store,
         Func<CancellationToken, Task<FederationReleaseSource[]>> catalogs,
         Func<Guid, FederationCatalogItem, Stream, CancellationToken, Task> download,
-        ILogger logger, CancellationToken ct)
+        ILogger logger,
+        CancellationToken ct,
+        Action<Guid, FederationReleaseResult>? report = null)
     {
         var root = Path.Combine(store.Directory, ReleaseStore.Folder);
         if (Directory.CreateDirectory(root).LinkTarget is not null)
@@ -40,7 +63,10 @@ internal static class FederationReleaseSync
             }
         }
 
-        var offers = Plan(store, await catalogs(ct).ConfigureAwait(false), ct);
+        var initial = await catalogs(ct).ConfigureAwait(false);
+        var offers = Plan(store, initial, ct);
+        var published = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        var errors = new Dictionary<(Guid Source, string Id), string>();
         var conflicts = new HashSet<string>(StringComparer.Ordinal);
         var failed = new List<string>();
         var downloaded = 0;
@@ -88,7 +114,7 @@ internal static class FederationReleaseSync
                             throw new IOException("Not enough disk space for the installer");
                         }
 
-                        if (await TransferAsync(offer, path, CurrentAsync, download, logger, ct).ConfigureAwait(false) is not { } peer)
+                        if (await TransferAsync(offer, path, CurrentAsync, download, errors, logger, ct).ConfigureAwait(false) is not { } peer)
                         {
                             break;
                         }
@@ -106,6 +132,11 @@ internal static class FederationReleaseSync
                         () => StillNeeded(Plan(store, latest, ct)), ct).ConfigureAwait(false))
                     {
                         downloaded += used.Count;
+                        foreach (var (file, peer) in used)
+                        {
+                            published[file] = peer;
+                        }
+
                         logger.LogInformation("Published {Count} synchronized files for {Tag}", files.Count, tag);
                     }
                 }
@@ -142,8 +173,64 @@ internal static class FederationReleaseSync
             }
         }
 
+        if (report is not null)
+        {
+            ct.ThrowIfCancellationRequested();
+            foreach (var source in initial.GroupBy(entry => entry.ServerId))
+            {
+                var result = SourceResult(source);
+                report(source.Key, result);
+            }
+        }
+
         var skipped = offers.Count(offer => !conflicts.Contains(offer.Item.Id)) - downloaded - failed.Count;
         return new FederationReleaseResult(downloaded, skipped, conflicts.Count, failed.Count, [.. conflicts], [.. failed]);
+
+        FederationReleaseResult SourceResult(IGrouping<Guid, FederationReleaseSource> source)
+        {
+            var rejected = new List<string>();
+            var mismatched = new List<string>();
+            var reason = default(string);
+            var received = 0;
+            var unchanged = 0;
+            var ids = source.Where(ValidSource).SelectMany(entry => entry.Items)
+                .Select(item => item.Id).Distinct(StringComparer.Ordinal);
+            foreach (var file in ids)
+            {
+                if (conflicts.Contains(file))
+                {
+                    mismatched.Add(file);
+                }
+                else if (errors.TryGetValue((source.Key, file), out var code))
+                {
+                    rejected.Add(file);
+                    reason ??= code;
+                }
+                else if (published.TryGetValue(file, out var from) && from == source.Key)
+                {
+                    received++;
+                }
+                else if (failed.Contains(file) && !errors.Keys.Any(key => key.Id == file))
+                {
+                    rejected.Add(file);
+                    reason ??= "download";
+                }
+                else
+                {
+                    unchanged++;
+                }
+            }
+
+            if (mismatched.Count > 0)
+            {
+                reason ??= "conflict";
+            }
+
+            return new FederationReleaseResult(received, unchanged, mismatched.Count, rejected.Count, [.. mismatched], [.. rejected])
+            {
+                Error = reason,
+            };
+        }
 
         bool HasConflict(IEnumerable<Offer> candidates)
         {
@@ -153,12 +240,18 @@ internal static class FederationReleaseSync
         }
     }
 
+    private static bool ValidSource(FederationReleaseSource source)
+    {
+        var catalog = new FederationCatalog("updates", true, source.Items);
+        return FederationCatalogContract.Valid([catalog]);
+    }
+
     private static Offer[] Plan(ReleaseStore store, FederationReleaseSource[] sources, CancellationToken ct)
     {
         var installed = ReadReleases(store, ct, forExchange: false).Select(InstallerOf).OfType<Installer>()
             .ToDictionary(item => item.Key);
         var groups = sources
-            .Where(source => FederationCatalogContract.Valid([new FederationCatalog("updates", true, source.Items)]))
+            .Where(ValidSource)
             .SelectMany(source => source.Items.Select(InstallerOf).OfType<Installer>()
                 .Where(item => ReleaseSlots.Of(item.Tag.Version).Contains(item.Slot))
                 .Select(item => (source.ServerId, File: item)))
@@ -185,9 +278,14 @@ internal static class FederationReleaseSync
         first.Id == second.Id && first.Bytes == second.Bytes
         && string.Equals(first.Sha256, second.Sha256, StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<Guid?> TransferAsync(Offer offer, string path, Func<Task<Offer?>> refresh,
+    private static async Task<Guid?> TransferAsync(
+        Offer offer,
+        string path,
+        Func<Task<Offer?>> refresh,
         Func<Guid, FederationCatalogItem, Stream, CancellationToken, Task> download,
-        ILogger logger, CancellationToken ct)
+        Dictionary<(Guid Source, string Id), string> errors,
+        ILogger logger,
+        CancellationToken ct)
     {
         var current = offer;
         foreach (var peer in offer.Mirrors.Keys)
@@ -218,6 +316,7 @@ internal static class FederationReleaseSync
             catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException
                 || ex is OperationCanceledException && !ct.IsCancellationRequested)
             {
+                errors[(peer, offer.Item.Id)] = ErrorCode(ex);
                 logger.LogWarning(ex, "Could not synchronize {FileId} from {PeerId}", offer.Item.Id, peer);
                 File.Delete(path);
                 current = null;

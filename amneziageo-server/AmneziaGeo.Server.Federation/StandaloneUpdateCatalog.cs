@@ -15,7 +15,7 @@ internal sealed class StandaloneUpdateCatalog(ReleaseStore releases, ILogger<Sta
         }
 
         var items = ReadLocal(ct, forExchange: true);
-        return Task.FromResult<FederationCatalog[]>([new FederationCatalog("updates", items is not null, items ?? []) { LinkedOnly = releases.LinkedOnly }]);
+        return Task.FromResult<FederationCatalog[]>([new FederationCatalog("updates", items is not null, items ?? []) { LinkedOnly = releases.LinkedOnly || releases.HasDownloadToken }]);
     }
 
     internal FederationPeerAnswer[] Compare(FederationPeerAnswer[] peers, CancellationToken ct)

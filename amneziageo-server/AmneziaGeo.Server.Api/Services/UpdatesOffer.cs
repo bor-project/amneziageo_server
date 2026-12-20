@@ -107,7 +107,7 @@ public sealed class UpdatesOffer : IHelloFeature
         var port = settings.PortOr(_panel.Port);
         var url = ClientUpdateAnswers.Url(settings, _panel, host);
         var excluded = default(IPAddress);
-        if ((!settings.Own || _state.Store is not null)
+        if ((!settings.Own || _state.Store is { HasDownloadToken: false })
             && Uri.TryCreate(url, UriKind.Absolute, out var primary) && primary.UserInfo.Length == 0)
         {
             var presented = context?.Features.Get<ISslStreamFeature>()?.SslStream.LocalCertificate;

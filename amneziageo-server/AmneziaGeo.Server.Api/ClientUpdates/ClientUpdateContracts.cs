@@ -48,7 +48,7 @@ public sealed record ClientUpdateResponse(
     bool LinkedOnly = false);
 
 /// <summary>
-/// The settings the releases of the client are changed with; a token left out keeps the one held.
+/// Changes the release service settings.
 /// </summary>
 public sealed record ClientUpdateRequest(
     bool IsEnabled,
@@ -99,20 +99,26 @@ public static class ClientUpdateAnswers
     }
 
     /// <summary>
-    /// Returns what a request asks the releases to become; a request without a token keeps the one held.
+    /// Retains the management token only for the same service.
     /// </summary>
     public static ClientUpdateSettings Draft(ClientUpdateRequest request, ClientUpdateSettings held)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(held);
 
+        var source = Trim(request.Source) is { Length: > 0 } selected ? selected : ClientUpdateDefaults.Own;
+        var address = Trim(request.Address);
+        var sameService = source == held.Source && (held.Own || address.TrimEnd('/') == held.Address.TrimEnd('/'));
+        var token = request.Token?.Trim() ?? (sameService ? held.Token : string.Empty);
+
         return new ClientUpdateSettings
         {
             IsEnabled = request.IsEnabled,
             LinkedOnly = request.LinkedOnly ?? held.LinkedOnly,
-            Source = Trim(request.Source) is { Length: > 0 } source ? source : ClientUpdateDefaults.Own,
-            Address = Trim(request.Address),
-            Token = request.Token is null ? held.Token : request.Token.Trim(),
+            DownloadTokenHash = held.DownloadTokenHash,
+            Source = source,
+            Address = address,
+            Token = token,
             Directory = Trim(request.Directory),
             Port = request.Port ?? 0,
             Path = Trim(request.Path).Trim('/'),

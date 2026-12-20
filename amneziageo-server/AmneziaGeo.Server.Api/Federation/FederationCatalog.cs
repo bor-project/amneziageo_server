@@ -135,7 +135,7 @@ internal sealed class FederationCatalogs(
             try
             {
                 return new FederationCatalog("updates", true, FederationUpdateCatalog.ReadReleases(store, ct),
-                    ServicePort: updates.Current.Port > 0 ? updates.Current.Port : null, ServicePath: updates.Current.Path.Trim('/')) { LinkedOnly = store.LinkedOnly };
+                    ServicePort: updates.Current.Port > 0 ? updates.Current.Port : null, ServicePath: updates.Current.Path.Trim('/')) { LinkedOnly = store.LinkedOnly || store.HasDownloadToken };
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

@@ -29,7 +29,17 @@ internal static class FederationReplicaServices
     internal static void AddFederationReplicas(this WebApplicationBuilder builder, string? stateDirectory = null)
     {
         var database = builder.Configuration["Database:Path"] is { Length: > 0 } path ? path : ServerDatabase.DefaultPath();
-        var directory = Path.Combine(stateDirectory ?? Path.GetDirectoryName(Path.GetFullPath(database))!, "federation-keys");
+        var state = stateDirectory ?? Path.GetDirectoryName(Path.GetFullPath(database))!;
+        builder.AddFederationKeys(state);
+        builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+        builder.Services.AddSingleton<FederationReplicaProtection>();
+        builder.Services.AddSingleton<LinkedProfileChanges>();
+        builder.Services.AddScoped<FederationReplicaSync>();
+    }
+
+    internal static void AddFederationKeys(this WebApplicationBuilder builder, string stateDirectory)
+    {
+        var directory = Path.Combine(stateDirectory, "federation-keys");
         if (OperatingSystem.IsWindows())
         {
             Directory.CreateDirectory(directory);
@@ -41,9 +51,5 @@ internal static class FederationReplicaServices
 
         builder.Services.AddDataProtection().SetApplicationName("AmneziaGeo.Federation")
             .PersistKeysToFileSystem(new DirectoryInfo(directory));
-        builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
-        builder.Services.AddSingleton<FederationReplicaProtection>();
-        builder.Services.AddSingleton<LinkedProfileChanges>();
-        builder.Services.AddScoped<FederationReplicaSync>();
     }
 }

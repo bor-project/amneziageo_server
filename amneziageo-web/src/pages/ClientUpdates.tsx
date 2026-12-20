@@ -23,10 +23,12 @@ import { scopes } from "@/api/scopes"
 import { AdminDetails } from "@/components/AdminDetails"
 import { ReleaseStorage } from "@/components/ReleaseStorage"
 import { ReleaseList } from "@/components/ReleaseList"
-import { ReleaseSync } from "@/components/ReleaseSync"
+import { useReleaseSync } from "@/api/releaseSync"
+import { SyncSettings } from "@/components/ReleaseSync"
+import { DownloadToken } from "@/components/ReleaseToken"
 import { Count, Flag, Line, Part, Regenerate, Shown } from "@/components/fields"
 import { socketFault } from "@/components/ports"
-import { label, primary, secondary } from "@/components/styles"
+import { label, primary, secondary, tool } from "@/components/styles"
 import { bytes } from "@/format"
 import { useText } from "@/i18n"
 import type { TextKey } from "@/i18n"
@@ -63,6 +65,8 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
   const [copied, setCopied] = useState(false)
   const save = useSaveClientUpdates()
   const check = useCheckClientUpdates()
+  const sync = useReleaseSync()
+  const syncDisabled = !may || kept !== null || save.isPending
   const saved = draftOf(settings)
   const switching = useIsMutating({ mutationKey: ["power", "updates"] }) > 0
   const draft = kept ? { ...kept, isEnabled: saved.isEnabled } : saved
@@ -72,7 +76,8 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
   const port = draft.port > 0 ? draft.port : settings.panelPort
   const socket =
     draft.isEnabled && owned ? socketFault(t, vpn ? configs : [], port === settings.panelPort ? null : port, draft.path) : ""
-  const tokenMissing = !owned && saved.source !== address && draft.token.length === 0
+  const sameService = saved.source === address && saved.address.replace(/\/+$/, "") === draft.address.replace(/\/+$/, "")
+  const tokenMissing = !owned && !sameService && draft.token.length === 0
   const refused = fault ?? (kept === null && settings.fault.length > 0 ? reason(settings.fault) : null)
   const live = kept === null && settings.isEnabled
   const problem = refused === "error.updatesDirectory" ? "clientUpdates.storageAdmin"
@@ -191,6 +196,8 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
             </div>
           </div>
 
+          <DownloadToken sync={sync} disabled={syncDisabled} />
+
           {draft.path.length > 0 && (
             <Shown id="client-updates-url" caption={t("clientUpdates.url")} value={urlOf(port, draft.path)} disabled={draft.linkedOnly} wide />
           )}
@@ -218,7 +225,7 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
             caption={t("clientUpdates.serviceAddress")}
             value={draft.address}
             placeholder="https://updates.example.net/"
-            onChange={(value) => set({ address: value.trim() })}
+            onChange={(value) => set({ address: value.trim(), token: "" })}
             wide
           />
 
@@ -226,7 +233,8 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
             id="client-updates-service-token"
             caption={t("clientUpdates.token")}
             value={draft.token}
-            placeholder={saved.source === address ? "••••••••" : ""}
+            password
+            placeholder={sameService ? "••••••••" : ""}
             onChange={(token) => set({ token: token.trim() })}
             fault={tokenMissing ? t("clientUpdates.tokenNeeded") : ""}
           />
@@ -256,7 +264,7 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
         </Part>
       )}
 
-      <ReleaseSync disabled={!may || kept !== null || save.isPending} />
+      <SyncSettings sync={sync} disabled={syncDisabled} />
 
       <Part title={t("clientUpdates.additionalSources")}>
         <fieldset disabled={owned && draft.linkedOnly} className="flex min-w-0 flex-col gap-3 sm:col-span-2">
@@ -277,7 +285,7 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
               />
               <button
                 type="button"
-                className={secondary}
+                className={tool}
                 disabled={!may || save.isPending}
                 onClick={() => set({ additionalSources: draft.additionalSources.filter((_, i) => i !== index) })}
               >
@@ -287,7 +295,7 @@ function Editor({ settings, may }: { settings: Settings; may: boolean }) {
           ))}
           <button
             type="button"
-            className={`${secondary} self-start`}
+            className={`${tool} self-start`}
             disabled={!may || save.isPending || draft.additionalSources.length >= 16}
             onClick={() => set({ additionalSources: [...draft.additionalSources, { url: "", pin: "" }] })}
           >
