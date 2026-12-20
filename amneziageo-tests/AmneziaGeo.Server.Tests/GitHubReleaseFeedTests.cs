@@ -260,6 +260,9 @@ public sealed class GitHubReleaseFeedTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true, "empty")]
+    [InlineData(false, "channel")]
+    [InlineData(true, "version")]
     [InlineData(true, "manifest")]
     [InlineData(false, "installer")]
     [InlineData(false, "duplicate")]
@@ -287,7 +290,16 @@ public sealed class GitHubReleaseFeedTests : IDisposable
         Assert.Equal(expected, item.Id);
         Assert.Equal(broken, failure);
         var code = _feed.ChannelError(first.ServerId, broken);
-        Assert.Equal("invalid", code);
+        var expectedCode = problem switch
+        {
+            "empty" => "no-installers",
+            "malformed-json" => "manifest",
+            "channel" or "version" => problem,
+            "installer" or "null-sha256" => "metadata",
+            "manifest" => "integrity",
+            _ => "invalid",
+        };
+        Assert.Equal(expectedCode, code);
 
         var repairedTag = brokenBeta ? Beta : Stable;
         var repaired = new Fixture(repairedTag);
@@ -399,13 +411,15 @@ public sealed class GitHubReleaseFeedTests : IDisposable
             var file = new ManifestInstaller(installer, "windows", "x64", variant, hash, Bytes.Length, null);
             var files = problem switch
             {
+                "empty" => Array.Empty<ManifestInstaller>(),
                 "duplicate" => new[] { file, file },
                 "null-file" => new ManifestInstaller[] { null! },
                 "null-name" => new[] { file with { Name = null! } },
                 "null-sha256" => new[] { file with { Sha256 = null! } },
                 _ => new[] { file },
             };
-            var manifest = new ReleaseManifest(version, "", channel, null, files);
+            var declared = problem == "version" ? "1.0.0.0" : version;
+            var manifest = new ReleaseManifest(declared, "", channel, null, files);
             var json = problem == "malformed-json" ? "{" : manifest.Serialize();
             Manifest = Encoding.UTF8.GetBytes(json);
             var bad = new string('b', 64);

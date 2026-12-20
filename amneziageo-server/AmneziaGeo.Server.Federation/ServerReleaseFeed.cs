@@ -162,7 +162,7 @@ internal sealed class ServerReleaseFeed
         var manifest = ReleaseManifest.Parse(json);
         if (manifest is not { Installers.Count: > 0 and <= FederationCatalogContract.MaxItems })
         {
-            throw new InvalidDataException("Invalid release manifest.");
+            throw FederationReleaseSync.InvalidCatalog("manifest", "Invalid release manifest.");
         }
 
         var tag = ReadTag(response, manifest);
@@ -173,7 +173,7 @@ internal sealed class ServerReleaseFeed
 
         if (tag.Channel != channel)
         {
-            throw new InvalidDataException("Unexpected update channel.");
+            throw FederationReleaseSync.InvalidCatalog("channel", "Unexpected update channel.");
         }
 
         var slots = ReleaseSlots.Of(tag.Version);
