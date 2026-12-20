@@ -216,6 +216,109 @@ public sealed class DnsRoutingTests
     }
 
     [Theory]
+    [InlineData(RouteProtocol.Udp, false, false)]
+    [InlineData(RouteProtocol.Tcp, false, false)]
+    [InlineData(RouteProtocol.Any, true, false)]
+    [InlineData(RouteProtocol.Any, false, true)]
+    public void TransportFiltersWithoutTargetsOnlyMatchTraffic(
+        string protocol,
+        bool filterPort,
+        bool filterSourcePort)
+    {
+        var filtered = new RouteRule
+        {
+            Id = 1,
+            Name = "filtered",
+            Outbound = First.Name,
+            Protocol = protocol,
+            Ports = filterPort ? ["443"] : [],
+            SourcePorts = filterSourcePort ? ["12345"] : [],
+            Dns = ["9.9.9.9"],
+        };
+        var fallback = Rule("second", 2);
+        var plan = Plan([filtered, fallback]);
+        var dns = DnsRouting.Select(plan, "example.test");
+        var destination = IPAddress.Parse("203.0.113.17");
+        var query = new RouteQuery
+        {
+            Addresses = [destination],
+            Inbound = "awg1",
+            Protocol = protocol == RouteProtocol.Any ? RouteProtocol.Tcp : protocol,
+            Port = 443,
+            SourcePort = 12345,
+        };
+        var traffic = RouteProbe.Test(plan, query, (_, _) => false);
+
+        Assert.Equal(Second.Mark, dns.Way.Mark);
+        Assert.Equal(filtered.Id, traffic.Leg!.Rule.Id);
+    }
+
+    [Theory]
+    [InlineData(DnsRecordType.A, false)]
+    [InlineData(DnsRecordType.Aaaa, false)]
+    [InlineData(DnsRecordType.A, true)]
+    [InlineData(DnsRecordType.Aaaa, true)]
+    public async Task UdpBalancerDoesNotReplaceSystemDns(
+        DnsRecordType type,
+        bool stream)
+    {
+        var member = First with { Dns = ["10.8.0.1"] };
+        var balancer = new Balancer { Name = "bor", Members = [member.Name] };
+        var all = new TrafficRule { Id = 1, Name = "all", DnsMode = TrafficDnsMode.Default };
+        var udp = new RouteRule
+        {
+            Id = 1, Name = "bor-udp", Protocol = RouteProtocol.Udp, Outbound = balancer.Name, Criteria = [all],
+        };
+        var direct = new RouteRule
+        {
+            Id = 2, Name = "direct", Action = RouteAction.Direct, Position = 2, Criteria = [all with { Id = 2 }],
+        };
+        var plan = Plan([udp, direct], [member], [balancer]) with { HostDns = ["127.0.0.53"] };
+        var local = new Book("192.0.2.1");
+        var remote = new Book("192.0.2.2");
+        using var routes = new DnsRoutes(() => plan, (servers, mark) =>
+            mark == 0 && servers is ["127.0.0.53"] ? local : remote);
+        var question = DnsBuilder.Question(1, "other.test", type);
+
+        var answer = await routes.AskAsync(question, stream, CancellationToken.None).ConfigureAwait(false);
+
+        Assert.NotNull(answer);
+        Assert.Equal(1, local.Calls);
+        Assert.Equal(0, remote.Calls);
+        await routes.CheckAppliedAsync(plan, CancellationToken.None).ConfigureAwait(false);
+        Assert.Equal(0, remote.Calls);
+
+        var destination = IPAddress.Parse("192.0.2.1");
+        var query = new RouteQuery { Addresses = [destination], Inbound = "awg1", Port = 443, Protocol = RouteProtocol.Udp };
+        var tcp = query with { Protocol = RouteProtocol.Tcp };
+        var datagram = RouteProbe.Test(plan, query, (_, _) => false);
+        var connection = RouteProbe.Test(plan, tcp, (_, _) => false);
+
+        Assert.Equal(udp.Id, datagram.Leg!.Rule.Id);
+        Assert.Equal(direct.Id, connection.Leg!.Rule.Id);
+    }
+
+    [Fact]
+    public void FilteredEmptyCriterionDoesNotHideAnExplicitDomain()
+    {
+        var empty = Criterion(1, "4.4.4.4") with { Targets = [] };
+        var named = Criterion(2, "9.9.9.9");
+        var filtered = Rule() with { Protocol = RouteProtocol.Udp };
+        var entry = WithRules(filtered, empty, named);
+        var fallback = new RouteRule
+        {
+            Id = 3, Name = "fallback", Position = 3, Outbound = Second.Name, Dns = ["8.8.8.8"],
+        };
+        var plan = Plan([entry, fallback]);
+
+        var explicitName = DnsRouting.Select(plan, "example.test");
+        var other = DnsRouting.Select(plan, "other.test");
+
+        Assert.Equal(named.Dns, explicitName.Servers);
+        Assert.Equal(Second.Mark, other.Way.Mark);
+    }
+
+    [Theory]
     [InlineData("10.8.0.7", "10.8.0.2/24")]
     [InlineData("2001:db8::7", "2001:db8::2/64")]
     public void ClientAndInboundConditionsAreAppliedTogether(string address, string range)
