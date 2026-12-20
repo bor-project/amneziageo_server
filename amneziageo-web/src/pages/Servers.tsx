@@ -1,3 +1,7 @@
+import { complaint } from "@/api/auth"
+import { useServerList } from "@/api/federation"
+import { InlineValidation } from "@/components/FormValidation"
+import { AdminDetails } from "@/components/AdminDetails"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
 import { Link } from "react-router-dom"
@@ -38,6 +42,7 @@ export function Servers() {
   const t = useText()
   const user = useAppSelector((state) => state.auth.user)
   const catalog = useComponents()
+  const tunnels = useTunnelSummaries()
   const vpnInstalled = catalog.data?.amnezia?.installed === true
   const change = useInstallComponent()
   const switching = useIsMutating({ mutationKey: ["power"] }) > 0
@@ -48,7 +53,7 @@ export function Servers() {
     change.mutate({ role, installed }, { onSuccess: () => setConfirm(null) })
   }
 
-  return <div className="mt-4 flex min-w-0 flex-col gap-4">
+  return <InlineValidation><div className="mt-4 flex min-w-0 flex-col gap-4">
     <section className={card}>
       <div className={`border-b border-line ${row}`}>
         <h2 className={title}>{t("servers.local")}</h2>
@@ -91,8 +96,8 @@ export function Servers() {
       </ul>}
       {change.error && !confirm && <p role="alert" className="p-4 text-sm text-alarm"><RequestProblem error={change.error} /></p>}
     </section>
-    <LinkedServers mayImport={vpnInstalled && holds(user, scopes.manageRouting)} />
-    <TunnelLinks installed={vpnInstalled} />
+    <LinkedServers mayImport={vpnInstalled && holds(user, scopes.manageRouting)}
+      tunnels={tunnels} installed={vpnInstalled} />
     {confirm && <Dialog title={t("servers.confirm")} onClose={() => {
       if (!change.isPending) { setConfirm(null); change.reset() }
     }} actions={<>
@@ -107,26 +112,42 @@ export function Servers() {
       <p className="mt-2">{t("servers.keep")}</p>
       {change.error && <p role="alert" className="mt-2 text-alarm"><RequestProblem error={change.error} /></p>}
     </Dialog>}
-  </div>
+  </div></InlineValidation>
 }
 
-export function LinkedServers({ role, mayImport }: { role?: FederationRole, mayImport?: boolean }) {
+type Tunnels = ReturnType<typeof useTunnelSummaries>
+
+export function LinkedServers({ role, mayImport, tunnels, installed = false }: {
+  role?: FederationRole
+  mayImport?: boolean
+  tunnels?: Tunnels
+  installed?: boolean
+}) {
   const t = useText()
   const mayPair = useMayPair()
-  return <section className={card}>
-    <div className={`border-b border-line ${row}`}>
-      <h2 className={title}>{t("routing.linkedServers")}</h2>
-      <LinkedServerActions role={role} mayPair={mayPair} mayImport={mayImport} />
-    </div>
-    <PeerRows role={role} manage={mayPair} />
-  </section>
+  const peers = useServerList(mayPair)
+  const offline = peers.error && tunnels?.error &&
+    complaint(peers.error) === "error.silent" && complaint(tunnels.error) === "error.silent"
+  const peerPath = mayPair ? "/federation/peers" : "/components/peers"
+  return <>
+    <section className={card}>
+      <div className={`border-b border-line ${row}`}>
+        <h2 className={title}>{t("routing.linkedServers")}</h2>
+        <LinkedServerActions role={role} mayPair={mayPair} mayImport={mayImport} />
+      </div>
+      {offline ? <div role="alert" className="p-4 text-sm text-alarm">
+        {t("error.silent")}
+        <AdminDetails text={[t("error.silent"), "GET " + peerPath, "GET /components/tunnels", t("admin.request")].join("\n")} />
+      </div> : <PeerRows role={role} manage={mayPair} query={peers} />}
+    </section>
+    {tunnels && !offline && <TunnelLinks installed={installed} outbounds={tunnels} />}
+  </>
 }
 
-function TunnelLinks({ installed }: { installed: boolean }) {
+function TunnelLinks({ installed, outbounds }: { installed: boolean, outbounds: Tunnels }) {
   const t = useText()
   const language = useLanguage()
   const may = useAppSelector((state) => holds(state.auth.user, scopes.manageRouting))
-  const outbounds = useTunnelSummaries()
   const links = outbounds.data
   if (outbounds.error) { return <p className="text-sm text-alarm" role="alert"><RequestProblem error={outbounds.error} /></p> }
   if (!links?.length) { return null }

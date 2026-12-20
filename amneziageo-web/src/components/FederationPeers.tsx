@@ -30,9 +30,13 @@ export function FederationPeers({ find, manage }: { find: string, manage: boolea
   </>
 }
 
-export function PeerRows({ manage, role }: { manage: boolean, role?: FederationRole }) {
+export function PeerRows({ manage, role, query }: {
+  manage: boolean
+  role?: FederationRole
+  query: ReturnType<typeof useServerList>
+}) {
   const t = useText()
-  const { data: all, error } = useServerList(manage)
+  const { data: all, error } = query
   const peers = role ? all?.filter((peer) => peer.roles.some((item) => item.role === role)) : all
   if (error) { return <p role="alert" className="p-4 text-sm text-alarm"><RequestProblem error={error} /></p> }
   if (!peers?.length) { return <p className="p-4 text-sm text-muted">{t(peers ? "outbounds.empty" : "apiTokens.loading")}</p> }
