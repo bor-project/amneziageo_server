@@ -46,7 +46,7 @@ public static class DnsRouting
 
     internal static IEnumerable<DnsResolution> Applied(RoutePlan plan)
     {
-        foreach (var leg in plan.Legs.Where(one => one.IsOnHost && !one.IsBlock && one.Rule.Protocol != RouteProtocol.BitTorrent))
+        foreach (var leg in plan.Legs.Where(one => !one.IsBlock && CanResolveNames(one)))
         {
             var question = new DnsRouteQuestion(CheckName, null, null, leg.Rule.Id) { Applied = true };
             var balancer = plan.Ways.Balancer(leg.Rule.Outbound);
@@ -69,7 +69,7 @@ public static class DnsRouting
     {
         var name = question.Name;
         var forced = question.Rule is { } id
-            ? plan?.Legs.FirstOrDefault(one => one.Rule.Id == id && one.IsOnHost && one.Rule.Protocol != RouteProtocol.BitTorrent)
+            ? plan?.Legs.FirstOrDefault(one => one.Rule.Id == id && CanResolveNames(one))
             : null;
         var leg = question.Rule.HasValue && (question.Applied || forced is null || Criterion(forced, name)?.DnsMode != TrafficDnsMode.Skip)
             ? forced
@@ -210,18 +210,27 @@ public static class DnsRouting
     private static DnsResolution Closed(string code, string message) =>
         new([], DnsWay.Closed(code, message));
 
+    private static bool AllowsAnyName(RouteRule rule) =>
+        rule.Protocol == RouteProtocol.Any && rule.Ports.Count == 0 && rule.SourcePorts.Count == 0;
+
+    private static bool CanResolveNames(RouteLeg leg) =>
+        leg.IsOnHost && leg.Rule.Protocol != RouteProtocol.BitTorrent
+        && (leg.Domains.Count > 0 || AllowsAnyName(leg.Rule));
+
     private static bool UsesDns(RouteLeg leg, TrafficRule criterion) =>
         criterion.DnsMode != TrafficDnsMode.Skip
-        && (criterion.Targets.Count == 0 || leg.DnsCriteria.ContainsKey(criterion.Id));
+        && (criterion.Targets.Count == 0 ? AllowsAnyName(leg.Rule) : leg.DnsCriteria.ContainsKey(criterion.Id));
 
     private static TrafficRule? Criterion(RouteLeg leg, string name) =>
         leg.Rule.Criteria.FirstOrDefault(one =>
-            one.Targets.Count == 0 || leg.DnsCriteria.TryGetValue(one.Id, out var matcher) && matcher.Matches(name));
+            one.Targets.Count == 0
+                ? AllowsAnyName(leg.Rule)
+                : leg.DnsCriteria.TryGetValue(one.Id, out var matcher) && matcher.Matches(name));
 
     private static bool Matches(RouteLeg leg, string name, IPAddress? client, string? inbound)
     {
         var rule = leg.Rule;
-        if (!leg.IsOnHost || rule.Protocol == RouteProtocol.BitTorrent)
+        if (!CanResolveNames(leg))
         {
             return false;
         }
@@ -236,7 +245,8 @@ public static class DnsRouting
             return false;
         }
 
-        return (!rule.HasTargets || (leg.DnsMatcher ?? new DomainMatcher(leg.Domains)).Matches(name))
+        return (!rule.HasTargets && AllowsAnyName(rule)
+                || (leg.DnsMatcher ?? new DomainMatcher(leg.Domains)).Matches(name))
             && Criterion(leg, name)?.DnsMode != TrafficDnsMode.Skip;
     }
 }
