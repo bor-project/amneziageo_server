@@ -152,7 +152,7 @@ public sealed class ServerReleaseFeedTests : IDisposable
         var channel = Assert.Single(errors);
         Assert.Equal("stable", channel);
         var error = _feed.ChannelError(offer.ServerId, channel);
-        Assert.Equal("invalid", error);
+        Assert.Equal("channel", error);
     }
 
     [Theory]

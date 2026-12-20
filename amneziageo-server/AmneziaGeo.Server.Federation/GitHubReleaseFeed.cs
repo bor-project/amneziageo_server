@@ -153,7 +153,7 @@ internal sealed class GitHubReleaseFeed
         var catalog = new FederationCatalog("updates", true, entries);
         if (result.Length == 0 || !FederationCatalogContract.Valid([catalog]))
         {
-            throw new InvalidDataException("No valid release catalog for the selected GitHub channels.");
+            throw FederationReleaseSync.InvalidCatalog("no-releases", "No valid release catalog for the selected GitHub channels.");
         }
 
         if (!incomplete && failed.Count == 0 && response.Headers.ETag is { } etag)
@@ -247,9 +247,24 @@ internal sealed class GitHubReleaseFeed
         }
 
         var version = tag.Version.ToString();
-        if (manifest is not { Installers.Count: > 0 } || manifest.Version != version || manifest.Channel != tag.Channel)
+        if (manifest is null)
         {
-            throw new InvalidDataException("The GitHub release manifest does not match the tag.");
+            throw FederationReleaseSync.InvalidCatalog("manifest", "Invalid GitHub update.json.");
+        }
+
+        if (manifest.Installers.Count == 0)
+        {
+            throw FederationReleaseSync.InvalidCatalog("no-installers", "No client installers in update.json.");
+        }
+
+        if (manifest.Version != version)
+        {
+            throw FederationReleaseSync.InvalidCatalog("version", "The release version differs from the tag.");
+        }
+
+        if (manifest.Channel != tag.Channel)
+        {
+            throw FederationReleaseSync.InvalidCatalog("channel", "The release channel differs from the tag.");
         }
 
         var items = new List<Installer>();
@@ -266,7 +281,7 @@ internal sealed class GitHubReleaseFeed
             var item = selected.Item;
             if (file.Size != item.Bytes || !string.Equals(file.Sha256, item.Sha256, StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidDataException("GitHub asset metadata does not match the release manifest.");
+                throw FederationReleaseSync.InvalidCatalog("metadata", "GitHub asset metadata does not match the release manifest.");
             }
 
             var installer = item with { Version = version, Channel = tag.Channel, Platform = slot.Platform, Architecture = slot.Arch };
@@ -341,7 +356,7 @@ internal sealed class GitHubReleaseFeed
             var stream = await result.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             if (!await FederationTransport.CopyVerifiedAsync(stream, destination, item, ct).ConfigureAwait(false))
             {
-                throw new InvalidDataException("The GitHub release asset failed verification.");
+                throw FederationReleaseSync.InvalidCatalog("integrity", "The GitHub release asset failed verification.");
             }
         }
     }

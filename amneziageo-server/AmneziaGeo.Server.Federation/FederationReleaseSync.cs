@@ -30,8 +30,18 @@ internal static class FederationReleaseSync
         internal bool Needed => Status is "newer" or "missing";
     }
 
+    private static readonly object FailureKey = new();
+
+    internal static InvalidDataException InvalidCatalog(string code, string message)
+    {
+        var error = new InvalidDataException(message);
+        error.Data[FailureKey] = code;
+        return error;
+    }
+
     internal static string ErrorCode(Exception error) => error switch
     {
+        InvalidDataException when error.Data[FailureKey] is string code => code,
         HttpRequestException { StatusCode: { } status } => $"http-{(int)status}",
         HttpRequestException => "unavailable",
         TimeoutException or OperationCanceledException => "timeout",

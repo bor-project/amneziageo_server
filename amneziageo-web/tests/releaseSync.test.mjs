@@ -73,6 +73,15 @@ test("source diagnostics allow only known codes and channels and never include a
   assert.doesNotMatch(unsafe.details, /hidden|private|token=/)
 })
 
+test("catalog failures explain the cause and next step without raw codes", () => {
+  for (const code of ["no-installers","manifest","version","channel","no-releases","metadata","integrity","invalid"]) {
+    const report = issueDetails(key => ru[key], "ru", peer, "github.com/example/client", code)
+    assert.equal(report.text, ru["sync." + code])
+    assert.ok(report.details.includes(ru["sync." + code + "Admin"]))
+    assert.doesNotMatch(report.details, / · invalid|undefined/)
+  }
+})
+
 const official = { url: defaultRepository, stable: true, beta: false }
 const custom = { url: "https://github.com/acme/releases", stable: false, beta: true }
 const standalone = { ...initial, sources: [], github: [official], automatic: true }
