@@ -20,6 +20,35 @@ public sealed class ReleaseSyncApiTests : IDisposable
     private const string Official = ReleaseSyncConfiguration.Official;
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("amneziageo-sync-api-");
 
+    [Fact]
+    public void ResetReadsUpdatedTerminalSettingsAndKeepsOtherSources()
+    {
+        var file = Path.Combine(_folder.FullName, "github-defaults");
+        File.WriteAllLines(file, new[] { Official, "beta", "manual" });
+        var preset = ReleasePreset.Read(_folder.FullName);
+        var other = new GitHubReleaseSource("https://github.com/acme/client", false, true);
+        var original = new ReleaseSyncOptions(true, [other]);
+        var applied = ReleaseSyncConfiguration.ApplyPreset(original, preset);
+        Assert.False(applied.Github[1].Automatic);
+        Assert.False(applied.Github[1].Stable);
+        File.WriteAllLines(file, new[] { Official, "both", "auto" });
+        var updated = ReleasePreset.Read(_folder.FullName);
+        var reset = ReleaseSyncConfiguration.ApplyPreset(applied, updated);
+        Assert.True(reset.Automatic);
+        Assert.Equal(2, reset.Github.Length);
+        Assert.Equal(other, reset.Github[0]);
+        Assert.True(reset.Github[1].Stable);
+        Assert.True(reset.Github[1].Beta);
+        Assert.Null(reset.Github[1].Automatic);
+        const string replacement = "https://github.com/acme/new";
+        File.WriteAllLines(file, new[] { replacement, "stable", "auto" });
+        var changed = ReleasePreset.Read(_folder.FullName);
+        var switched = ReleaseSyncConfiguration.ApplyPreset(reset, changed);
+        Assert.Equal(2, switched.Github.Length);
+        Assert.Equal(other, switched.Github[0]);
+        Assert.Equal(replacement, switched.Github[1].Url);
+    }
+
     public void Dispose()
     {
         var path = Path.Combine(_folder.FullName, "federation", "exchange.db");
@@ -61,9 +90,10 @@ public sealed class ReleaseSyncApiTests : IDisposable
             var applied = await PostAsync(api, Sync + "/defaults").ConfigureAwait(false);
             Assert.True(applied.CanRestore);
             Assert.True(applied.Available);
-            Assert.True(applied.Automatic);
+            Assert.False(applied.Automatic);
+            Assert.Equal(alternate, applied.Github[0]);
             Assert.Equal(2, applied.Github.Length);
-            var expected = new GitHubReleaseSource(Official, true, false);
+            var expected = new GitHubReleaseSource(Official, true, false) { IsDefault = true, Automatic = true };
             Assert.Equal(expected, applied.Github[1]);
 
             var repeated = await PostAsync(api, Sync + "/defaults").ConfigureAwait(false);
@@ -80,7 +110,7 @@ public sealed class ReleaseSyncApiTests : IDisposable
             var status = await api.GetStringAsync(Sync).ConfigureAwait(false);
             Assert.DoesNotContain(original.Token, status, StringComparison.Ordinal);
             Assert.DoesNotContain(extra.Url, status, StringComparison.Ordinal);
-            var update = new ReleaseSyncSetting(false, [expected]);
+            var update = new ReleaseSyncSetting(false, [expected with { Automatic = null }]);
             using var changed = await api.PutAsJsonAsync(Sync, update).ConfigureAwait(false);
             changed.EnsureSuccessStatusCode();
         }

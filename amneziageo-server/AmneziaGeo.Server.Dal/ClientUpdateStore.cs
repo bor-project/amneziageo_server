@@ -9,6 +9,8 @@ namespace AmneziaGeo.Server.Dal;
 /// </summary>
 public sealed class ClientUpdateStore
 {
+    public string DatabaseFile => _db.Database.GetDbConnection().DataSource;
+
     private const long Row = 1;
 
     private readonly AppDbContext _db;

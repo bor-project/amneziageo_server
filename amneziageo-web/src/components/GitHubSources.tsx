@@ -9,7 +9,7 @@ import { RowActions } from "@/components/RowActions"
 import { chip, danger, label, primary, secondary, tool } from "@/components/styles"
 import { useText } from "@/i18n"
 
-type Edit = { kind: "add" | "defaults" | "restore"; source?: never } | { kind: "edit" | "remove"; source: GitHubSource }
+type Edit = { kind: "add" | "defaults" | "reset"; source?: never } | { kind: "edit" | "remove"; source: GitHubSource }
 type Props = { status: SyncStatus; disabled: boolean; change: ReturnType<typeof useReleaseSync>["change"] }
 
 function Repository({ url }: { url: string }) {
@@ -25,7 +25,7 @@ export function GitHubSources({ status, disabled, change }: Props) {
   const t = useText()
   const [edit, setEdit] = useState<Edit | null>(null)
   const full = status.github.length >= maxRepositories
-  const hasDefault = status.github.some((source) => repositoryUrl(source.url) === defaultRepository)
+  const hasDefault = status.github.some((source) => source.isDefault || repositoryUrl(source.url) === (status.preset?.source.url ?? defaultRepository))
 
   function open(next: Edit | null) {
     change.reset()
@@ -36,19 +36,19 @@ export function GitHubSources({ status, disabled, change }: Props) {
     <div className="flex min-w-0 flex-col gap-2 sm:col-span-2">
       <div className="flex flex-wrap items-center gap-2">
         <span className="mr-auto text-sm font-medium text-ink">GitHub Releases</span>
-        {status.available && <button type="button" className={tool} disabled={disabled || full}
-          onClick={() => open({ kind: "add" })}>{t("clientUpdates.addSource")}</button>}
+        <button type="button" className={tool} disabled={disabled || full}
+          onClick={() => open({ kind: "add" })}>{t("clientUpdates.addSource")}</button>
         <button type="button" className={tool} disabled={disabled || (full && !hasDefault)}
-          onClick={() => open({ kind: "defaults" })}>{t("clientUpdates.addDefault")}</button>
-        {status.canRestore && <button type="button" className={tool} disabled={disabled}
-          onClick={() => open({ kind: "restore" })}>{t("clientUpdates.restoreSettings")}</button>}
+          onClick={() => open({ kind: hasDefault ? "reset" : "defaults" })}>{t(hasDefault ? "clientUpdates.resetDefault" : "clientUpdates.addDefault")}</button>
+
       </div>
-      {status.available && status.github.map((source) => (
+      {status.github.map((source) => (
         <div key={source.url} className="flex flex-wrap items-center gap-2 border-t border-line pt-2">
           <div className="mr-auto min-w-0"><Repository url={source.url} /></div>
           <div className="flex items-center gap-2">
             {source.stable && <span className={chip}>Stable</span>}
             {source.beta && <span className={chip}>Beta</span>}
+            {source.automatic != null && <span className={chip}>{t(source.automatic ? "clientUpdates.autoMode" : "clientUpdates.manualMode")}</span>}
             <RowActions title={t("clientUpdates.sourceActions")} disabled={disabled} actions={[
               { label: t("releases.edit"), onPick: () => open({ kind: "edit", source }) },
               { label: t("clientUpdates.removeSource"), alarming: true, onPick: () => open({ kind: "remove", source }) },
@@ -66,19 +66,20 @@ function SourceDialog({ status, disabled, change, edit, close }: Props & { edit:
   const [draft, setDraft] = useState<GitHubSource>(edit.source ?? { url: "", stable: true, beta: false })
   const { kind } = edit
   const editing = kind === "add" || kind === "edit"
+  const preset = status.preset ?? { source: { url: defaultRepository, stable: true, beta: false }, automatic: true }
   const title = {
     add: t("clientUpdates.newRepository"),
     edit: t("clientUpdates.editRepository"),
     remove: t("clientUpdates.removeRepository"),
     defaults: t(status.available ? "clientUpdates.useDefault" : "clientUpdates.enableDefault"),
-    restore: t("clientUpdates.restoreSettingsTitle"),
+    reset: t("clientUpdates.resetDefaultTitle"),
   }[kind]
-  const result = kind === "defaults" || kind === "restore"
-    ? { action: kind } as const
+  const result = kind === "defaults" || kind === "reset"
+    ? { action: "defaults" } as const
     : githubChange(status, edit.source?.url, editing ? draft : undefined)
   const failure = "error" in result ? result.error : null
   const action = "action" in result ? result.action : null
-  const blocked = disabled || !action || (kind === "restore" ? !status.canRestore : kind !== "defaults" && !status.available)
+  const blocked = disabled || !action
   const cancel = () => { if (!change.isPending) close() }
 
   function apply() {
@@ -101,7 +102,7 @@ function SourceDialog({ status, disabled, change, edit, close }: Props & { edit:
     }>
       {editing && (
         <fieldset className="flex min-w-0 flex-col gap-3" disabled={change.isPending}>
-          <Line id="release-repository" caption={t("clientUpdates.repository")} placeholder={defaultRepository}
+          <Line id="release-repository" caption={t("clientUpdates.repository")} placeholder={preset.source.url}
             value={draft.url} onChange={(url) => setDraft({ ...draft, url })}
             fault={draft.url && failure && failure !== "clientUpdates.channelRequired" ? t(failure) : ""} />
           <div className={label}>{t("clientUpdates.channels")}</div>
@@ -111,7 +112,14 @@ function SourceDialog({ status, disabled, change, edit, close }: Props & { edit:
           </div>
         </fieldset>
       )}
-      {kind === "defaults" && <Repository url={defaultRepository} />}
+      {(kind === "defaults" || kind === "reset") && <div className="space-y-2">
+        <Repository url={preset.source.url} />
+        <div className="flex flex-wrap gap-2">
+          {preset.source.stable && <span className={chip}>Stable</span>}
+          {preset.source.beta && <span className={chip}>Beta</span>}
+          <span className={chip}>{t(preset.automatic ? "clientUpdates.autoMode" : "clientUpdates.manualMode")}</span>
+        </div>
+      </div>}
       {kind === "remove" && <Repository url={edit.source.url} />}
       {failure && (!editing || failure === "clientUpdates.channelRequired") && <FieldError>{t(failure)}</FieldError>}
       {change.error && <div role="alert" className="mt-2 text-alarm"><RequestProblem error={change.error} /></div>}
