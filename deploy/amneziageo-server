@@ -7403,7 +7403,45 @@ updates_firewall_menu() {
   done
 }
 
-# Draws the menu of the client updates server and runs the item chosen until the menu is left.
+# Configures GitHub release defaults.
+github_defaults() {
+  local dir=$1 mode=${2:-show} url=${3:-} channel=${4:-} sync=${5:-} file tmp slug
+  local -a current=(https://github.com/bor-project/amneziageo stable auto)
+  file=$dir/github-defaults
+  if [ -f "$file" ]; then
+    mapfile -t current < "$file"
+  fi
+  case $mode in
+    show) printf '%s\n' "${current[@]}"; return ;;
+    menu)
+      printf '%s\n' "${current[@]}"
+      url=$(ask "Public GitHub URL (empty to cancel):") || return
+      [ -n "$url" ] || return 0
+      channel=$(ask "Channel (stable/beta/both):") || return
+      sync=$(ask "Synchronization (auto/manual):") || return
+      ;;
+    set) ;;
+    *) return 1 ;;
+  esac
+  url=${url,,}
+  url=${url%/}
+  url=${url%.git}
+  slug=${url##*/}
+  if [[ ! $url =~ ^https://github[.]com/([a-z0-9-]{1,39})/([a-z0-9._-]{1,100})$ ||
+        ! ${BASH_REMATCH[1]} =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ||
+        $slug = . || $slug = .. || $slug = *.git ||
+        ! $channel =~ ^(stable|beta|both)$ || ! $sync =~ ^(auto|manual)$ ]]; then
+    bad "Expected a public GitHub repository, stable/beta/both and auto/manual"
+    return 1
+  fi
+  tmp=$(mktemp "$dir/.github-defaults.XXXXXX") || return 1
+  if ! printf '%s\n' "$url" "$channel" "$sync" > "$tmp" || ! chmod 644 "$tmp" || ! mv -fT "$tmp" "$file"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  good "Saved GitHub defaults"
+}
+
 updates_main_menu() {
   local choice hold back=${1:-}
   while true; do
@@ -7438,9 +7476,10 @@ updates_main_menu() {
     rule
     entry 17 "SSL Certificate Management"
     entry 18 "Firewall Management"
+    entry 19 "GitHub release defaults"
     printf '%s\n' '╚───────────────────────────────────────────────╝'
     reading updates_status_block
-    choice=$(ask "Choose [0-18]:") || return 0
+    choice=$(ask "Choose [0-19]:") || return 0
     hold=1
     case $choice in
       0) return 0 ;;
@@ -7467,6 +7506,7 @@ updates_main_menu() {
       16) updates_autostart off ;;
       17) updates_ssl_menu && hold= ;;
       18) updates_firewall_menu && hold= ;;
+      19) github_defaults "$updates_data" menu ;;
       "") hold= ;;
       *) bad "there is no item $choice" ;;
     esac
@@ -7569,6 +7609,13 @@ component_management_menu() {
     step "$(component_title "$component")"
     say "state: $(component_local_state "$component"), local"
     say "settings: the panel"
+    if [ "$component" = updates ]; then
+      say "  1. GitHub release defaults"
+      choice=$(ask "Choose [0 to go back]:") || return 0
+      if [ "$choice" = 1 ]; then
+        github_defaults "$(data_dir)" menu
+      fi
+    fi
     pause
     return
   fi
@@ -7833,6 +7880,7 @@ usage:
   amneziageo-server updates            open the installed client updates server menu
   amneziageo-server updates status --json
                                        read the state of the standalone updates component
+  amneziageo-server updates defaults [show | set URL stable|beta|both auto|manual]
   amneziageo-server <command>          a command of the utility: user, role, token, panel, endpoint,
                                        import, device, family, geo, dns, init, login, whoami, update status
 
@@ -7873,6 +7921,15 @@ main() {
   fi
 
   locate_compose
+  if [ "${1:-}" = updates ] && [ "${2:-}" = defaults ]; then
+    shift 2
+    if [ "$(managed_component_kind updates)" = local ] || [ "$(updates_kind)" = none ]; then
+      github_defaults "$(data_dir)" "$@"
+    else
+      github_defaults "$updates_data" "$@"
+    fi
+    return
+  fi
   if [ "${1:-}" = components ]; then
     shift
     components_main "$@"

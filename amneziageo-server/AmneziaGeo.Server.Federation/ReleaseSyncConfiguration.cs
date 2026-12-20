@@ -18,14 +18,18 @@ internal sealed record ReleaseSyncStatus(
     GitHubReleaseSource[] Github,
     bool CanRestore,
     bool Available,
-    bool LinkedOnly = false);
+    bool LinkedOnly = false,
+    ReleasePreset? Preset = null);
 
 internal sealed record ReleaseSyncSnapshot(ClientUpdateSettings Server, bool Automatic, GitHubReleaseSource[] Github);
 
 internal sealed record ReleaseSyncOptions(
     bool Automatic,
     GitHubReleaseSource[] Github,
-    ReleaseSyncSnapshot? Previous = null);
+    ReleaseSyncSnapshot? Previous = null)
+{
+    internal bool Scheduled => Automatic || Github.Any(source => source.Automatic == true);
+}
 
 internal interface IReleaseSettingsHost
 {
@@ -102,7 +106,7 @@ internal sealed class ReleaseSyncConfiguration
             var next = held;
             if (update is not null)
             {
-                if (_releases() is null)
+                if (_releases() is null && (update.Github is null || update.LinkedOnly is not null))
                 {
                     return Failure("updates-off", "The local update server is unavailable.", 409);
                 }
@@ -118,9 +122,14 @@ internal sealed class ReleaseSyncConfiguration
                 }
 
                 var sources = update.Github ?? options.Github;
-                if (Normalize(sources) is not { } valid)
+                if (Normalize(sources) is not { } valid || valid.Count(source => source.IsDefault) > 1)
                 {
                     return InvalidSource();
+                }
+
+                if (update.Github is null && update.Automatic != options.Automatic)
+                {
+                    valid = valid.Select(source => source with { Automatic = null }).ToArray();
                 }
 
                 options = options with { Automatic = update.Automatic, Github = valid };
@@ -137,15 +146,17 @@ internal sealed class ReleaseSyncConfiguration
             }
             else
             {
-                var defaults = AddOfficial(options.Github);
-                if (defaults.Length > SourceLimit)
+                var preset = Preset();
+                var defaults = ApplyPreset(options, preset);
+                if (defaults.Github.Length > SourceLimit)
                 {
                     return InvalidSource();
                 }
 
                 var backup = options.Previous ?? new ReleaseSyncSnapshot(held, options.Automatic, options.Github);
-                options = new ReleaseSyncOptions(true, defaults, backup);
-                if (_host is not null)
+                var adding = defaults.Github.Length > options.Github.Length;
+                options = defaults with { Previous = backup };
+                if (adding && _host is not null && _releases() is null)
                 {
                     next = LocalDefaults(held);
                 }
@@ -157,7 +168,7 @@ internal sealed class ReleaseSyncConfiguration
                 return null;
             }
 
-            var apply = update is null && _host is not null;
+            var apply = update is null && _host is not null && next != held;
             if (apply && await _host!.ApplyAsync(next, ct).ConfigureAwait(false) is { } problem)
             {
                 return problem;
@@ -184,7 +195,7 @@ internal sealed class ReleaseSyncConfiguration
             }
 
             _state.Invalidate();
-            wake = options.Automatic && _releases() is not null;
+            wake = options.Scheduled && _releases() is not null;
             return null;
         }
         finally
@@ -214,21 +225,40 @@ internal sealed class ReleaseSyncConfiguration
         };
     }
 
-    private static GitHubReleaseSource[] AddOfficial(GitHubReleaseSource[] sources)
+    internal ReleasePreset Preset()
     {
-        var items = sources.ToList();
-        var index = items.FindIndex(source => Official.Equals(source.Url, StringComparison.OrdinalIgnoreCase));
+        var directory = _host is null ? _releases()?.Directory : Path.GetDirectoryName(_store.DatabaseFile);
+        return ReleasePreset.Read(directory);
+    }
+
+    internal static ReleaseSyncOptions ApplyPreset(
+        ReleaseSyncOptions options,
+        ReleasePreset preset)
+    {
+        var items = options.Github.ToList();
+        var index = items.FindIndex(source => source.IsDefault);
+        var matching = items.FindIndex(source => source.Url.Equals(preset.Source.Url, StringComparison.OrdinalIgnoreCase));
+        if (matching >= 0)
+        {
+            if (index >= 0 && index != matching)
+            {
+                items[index] = items[index] with { IsDefault = false };
+            }
+
+            index = matching;
+        }
+        var automatic = options.Github.Length == 0 ? preset.Automatic : options.Automatic;
+        var source = preset.Source with { IsDefault = true, Automatic = preset.Automatic == automatic ? null : preset.Automatic };
         if (index >= 0)
         {
-            items[index] = items[index] with { Stable = true };
+            items[index] = source;
         }
         else
         {
-            var official = new GitHubReleaseSource(Official, true, false);
-            items.Add(official);
+            items.Add(source);
         }
 
-        return [.. items];
+        return options with { Automatic = automatic, Github = [.. items] };
     }
 
     private static GitHubReleaseSource[]? Normalize(GitHubReleaseSource[] sources)

@@ -123,7 +123,8 @@ internal sealed class FederationReleaseRunner
         var canRestore = options.Previous is not null;
         var available = local is not null;
         var linkedOnly = local?.LinkedOnly == true;
-        return new ReleaseSyncStatus(options.Automatic, names, state.Running, last, options.Github, canRestore, available, linkedOnly);
+        var preset = configuration.Preset();
+        return new ReleaseSyncStatus(options.Automatic, names, state.Running, last, options.Github, canRestore, available, linkedOnly, preset);
     }
 
     internal async Task<ReleaseSyncStatus?> SetAsync(bool automatic, CancellationToken ct)
@@ -151,23 +152,24 @@ internal sealed class FederationReleaseRunner
         {
             var options = await configuration.ReadAsync(ct).ConfigureAwait(false);
             var now = time.GetUtcNow();
-            if (scheduled && !options.Automatic)
+            if (scheduled && !options.Scheduled)
             {
                 state.Schedule(now);
                 return;
             }
 
-            var peers = await SourcesAsync(ct).ConfigureAwait(false);
-            if (peers.Length == 0 && options.Github.Length == 0)
+            var sources = scheduled ? options.Github.Where(source => source.Automatic ?? options.Automatic).ToArray() : options.Github;
+            var peers = scheduled && !options.Automatic ? [] : await SourcesAsync(ct).ConfigureAwait(false);
+            if (peers.Length == 0 && sources.Length == 0)
             {
                 state.Schedule(now);
                 return;
             }
 
             var catalogs = state.Catalogs;
-            if (!scheduled || state.Due(now) || catalogs is null || !catalogs.Sources.SequenceEqual(options.Github))
+            if (!scheduled || state.Due(now) || catalogs is null || !catalogs.Sources.SequenceEqual(sources))
             {
-                catalogs = await ReadGitHubAsync(options.Github, ct).ConfigureAwait(false);
+                catalogs = await ReadGitHubAsync(sources, ct).ConfigureAwait(false);
                 state.Catalogs = catalogs;
                 state.Schedule(now);
             }
@@ -250,7 +252,7 @@ internal sealed class FederationReleaseRunner
         async Task<bool> IsCurrentAsync(CancellationToken token)
         {
             var currentOptions = await configuration.ReadAsync(token).ConfigureAwait(false);
-            return ReferenceEquals(local, releases()) && (!scheduled || currentOptions.Automatic)
+            return ReferenceEquals(local, releases()) && (!scheduled || currentOptions.Scheduled && currentOptions.Automatic == options.Automatic)
                 && options.Github.SequenceEqual(currentOptions.Github);
         }
 
@@ -259,6 +261,11 @@ internal sealed class FederationReleaseRunner
             if (!await IsCurrentAsync(token).ConfigureAwait(false))
             {
                 return [];
+            }
+
+            if (scheduled && !options.Automatic)
+            {
+                return [.. catalogs.Offers];
             }
 
             var sources = await SourcesAsync(token).ConfigureAwait(false);

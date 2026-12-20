@@ -2,6 +2,9 @@ namespace AmneziaGeo.Server.Api.Federation;
 
 internal sealed record GitHubReleaseSource(string Url, bool Stable, bool Beta)
 {
+    public bool IsDefault { get; init; }
+    public bool? Automatic { get; init; }
+
     internal const string Prefix = "https://github.com/";
 
     internal static string? Normalize(string? url)

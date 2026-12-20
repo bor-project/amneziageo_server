@@ -5,6 +5,8 @@ export interface GitHubSource {
   url: string
   stable: boolean
   beta: boolean
+  isDefault?: boolean
+  automatic?: boolean | null
 }
 
 export interface SyncResult {
@@ -22,7 +24,7 @@ export interface SyncStatus {
   sources: string[]
   github: GitHubSource[]
   available: boolean
-  canRestore: boolean
+  preset?: { source: GitHubSource; automatic: boolean }
   running: boolean
   last: SyncResult | null
 }
