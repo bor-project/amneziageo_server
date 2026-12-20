@@ -1672,7 +1672,7 @@ export const en = {
   "configs.cpsProfile": "Signature packet profile",
   "configs.cpsOff": "Do not use",
   "configs.cpsCustom": "Custom",
-  "configs.cpsGenerating": "Generating QUIC…",
+  "configs.cpsGenerating": "Generating {profile}…",
   "configs.i1": "I1 (signature packet)",
   "configs.i2": "I2 (signature packet)",
   "configs.i3": "I3 (signature packet)",

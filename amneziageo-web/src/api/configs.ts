@@ -8,6 +8,15 @@ import { client } from "./client"
 import type { InboundAccess } from "./inboundAccess"
 import type { Holding } from "./firewall"
 
+export const cpsPresets = [
+  { id: "quic", label: "QUIC" },
+  { id: "stun", label: "STUN" },
+  { id: "sip", label: "SIP/UDP" },
+  { id: "dns", label: "DNS" },
+] as const
+
+type CpsPreset = typeof cpsPresets[number]["id"]
+
 export interface Obfuscation {
   jc: number
   jmin: number
@@ -25,7 +34,7 @@ export interface Obfuscation {
   i3: string | null
   i4: string | null
   i5: string | null
-  cpsProfile?: "quic" | "custom" | null
+  cpsProfile?: CpsPreset | "custom" | null
   headerProtectionKey: string
   contentPaddingAddition: string
   rekeyAfterTime: string
@@ -169,9 +178,9 @@ export function useKeyPair() {
   })
 }
 
-export function useQuicProfile(group: "configs" | "outbounds") {
+export function useCpsProfile(group: "configs" | "outbounds") {
   return useMutation({
-    mutationFn: async () => (await client.post<{ i1: string }>(`/${group}/cps/quic`)).data,
+    mutationFn: async (preset: CpsPreset) => (await client.post<{ i1: string }>(`/${group}/cps/${preset}`)).data,
   })
 }
 

@@ -12,7 +12,7 @@ import { span } from "@/address"
 import { complaint } from "@/api/auth"
 import { tunnelFault } from "@/api/tunnelAddressConflict"
 import { isPlainObfuscation, plainObfuscation } from "@/api/plainWireGuard"
-import { downedOf, failure, useConfigs, useFreshConfig, useImportConfig, useKeyPair, usePresharedKey, useQuicProfile } from "@/api/configs"
+import { downedOf, failure, useConfigs, useFreshConfig, useImportConfig, useKeyPair, usePresharedKey, useCpsProfile } from "@/api/configs"
 import type { ConfigDraft, Obfuscation } from "@/api/configs"
 import { useClients } from "@/api/clients"
 import { useOutbounds } from "@/api/outbounds"
@@ -94,7 +94,7 @@ export function ConfigForm({
   const claimed = [...usePathHolders({ config: self }), ...useSocketHolders({ config: self })]
   const [draft, setDraft] = useState(start)
   const [obfuscationRevision, setObfuscationRevision] = useState(0)
-  const profile = useQuicProfile("configs")
+  const profile = useCpsProfile("configs")
   const [amnezia, setAmnezia] = useState(!isPlainObfuscation(start.obfuscation))
   const fresh = useFreshConfig(!amnezia && isPlainObfuscation(draft.obfuscation), start.name)
   const applied = amnezia ? draft : {
