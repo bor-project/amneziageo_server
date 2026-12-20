@@ -58,7 +58,7 @@ export or its AmneziaGeo `vpn://` link. See [clients.md](clients.md).
 | `GET /api/configs/{id}` | `state:read` |
 | `GET /api/configs/draft?name=` | `interfaces:write` |
 | `POST /api/configs/keys` | `interfaces:write` |
-| `POST /api/configs/cps/quic` | `interfaces:write` |
+| `POST /api/configs/cps/{profile}` | `interfaces:write` |
 | `POST /api/configs/preshared` | `interfaces:write` |
 | `POST /api/configs/import` | `interfaces:write` |
 | `POST /api/configs` | `interfaces:write` |
@@ -111,12 +111,30 @@ setting leaves the kernel its own default, and the client takes the same lines t
 
 ## Signature packet profiles
 
-In **Obfuscation**, choose **Do not use** to clear the signature packets, **QUIC** to
-generate a QUIC Initial signature, or **Custom** to edit `I1` through `I5`.
-QUIC is selected by default for a fresh AmneziaWG interface. Existing and imported
+Open **Obfuscation → Signature packet profile** on an AmneziaWG interface or a linked
+AmneziaWG server. The selected profile controls the packets sent before a handshake.
+
+| Choice | Effect |
+|---|---|
+| **Do not use** | Clears `I1` through `I5`. |
+| **QUIC** | Generates a QUIC Initial signature. This is the default for new AmneziaWG interfaces. |
+| **STUN** | Uses a STUN Binding request signature. |
+| **SIP/UDP** | Uses a SIP OPTIONS signature with fresh transaction identifiers. |
+| **DNS** | Uses a DNS query signature. The DNS servers configured for the tunnel stay the same. |
+| **Custom** | Lets you edit `I1` through `I5` individually. |
+
+Each preset fills `I1` and clears `I2` through `I5`. DNS and STUN use a random-byte tag
+to generate a transaction ID each time the packet is sent. The packet goes to the VPN
+endpoint. No separate DNS, STUN or SIP service is required.
+
+If you switch from **Custom** to a preset and back before saving, the panel restores
+your manual entries. It also keeps the previous sequence if generation fails. Existing and imported
 configurations with packets and no saved profile open as **Custom** with their
-values. Choosing another profile does not change the remaining obfuscation
-settings, keys, or the tunnel MTU.
+values. Choosing a profile leaves the remaining obfuscation settings, keys and MTU
+unchanged.
+
+The API returns the `I1` description for `POST /api/configs/cps/{profile}`. Use
+`quic`, `stun`, `sip` or `dns` for `{profile}`. Save the interface to apply the choice.
 
 The QUIC profile emits a 1200-byte UDP datagram before the AmneziaWG handshake.
 It does not establish a QUIC session. Its size is separate from the MTU inside
@@ -142,10 +160,6 @@ New AWG endpoints show the engine's baseline settings explicitly: content paddin
 `120` seconds, rekey timeout `5` seconds, reject after `180` seconds, keepalive timeout `10` seconds,
 and `18` handshake attempts. These timings match the
 [pinned kernel defaults](https://github.com/bor-project/amneziawg-linux-kernel-module/blob/4569c4c67f3a57414969260cafbbd04694fbaae0/src/messages.h).
-The signature packet profile selector is available on AWG interfaces and linked
-AWG servers. Choose **Do not use** to clear I1 through I5, **QUIC** to generate
-a new I1, or **Custom** to edit the sequence. A failed generation request leaves
-the previous sequence intact.
 
 New AWG endpoints also generate a QUIC Initial CPS signature in `I1`, with fresh connection identifiers,
 ClientHello values and a `ya.ru` server name. Its static prefix carries the ClientHello; a random-byte

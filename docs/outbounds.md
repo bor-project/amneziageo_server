@@ -11,8 +11,11 @@ supported AmneziaWG settings. Review or edit the populated fields before saving.
 
 Select **Import a configuration** for a VPN tunnel. **Create invitation** and **Apply invitation** open
 separate forms for service exchange. The starting page determines which role is selected initially.
-The [signature packet profile](configs.md#signature-packet-profiles) controls I1 through I5 for AmneziaWG.
-Generating a QUIC profile for a linked server requires `POST /api/outbounds/cps/quic` and `routing:write`.
+In **Obfuscation**, the [signature packet profile](configs.md#signature-packet-profiles)
+controls `I1` through `I5` for AmneziaWG. Choose **QUIC**, **STUN**, **SIP/UDP** or **DNS** for a
+preset, **Custom** to edit the packets or **Do not use** to clear them.
+The API returns the `I1` description for `POST /api/outbounds/cps/{profile}`. Use
+`quic`, `stun`, `sip` or `dns` for `{profile}`. The request requires `routing:write`.
 
 ## Exchange between linked servers
 
@@ -408,7 +411,7 @@ without brackets in the panel, with the port in its own field. In a client confi
 | `GET /api/outbounds/{id}` | `state:read` |
 | `GET /api/outbounds/draft` | `routing:write` |
 | `POST /api/outbounds/keys` | `routing:write` |
-| `POST /api/outbounds/cps/quic` | `routing:write` |
+| `POST /api/outbounds/cps/{profile}` | `routing:write` |
 | `POST /api/outbounds/import` | `routing:write` |
 | `POST /api/outbounds` | `routing:write` |
 | `PUT /api/outbounds/{id}` | `routing:write` |

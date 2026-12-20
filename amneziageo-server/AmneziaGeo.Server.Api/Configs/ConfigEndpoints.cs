@@ -35,7 +35,7 @@ public static partial class ConfigEndpoints
         writing.MapGet("/draft", DraftAsync);
         writing.MapPost("/ipv6", Ipv6Async);
         writing.MapPost("/keys", Keys);
-        writing.MapPost("/cps/quic", QuicProfile);
+        writing.MapPost("/cps/{profile}", SignatureProfile);
         writing.MapPost("/preshared", Preshared);
         writing.MapPost("/import", Import);
         writing.MapPost("/", AddAsync).Recheck(ServiceChanges.Interface).NotifyPeers("amnezia", "subscriptions");
@@ -105,7 +105,11 @@ public static partial class ConfigEndpoints
         return Results.Ok(new KeyPairResponse(pair.PrivateKey, pair.PublicKey));
     }
 
-    internal static IResult QuicProfile() => Results.Ok(new { I1 = QuicSignature.Create() });
+    internal static IResult SignatureProfile(string profile)
+    {
+        var packet = CpsProfiles.Create(profile);
+        return packet is null ? Results.NotFound() : Results.Ok(new { I1 = packet });
+    }
 
     private static IResult Preshared() =>
         Results.Ok(new KeyResponse(Convert.ToBase64String(RandomNumberGenerator.GetBytes(Curve25519.KeySize))));

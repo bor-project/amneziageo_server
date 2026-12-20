@@ -1685,7 +1685,7 @@ export const ru: Dictionary = {
   "configs.cpsProfile": "Профиль сигнатурных пакетов",
   "configs.cpsOff": "Не использовать",
   "configs.cpsCustom": "Свой",
-  "configs.cpsGenerating": "Генерация QUIC…",
+  "configs.cpsGenerating": "Генерация {profile}…",
   "configs.i1": "I1 (сигнатурный пакет)",
   "configs.i2": "I2 (сигнатурный пакет)",
   "configs.i3": "I3 (сигнатурный пакет)",

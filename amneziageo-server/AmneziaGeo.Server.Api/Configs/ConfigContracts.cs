@@ -284,9 +284,9 @@ public static class ConfigAnswers
 
     internal static string? Profile(ObfuscationBody? body) => body?.CpsProfile switch
     {
-        QuicSignature.Profile when !string.IsNullOrWhiteSpace(body.I1)
+        string name when CpsProfiles.Matches(name, body.I1)
             && string.IsNullOrWhiteSpace(body.I2) && string.IsNullOrWhiteSpace(body.I3)
-            && string.IsNullOrWhiteSpace(body.I4) && string.IsNullOrWhiteSpace(body.I5) => QuicSignature.Profile,
+            && string.IsNullOrWhiteSpace(body.I4) && string.IsNullOrWhiteSpace(body.I5) => name,
         "custom" when !string.IsNullOrWhiteSpace(body.I1) || !string.IsNullOrWhiteSpace(body.I2)
             || !string.IsNullOrWhiteSpace(body.I3) || !string.IsNullOrWhiteSpace(body.I4)
             || !string.IsNullOrWhiteSpace(body.I5) => "custom",

@@ -8,7 +8,7 @@ import type { EditorNavigation } from "@/components/EditorExit"
 import { tunnelFault } from "@/api/tunnelAddressConflict"
 import type { Obfuscation } from "@/api/configs"
 import { draftOf, useImportOutbound, useOutboundKeys, useOutboundProxies, useOutbounds } from "@/api/outbounds"
-import { useConfigs, useQuicProfile } from "@/api/configs"
+import { useConfigs, useCpsProfile } from "@/api/configs"
 import { useBalancers } from "@/api/balancers"
 import { interfaceNameFault, interfaceNameValue } from "@/components/interfaceNames"
 import type { Outbound, OutboundDraft } from "@/api/outbounds"
@@ -57,7 +57,7 @@ export function OutboundForm({
   const balancers = useBalancers().data ?? []
   const [draft, setDraft] = useState(start)
   const [obfuscationRevision, setObfuscationRevision] = useState(0)
-  const profile = useQuicProfile("outbounds")
+  const profile = useCpsProfile("outbounds")
   const [catalog, setCatalog] = useState(start.proxyId != null)
   const proxies = useOutboundProxies(draft.host, draft.port, catalog && draft.kind === "ws")
   const proxy = proxies.data?.find((one) => one.id === draft.proxyId)
