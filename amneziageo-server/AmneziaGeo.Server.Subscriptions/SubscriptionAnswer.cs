@@ -4,18 +4,17 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using AmneziaGeo.Server.Api.Auth;
-using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Crypto;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Core.Tls;
-using AmneziaGeo.Server.Dal;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 
-namespace AmneziaGeo.Server.Api.Subscriptions;
+namespace AmneziaGeo.Server.Subscriptions;
 
 /// <summary>
 /// The configuration a device asks to hold.
@@ -141,6 +140,12 @@ public static class SubscriptionAnswer
         }
 
         var id = Asked(context.Request.Path, settings);
+        if (id is not null && settings.IsEnabled && HttpMethods.IsHead(context.Request.Method) && Named(context, settings.Domains))
+        {
+            await WatchAsync(context, id, settings, scopes).ConfigureAwait(false);
+            return;
+        }
+
         if (id is null || !HttpMethods.IsGet(context.Request.Method) || !Named(context, settings.Domains))
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -149,7 +154,7 @@ public static class SubscriptionAnswer
         }
 
         using var scope = scopes.CreateScope();
-        var feed = await scope.ServiceProvider.GetRequiredService<SubscriptionFeed>()
+        var feed = await scope.ServiceProvider.GetRequiredService<ISubscriptionSource>()
             .ReadAsync(id, context.Request.Host.Host, context.RequestAborted)
             .ConfigureAwait(false);
         if (feed is null)
@@ -159,14 +164,14 @@ public static class SubscriptionAnswer
             return;
         }
 
-        var headers = context.Response.Headers;
-        headers.CacheControl = "no-store";
-        headers.Vary = "Accept";
         var page = WantsPage(context.Request.Headers.Accept)
             ? scope.ServiceProvider.GetService<SubscriptionPage>()?.Text(View(feed, settings, id, context.Request.Host.Host)) ?? string.Empty
             : string.Empty;
         if (page.Length > 0)
         {
+            var headers = context.Response.Headers;
+            headers.CacheControl = "no-store";
+            headers.Vary = "Accept";
             headers.ContentSecurityPolicy = SubscriptionPage.Policy;
             headers.XContentTypeOptions = "nosniff";
             headers["Referrer-Policy"] = "no-referrer";
@@ -176,26 +181,95 @@ public static class SubscriptionAnswer
             return;
         }
 
-        headers.ETag = "\"" + Revision(feed.Body) + "\"";
-        headers["Subscription-Userinfo"] = feed.Usage;
-        headers["Profile-Update-Interval"] = settings.UpdateHours.ToString(CultureInfo.InvariantCulture);
+        await WriteNativeFeedAsync(context, feed.Body, settings, feed.Usage).ConfigureAwait(false);
+    }
+
+    private static async Task WatchAsync(
+        HttpContext context,
+        string id,
+        SubscriptionSettings settings,
+        IServiceScopeFactory scopes)
+    {
+        var changes = FindChanges(scopes);
+        if (changes is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        await changes.WatchAsync(context, ReadAsync).ConfigureAwait(false);
+
+        async Task<string?> ReadAsync(CancellationToken ct)
+        {
+            using var scope = scopes.CreateScope();
+            var source = scope.ServiceProvider.GetRequiredService<ISubscriptionSource>();
+            var host = context.Request.Host.Host;
+            return await source.RevisionAsync(id, host, settings, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static SubscriptionChanges? FindChanges(IServiceScopeFactory scopes)
+    {
+        using var scope = scopes.CreateScope();
+        return scope.ServiceProvider.GetService<SubscriptionChanges>();
+    }
+
+    internal static void WriteRevision(HttpContext context, string revision)
+    {
+        var headers = context.Response.Headers;
+        headers.ETag = "\"" + revision + "\"";
         headers[MarkHeader] = MarkFormat;
+        headers.Vary = "Accept";
+    }
+
+    /// <summary>
+    /// Writes a native subscription feed.
+    /// </summary>
+    public static Task WriteNativeFeedAsync(HttpContext context, string body, SubscriptionSettings settings, string? usage = null)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        var headers = context.Response.Headers;
+        headers.CacheControl = "no-store";
+        var revision = Revision(body);
+        WriteRevision(context, revision);
+        headers["Profile-Update-Interval"] = settings.UpdateHours.ToString(CultureInfo.InvariantCulture);
+        if (usage is not null)
+        {
+            headers["Subscription-Userinfo"] = usage;
+        }
+
         if (settings.Title.Length > 0)
         {
             headers["Profile-Title"] = ClientFeed.Title(settings.Title);
         }
 
         context.Response.ContentType = "text/plain; charset=utf-8";
-        await context.Response.WriteAsync(feed.Body, context.RequestAborted).ConfigureAwait(false);
+        return context.Response.WriteAsync(body, context.RequestAborted);
     }
 
-    // Writes the file of one configuration of a subscription, 404 when the subscription carries no such one.
+    /// <summary>
+    /// Serves a published configuration and its revision.
+    /// </summary>
+    public static Task WritePublishedConfigAsync(HttpContext context, SubscriptionSettings settings, IServiceScopeFactory scopes)
+    {
+        if (AskedConfig(context.Request.Path, settings) is not { } item)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return Task.CompletedTask;
+        }
+
+        return WriteConfigAsync(context, settings, scopes, item.Subscription, item.Config, includeRevision: true);
+    }
+
     private static async Task WriteConfigAsync(
         HttpContext context,
         SubscriptionSettings settings,
         IServiceScopeFactory scopes,
         string id,
-        string config)
+        string config,
+        bool includeRevision = false)
     {
         if (!HttpMethods.IsGet(context.Request.Method) || !Named(context, settings.Domains))
         {
@@ -205,10 +279,10 @@ public static class SubscriptionAnswer
         }
 
         using var scope = scopes.CreateScope();
-        var feed = await scope.ServiceProvider.GetRequiredService<SubscriptionFeed>()
+        var feed = await scope.ServiceProvider.GetRequiredService<ISubscriptionSource>()
             .ReadAsync(id, context.Request.Host.Host, context.RequestAborted)
             .ConfigureAwait(false);
-        var sheet = feed?.Sheets.FirstOrDefault(one => string.Equals(ConfigItems.Id(one.MemberId), config, StringComparison.Ordinal));
+        var sheet = feed?.Sheets.FirstOrDefault(one => string.Equals(one.MemberId.ToString(CultureInfo.InvariantCulture), config, StringComparison.Ordinal));
         if (sheet is null)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -216,12 +290,28 @@ public static class SubscriptionAnswer
             return;
         }
 
+        await WriteConfigLinkAsync(context, sheet.Link, includeRevision).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Writes a published configuration link.
+    /// </summary>
+    public static Task WriteConfigLinkAsync(HttpContext context, string link, bool includeRevision)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(link);
+
         var headers = context.Response.Headers;
         headers.CacheControl = "no-store";
         headers.Vary = "Accept";
         headers[MarkHeader] = MarkFormat;
+        if (includeRevision)
+        {
+            headers.ETag = "\"" + ConfigRevision(link) + "\"";
+        }
+
         context.Response.ContentType = "text/plain; charset=utf-8";
-        await context.Response.WriteAsync(sheet.Link, context.RequestAborted).ConfigureAwait(false);
+        return context.Response.WriteAsync(link, context.RequestAborted);
     }
 
     /// <summary>
@@ -306,6 +396,12 @@ public static class SubscriptionAnswer
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(body)))[..RevisionLength];
     }
 
+    /// <summary>
+    /// Returns the revision of a configuration link.
+    /// </summary>
+    public static string ConfigRevision(string link) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(link)));
+
     private static async Task HoldAsync(HttpContext context, SubscriptionSettings settings, IServiceScopeFactory scopes, string id)
     {
         var taking = HttpMethods.IsPost(context.Request.Method);
@@ -334,10 +430,9 @@ public static class SubscriptionAnswer
 
         using var scope = scopes.CreateScope();
         var services = scope.ServiceProvider;
-        var members = await services.GetRequiredService<ClientStore>()
-            .SubscribedAsync(id, context.RequestAborted)
-            .ConfigureAwait(false);
-        if (!members.Any(member => string.Equals(member.PublicKey, key, StringComparison.Ordinal)))
+        var allowed = await services.GetRequiredService<ISubscriptionSource>()
+            .HasKeyAsync(id, key, context.RequestAborted).ConfigureAwait(false);
+        if (!allowed)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
 
@@ -388,7 +483,7 @@ public static class SubscriptionAnswer
     {
         context.Response.StatusCode = StatusCodes.Status400BadRequest;
 
-        return context.Response.WriteAsJsonAsync(new Failure(code, message), context.RequestAborted);
+        return context.Response.WriteAsJsonAsync(new { error = code, message }, context.RequestAborted);
     }
 
     private static string Busy(HttpContext context) =>
@@ -400,7 +495,7 @@ public static class SubscriptionAnswer
     /// Returns the host a subscription address names: the first domain of the subscriptions, then of the panel, then
     /// the host given.
     /// </summary>
-    internal static string Name(SubscriptionSettings settings, PanelSettings panel, string host)
+    public static string Name(SubscriptionSettings settings, PanelSettings panel, string host)
     {
         if (settings.Domains.Count > 0)
         {

@@ -1,8 +1,9 @@
+import { FormValidation } from "@/components/FormValidation"
 import { Fragment, useContext, useEffect } from "react"
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { queryClient } from "@/api/queryClient"
 import { AppSign } from "@/components/AppMark"
-import { CrumbsHolder } from "@/components/Crumbs"
+import { CrumbsHolder } from "@/components/Crumbs.jsx"
 import { Held } from "@/components/crumbs"
 import { LanguagePicker } from "@/components/LanguagePicker"
 import { ThemeToggle } from "@/components/ThemeToggle"
@@ -66,7 +67,7 @@ export function Frame() {
 
         <main className="flex flex-1 flex-col p-5">
           <div className="page-fill mx-auto flex w-full max-w-[1240px] flex-1 flex-col">
-            <Outlet />
+            <FormValidation><Outlet /></FormValidation>
           </div>
         </main>
       </div>

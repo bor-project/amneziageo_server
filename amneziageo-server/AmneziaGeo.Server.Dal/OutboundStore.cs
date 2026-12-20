@@ -18,12 +18,13 @@ public enum OutboundOutcome
     NameTaken = 2,
     Unknown = 3,
     NoMark = 4,
+    AddressTaken = 5,
 }
 
 /// <summary>
 /// The outbound a command produced, and why it was refused.
 /// </summary>
-public sealed record OutboundResult(OutboundOutcome Outcome, string Code, string Message, OutboundConfig? Record)
+public sealed record OutboundResult(OutboundOutcome Outcome, string Code, string Message, OutboundConfig? Record, TunnelAddressConflict? AddressConflict = null)
 {
     /// <summary>
     /// Tells whether the command went through.
@@ -173,6 +174,11 @@ public sealed class OutboundStore
             return Refused(fault);
         }
 
+        if (await TunnelAddressConflicts.OutboundAsync(_db, full, null, ct).ConfigureAwait(false) is { } conflict)
+        {
+            return Conflict(conflict);
+        }
+
         var now = _time.GetUtcNow();
         var entity = new OutboundEntity { CreatedUtc = now, UpdatedUtc = now };
         Write(entity, full);
@@ -210,6 +216,11 @@ public sealed class OutboundStore
             return Refused(fault);
         }
 
+        if (await TunnelAddressConflicts.OutboundAsync(_db, full, Read(entity), ct).ConfigureAwait(false) is { } conflict)
+        {
+            return Conflict(conflict);
+        }
+
         var old = entity.Name;
         var now = _time.GetUtcNow();
         Write(entity, full);
@@ -223,7 +234,7 @@ public sealed class OutboundStore
     /// <summary>
     /// Turns an outbound on or off.
     /// </summary>
-    public async Task<OutboundResult> SwitchAsync(long id, bool on, CancellationToken ct)
+    public Task<OutboundResult> SwitchAsync(long id, bool on, CancellationToken ct) => _db.AloneAsync(async () =>
     {
         var entity = await _db.Outbounds.FirstOrDefaultAsync(outbound => outbound.Id == id, ct).ConfigureAwait(false);
         if (entity is null)
@@ -231,12 +242,18 @@ public sealed class OutboundStore
             return Missing(id);
         }
 
+        var held = Read(entity);
+        if (await TunnelAddressConflicts.OutboundAsync(_db, held with { IsEnabled = on }, held, ct).ConfigureAwait(false) is { } conflict)
+        {
+            return Conflict(conflict);
+        }
+
         entity.IsEnabled = on;
         entity.UpdatedUtc = _time.GetUtcNow();
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
 
         return OutboundResult.Done(await ResolveAsync(Read(entity), ct).ConfigureAwait(false));
-    }
+    }, ct);
 
     /// <summary>
     /// Removes an unused linked server.
@@ -363,6 +380,9 @@ public sealed class OutboundStore
 
     private static IPAddress? InterfaceAddress(string range) =>
         IPAddress.TryParse(range.Split('/')[0].Trim(), out var address) ? address : null;
+
+    private static OutboundResult Conflict(TunnelAddressConflict conflict) =>
+        new(OutboundOutcome.AddressTaken, TunnelAddressConflict.Error, conflict.Describe(), null, conflict);
 
     private static OutboundResult Refused(OutboundFault fault) =>
         OutboundResult.No(OutboundOutcome.Invalid, fault.Code, fault.Message);

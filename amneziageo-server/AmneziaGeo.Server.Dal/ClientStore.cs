@@ -28,7 +28,7 @@ public enum ClientOutcome
 /// <summary>
 /// The client a command produced, and why it was refused.
 /// </summary>
-public sealed record ClientResult(ClientOutcome Outcome, string Code, string Message, TunnelClient? Record)
+public sealed record ClientResult(ClientOutcome Outcome, string Code, string Message, TunnelClient? Record, TunnelAddressConflict? AddressConflict = null)
 {
     /// <summary>
     /// Tells whether the command went through.
@@ -55,7 +55,7 @@ public sealed record ClientBatch(IReadOnlyList<TunnelClient> Done, IReadOnlyList
 /// <summary>
 /// A client a command over many of them refused, and why.
 /// </summary>
-public sealed record ClientBatchFault(long Id, string Code, string Message);
+public sealed record ClientBatchFault(long Id, string Code, string Message, TunnelAddressConflict? AddressConflict = null);
 
 /// <summary>
 /// Adds, changes and removes the clients the panel holds.
@@ -156,7 +156,7 @@ public sealed class ClientStore
     }
 
     /// <summary>
-    /// Returns the addresses the clients of an endpoint already carry.
+    /// Lists reserved addresses for a client of an endpoint.
     /// </summary>
     public async Task<IReadOnlyList<string>> AddressesAsync(long configId, CancellationToken ct)
     {
@@ -166,8 +166,14 @@ public sealed class ClientStore
             .ToListAsync(ct)
             .ConfigureAwait(false);
 
-        return [.. found.SelectMany(Parts)];
+        return [.. found.SelectMany(Parts), .. await TunnelAddressConflicts.HeldAsync(_db, ct).ConfigureAwait(false)];
     }
+
+    /// <summary>
+    /// Lists the addresses reserved by linked servers.
+    /// </summary>
+    public Task<IReadOnlyList<string>> ReservedLinkedAddressesAsync(CancellationToken ct) =>
+        TunnelAddressConflicts.HeldAsync(_db, ct);
 
     /// <summary>
     /// Returns the wanted name, or the first name under it no client of the panel carries.
@@ -265,12 +271,18 @@ public sealed class ClientStore
     /// <summary>
     /// Turns a client on or off.
     /// </summary>
-    public async Task<ClientResult> SwitchAsync(long id, bool on, CancellationToken ct)
+    public Task<ClientResult> SwitchAsync(long id, bool on, CancellationToken ct) => InTurnAsync(async () =>
     {
         var entity = await _db.Clients.FirstOrDefaultAsync(client => client.Id == id, ct).ConfigureAwait(false);
         if (entity is null)
         {
             return Missing(id);
+        }
+
+        var held = Read(entity);
+        if (await TunnelAddressConflicts.ClientAsync(_db, held with { IsEnabled = on }, held, ct).ConfigureAwait(false) is { } conflict)
+        {
+            return Conflict(conflict);
         }
 
         var now = _time.GetUtcNow();
@@ -279,7 +291,7 @@ public sealed class ClientStore
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
 
         return ClientResult.Done(Read(entity));
-    }
+    }, ct);
 
     /// <summary>
     /// Removes a client.
@@ -294,6 +306,7 @@ public sealed class ClientStore
 
         var gone = Read(entity);
         await NameFollow.GoneAsync(_db, RuleSide.Clients, [entity.Name], _time.GetUtcNow(), ct).ConfigureAwait(false);
+        await InboundAccessData.ForgetAsync(_db, [id], ct).ConfigureAwait(false);
         _db.Clients.Remove(entity);
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
 
@@ -371,7 +384,7 @@ public sealed class ClientStore
             }
             else
             {
-                failed.Add(new ClientBatchFault(id, result.Code, result.Message));
+                failed.Add(new ClientBatchFault(id, result.Code, result.Message, result.AddressConflict));
             }
         }
 
@@ -414,7 +427,8 @@ public sealed class ClientStore
             {
                 return await write().ConfigureAwait(false);
             }
-            await using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct).ConfigureAwait(false);
+            var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct).ConfigureAwait(false);
+            await using var owned = transaction.ConfigureAwait(false);
             var result = await write().ConfigureAwait(false);
             if (result.IsOk)
             {
@@ -458,7 +472,7 @@ public sealed class ClientStore
                 return Changed();
             }
 
-            if (await Refusal(before, before.Id, fit: false, ct).ConfigureAwait(false) is { } refusal)
+            if (await Refusal(before, before.Id, fit: false, ct, moved).ConfigureAwait(false) is { } refusal)
             {
                 return refusal;
             }
@@ -489,6 +503,8 @@ public sealed class ClientStore
         var selected = Whole(draft) with
         {
             ConfigId = draft.ConfigId > 0 ? draft.ConfigId : entity.ConfigId,
+            InboundAccess = draft.InboundAccess ?? InboundAccessData.Read(entity.InboundAccessJson)
+                ?? InboundAccessPolicy.Upgrade(draft.Inbound, inherited: true),
             ProxyIds = replaceProxyIds ? draft.ProxyIds : previousProxies,
         };
         if (replaceProxyIds && await TransportProxyStore.CheckIdsAsync(_db, selected.ProxyIds, previousProxies, ct).ConfigureAwait(false) is { } proxyFault)
@@ -511,7 +527,7 @@ public sealed class ClientStore
         {
             return ClientResult.No(ClientOutcome.Invalid, fault.Code, fault.Message);
         }
-        if (await Refusal(wanted, id, fit: true, ct).ConfigureAwait(false) is { } refusal)
+        if (await Refusal(wanted, id, fit: true, ct, Read(entity)).ConfigureAwait(false) is { } refusal)
         {
             return refusal;
         }
@@ -577,7 +593,8 @@ public sealed class ClientStore
             return (draft, null);
         }
         var held = await _db.Clients.AsNoTracking().Where(one => one.ConfigId == draft.ConfigId && one.Id != id).Select(one => one.Address).ToArrayAsync(ct).ConfigureAwait(false);
-        var pick = ClientIpv6.Complete(Parts(ranges), draft.Address, held.SelectMany(Parts));
+        var reserved = await TunnelAddressConflicts.HeldAsync(_db, ct).ConfigureAwait(false);
+        var pick = ClientIpv6.Complete(Parts(ranges), draft.Address, held.SelectMany(Parts), reserved);
         return (draft with { Address = pick.Addresses }, pick.Fault);
     }
 
@@ -603,11 +620,16 @@ public sealed class ClientStore
         return ClientResult.Done(Read(entity));
     }
 
-    private async Task<ClientResult?> Refusal(TunnelClient draft, long id, bool fit, CancellationToken ct)
+    private async Task<ClientResult?> Refusal(TunnelClient draft, long id, bool fit, CancellationToken ct, TunnelClient? previous = null)
     {
         if (ClientRules.Check(draft) is { } fault)
         {
             return ClientResult.No(ClientOutcome.Invalid, fault.Code, fault.Message);
+        }
+
+        if (!await InboundAccessData.KnownAsync(_db, draft.InboundAccess, ct).ConfigureAwait(false))
+        {
+            return ClientResult.No(ClientOutcome.Invalid, "unknown-inbound-client", "an allowed client no longer exists");
         }
 
         var ranges = await _db.Configs.AsNoTracking()
@@ -670,8 +692,12 @@ public sealed class ClientStore
             }
         }
 
-        return null;
+        return await TunnelAddressConflicts.ClientAsync(_db, draft, previous, ct).ConfigureAwait(false) is { } conflict
+            ? Conflict(conflict) : null;
     }
+
+    private static ClientResult Conflict(TunnelAddressConflict conflict) =>
+        new(ClientOutcome.AddressTaken, TunnelAddressConflict.Error, conflict.Describe(), null, conflict);
 
     private Task<bool> KeyHeldAsync(string key, long id, CancellationToken ct) =>
         _db.Clients.AnyAsync(client => client.PublicKey == key && client.Id != id, ct);
@@ -705,6 +731,7 @@ public sealed class ClientStore
         Limits = TrafficLimitsData.Read(entity.LimitsJson),
         OverrideLimits = entity.OverrideLimits,
         Inbound = (ClientInbound)entity.Inbound,
+        InboundAccess = InboundAccessData.Read(entity.InboundAccessJson),
         Disconnect = entity.Disconnect,
         DisconnectRefused = entity.DisconnectRefused,
         CreatedUtc = entity.CreatedUtc,
@@ -729,11 +756,13 @@ public sealed class ClientStore
         entity.LimitsJson = TrafficLimitsData.Write(client.Limits);
         entity.OverrideLimits = client.OverrideLimits;
         entity.Inbound = (int)client.Inbound;
+        entity.InboundAccessJson = InboundAccessData.Write(client.InboundAccess);
         entity.Disconnect = client.Disconnect;
     }
 
     private static TunnelClient Whole(TunnelClient draft) => draft with
     {
+        InboundAccess = draft.InboundAccess ?? InboundAccessPolicy.Upgrade(draft.Inbound, inherited: true),
         Name = draft.Name.Trim(),
         PrivateKey = draft.PrivateKey.Trim(),
         PublicKey = Key(draft),
