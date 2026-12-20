@@ -110,7 +110,7 @@ public sealed class ClientReleaseTests : IDisposable
         var state = new ClientUpdateState { Current = settings, Store = store };
         var local = IPAddress.Parse("10.217.85.1");
 
-        await using var app = await PlainWireGuardApiTests.CreateAsync(bench, configureServices: services =>
+        await using var app = await PlainWireGuardApiTests.CreateAsync(bench, services: services =>
         {
             services.AddTunnelGate();
             services.AddSingleton(state);
