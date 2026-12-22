@@ -4,6 +4,7 @@ using AmneziaGeo.Server.Geo.Files;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
 namespace AmneziaGeo.Server.Dal;
@@ -42,10 +43,12 @@ public static class ServerDatabase
             .AddInterceptors(DatabaseOpening.Instance));
         services.AddSingleton(_ => new DatabaseVersion(path));
 
+        services.TryAddSingleton(options);
         services.AddIdentityCore<AppUser>(identity =>
             {
                 identity.User.AllowedUserNameCharacters = "abcdefghijklmnopqrstuvwxyz0123456789._-";
                 identity.User.RequireUniqueEmail = false;
+                identity.Tokens.PasswordResetTokenProvider = nameof(PasswordChangeTokens);
                 identity.Password.RequiredLength = options.MinimumPasswordLength;
                 identity.Password.RequireDigit = false;
                 identity.Password.RequireLowercase = false;
@@ -55,6 +58,7 @@ public static class ServerDatabase
                 identity.Lockout.MaxFailedAccessAttempts = options.FailedAttempts;
                 identity.Lockout.DefaultLockoutTimeSpan = options.LockDuration;
             })
+            .AddTokenProvider<PasswordChangeTokens>(nameof(PasswordChangeTokens))
             .AddRoles<AppRole>()
             .AddEntityFrameworkStores<AppDbContext>();
 
@@ -69,6 +73,7 @@ public static class ServerDatabase
         services.AddScoped<TrafficPeriodStore>();
         services.AddScoped<GeoStore>();
         services.AddScoped<OutboundStore>();
+        services.AddScoped<FederationStore>();
         services.AddScoped<RouteStore>();
         services.AddScoped<TrafficRuleStore>();
         services.AddScoped<BalanceStore>();

@@ -1,3 +1,4 @@
+import { OutboundRemove } from "@/pages/OutboundRemove"
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom"
 import {
   draftOf,
@@ -9,10 +10,11 @@ import {
   useProbeOutbound,
 } from "@/api/outbounds"
 import type { Outbound } from "@/api/outbounds"
+import { AdminDetails } from "@/components/AdminDetails"
+import { RequestProblem } from "@/components/RequestProblem"
 import { OutboundForm } from "@/components/OutboundForm"
-import { proxyLabel } from "@/components/LinkedProxy"
 import { ChannelState } from "@/components/RouteStates"
-import { connectionCaption, connectionsOf, connectionEdit } from "@/components/outboundConnections"
+import { connectionCaption, connectionsOf, connectionEdit, proxyLabel } from "@/components/outboundConnections"
 import { Part } from "@/components/fields"
 import { Glyph } from "@/components/Glyph"
 import { HeadActions } from "@/components/Section"
@@ -89,7 +91,6 @@ function NewOutbound({ parentId }: { parentId?: number }) {
 
 function HeldOutbound({ outboundId }: { outboundId: number }) {
   const t = useText()
-  const navigate = useNavigate()
   const list = useSpot("/routing/channels")
   const outbounds = useOutbounds()
   const change = useChangeOutbound()
@@ -134,6 +135,8 @@ function HeldOutbound({ outboundId }: { outboundId: number }) {
         </button>
       </HeadActions>}
 
+      {probe.isError && <div role="alert" className="text-sm text-alarm"><RequestProblem error={probe.error} /></div>}
+      {apply.isError && <div role="alert" className="text-sm text-alarm"><RequestProblem error={apply.error} /></div>}
       <OutboundForm
         key={`${held.id}:${revision}`}
         start={draftOf(held)}
@@ -154,7 +157,7 @@ function HeldOutbound({ outboundId }: { outboundId: number }) {
         }}
         onCancel={() => { change.reset(); restart() }}
         onClose={() => close({ outbound: held.name })}
-        onRemove={() => navigate(`/routing/channels/${held.id}/delete`)}
+        removal={(controls) => <OutboundRemove {...controls} held={held} back={back} />}
       />
     </div>
   )
@@ -186,7 +189,13 @@ function Connections({ root, all, checking, onCheck }: { root: Outbound; all: Ou
             {t(!one.compatible ? "outbounds.unsupportedProxy" : one.reached === null ? "outbounds.notChecked" : one.reached ? "outbounds.reached" : "outbounds.unreachable")}
           </span>}
       </div>)}
-      {root.discovery?.fault && <p className="text-sm text-muted">{t("outbounds.helloUnavailable")}</p>}
+      {root.isEnabled && (root.discovery?.fault || root.state?.fault) && (
+        <div role="alert" className="text-sm text-warn">
+          {root.state?.fault && <div>{t("outbounds.checkConnection")}</div>}
+          {root.discovery?.fault && <div>{t("outbounds.helloUnavailable")}</div>}
+          <AdminDetails text={t("outbounds.adminCheck", { id: root.id })} />
+        </div>
+      )}
     </div>
   </Part>
 }

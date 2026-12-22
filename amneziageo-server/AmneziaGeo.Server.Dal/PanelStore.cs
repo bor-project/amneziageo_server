@@ -91,6 +91,14 @@ public sealed class PanelStore
         return PanelResult.Done(Read(held));
     }
 
+    public async Task SetPrereleasesAsync(bool prereleases, CancellationToken ct)
+    {
+        await SeedAsync(PanelDefaults.Settings, ct).ConfigureAwait(false);
+        var held = await _db.Set<PanelEntity>().FirstAsync(row => row.Id == Row, ct).ConfigureAwait(false);
+        held.Prereleases = prereleases;
+        await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+    }
+
     /// <summary>
     /// Writes down the settings the panel started under when it holds none.
     /// </summary>
@@ -110,6 +118,12 @@ public sealed class PanelStore
 
         return _db.AloneAsync(() => WriteFreshAsync(fresh, ct), ct);
     }
+
+    /// <summary>
+    /// Checks whether the panel hosts the migrated components.
+    /// </summary>
+    public Task<bool> HasLocalComponentsAsync(CancellationToken ct) =>
+        _db.Panel.AnyAsync(row => row.Id == Row && row.LocalComponents, ct);
 
     // Writes down the fresh settings when the panel holds none, and returns the ones it holds.
     private async Task<PanelSettings> WriteFreshAsync(Func<PanelSettings> fresh, CancellationToken ct)

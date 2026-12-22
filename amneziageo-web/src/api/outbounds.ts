@@ -1,3 +1,4 @@
+import { recheckDns } from "./dns"
 import type { RouteLink } from "./routingEntries"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
@@ -107,8 +108,19 @@ export interface OutboundDraft {
   ruleLinks?: RouteLink[]
 }
 
-export function useOutbounds() {
+export type TunnelSummary = Pick<Outbound, "id" | "name" | "kind" | "isEnabled" | "probe" | "state">
+
+export function useTunnelSummaries() {
   return useQuery({
+    queryKey: ["outbounds", "inventory"],
+    queryFn: async ({ signal }) => (await client.get<TunnelSummary[]>("/components/tunnels", { signal })).data,
+    refetchInterval: 15000,
+  })
+}
+
+export function useOutbounds(enabled = true) {
+  return useQuery({
+    enabled,
     queryKey: ["outbounds"],
     queryFn: async () => (await client.get<Outbound[]>("/outbounds")).data,
     refetchInterval: 15000,
@@ -214,10 +226,10 @@ function useRefreshing<TArgs, TResult>(call: (args: TArgs) => Promise<TResult>) 
   return useMutation({
     mutationFn: call,
     onSuccess: async () => {
+      recheckDns(queryClient)
       await queryClient.invalidateQueries({ queryKey: ["outbounds"] })
       await queryClient.invalidateQueries({ queryKey: ["balancers"] })
       await queryClient.invalidateQueries({ queryKey: ["routing-entries"] })
-      await queryClient.invalidateQueries({ queryKey: ["dns-conflicts"] })
     },
   })
 }

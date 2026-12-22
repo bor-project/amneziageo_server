@@ -1,11 +1,14 @@
+import { FieldError, ValidationMessage } from "@/components/FormValidation"
+import { FormFooter } from "@/components/FormFooter"
+import type { Removal } from "@/components/FormFooter"
 import { useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
-import { complaint } from "@/api/auth"
+import { tunnelFault } from "@/api/tunnelAddressConflict"
 import type { Obfuscation } from "@/api/configs"
 import { draftOf, useImportOutbound, useOutboundKeys, useOutboundProxies, useOutbounds } from "@/api/outbounds"
-import { useConfigs, useQuicProfile } from "@/api/configs"
+import { useConfigs, useCpsProfile } from "@/api/configs"
 import { useBalancers } from "@/api/balancers"
 import { interfaceNameFault, interfaceNameValue } from "@/components/interfaceNames"
 import type { Outbound, OutboundDraft } from "@/api/outbounds"
@@ -13,9 +16,8 @@ import { WayUse } from "@/components/Holders"
 import { ObfuscationFields } from "@/components/Obfuscation"
 import { headerProtectionMtu } from "@/components/headerProtection"
 import { Count, Flag, Line, ListLine, Part, Pick, Switch } from "@/components/fields"
-import { danger, field, footer, label, primary, secondary } from "@/components/styles"
+import { field, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
-import type { TextKey } from "@/i18n"
 import { same } from "@/store/draftSlice"
 
 export function OutboundForm({
@@ -28,7 +30,7 @@ export function OutboundForm({
   onApply,
   onCancel,
   onClose,
-  onRemove,
+  removal,
   connections,
   hasProxyToken = false,
 }: {
@@ -41,7 +43,7 @@ export function OutboundForm({
   onApply: (draft: OutboundDraft, leave: EditorNavigation) => Promise<Outbound>
   onCancel: () => void
   onClose: () => void
-  onRemove?: () => void
+  removal?: Removal
   connections?: ReactNode
   hasProxyToken?: boolean
 }) {
@@ -55,7 +57,7 @@ export function OutboundForm({
   const balancers = useBalancers().data ?? []
   const [draft, setDraft] = useState(start)
   const [obfuscationRevision, setObfuscationRevision] = useState(0)
-  const profile = useQuicProfile("outbounds")
+  const profile = useCpsProfile("outbounds")
   const [catalog, setCatalog] = useState(start.proxyId != null)
   const proxies = useOutboundProxies(draft.host, draft.port, catalog && draft.kind === "ws")
   const proxy = proxies.data?.find((one) => one.id === draft.proxyId)
@@ -191,8 +193,8 @@ export function OutboundForm({
               {t("outbounds.apply")}
             </button>
           </div>
-          {fileFailed && <div className="text-sm text-alarm sm:col-span-2" role="alert">{t("outbounds.configFileError")}</div>}
-          {read.error != null && <div className="text-sm text-alarm sm:col-span-2" role="alert">{t(complaint(read.error) as TextKey)}</div>}
+          {fileFailed && <div className="text-sm text-alarm sm:col-span-2" role="alert"><ValidationMessage>{t("outbounds.configFileError")}</ValidationMessage></div>}
+          {read.error != null && <div className="text-sm text-alarm sm:col-span-2" role="alert"><ValidationMessage>{tunnelFault(t, read.error)}</ValidationMessage></div>}
         </Part>
       )}
       <Part title={t("outbounds.settings")}>
@@ -275,11 +277,13 @@ export function OutboundForm({
                 {draft.proxyId != null && proxy === undefined && <option value={draft.proxyId} disabled>#{draft.proxyId}</option>}
                 {(proxies.data ?? []).map((one) => <option key={one.id} value={one.id}>{one.name} · {one.host}:{one.port}</option>)}
               </Pick>
+              {proxyMissing && !proxies.isPending && proxy === undefined && <FieldError>{t("validation.proxy")}</FieldError>}
               {draft.proxyId != null && <div className="sm:col-span-2">
                 <label className={label} htmlFor="outbound-proxy-token">{t("outbounds.proxyToken")}</label>
                 <input id="outbound-proxy-token" type="password" autoComplete="new-password"
                   value={draft.proxyToken ?? ""} placeholder={tokenKept ? t("outbounds.proxyTokenKept") : undefined}
                   onChange={(event) => put({ proxyToken: event.target.value })} className={field} />
+                {proxyMissing && proxy && <FieldError>{t("validation.proxyToken")}</FieldError>}
               </div>}
             </> : <Line id="outbound-proxy" caption={t("outbounds.proxyUrl")} value={draft.proxy}
               onChange={(value) => put({ proxy: value })} />}
@@ -357,17 +361,7 @@ export function OutboundForm({
         </Part>
       )}
 
-
-      {error !== null && error !== undefined && (
-        <div className="text-sm text-alarm">{t(complaint(error) as TextKey)}</div>
-      )}
-
-      <div className={footer}>
-        {onRemove !== undefined && (
-          <button type="button" onClick={onRemove} className={`mr-auto ${danger}`}>
-            {t("outbounds.remove")}
-          </button>
-        )}
+      <FormFooter removal={removal} leave={leave} busy={pending || reading} message={error != null ? tunnelFault(t, error) : undefined}>
         <button type="button" onClick={onCancel} disabled={(!edited && text.length === 0) || pending || reading} className={secondary}>
           {t("outbounds.cancel")}
         </button>
@@ -379,7 +373,7 @@ export function OutboundForm({
         >
           {pending ? t("outbounds.busy") : t("outbounds.save")}
         </button>
-      </div>
+      </FormFooter>
       {prompt}
     </div>
   )

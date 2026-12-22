@@ -130,6 +130,7 @@ internal sealed class LegacyDatabase : IAsyncDisposable
     {
         await Db.DisposeAsync().ConfigureAwait(false);
         await _connection.DisposeAsync().ConfigureAwait(false);
+        Pools.Clear(DatabasePath);
         foreach (var suffix in new[] { string.Empty, "-wal", "-shm" })
         {
             var file = DatabasePath + suffix;

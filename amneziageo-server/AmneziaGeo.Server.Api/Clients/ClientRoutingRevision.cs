@@ -1,0 +1,96 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using AmneziaGeo.Server.Awg.Client;
+using AmneziaGeo.Server.Awg.Config;
+using AmneziaGeo.Server.Routing.Route;
+using AmneziaGeo.Server.Routing.Outbound;
+using AmneziaGeo.Server.Routing.Template;
+
+namespace AmneziaGeo.Server.Api.Clients;
+
+public sealed class ClientRoutingRevision
+{
+    private readonly (RouteRule Rule, string Revision)[] _legs;
+    private readonly IReadOnlyDictionary<long, string> _templates;
+    private readonly string _resolver;
+
+    /// <summary>
+    /// ctor
+    /// </summary>
+    public ClientRoutingRevision(RoutePlan plan, IReadOnlyList<ClientTemplate> templates, IReadOnlyList<RoutingPreset> presets)
+    {
+        _resolver = Hash(new { plan.Dns.IsEnabled, plan.Dns.Port, plan.Dns.Listen, plan.Dns.FilesMode, plan.Dns.FilesDns, plan.HostDns });
+        _legs = plan.Legs.Where(leg => leg.Rule.IsEnabled).Select(leg => (leg.Rule, Leg(leg, plan.Ways))).ToArray();
+        var lists = presets.ToDictionary(preset => preset.Id, preset => Hash(new
+        {
+            preset.Uid, preset.Name, preset.Proxy, preset.Direct, preset.Block, preset.AllUdp, preset.Full,
+            preset.IsDefault, preset.ReadOnly,
+        }));
+        _templates = templates.ToDictionary(template => template.Id, template => Hash(new
+        {
+            template.Entries,
+            AllowedIps = template.AllowedIps.Order(StringComparer.Ordinal),
+            template.Dns,
+            template.DnsMode,
+            template.StandIns,
+            template.RoutingDns,
+            template.PresetsOnly,
+            Presets = template.Presets.Select(id => lists.GetValueOrDefault(id)),
+        }));
+    }
+
+    public string Of(TunnelClient client, ServerConfig endpoint) => Hash(new
+    {
+        client.Address,
+        client.Dns,
+        client.DnsMode,
+        Interface = new { endpoint.Name, endpoint.Address, endpoint.Host, endpoint.ListenPort, endpoint.ServicesPort, endpoint.Dns, endpoint.AllowedIps },
+        Template = _templates.GetValueOrDefault(client.TemplateId ?? 0),
+        Resolver = _resolver,
+        Rules = _legs.Where(item => Applies(item.Rule, client, endpoint)).Select(item => item.Revision),
+    });
+
+    private static bool Applies(RouteRule rule, TunnelClient client, ServerConfig endpoint) =>
+        (rule.Clients.Count == 0 || rule.Clients.Contains(client.Name, StringComparer.OrdinalIgnoreCase))
+        && (rule.Inbounds.Count == 0 || rule.Inbounds.Contains(endpoint.Name, StringComparer.Ordinal));
+
+    private static string Leg(RouteLeg leg, RouteWays ways)
+    {
+        var rule = leg.Rule;
+        var name = rule.Outbound.Trim();
+        var group = rule.Action == RouteAction.Out && ways.Outbound(name) is null ? ways.Balancer(name) : null;
+        var members = rule.Action == RouteAction.Out ? group?.Members ?? [name] : [];
+        var paths = members.Select(ways.Outbound).OfType<OutboundConfig>();
+        return Hash(new
+        {
+            rule.Action,
+            rule.Outbound,
+            rule.ProxyChoice,
+            rule.Protocol,
+            rule.Ports,
+            rule.SourcePorts,
+            rule.Targets,
+            rule.Dns,
+            DnsMembers = rule.DnsMembers.OrderBy(pair => pair.Key, StringComparer.Ordinal),
+            Criteria = rule.Criteria.Select(criterion => new
+            {
+                criterion.DefaultKey, criterion.Targets, criterion.DnsMode, criterion.Dns,
+                Members = criterion.DnsMembers.OrderBy(pair => pair.Key, StringComparer.Ordinal),
+            }),
+            IPv4 = leg.Cidrs4.Order(StringComparer.Ordinal),
+            IPv6 = leg.Cidrs6.Order(StringComparer.Ordinal),
+            Domains = leg.Domains.OrderBy(domain => domain.Kind).ThenBy(domain => domain.Value, StringComparer.Ordinal),
+            Group = group is null ? null : new
+            {
+                group.IsEnabled, group.Strategy, group.Members, group.Dns,
+                Proxies = group.ProxyChoices.OrderBy(pair => pair.Key, StringComparer.Ordinal),
+            },
+            Paths = paths.Select(path => new
+            {
+                path.Name, path.IsEnabled, path.Kind, path.Host, path.Port, path.Address, path.Dns, path.ClosePrivate,
+            }),
+        });
+    }
+
+    private static string Hash<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
+}
