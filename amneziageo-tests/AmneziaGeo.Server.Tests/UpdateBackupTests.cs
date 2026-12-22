@@ -19,7 +19,10 @@ public sealed class UpdateBackupTests : IDisposable
     {
         var old = Copy("20261130-140506-database.a12345", "native:releases/prior");
         var recent = Copy("20261201-140506-database.b12345", "native:releases/present");
-        UpdateBackups.MarkInstalled(recent, "2.0.1.0", "2.0.2.0");
+        var created = new DateTimeOffset(2026, 12, 1, 14, 5, 6, TimeSpan.Zero);
+        var installed = new DateTimeOffset(2026, 12, 1, 14, 9, 0, TimeSpan.Zero);
+        var metadata = Path.Combine(recent, "update.json");
+        File.WriteAllText(metadata, """{"installedAt":"2026-12-01T14:09:00Z","from":"2.0.1.0","to":"2.0.2.0"}""");
         var oldSize = new DirectoryInfo(old).GetFiles().Sum(file => file.Length);
         File.WriteAllText(Path.Combine(recent, "server.db-wal"), "wal");
         var other = Path.Combine(_data.FullName, "backup", "20261204-000000-by-hand");
@@ -30,12 +33,16 @@ public sealed class UpdateBackupTests : IDisposable
         Assert.Collection(copies, copy =>
         {
             Assert.Equal(Path.GetFileName(recent), copy.Id);
+            Assert.Equal(created, copy.CreatedAt);
+            Assert.Equal(installed, copy.InstalledAt);
             Assert.Equal("2.0.1.0", copy.From);
             Assert.Equal("2.0.2.0", copy.To);
             Assert.Equal(new DirectoryInfo(recent).GetFiles().Sum(file => file.Length), copy.Bytes);
         }, copy =>
         {
-            Assert.Equal(new DateTimeOffset(2026, 11, 30, 14, 5, 6, TimeSpan.Zero), copy.InstalledAt);
+            var previous = new DateTimeOffset(2026, 11, 30, 14, 5, 6, TimeSpan.Zero);
+            Assert.Equal(previous, copy.CreatedAt);
+            Assert.Equal(previous, copy.InstalledAt);
             Assert.Null(copy.From);
             Assert.Equal("prior", UpdateBackups.PackageRelease(copy));
             Assert.Null(copy.To);
@@ -145,6 +152,7 @@ public sealed class UpdateBackupTests : IDisposable
     {
         var path = Copy("20261130-140506-database.a12345", "native:releases/prior");
         var second = Copy("20261201-140506-database.b12345", "native:releases/prior");
+        UpdateBackups.MarkInstalled(second, "2.0.2.18", "2.0.3.1");
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
@@ -177,7 +185,13 @@ public sealed class UpdateBackupTests : IDisposable
                 var response = await listing.Content.ReadFromJsonAsync<UpdateBackupsResponse>().ConfigureAwait(false);
                 Assert.Equal(2, response?.Items.Count);
                 Assert.False(response?.Busy);
-                Assert.All(response!.Items, item => Assert.False(item.CanRollback));
+                var items = response!.Items;
+                var created = new DateTimeOffset(2026, 12, 1, 14, 5, 6, TimeSpan.Zero);
+                Assert.Equal(created, items[0].CreatedAt);
+                Assert.Equal("2.0.2.18", items[0].From);
+                Assert.Equal("2.0.3.1", items[0].To);
+                Assert.Null(items[1].From);
+                Assert.All(items, item => Assert.False(item.CanRollback));
             }
 
             var endpoint = backups + "/" + Path.GetFileName(path);
