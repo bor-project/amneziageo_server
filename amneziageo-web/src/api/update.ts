@@ -34,6 +34,7 @@ export interface UpdateState {
 
 export interface UpdateBackup {
   id: string
+  createdAt?: string
   installedAt: string | null
   from: string | null
   to: string | null
