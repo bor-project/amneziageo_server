@@ -70,16 +70,24 @@ public static partial class ClientEndpoints
         ClientSignals signals,
         CancellationToken ct)
     {
-        var endpoints = await configs.ListAsync(ct).ConfigureAwait(false);
-        var clients = config is null
-            ? await store.ListAsync(ct).ConfigureAwait(false)
-            : await store.ListAsync(config.Value, ct).ConfigureAwait(false);
+        var selected = config.HasValue ? await configs.FindAsync(config.Value, ct).ConfigureAwait(false) : null;
+        if (config.HasValue && selected is null)
+        {
+            var empty = Array.Empty<ClientResponse>();
+            return Results.Ok(empty);
+        }
+
+        var endpoints = selected is null ? await configs.ListAsync(ct).ConfigureAwait(false) : new[] { selected };
+        var clients = config.HasValue
+            ? await store.ListAsync(config.Value, ct).ConfigureAwait(false)
+            : await store.ListAsync(ct).ConfigureAwait(false);
+        var grouped = clients.GroupBy(client => client.ConfigId)
+            .ToDictionary(group => group.Key, group => group.ToArray());
         var secrets = Secrets(context);
         var answers = new List<ClientResponse>(clients.Count);
         foreach (var endpoint in endpoints)
         {
-            var mine = clients.Where(client => client.ConfigId == endpoint.Id).ToArray();
-            if (mine.Length == 0)
+            if (!grouped.TryGetValue(endpoint.Id, out var mine))
             {
                 continue;
             }
@@ -87,15 +95,13 @@ public static partial class ClientEndpoints
             var states = host.States(endpoint, mine);
             for (var index = 0; index < mine.Length; index++)
             {
-                answers.Add(Told(
-                    ClientAnswers.Client(
-                        mine[index],
-                        endpoint.Name,
-                        Seen(states[index], endpoint, mine[index], guard),
-                        secrets,
-                        guard.Cut(endpoint.Name, mine[index].PublicKey),
-                        ledger.Of(mine[index])),
-                    signals));
+                var client = mine[index];
+                var seen = Seen(states[index], endpoint, client, guard);
+                var cut = guard.Cut(endpoint.Name, client.PublicKey);
+                var traffic = ledger.Of(client);
+                var response = ClientAnswers.Client(client, endpoint.Name, seen, secrets, cut, traffic);
+                var announced = Told(response, signals);
+                answers.Add(announced);
             }
         }
 
@@ -804,10 +810,12 @@ public static partial class ClientEndpoints
         ClientSignals signals,
         CancellationToken ct)
     {
-        var held = new List<TunnelClient>(ids.Count);
-        foreach (var id in ids.Distinct())
+        var unique = ids.Distinct().ToArray();
+        var clients = await store.ByIdsAsync(unique, ct).ConfigureAwait(false);
+        var held = new List<TunnelClient>(clients.Count);
+        foreach (var id in unique)
         {
-            if (await store.FindAsync(id, ct).ConfigureAwait(false) is { IsEnabled: true } client)
+            if (clients.TryGetValue(id, out var client) && client.IsEnabled)
             {
                 held.Add(client);
             }
@@ -815,7 +823,8 @@ public static partial class ClientEndpoints
 
         if (held.Count > 0)
         {
-            await signals.SendAsync(held, await configs.ListAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+            var endpoints = await configs.ListAsync(ct).ConfigureAwait(false);
+            await signals.SendAsync(held, endpoints, ct).ConfigureAwait(false);
         }
     }
 

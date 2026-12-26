@@ -60,6 +60,31 @@ public sealed class DnsRoutingTests
         Assert.Equal(["8.8.8.8"], routes.Select("example.test", IPAddress.Parse("10.8.0.2")).Servers);
     }
 
+    [Theory]
+    [InlineData("10.8.0.0/24", "10.8.0.2/32", "10.8.0.2")]
+    [InlineData("2001:db8::/32", "2001:db8::2/128", "2001:db8::2")]
+    [InlineData("0.0.0.0/0", "10.8.0.2/32", "::ffff:10.8.0.2")]
+    public void OverlappingOriginsStayAmbiguousWhenThePlanChanges(string broad, string host, string ip)
+    {
+        var parent = IPNetwork.Parse(broad);
+        var exact = IPNetwork.Parse(host);
+        var address = IPAddress.Parse(ip);
+        var plan = Plan([Rule() with { Inbounds = ["awg1"] }, Rule("second", 2)]) with
+        {
+            DnsOrigins = [new DnsOrigin(parent, "awg1"), new DnsOrigin(exact, "awg1")],
+        };
+        using var routes = new DnsRoutes(() => plan);
+
+        var unique = routes.Select("example.test", address);
+        Assert.Equal(["9.9.9.9"], unique.Servers);
+
+        plan = plan with { DnsOrigins = [new DnsOrigin(parent, "awg1"), new DnsOrigin(exact, "awg2")] };
+        var ambiguous = routes.Select("example.test", address);
+        var explicitInterface = routes.Select("example.test", address, "awg1");
+        Assert.Equal(["8.8.8.8"], ambiguous.Servers);
+        Assert.Equal(["9.9.9.9"], explicitInterface.Servers);
+    }
+
     [Fact]
     public void ADirectEntryUsesItsRulesDnsThroughTheHost()
     {

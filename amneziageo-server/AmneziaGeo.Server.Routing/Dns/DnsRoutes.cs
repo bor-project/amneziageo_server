@@ -56,10 +56,7 @@ public sealed class DnsRoutes : IDnsUpstream, IDisposable
         var plan = _plan();
         if (string.IsNullOrEmpty(inbound))
         {
-            var origins = client is not null && plan is not null
-                ? plan.DnsOrigins.Where(origin => origin.Network.Contains(client)).Select(origin => origin.Inbound).Distinct(StringComparer.Ordinal).Take(2).ToArray()
-                : [];
-            inbound = origins.Length == 1 ? origins[0] : null;
+            inbound = client is null ? null : plan?.DnsOriginLookup.Find(client);
         }
 
         var selected = DnsRouting.Select(plan, name, client, inbound, Interlocked.Increment(ref _turn));

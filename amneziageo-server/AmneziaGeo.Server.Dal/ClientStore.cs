@@ -94,6 +94,20 @@ public sealed class ClientStore
     }
 
     /// <summary>
+    /// Returns client names and addresses for the connection log.
+    /// </summary>
+    public async Task<IReadOnlyList<(string Name, IReadOnlyList<string> Addresses)>> LogAddressesAsync(CancellationToken ct)
+    {
+        var found = await _db.Clients.AsNoTracking()
+            .OrderBy(client => client.ConfigId)
+            .ThenBy(client => client.Name)
+            .Select(client => new { client.Name, client.Address })
+            .ToListAsync(ct).ConfigureAwait(false);
+
+        return [.. found.Select(client => (client.Name, Parts(client.Address)))];
+    }
+
+    /// <summary>
     /// Returns the clients of one endpoint.
     /// </summary>
     public async Task<IReadOnlyList<TunnelClient>> ListAsync(long configId, CancellationToken ct)
@@ -125,6 +139,33 @@ public sealed class ClientStore
             .ConfigureAwait(false);
 
         return [.. found.Select(Read)];
+    }
+
+    /// <summary>
+    /// Checks whether a subscription carries a public key.
+    /// </summary>
+    public Task<bool> SubscriptionHasKeyAsync(string id, string publicKey, CancellationToken ct) =>
+        string.IsNullOrEmpty(id) ? Task.FromResult(false)
+            : _db.Clients.AnyAsync(client => client.SubscriptionId == id && client.PublicKey == publicKey, ct);
+
+    /// <summary>
+    /// Reads selected clients for a federation export.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<long, TunnelClient>> ByIdsAsync(IEnumerable<long> ids, CancellationToken ct)
+    {
+        var found = new Dictionary<long, TunnelClient>();
+        foreach (var batch in ids.Distinct().Chunk(128))
+        {
+            var rows = await _db.Clients.AsNoTracking().Where(client => batch.Contains(client.Id))
+                .ToListAsync(ct).ConfigureAwait(false);
+            foreach (var row in rows)
+            {
+                var client = Read(row);
+                found.Add(row.Id, client);
+            }
+        }
+
+        return found;
     }
 
     /// <summary>

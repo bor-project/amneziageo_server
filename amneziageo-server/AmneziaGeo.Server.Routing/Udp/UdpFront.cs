@@ -23,6 +23,7 @@ public sealed class UdpFront : IAsyncDisposable
     private readonly Func<IPAddress, IPAddress?>? _quicRelay;
     private readonly CancellationTokenSource _stop = new();
     private readonly ConcurrentDictionary<FlowKey, Flow> _flows = new();
+    private readonly ConcurrentDictionary<IPEndPoint, Flow> _relays = new();
     private readonly ConcurrentDictionary<uint, ConcurrentDictionary<string, long>> _indices = new();
     private readonly Task _receive;
     private readonly Task _sweep;
@@ -109,8 +110,13 @@ public sealed class UdpFront : IAsyncDisposable
     /// </summary>
     public IPEndPoint? Client(IPEndPoint relay)
     {
-        var client = _flows.Values.FirstOrDefault(one => one.Relay.Equals(relay))?.Client;
-        return client is null ? null : Copy(client);
+        if (!_relays.TryGetValue(relay, out var flow) || !_flows.TryGetValue(flow.Key, out var current)
+            || !ReferenceEquals(flow, current))
+        {
+            return null;
+        }
+
+        return Copy(flow.Client);
     }
 
     private async Task ReceiveAsync()
@@ -280,6 +286,7 @@ public sealed class UdpFront : IAsyncDisposable
             }
 
             var flow = new Flow(key, backend, socket, interfaceIndex);
+            _relays[flow.Relay] = flow;
             _flows[key] = flow;
             Interlocked.Increment(ref _revision);
             flow.Replies = RepliesAsync(flow);
@@ -370,6 +377,8 @@ public sealed class UdpFront : IAsyncDisposable
     {
         if (_flows.TryRemove(new KeyValuePair<FlowKey, Flow>(key, flow)))
         {
+            var relay = new KeyValuePair<IPEndPoint, Flow>(flow.Relay, flow);
+            _relays.TryRemove(relay);
             flow.Socket.Dispose();
             Interlocked.Increment(ref _revision);
         }

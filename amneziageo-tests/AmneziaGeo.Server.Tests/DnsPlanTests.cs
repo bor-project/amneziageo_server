@@ -64,6 +64,27 @@ public class DnsPlanTests
     }
 
     [Fact]
+    public void ReplacingAnAnswerAtCapacityKeepsTheOtherLiveAnswer()
+    {
+        var clock = new Clock(DateTimeOffset.UnixEpoch);
+        var cache = new DnsCache(2, clock);
+        var shortTtl = TimeSpan.FromSeconds(5);
+        var longTtl = TimeSpan.FromMinutes(5);
+        var elapsed = TimeSpan.FromSeconds(10);
+        var answer = DnsBuilder.Question(1, "same.test");
+        cache.Keep("same.test", DnsRecordType.A, answer, shortTtl, "one");
+        cache.Keep("same.test", DnsRecordType.A, answer, longTtl, "two");
+        cache.Keep("same.test", DnsRecordType.A, answer, longTtl, "one");
+        clock.Pass(elapsed);
+
+        var first = cache.Take("same.test", DnsRecordType.A, 2, "one");
+        var second = cache.Take("same.test", DnsRecordType.A, 3, "two");
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+        Assert.Equal(2, cache.Count);
+    }
+
+    [Fact]
     public void ANameFallsUnderTheRuleThatMatchesIt()
     {
         var names = DnsNames.Build(Plan(Rule("youtube.com")));

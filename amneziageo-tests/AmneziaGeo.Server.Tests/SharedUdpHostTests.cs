@@ -55,6 +55,30 @@ public sealed class SharedUdpHostTests
     }
 
     [Fact]
+    public async Task RemovingABackendForgetsItsRelayAddress()
+    {
+        await using var front = new UdpFront(0, NullLogger<UdpFront>.Instance);
+        var port = Free();
+        var backend = new UdpBackend("proxy", port);
+        var address = IPAddress.Parse("2001:db8::7");
+        var client = new IPEndPoint(address, 41234);
+        front.Configure([backend]);
+        var relay = front.Relay(backend.Id, client);
+        var resolved = front.Client(relay);
+        Assert.Equal(client, resolved);
+
+        front.Configure([]);
+        resolved = front.Client(relay);
+        Assert.Null(resolved);
+
+        front.Configure([backend]);
+        var nextClient = new IPEndPoint(IPAddress.Loopback, 41235);
+        var nextRelay = front.Relay(backend.Id, nextClient);
+        resolved = front.Client(nextRelay);
+        Assert.Equal(nextClient, resolved);
+    }
+
+    [Fact]
     public async Task StoppingVpnKeepsTheQuicBackendOfTheSharedPort()
     {
         var port = Free();
