@@ -115,7 +115,9 @@ public class StandInTests
 
         Assert.True(waiting);
         Assert.Equal(
-            $"delete element inet amneziageo_rt stand {{ {address} }}\nadd element inet amneziageo_rt stand {{ {address} timeout 604800s : 5.6.7.8 }}\n",
+            $"add element inet amneziageo_rt stand {{ {address} timeout 604800s : 1.2.3.4 }}\n"
+            + $"delete element inet amneziageo_rt stand {{ {address} }}\n"
+            + $"add element inet amneziageo_rt stand {{ {address} timeout 604800s : 5.6.7.8 }}\n",
             text);
     }
 
@@ -165,7 +167,10 @@ public class StandInTests
         Assert.Equal(1, gone);
         Assert.Equal(1, standIns.Count);
         Assert.Null(standIns.Real(old));
-        Assert.Empty(standIns.Changes());
+        var clearing = standIns.Changes();
+        var finished = standIns.Changes();
+        Assert.Contains($"delete element inet amneziageo_rt stand {{ {old} }}\n", clearing, StringComparison.Ordinal);
+        Assert.Empty(finished);
     }
 
     [Fact]

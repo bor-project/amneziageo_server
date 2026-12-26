@@ -273,25 +273,21 @@ public sealed class DnsStandIns
                 return string.Empty;
             }
 
-            foreach (var slot in _laid.Where(pair => pair.Value.Until <= now).Select(pair => pair.Key).ToArray())
-            {
-                _laid.Remove(slot);
-            }
-
             var wanted = Wanted(now);
             var gone = _laid
-                .Where(pair => !wanted.TryGetValue(pair.Key, out var target) || !target.Address.Equals(pair.Value.Address))
-                .Select(pair => pair.Key)
-                .ToHashSet();
+                .Where(pair => !wanted.TryGetValue(pair.Key, out var target) || target != pair.Value)
+                .ToArray();
             var added = wanted.Where(pair => !_laid.TryGetValue(pair.Key, out var target) || target != pair.Value).ToArray();
             var text = new StringBuilder();
             foreach (var batch in gone.Chunk(MaxBatch))
             {
+                AppendAdds(text, batch, now);
+                var addresses = batch.Select(pair => Address(pair.Key).ToString());
                 text.Append("delete element inet ").Append(RouteRuleset.TableName).Append(' ').Append(MapName);
-                text.Append(" { ").Append(string.Join(", ", batch.Select(slot => Address(slot).ToString()))).Append(" }\n");
-                foreach (var slot in batch)
+                text.Append(" { ").Append(string.Join(", ", addresses)).Append(" }\n");
+                foreach (var pair in batch)
                 {
-                    _laid.Remove(slot);
+                    _laid.Remove(pair.Key);
                 }
             }
 
@@ -320,13 +316,7 @@ public sealed class DnsStandIns
         var now = _time.GetUtcNow();
         foreach (var batch in elements.Chunk(MaxBatch))
         {
-            text.Append("add element inet ").Append(RouteRuleset.TableName).Append(' ').Append(MapName).Append(" { ");
-            text.Append(string.Join(", ", batch.Select(pair =>
-            {
-                var seconds = Math.Max(1, (int)Math.Ceiling((pair.Value.Until - now).TotalSeconds));
-
-                return $"{Address(pair.Key)} timeout {seconds}s : {pair.Value.Address}";
-            }))).Append(" }\n");
+            AppendAdds(text, batch, now);
             foreach (var pair in batch)
             {
                 _laid[pair.Key] = pair.Value;
@@ -334,6 +324,21 @@ public sealed class DnsStandIns
         }
 
         return text.ToString();
+    }
+
+    private static void AppendAdds(
+        StringBuilder text,
+        IReadOnlyList<KeyValuePair<uint, Target>> batch,
+        DateTimeOffset now)
+    {
+        var elements = batch.Select(pair =>
+        {
+            var seconds = Math.Max(1, (int)Math.Ceiling((pair.Value.Until - now).TotalSeconds));
+            var address = Address(pair.Key);
+            return $"{address} timeout {seconds}s : {pair.Value.Address}";
+        });
+        text.Append("add element inet ").Append(RouteRuleset.TableName).Append(' ').Append(MapName);
+        text.Append(" { ").Append(string.Join(", ", elements)).Append(" }\n");
     }
 
     private readonly record struct Target(IPAddress Address, DateTimeOffset Until);
