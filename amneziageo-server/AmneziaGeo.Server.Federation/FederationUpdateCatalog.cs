@@ -10,7 +10,11 @@ internal static class FederationUpdateCatalog
 {
     private const int ReleasesPerChannel = 8;
 
-    internal static FederationCatalogItem[] ReadReleases(ReleaseStore store, CancellationToken ct, bool forExchange = true)
+    internal static FederationCatalogItem[] ReadReleases(
+        ReleaseStore store,
+        CancellationToken ct,
+        bool forExchange = true,
+        ReleaseTag? minimum = null)
     {
         var directory = Path.Combine(store.Directory, ReleaseStore.Folder);
         if (!Directory.Exists(directory))
@@ -21,10 +25,12 @@ internal static class FederationUpdateCatalog
         var tags = Directory.EnumerateDirectories(directory)
             .Select(path => ReleaseTag.TryParse(Path.GetFileName(path), out var tag) ? tag : null)
             .OfType<ReleaseTag>()
+            .Where(tag => minimum is null || (tag.Channel == minimum.Channel && tag.CompareTo(minimum) >= 0))
             .Distinct()
             .OrderDescending()
             .ToArray();
-        var channels = ReleaseChannel.All.Select(channel => ReadChannel(store, ForChannel(channel), ct)).ToArray();
+        var channels = ReleaseChannel.All.Where(channel => minimum is null || channel == minimum.Channel)
+            .Select(channel => ReadChannel(store, ForChannel(channel), ct)).ToArray();
         if (!forExchange)
         {
             return [.. channels.SelectMany(items => items)];

@@ -66,6 +66,9 @@ public sealed class DnsHost : BackgroundService
     private readonly SemaphoreSlim _poke = new(0, 1);
 
     private readonly Dictionary<DnsWarmName, DnsWarmTry> _asked = new();
+    private DnsRoutes? _warmingRoutes;
+    private RoutePlan? _warmingPlan;
+    private IReadOnlyList<DnsWarmName> _warmNames = [];
 
     private DnsSettings _settings = DnsDefaults.Settings;
 
@@ -344,7 +347,6 @@ public sealed class DnsHost : BackgroundService
 
         _server = server;
         _routes = routes;
-        _asked.Clear();
         _state.Started([.. taken.Select(address => address.ToString())], _time.GetUtcNow());
         _logger.LogInformation(
             "the resolver answers on {Addresses} port {Port}",
@@ -364,9 +366,11 @@ public sealed class DnsHost : BackgroundService
     private async Task RestAsync(CancellationToken ct)
     {
         var now = _time.GetUtcNow();
+        var warmed = ReferenceEquals(_routes, _warmingRoutes) && ReferenceEquals(_plans.Held, _warmingPlan);
+        var next = warmed ? _warmAt : now;
         var rest = _routes is null
             ? Rest(_settings.NameLifetime)
-            : DnsPace.Rest(now, _warmAt, _saving, now + DnsSets.Sweep);
+            : DnsPace.Rest(now, next, _saving, now + DnsSets.Sweep);
         await Task.Delay(DnsPace.Least, _time, ct).ConfigureAwait(false);
         await _poke.WaitAsync(rest - DnsPace.Least, ct).ConfigureAwait(false);
     }
@@ -589,12 +593,30 @@ public sealed class DnsHost : BackgroundService
             return;
         }
 
-        var lifetime = _settings.NameLifetime;
-        var names = DnsWarm.Names(_plans.Held);
-        Forget(names);
-
         var asking = _time.GetUtcNow();
-        var wanted = names
+        var plan = _plans.Held;
+        if (!ReferenceEquals(routes, _warmingRoutes))
+        {
+            _asked.Clear();
+            _warmingRoutes = routes;
+            _warmAt = asking;
+        }
+
+        if (!ReferenceEquals(plan, _warmingPlan))
+        {
+            _warmNames = DnsWarm.Names(plan);
+            _warmingPlan = plan;
+            Forget(_warmNames);
+            _warmAt = WarmAt(_warmNames, asking);
+        }
+
+        if (_warmAt > asking)
+        {
+            return;
+        }
+
+        var lifetime = _settings.NameLifetime;
+        var wanted = _warmNames
             .Where(one => !_asked.TryGetValue(one, out var last) || last.Again <= asking)
             .OrderBy(one => _asked.TryGetValue(one, out var last) ? last.Again : DateTimeOffset.MinValue)
             .Take(WarmPerTick)
@@ -602,12 +624,17 @@ public sealed class DnsHost : BackgroundService
 
         if (wanted.Length == 0)
         {
-            _warmAt = WarmAt(names, asking);
+            _warmAt = WarmAt(_warmNames, asking);
 
             return;
         }
 
         var found = await DnsWarm.AskAsync(routes, wanted, ct, routes.ForRule, _time).ConfigureAwait(false);
+        if (!ReferenceEquals(routes, _routes) || !ReferenceEquals(plan, _plans.Held))
+        {
+            return;
+        }
+
         var now = _time.GetUtcNow();
         var answered = new Dictionary<DnsWarmName, TimeSpan>();
         foreach (var item in found)
@@ -632,7 +659,7 @@ public sealed class DnsHost : BackgroundService
                 : Missed(one, now, lifetime);
         }
 
-        _warmAt = WarmAt(names, now);
+        _warmAt = WarmAt(_warmNames, now);
     }
 
     // Returns when the next name falls due to be asked, now for a name never asked.
@@ -660,7 +687,7 @@ public sealed class DnsHost : BackgroundService
 
     private void Forget(IReadOnlyList<DnsWarmName> names)
     {
-        if (_asked.Count <= names.Count)
+        if (_asked.Count == 0)
         {
             return;
         }

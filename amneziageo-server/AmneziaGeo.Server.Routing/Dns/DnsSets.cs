@@ -235,7 +235,7 @@ public sealed class DnsSets
             {
                 await _network.FirewallAsync(ruleset + Write(kept) + stood, ct).ConfigureAwait(false);
             }
-            catch (HostNetworkException)
+            catch
             {
                 _standIns?.Spoil();
                 throw;
@@ -303,7 +303,7 @@ public sealed class DnsSets
         {
             await _network.FirewallAsync(text, ct).ConfigureAwait(false);
         }
-        catch (HostNetworkException)
+        catch
         {
             _standIns.Spoil();
             throw;

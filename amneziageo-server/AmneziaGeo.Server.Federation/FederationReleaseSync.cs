@@ -139,7 +139,7 @@ internal static class FederationReleaseSync
                 {
                     var latest = await catalogs(ct).ConfigureAwait(false);
                     if (await store.PublishMirrorAsync(tag, stage, files,
-                        () => StillNeeded(Plan(store, latest, ct)), ct).ConfigureAwait(false))
+                        () => StillNeeded(Plan(store, latest, ct, tag)), ct).ConfigureAwait(false))
                     {
                         downloaded += used.Count;
                         foreach (var (file, peer) in used)
@@ -153,7 +153,8 @@ internal static class FederationReleaseSync
 
                 async Task<Offer?> CurrentAsync()
                 {
-                    var current = Plan(store, await catalogs(ct).ConfigureAwait(false), ct);
+                    var live = await catalogs(ct).ConfigureAwait(false);
+                    var current = Plan(store, live, ct, tag);
                     return StillNeeded(current) ? current.Single(candidate => candidate.Item.Id == id) : null;
                 }
 
@@ -256,14 +257,19 @@ internal static class FederationReleaseSync
         return FederationCatalogContract.Valid([catalog]);
     }
 
-    private static Offer[] Plan(ReleaseStore store, FederationReleaseSource[] sources, CancellationToken ct)
+    private static Offer[] Plan(
+        ReleaseStore store,
+        FederationReleaseSource[] sources,
+        CancellationToken ct,
+        ReleaseTag? checking = null)
     {
-        var installed = ReadReleases(store, ct, forExchange: false).Select(InstallerOf).OfType<Installer>()
+        var installed = ReadReleases(store, ct, forExchange: false, minimum: checking).Select(InstallerOf).OfType<Installer>()
             .ToDictionary(item => item.Key);
         var groups = sources
             .Where(ValidSource)
             .SelectMany(source => source.Items.Select(InstallerOf).OfType<Installer>()
-                .Where(item => ReleaseSlots.Of(item.Tag.Version).Contains(item.Slot))
+                .Where(item => (checking is null || item.Tag.Channel == checking.Channel)
+                    && ReleaseSlots.Of(item.Tag.Version).Contains(item.Slot))
                 .Select(item => (source.ServerId, File: item)))
             .GroupBy(entry => entry.File.Key);
         var result = new List<Offer>();
