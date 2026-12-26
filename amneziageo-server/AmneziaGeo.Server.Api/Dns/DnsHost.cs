@@ -595,19 +595,18 @@ public sealed class DnsHost : BackgroundService
 
         var asking = _time.GetUtcNow();
         var plan = _plans.Held;
-        if (!ReferenceEquals(routes, _warmingRoutes))
-        {
-            _asked.Clear();
-            _warmingRoutes = routes;
-            _warmAt = asking;
-        }
-
-        if (!ReferenceEquals(plan, _warmingPlan))
+        var planChanged = !ReferenceEquals(plan, _warmingPlan);
+        if (planChanged)
         {
             _warmNames = DnsWarm.Names(plan);
             _warmingPlan = plan;
-            Forget(_warmNames);
-            _warmAt = WarmAt(_warmNames, asking);
+        }
+
+        if (planChanged || !ReferenceEquals(routes, _warmingRoutes))
+        {
+            _asked.Clear();
+            _warmingRoutes = routes;
+            _warmAt = _warmNames.Count == 0 ? DateTimeOffset.MaxValue : asking;
         }
 
         if (_warmAt > asking)
@@ -683,20 +682,6 @@ public sealed class DnsHost : BackgroundService
         var misses = (_asked.TryGetValue(name, out var last) ? last.Misses : 0) + 1;
 
         return new DnsWarmTry(now + DnsWarm.Again(misses, lifetime), misses);
-    }
-
-    private void Forget(IReadOnlyList<DnsWarmName> names)
-    {
-        if (_asked.Count == 0)
-        {
-            return;
-        }
-
-        var held = names.ToHashSet();
-        foreach (var gone in _asked.Keys.Where(name => !held.Contains(name)).ToArray())
-        {
-            _asked.Remove(gone);
-        }
     }
 
     private async Task FlushAsync(CancellationToken ct)
