@@ -277,7 +277,7 @@ public sealed class JournalRecords
         var connection = readOnly
             ? new SqliteConnection(new SqliteConnectionStringBuilder(_connection) { Mode = SqliteOpenMode.ReadOnly }.ToString())
             : new SqliteConnection(_connection);
-        DatabaseOpening.Open(connection);
+        connection.Open();
 
         return connection;
     }
