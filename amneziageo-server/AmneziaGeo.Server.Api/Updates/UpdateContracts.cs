@@ -58,6 +58,7 @@ internal sealed record UpdateBackupsResponse(IReadOnlyList<UpdateBackupResponse>
 
 internal sealed record UpdateBackupResponse(
     string Id,
+    DateTimeOffset CreatedAt,
     DateTimeOffset InstalledAt,
     string? From,
     string? To,

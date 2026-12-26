@@ -72,6 +72,11 @@ public sealed class BalanceStore
     }
 
     /// <summary>
+    /// Checks whether the panel holds any balancers.
+    /// </summary>
+    public Task<bool> AnyAsync(CancellationToken ct) => _db.Balancers.AnyAsync(ct);
+
+    /// <summary>
     /// Returns one balancer, or null when the panel holds none under the number.
     /// </summary>
     public async Task<Balancer?> FindAsync(long id, CancellationToken ct)

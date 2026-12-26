@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
 using AmneziaGeo.Server.Awg.Client;
@@ -10,7 +11,9 @@ namespace AmneziaGeo.Server.Api.Clients;
 
 public sealed class ClientRoutingRevision
 {
-    private readonly (RouteRule Rule, string Revision)[] _legs;
+    private readonly (HashSet<string>? Inbounds, bool Common, string Revision)[] _legs;
+    private readonly Dictionary<string, int[]> _personal;
+    private readonly ConcurrentDictionary<(string Interface, int[] Personal), string[]> _applies = new();
     private readonly IReadOnlyDictionary<long, string> _templates;
     private readonly string _resolver;
 
@@ -20,7 +23,13 @@ public sealed class ClientRoutingRevision
     public ClientRoutingRevision(RoutePlan plan, IReadOnlyList<ClientTemplate> templates, IReadOnlyList<RoutingPreset> presets)
     {
         _resolver = Hash(new { plan.Dns.IsEnabled, plan.Dns.Port, plan.Dns.Listen, plan.Dns.FilesMode, plan.Dns.FilesDns, plan.HostDns });
-        _legs = plan.Legs.Where(leg => leg.Rule.IsEnabled).Select(leg => (leg.Rule, Leg(leg, plan.Ways))).ToArray();
+        var active = plan.Legs.Where(leg => leg.Rule.IsEnabled).ToArray();
+        _legs = active.Select(leg =>
+        {
+            var inbounds = leg.Rule.Inbounds.Count == 0 ? null : leg.Rule.Inbounds.ToHashSet(StringComparer.Ordinal);
+            return (inbounds, leg.Rule.Clients.Count == 0, Leg(leg, plan.Ways));
+        }).ToArray();
+        _personal = Personal(active);
         var lists = presets.ToDictionary(preset => preset.Id, preset => Hash(new
         {
             preset.Uid, preset.Name, preset.Proxy, preset.Direct, preset.Block, preset.AllUdp, preset.Full,
@@ -47,12 +56,59 @@ public sealed class ClientRoutingRevision
         Interface = new { endpoint.Name, endpoint.Address, endpoint.Host, endpoint.ListenPort, endpoint.ServicesPort, endpoint.Dns, endpoint.AllowedIps },
         Template = _templates.GetValueOrDefault(client.TemplateId ?? 0),
         Resolver = _resolver,
-        Rules = _legs.Where(item => Applies(item.Rule, client, endpoint)).Select(item => item.Revision),
+        Rules = Rules(client.Name, endpoint.Name),
     });
 
-    private static bool Applies(RouteRule rule, TunnelClient client, ServerConfig endpoint) =>
-        (rule.Clients.Count == 0 || rule.Clients.Contains(client.Name, StringComparer.OrdinalIgnoreCase))
-        && (rule.Inbounds.Count == 0 || rule.Inbounds.Contains(endpoint.Name, StringComparer.Ordinal));
+    private string[] Rules(string client, string inbound)
+    {
+        var personal = _personal.GetValueOrDefault(client) ?? Array.Empty<int>();
+        return _applies.GetOrAdd((inbound, personal), static (key, legs) =>
+        {
+            var revisions = new List<string>();
+            for (var index = 0; index < legs.Length; index++)
+            {
+                var (inbounds, common, revision) = legs[index];
+                if ((common || Array.BinarySearch(key.Personal, index) >= 0)
+                    && (inbounds is null || inbounds.Contains(key.Interface)))
+                {
+                    revisions.Add(revision);
+                }
+            }
+
+            return [.. revisions];
+        }, _legs);
+    }
+
+    private static Dictionary<string, int[]> Personal(IReadOnlyList<RouteLeg> legs)
+    {
+        var positions = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < legs.Count; index++)
+        {
+            foreach (var name in legs[index].Rule.Clients.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (!positions.TryGetValue(name, out var named))
+                {
+                    named = [];
+                    positions.Add(name, named);
+                }
+
+                named.Add(index);
+            }
+        }
+
+        var groups = new Dictionary<string, int[]>(StringComparer.Ordinal);
+        return positions.ToDictionary(pair => pair.Key, pair =>
+        {
+            var key = string.Join(",", pair.Value);
+            if (!groups.TryGetValue(key, out var ordered))
+            {
+                ordered = pair.Value.ToArray();
+                groups.Add(key, ordered);
+            }
+
+            return ordered;
+        }, StringComparer.OrdinalIgnoreCase);
+    }
 
     private static string Leg(RouteLeg leg, RouteWays ways)
     {

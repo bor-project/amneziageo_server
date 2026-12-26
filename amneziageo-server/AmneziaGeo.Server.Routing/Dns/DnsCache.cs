@@ -9,6 +9,13 @@ namespace AmneziaGeo.Server.Routing.Dns;
 public sealed class DnsCache
 {
     private readonly ConcurrentDictionary<string, Held> _held = new(StringComparer.Ordinal);
+    private readonly Lock _updates = new();
+    private readonly SortedSet<(DateTimeOffset Until, string Key)> _deadlines = new(
+        Comparer<(DateTimeOffset Until, string Key)>.Create(static (left, right) =>
+        {
+            var order = left.Until.CompareTo(right.Until);
+            return order != 0 ? order : StringComparer.Ordinal.Compare(left.Key, right.Key);
+        }));
 
     private readonly TimeProvider _time;
 
@@ -45,7 +52,13 @@ public sealed class DnsCache
         var left = found.Until - now;
         if (left <= -Grace)
         {
-            _held.TryRemove(new(key, found));
+            lock (_updates)
+            {
+                if (_held.TryRemove(new KeyValuePair<string, Held>(key, found)))
+                {
+                    _deadlines.Remove((found.Until, key));
+                }
+            }
 
             return null;
         }
@@ -72,42 +85,62 @@ public sealed class DnsCache
             return;
         }
 
-        if (_held.Count >= _size)
+        var key = Key(question, type, scope);
+        var bytes = answer.ToArray();
+        lock (_updates)
         {
-            Sweep();
-        }
+            var now = _time.GetUtcNow();
+            var until = now + lifetime;
+            if (_deadlines.Count >= _size)
+            {
+                while (_deadlines.Count > 0 && _deadlines.Min.Until <= now)
+                {
+                    var expired = _deadlines.Min.Key;
+                    Remove(expired);
+                }
+            }
 
-        var now = _time.GetUtcNow();
-        _held[Key(question, type, scope)] = new Held(answer.ToArray(), now, now + lifetime, canRetry);
+            if (_held.TryGetValue(key, out var previous))
+            {
+                _deadlines.Remove((previous.Until, key));
+            }
+            else if (_deadlines.Count > 0 && _deadlines.Count >= _size)
+            {
+                var earliest = _deadlines.Min.Key;
+                Remove(earliest);
+            }
+
+            _held[key] = new Held(bytes, now, until, canRetry);
+            _deadlines.Add((until, key));
+        }
     }
 
     /// <summary>
     /// Drops every answer held back.
     /// </summary>
-    public void Clear() => _held.Clear();
-
-    internal void Forget(string name, DnsRecordType type, string scope) =>
-        _held.TryRemove(Key(name, type, scope), out _);
-
-    private void Sweep()
+    public void Clear()
     {
-        var now = _time.GetUtcNow();
-        foreach (var pair in _held)
+        lock (_updates)
         {
-            if (pair.Value.Until <= now)
-            {
-                _held.TryRemove(pair);
-            }
+            _held.Clear();
+            _deadlines.Clear();
         }
+    }
 
-        foreach (var pair in _held)
+    internal void Forget(string name, DnsRecordType type, string scope)
+    {
+        var key = Key(name, type, scope);
+        lock (_updates)
         {
-            if (_held.Count < _size)
-            {
-                break;
-            }
+            Remove(key);
+        }
+    }
 
-            _held.TryRemove(pair);
+    private void Remove(string key)
+    {
+        if (_held.TryRemove(key, out var entry))
+        {
+            _deadlines.Remove((entry.Until, key));
         }
     }
 

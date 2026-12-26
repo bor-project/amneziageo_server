@@ -277,7 +277,7 @@ public sealed class JournalRecords
         var connection = readOnly
             ? new SqliteConnection(new SqliteConnectionStringBuilder(_connection) { Mode = SqliteOpenMode.ReadOnly }.ToString())
             : new SqliteConnection(_connection);
-        DatabaseOpening.Open(connection);
+        connection.Open();
 
         return connection;
     }
@@ -294,7 +294,13 @@ public sealed class JournalRecords
     private static long Held(SqliteConnection connection)
     {
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT IFNULL(MAX(Id) - MIN(Id) + 1, 0) FROM Records";
+        command.CommandText = """
+            SELECT IFNULL(
+                (SELECT Id FROM Records ORDER BY Id DESC LIMIT 1)
+                - (SELECT Id FROM Records ORDER BY Id ASC LIMIT 1) + 1,
+                0
+            )
+            """;
 
         return (long)(command.ExecuteScalar() ?? 0L);
     }

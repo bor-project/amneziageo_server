@@ -10,6 +10,7 @@ internal sealed record StoredUpdateBackup(
     string Path,
     string? Identity,
     bool HasDatabase,
+    DateTimeOffset CreatedAt,
     DateTimeOffset InstalledAt,
     string? From,
     string? To,
@@ -36,7 +37,7 @@ internal static partial class UpdateBackups
         return [.. root.EnumerateDirectories()
             .Select(backup => Find(data, backup.Name))
             .OfType<StoredUpdateBackup>()
-            .OrderByDescending(backup => backup.InstalledAt)
+            .OrderByDescending(backup => backup.CreatedAt)
             .ThenByDescending(backup => backup.Id, StringComparer.Ordinal)];
     }
 
@@ -65,8 +66,9 @@ internal static partial class UpdateBackups
             .All(file => file.LinkTarget is null && (!file.Exists || Plain(file)));
         var bytes = folder.EnumerateFiles().Where(Plain).Sum(file => file.Length);
 
-        return new StoredUpdateBackup(id, folder.FullName, identity, hasDatabase,
-            metadata?.InstalledAt ?? created, metadata?.From, metadata?.To, bytes);
+        var installedAt = metadata?.InstalledAt ?? created;
+        return new StoredUpdateBackup(id, folder.FullName, identity, hasDatabase, created,
+            installedAt, metadata?.From, metadata?.To, bytes);
     }
 
     public static void MarkInstalled(string backup, string from, string to)
@@ -173,7 +175,7 @@ internal static partial class UpdateBackups
             && ImageId().IsMatch(identity[Docker.Length..])
             ? identity[Docker.Length..] : null;
 
-    public static string? VersionText(string value) =>
+    public static string? VersionText(string? value) =>
         Version.TryParse(value, out var version)
             ? new Version(version.Major, version.Minor, Math.Max(0, version.Build), Math.Max(0, version.Revision)).ToString()
             : null;

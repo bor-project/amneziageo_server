@@ -281,8 +281,15 @@ public sealed class UpdateCenter
         var items = await Task.WhenAll(backups.Select(async backup =>
         {
             var target = await BackupTargetAsync(backup, place, ct).ConfigureAwait(false);
-            var from = target?.Version ?? backup.From ?? UpdateBackups.PackageVersion(PackageRoot, backup) ?? UpdateBackups.PackageRelease(backup);
-            return new UpdateBackupResponse(backup.Id, backup.InstalledAt, from, backup.To, backup.Bytes, target is not null);
+            var from = target?.Version ?? UpdateBackups.VersionText(backup.From) ?? UpdateBackups.PackageVersion(PackageRoot, backup);
+            if (from is null)
+            {
+                var release = UpdateBackups.PackageRelease(backup);
+                from = UpdateBackups.VersionText(release);
+            }
+
+            var canRollback = target is not null;
+            return new UpdateBackupResponse(backup.Id, backup.CreatedAt, backup.InstalledAt, from, backup.To, backup.Bytes, canRollback);
         })).ConfigureAwait(false);
 
         lock (_gate)

@@ -28,6 +28,11 @@ export function UpdateBackupCard({ manage }: { manage: boolean }) {
   const locked = waiting || list.data?.busy === true || busy(update.data)
   const unknown = t("update.backups.unknown")
 
+  function creationTime(backup: UpdateBackup) {
+    const date = backup.createdAt ?? backup.installedAt
+    return date ? <time dateTime={date}>{new Date(date).toLocaleString(language)}</time> : unknown
+  }
+
   function ask(kind: Action["kind"], backup: UpdateBackup) {
     rollback.reset()
     remove.reset()
@@ -76,22 +81,14 @@ export function UpdateBackupCard({ manage }: { manage: boolean }) {
         <ul className="mt-3 divide-y divide-line border-t border-line">
           {list.data.items.map((backup) => (
             <li key={backup.id} className="flex flex-wrap items-center justify-between gap-3 py-3 last:pb-0">
-              <dl className="grid grow grid-cols-2 gap-3 sm:grid-cols-4">
-                <div>
-                  <dt className="text-xs text-muted">{t("update.backups.installed")}</dt>
-                  <dd className="mt-0.5 text-sm text-ink">
-                    {backup.installedAt === null
-                      ? unknown
-                      : <time dateTime={backup.installedAt}>{new Date(backup.installedAt).toLocaleString(language)}</time>}
-                  </dd>
+              <dl className="grid min-w-0 grow grid-cols-[minmax(0,1fr)_auto] gap-3 sm:grid-cols-3">
+                <div className="col-span-2 sm:col-span-1">
+                  <dt className="text-xs text-muted">{t("update.backups.created")}</dt>
+                  <dd className="mt-0.5 text-sm text-ink">{creationTime(backup)}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-muted">{t("update.backups.from")}</dt>
                   <dd className="mt-0.5 text-sm break-words text-ink">{backup.from ?? unknown}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-muted">{t("update.backups.to")}</dt>
-                  <dd className="mt-0.5 text-sm break-words text-ink">{backup.to ?? unknown}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-muted">{t("update.backups.size")}</dt>

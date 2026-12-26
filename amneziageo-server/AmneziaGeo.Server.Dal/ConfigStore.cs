@@ -77,6 +77,26 @@ public sealed class ConfigStore
     }
 
     /// <summary>
+    /// Reads selected endpoints for a federation export.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<long, ServerConfig>> ByIdsAsync(IEnumerable<long> ids, CancellationToken ct)
+    {
+        var found = new Dictionary<long, ServerConfig>();
+        foreach (var batch in ids.Distinct().Chunk(128))
+        {
+            var rows = await _db.Configs.AsNoTracking().Where(config => batch.Contains(config.Id))
+                .ToListAsync(ct).ConfigureAwait(false);
+            foreach (var row in rows)
+            {
+                var config = Read(row);
+                found.Add(row.Id, config);
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>
     /// Returns one endpoint, or null when the panel holds none under the number.
     /// </summary>
     public async Task<ServerConfig?> FindAsync(long id, CancellationToken ct)
