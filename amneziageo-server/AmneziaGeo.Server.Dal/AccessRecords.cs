@@ -287,7 +287,7 @@ public sealed class AccessRecords
     private SqliteConnection Open()
     {
         var connection = new SqliteConnection(_connection);
-        DatabaseOpening.Open(connection);
+        connection.Open();
 
         return connection;
     }
