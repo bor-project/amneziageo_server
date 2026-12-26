@@ -150,7 +150,7 @@ public sealed class PanelStore
         try
         {
             using var connection = new SqliteConnection($"Data Source={path};Mode=ReadOnly");
-            DatabaseOpening.Open(connection);
+            connection.Open();
 
             using var command = connection.CreateCommand();
             command.CommandText =

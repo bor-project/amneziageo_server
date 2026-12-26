@@ -71,20 +71,28 @@ internal sealed class FederationReplicaFeeds(
     {
         var grants = await store.GetReplicaGrantsAsync(peerId, linkId, ct, role, publicOnly).ConfigureAwait(false);
         var outgoing = new List<FederationReplicaDocument>(grants.Length);
+        var clientIds = grants.Select(grant => grant.ClientId);
+        var members = await clients.ByIdsAsync(clientIds, ct).ConfigureAwait(false);
+        var configIds = members.Values.Select(member => member.ConfigId);
+        var endpoints = await configs.ByIdsAsync(configIds, ct).ConfigureAwait(false);
+        var builtFor = new Dictionary<string, long>(StringComparer.Ordinal);
+        var shared = default(SubscriptionFeed.ProfileSettings);
         foreach (var grant in grants)
         {
-            var member = await clients.FindAsync(grant.ClientId, ct).ConfigureAwait(false);
-            if (member is null || !Matches(member, grant.SourceTokenHash) || ledger.IsSpent(member)
-                || await configs.FindAsync(member.ConfigId, ct).ConfigureAwait(false) is not { } endpoint
+            if (!members.TryGetValue(grant.ClientId, out var member)
+                || !Matches(member, grant.SourceTokenHash) || ledger.IsSpent(member)
+                || !endpoints.TryGetValue(member.ConfigId, out var endpoint)
                 || !CanExport(member, endpoint, role, publicOnly))
             {
                 continue;
             }
 
+            shared ??= await feed.ReadProfileSettingsAsync(ct).ConfigureAwait(false);
             var hash = Base64Url.EncodeToString(grant.TokenHash);
+            builtFor[hash] = member.Id;
             if (publicOnly)
             {
-                if (await feed.PublicReplicaAsync(endpoint, member, ct).ConfigureAwait(false) is { } profile)
+                if (SubscriptionFeed.PublicReplica(endpoint, member, shared) is { } profile)
                 {
                     var bindings = bind ? new List<FederationSignedMessage>(1) : null;
                     var signed = WithProof(profile, signing, endpoint, member, role, bindings);
@@ -95,7 +103,7 @@ internal sealed class FederationReplicaFeeds(
                 continue;
             }
 
-            var body = (await feed.ReplicaAsync(endpoint, member, ct).ConfigureAwait(false)).Body;
+            var body = (await feed.ReplicaAsync(endpoint, member, shared, ct).ConfigureAwait(false)).Body;
             if (body.Length > FederationReplicaSync.MaxDocumentBytes)
             {
                 throw new InvalidDataException("A federated configuration exceeds the export limit.");
@@ -105,8 +113,28 @@ internal sealed class FederationReplicaFeeds(
                 [member.Id], role == "amnezia" ? role : null));
         }
 
+        if (outgoing.Count == 0)
+        {
+            return;
+        }
+
+        var confirmed = await clients.ByIdsAsync(clientIds, ct).ConfigureAwait(false);
+        var confirmedEndpoints = await configs.ByIdsAsync(configIds, ct).ConfigureAwait(false);
         var current = await store.GetReplicaGrantsAsync(peerId, linkId, ct, role, publicOnly).ConfigureAwait(false);
-        AddCurrent(replicas, outgoing, current.Select(item => item.TokenHash));
+        var allowed = current.Select(grant => (Grant: grant, Hash: Base64Url.EncodeToString(grant.TokenHash)))
+            .Where(item => builtFor.TryGetValue(item.Hash, out var clientId) && clientId == item.Grant.ClientId)
+            .Select(item => item.Grant)
+            .Where(grant =>
+            members.TryGetValue(grant.ClientId, out var member)
+            && confirmed.TryGetValue(grant.ClientId, out var latest)
+            && (latest.UpdatedUtc, latest.ConfigId) == (member.UpdatedUtc, member.ConfigId)
+            && endpoints.TryGetValue(member.ConfigId, out var endpoint)
+            && confirmedEndpoints.TryGetValue(member.ConfigId, out var latestEndpoint)
+            && latestEndpoint.UpdatedUtc == endpoint.UpdatedUtc
+            && Matches(latest, grant.SourceTokenHash) && CanExport(latest, latestEndpoint, role, publicOnly)
+            && !ledger.IsSpent(latest))
+            .Select(grant => grant.TokenHash);
+        AddCurrent(replicas, outgoing, allowed);
     }
 
     private async Task AddGroupsAsync(
@@ -121,10 +149,12 @@ internal sealed class FederationReplicaFeeds(
         var grants = await store.GetReplicaGroupGrantsAsync(peerId, linkId, ct, publicOnly).ConfigureAwait(false);
         var outgoing = new List<FederationReplicaDocument>(grants.Length);
         var endpoints = await configs.ListAsync(ct).ConfigureAwait(false);
+        var anchorIds = grants.Select(grant => grant.AnchorClientId);
+        var anchors = await clients.ByIdsAsync(anchorIds, ct).ConfigureAwait(false);
+        var shared = default(SubscriptionFeed.ProfileSettings);
         foreach (var grant in grants)
         {
-            var anchor = await clients.FindAsync(grant.AnchorClientId, ct).ConfigureAwait(false);
-            if (anchor is null || !Matches(anchor, grant.SourceTokenHash))
+            if (!anchors.TryGetValue(grant.AnchorClientId, out var anchor) || !Matches(anchor, grant.SourceTokenHash))
             {
                 var active = await store.GetReplicaGroupGrantsAsync(peerId, linkId, ct, publicOnly).ConfigureAwait(false);
                 if (active.Any(item => item.Id == grant.Id))
@@ -153,9 +183,10 @@ internal sealed class FederationReplicaFeeds(
                 select (endpoint, member);
             foreach (var (endpoint, member) in copies)
             {
+                shared ??= await feed.ReadProfileSettingsAsync(ct).ConfigureAwait(false);
                 if (publicOnly)
                 {
-                    if (await feed.PublicReplicaAsync(endpoint, member, ct).ConfigureAwait(false) is { } view)
+                    if (SubscriptionFeed.PublicReplica(endpoint, member, shared) is { } view)
                     {
                         var signed = WithProof(view, signing, endpoint, member, "subscriptions", bindings);
                         profiles.Add(signed);
@@ -164,7 +195,7 @@ internal sealed class FederationReplicaFeeds(
                     continue;
                 }
 
-                var config = await feed.ReplicaAsync(endpoint, member, ct).ConfigureAwait(false);
+                var config = await feed.ReplicaAsync(endpoint, member, shared, ct).ConfigureAwait(false);
                 var profile = config.Links.Single();
                 bytes += profile.Length + (links.Count > 0 ? 1 : 0);
                 if (bytes > FederationReplicaSync.MaxDocumentBytes / 4 * 3)

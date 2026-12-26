@@ -56,6 +56,9 @@ public sealed class DnsStandIns
     private long _stirs;
 
     private bool _spoiled;
+    private bool _changed;
+    private DateTimeOffset _checkedAt;
+    private DateTimeOffset _nextExpiry = DateTimeOffset.MaxValue;
 
     /// <summary>
     /// ctor
@@ -131,6 +134,7 @@ public sealed class DnsStandIns
             if (changed || held.Until <= now || (lifetime.HasValue && held.Until < until))
             {
                 held.Until = until;
+                _changed = true;
                 if (changed)
                 {
                     held.Real = four[0];
@@ -191,6 +195,7 @@ public sealed class DnsStandIns
                     ? one.Real : null;
                 _names[key] = new Stand(slot, real, one.Seen, Key(one.Name), one.Scope) { Until = one.Until ?? default };
                 _owners[slot] = key;
+                _changed = true;
             }
         }
     }
@@ -223,7 +228,11 @@ public sealed class DnsStandIns
             _laid.Clear();
             _spoiled = false;
 
-            return Adds(Wanted());
+            var now = _time.GetUtcNow();
+            var wanted = Wanted(now);
+            var text = Adds(wanted);
+            Checked(now);
+            return text;
         }
     }
 
@@ -236,6 +245,7 @@ public sealed class DnsStandIns
         {
             _laid.Clear();
             _spoiled = false;
+            _changed = true;
         }
     }
 
@@ -246,38 +256,45 @@ public sealed class DnsStandIns
     {
         lock (_sync)
         {
+            var now = _time.GetUtcNow();
             if (_spoiled)
             {
                 _laid.Clear();
                 _spoiled = false;
+                var restoredTargets = Wanted(now);
+                var restored = Adds(restoredTargets);
+                Checked(now);
 
-                return $"flush map inet {RouteRuleset.TableName} {MapName}\n" + Adds(Wanted());
+                return $"flush map inet {RouteRuleset.TableName} {MapName}\n" + restored;
             }
 
-            var now = _time.GetUtcNow();
-            foreach (var slot in _laid.Where(pair => pair.Value.Until <= now).Select(pair => pair.Key).ToArray())
+            if (!_changed && now >= _checkedAt && now < _nextExpiry)
             {
-                _laid.Remove(slot);
+                return string.Empty;
             }
 
-            var wanted = Wanted();
+            var wanted = Wanted(now);
             var gone = _laid
-                .Where(pair => !wanted.TryGetValue(pair.Key, out var target) || !target.Address.Equals(pair.Value.Address))
-                .Select(pair => pair.Key)
-                .ToHashSet();
+                .Where(pair => !wanted.TryGetValue(pair.Key, out var target) || target != pair.Value)
+                .ToArray();
             var added = wanted.Where(pair => !_laid.TryGetValue(pair.Key, out var target) || target != pair.Value).ToArray();
             var text = new StringBuilder();
             foreach (var batch in gone.Chunk(MaxBatch))
             {
+                AppendAdds(text, batch, now);
+                var addresses = batch.Select(pair => Address(pair.Key).ToString());
                 text.Append("delete element inet ").Append(RouteRuleset.TableName).Append(' ').Append(MapName);
-                text.Append(" { ").Append(string.Join(", ", batch.Select(slot => Address(slot).ToString()))).Append(" }\n");
-                foreach (var slot in batch)
+                text.Append(" { ").Append(string.Join(", ", addresses)).Append(" }\n");
+                foreach (var pair in batch)
                 {
-                    _laid.Remove(slot);
+                    _laid.Remove(pair.Key);
                 }
             }
 
-            return text.Append(Adds(added)).ToString();
+            var additions = Adds(added);
+            text.Append(additions);
+            Checked(now);
+            return text.ToString();
         }
     }
 
@@ -299,13 +316,7 @@ public sealed class DnsStandIns
         var now = _time.GetUtcNow();
         foreach (var batch in elements.Chunk(MaxBatch))
         {
-            text.Append("add element inet ").Append(RouteRuleset.TableName).Append(' ').Append(MapName).Append(" { ");
-            text.Append(string.Join(", ", batch.Select(pair =>
-            {
-                var seconds = Math.Max(1, (int)Math.Ceiling((pair.Value.Until - now).TotalSeconds));
-
-                return $"{Address(pair.Key)} timeout {seconds}s : {pair.Value.Address}";
-            }))).Append(" }\n");
+            AppendAdds(text, batch, now);
             foreach (var pair in batch)
             {
                 _laid[pair.Key] = pair.Value;
@@ -315,14 +326,41 @@ public sealed class DnsStandIns
         return text.ToString();
     }
 
+    private static void AppendAdds(
+        StringBuilder text,
+        IReadOnlyList<KeyValuePair<uint, Target>> batch,
+        DateTimeOffset now)
+    {
+        var elements = batch.Select(pair =>
+        {
+            var seconds = Math.Max(1, (int)Math.Ceiling((pair.Value.Until - now).TotalSeconds));
+            var address = Address(pair.Key);
+            return $"{address} timeout {seconds}s : {pair.Value.Address}";
+        });
+        text.Append("add element inet ").Append(RouteRuleset.TableName).Append(' ').Append(MapName);
+        text.Append(" { ").Append(string.Join(", ", elements)).Append(" }\n");
+    }
+
     private readonly record struct Target(IPAddress Address, DateTimeOffset Until);
 
-    private Dictionary<uint, Target> Wanted()
-    {
-        var now = _time.GetUtcNow();
-
-        return _names.Values.Where(held => held.Real is not null && held.Until > now)
+    private Dictionary<uint, Target> Wanted(DateTimeOffset now) =>
+        _names.Values.Where(held => held.Real is not null && held.Until > now)
             .ToDictionary(held => held.Slot, held => new Target(held.Real!, held.Until));
+
+    private void Checked(DateTimeOffset now)
+    {
+        var next = DateTimeOffset.MaxValue;
+        foreach (var target in _laid.Values)
+        {
+            if (target.Until < next)
+            {
+                next = target.Until;
+            }
+        }
+
+        _checkedAt = now;
+        _nextExpiry = next;
+        _changed = false;
     }
 
     // Returns the slot a name lands on: the one its digest points at, or the next free one after it; a full range
@@ -352,6 +390,7 @@ public sealed class DnsStandIns
         if (_names.Remove(key, out var held))
         {
             _owners.Remove(held.Slot);
+            _changed = true;
             Interlocked.Increment(ref _stirs);
         }
     }

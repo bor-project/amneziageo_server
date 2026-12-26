@@ -203,10 +203,49 @@ public sealed class DnsExpiryTests
         Assert.Contains($"{slot} timeout 5s : {Old}", stand.Lay(), StringComparison.Ordinal);
         stand.Take("a.example.org", [Old], out var waiting, lifetime: TimeSpan.FromSeconds(20));
         Assert.True(waiting);
-        Assert.Contains($"{slot} timeout 20s : {Old}", stand.Changes(), StringComparison.Ordinal);
-        _time.Pass(TimeSpan.FromSeconds(20));
-        Assert.Null(stand.Real(slot));
-        Assert.Empty(stand.Lay());
+        var refresh = stand.Changes();
+        Assert.Equal($"add element inet amneziageo_rt stand {{ {slot} timeout 5s : {Old} }}\n"
+            + $"delete element inet amneziageo_rt stand {{ {slot} }}\n"
+            + $"add element inet amneziageo_rt stand {{ {slot} timeout 20s : {Old} }}\n", refresh);
+        var originalRemaining = TimeSpan.FromSeconds(5);
+        _time.Pass(originalRemaining);
+        var held = stand.Real(slot);
+        var unchanged = stand.Changes();
+        Assert.Equal(Old, held);
+        Assert.Empty(unchanged);
+        var renewedRemaining = TimeSpan.FromSeconds(15);
+        _time.Pass(renewedRemaining);
+        var expired = stand.Real(slot);
+        var clearing = stand.Changes();
+        var finished = stand.Changes();
+        var empty = stand.Lay();
+        Assert.Null(expired);
+        Assert.Contains($"delete element inet amneziageo_rt stand {{ {slot} }}\n", clearing, StringComparison.Ordinal);
+        Assert.Empty(finished);
+        Assert.Empty(empty);
+    }
+
+    [Fact]
+    public void StandInReplacementClearsThePreviouslyInstalledTargetAfterItsExpiry()
+    {
+        var stand = new DnsStandIns(_time);
+        var shortLife = TimeSpan.FromSeconds(1);
+        var lifetime = TimeSpan.FromSeconds(10);
+        var slot = stand.Take("a.example.org", [Old], out _, lifetime: shortLife);
+        stand.Lay();
+        _time.Pass(shortLife);
+        var replaced = stand.Take("a.example.org", [New], out var waiting, lifetime: lifetime);
+        Assert.True(waiting);
+        Assert.Equal(slot, replaced);
+
+        var text = stand.Changes();
+        Assert.Equal($"add element inet amneziageo_rt stand {{ {slot} timeout 1s : {Old} }}\n"
+            + $"delete element inet amneziageo_rt stand {{ {slot} }}\n"
+            + $"add element inet amneziageo_rt stand {{ {slot} timeout 10s : {New} }}\n", text);
+        var real = stand.Real(slot);
+        var unchanged = stand.Changes();
+        Assert.Equal(New, real);
+        Assert.Empty(unchanged);
     }
 
     private (DnsResolver Resolver, DnsSets Sets) Create(DnsSettings? settings = null, DnsStandIns? stand = null)

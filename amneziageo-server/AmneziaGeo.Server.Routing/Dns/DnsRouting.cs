@@ -235,7 +235,7 @@ public static class DnsRouting
             return false;
         }
 
-        if (rule.Clients.Count > 0 && (client is null || !RouteProbe.Within(leg.Sources4.Concat(leg.Sources6), client)))
+        if (rule.Clients.Count > 0 && (client is null || !leg.AcceptsDnsSource(client)))
         {
             return false;
         }

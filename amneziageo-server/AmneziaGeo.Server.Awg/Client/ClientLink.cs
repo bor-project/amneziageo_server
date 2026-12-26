@@ -63,6 +63,11 @@ public static class ClientLink
         ArgumentNullException.ThrowIfNull(client);
 
         var text = ClientText.Text(config, client, template, resolver, panel, files, services, proxyList, updateSources);
+        return FromText(config, client, text, title);
+    }
+
+    internal static string FromText(ServerConfig config, TunnelClient client, string text, string? title)
+    {
         var head = ConfigLines.Head(text);
         var peer = Peer(text);
         var obfuscated = AwgKeys.Any(head.ContainsKey);
