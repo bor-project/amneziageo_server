@@ -21,6 +21,8 @@ public sealed class UdpFront : IAsyncDisposable
     private readonly int _port;
     private readonly ILogger _logger;
     private readonly Func<IPAddress, IPAddress?>? _quicRelay;
+    private readonly Func<string, IPEndPoint, IPEndPoint, bool>? _reserveRelay;
+    private readonly Action<IPEndPoint>? _retireRelay;
     private readonly CancellationTokenSource _stop = new();
     private readonly ConcurrentDictionary<FlowKey, Flow> _flows = new();
     private readonly ConcurrentDictionary<IPEndPoint, Flow> _relays = new();
@@ -38,10 +40,17 @@ public sealed class UdpFront : IAsyncDisposable
     /// <summary>
     /// ctor
     /// </summary>
-    public UdpFront(int port, ILogger logger, Func<IPAddress, IPAddress?>? quicRelay = null)
+    public UdpFront(
+        int port,
+        ILogger logger,
+        Func<IPAddress, IPAddress?>? quicRelay = null,
+        Func<string, IPEndPoint, IPEndPoint, bool>? reserveRelay = null,
+        Action<IPEndPoint>? retireRelay = null)
     {
         _logger = logger;
         _quicRelay = quicRelay;
+        _reserveRelay = reserveRelay;
+        _retireRelay = retireRelay;
         _socket = new Socket(AddressFamily.InterNetworkV6, SocketType.Dgram, ProtocolType.Udp) { DualMode = true, ReceiveBufferSize = 1_048_576, SendBufferSize = 262_144 };
         try
         {
@@ -62,8 +71,6 @@ public sealed class UdpFront : IAsyncDisposable
     public int FlowCount => _flows.Count;
     public bool IsRunning => !_receive.IsCompleted;
     public long Revision => Interlocked.Read(ref _revision);
-    public IReadOnlyDictionary<string, string> Mappings => _flows.Values.Where(one => one.Backend.Reader is not null)
-        .ToDictionary(one => one.Backend.Id + "|" + one.Relay, one => one.Client.ToString());
     public UdpFrontCounters Snapshot() => new(Port, IsRunning, FlowCount, Interlocked.Read(ref _received), Interlocked.Read(ref _dropped),
         _counts.Select(one => new UdpBackendCounters(one.Key, Interlocked.Read(ref one.Value.Forwarded), Interlocked.Read(ref one.Value.Replies))).ToArray());
     public bool HasBackend(string name) => _backends.Any(one => one.Id == name);
@@ -108,10 +115,10 @@ public sealed class UdpFront : IAsyncDisposable
     /// <summary>
     /// Returns the public peer endpoint of a relay.
     /// </summary>
-    public IPEndPoint? Client(IPEndPoint relay)
+    public IPEndPoint? Client(IPEndPoint relay, string? backend = null)
     {
         if (!_relays.TryGetValue(relay, out var flow) || !_flows.TryGetValue(flow.Key, out var current)
-            || !ReferenceEquals(flow, current))
+            || !ReferenceEquals(flow, current) || backend is not null && flow.Backend.Id != backend)
         {
             return null;
         }
@@ -273,16 +280,10 @@ public sealed class UdpFront : IAsyncDisposable
                 return null;
             }
 
-            var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { ReceiveBufferSize = 1_048_576, SendBufferSize = 262_144 };
-            try
+            var socket = BindRelay(backend, relay, client);
+            if (socket is null)
             {
-                socket.Bind(new IPEndPoint(relay, 0));
-                socket.Connect(new IPEndPoint(IPAddress.Loopback, backend.Port));
-            }
-            catch
-            {
-                socket.Dispose();
-                throw;
+                return null;
             }
 
             var flow = new Flow(key, backend, socket, interfaceIndex);
@@ -292,6 +293,39 @@ public sealed class UdpFront : IAsyncDisposable
             flow.Replies = RepliesAsync(flow);
             return flow;
         }
+    }
+
+    private Socket? BindRelay(UdpBackend backend, IPAddress relay, IPEndPoint client)
+    {
+        var local = new IPEndPoint(relay, 0);
+        var target = new IPEndPoint(IPAddress.Loopback, backend.Port);
+        for (var attempt = 0; attempt < 64; attempt++)
+        {
+            var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp)
+            {
+                ReceiveBufferSize = 1_048_576,
+                SendBufferSize = 262_144,
+            };
+            try
+            {
+                socket.Bind(local);
+                socket.Connect(target);
+                var endpoint = (IPEndPoint)socket.LocalEndPoint!;
+                if (backend.Reader is null || _reserveRelay is null || _reserveRelay(backend.Id, endpoint, client))
+                {
+                    return socket;
+                }
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+
+            socket.Dispose();
+        }
+
+        return null;
     }
 
     private async Task RepliesAsync(Flow flow)
@@ -342,34 +376,38 @@ public sealed class UdpFront : IAsyncDisposable
         {
             while (await timer.WaitForNextTickAsync(_stop.Token).ConfigureAwait(false))
             {
-                var now = Environment.TickCount64;
-                foreach (var (key, flow) in _flows)
-                {
-                    if (now - flow.Touched > (flow.Answered ? 300_000 : 30_000))
-                    {
-                        Remove(key, flow);
-                    }
-                }
-
-                foreach (var (index, owners) in _indices)
-                {
-                    foreach (var (owner, touched) in owners)
-                    {
-                        if (now - touched > 300_000)
-                        {
-                            owners.TryRemove(owner, out _);
-                        }
-                    }
-
-                    if (owners.IsEmpty)
-                    {
-                        _indices.TryRemove(new KeyValuePair<uint, ConcurrentDictionary<string, long>>(index, owners));
-                    }
-                }
+                Sweep(Environment.TickCount64);
             }
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested)
         {
+        }
+    }
+
+    internal void Sweep(long now)
+    {
+        foreach (var (key, flow) in _flows)
+        {
+            if (now - flow.Touched > (flow.Answered ? 300_000 : 30_000))
+            {
+                Remove(key, flow);
+            }
+        }
+
+        foreach (var (index, owners) in _indices)
+        {
+            foreach (var (owner, touched) in owners)
+            {
+                if (now - touched > 300_000)
+                {
+                    owners.TryRemove(owner, out _);
+                }
+            }
+
+            if (owners.IsEmpty)
+            {
+                _indices.TryRemove(new KeyValuePair<uint, ConcurrentDictionary<string, long>>(index, owners));
+            }
         }
     }
 
@@ -379,6 +417,11 @@ public sealed class UdpFront : IAsyncDisposable
         {
             var relay = new KeyValuePair<IPEndPoint, Flow>(flow.Relay, flow);
             _relays.TryRemove(relay);
+            if (flow.Backend.Reader is not null)
+            {
+                _retireRelay?.Invoke(flow.Relay);
+            }
+
             flow.Socket.Dispose();
             Interlocked.Increment(ref _revision);
         }
