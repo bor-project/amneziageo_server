@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
 import type { KeyPair, Obfuscation } from "./configs"
 
-export type OutboundKind = "local" | "wg" | "ws"
+export type OutboundKind = "local" | "wg" | "ws" | "xray"
 
 export interface OutboundService { port: number; serverName: string; pin: string }
 
@@ -53,6 +53,7 @@ export interface Outbound {
   id: number
   parentId?: number | null
   proxyId?: number | null
+  xrayPeer?: string | null
   hasProxyToken?: boolean
   service?: OutboundService
   discovery?: OutboundDiscovery
@@ -160,6 +161,21 @@ export function useAddOutbound() {
 
 export function useChangeOutbound() {
   return useRefreshing(({ id, draft }: { id: number; draft: OutboundDraft }) => client.put<Outbound>(`/outbounds/${id}`, draft))
+}
+
+export interface XrayOutboundDraft {
+  name: string
+  link: string
+  peer: string | null
+  isEnabled: boolean
+  closePrivate: boolean
+  probe: string
+}
+
+export function useSaveXrayOutbound() {
+  return useRefreshing(({ id, draft }: { id?: number; draft: XrayOutboundDraft }) =>
+    id === undefined ? client.post<Outbound>("/outbounds/xray", draft)
+      : client.put<Outbound>(`/outbounds/xray/${id}`, draft))
 }
 
 export function useRemoveOutbound() {

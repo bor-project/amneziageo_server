@@ -67,6 +67,8 @@ public sealed record OutboundResponse(
 
     public long? ProxyId { get; init; }
 
+    public Guid? XrayPeer { get; init; }
+
     public bool HasProxyToken { get; init; }
 
     public IReadOnlyList<string>? SuggestedDns { get; init; }
@@ -171,9 +173,10 @@ public static class OutboundAnswers
             Dns = outbound.Dns,
             ParentId = outbound.ParentId,
             ProxyId = outbound.ProxyId,
+            XrayPeer = outbound.XrayPeer,
             HasProxyToken = secrets && outbound.ProxyToken.Length > 0,
             Service = secrets ? outbound.Discovery.Service : null,
-            Discovery = OutboundKind.HasLink(outbound.Kind) ? Discovery(outbound) : null,
+            Discovery = OutboundKind.HasAwg(outbound.Kind) ? Discovery(outbound) : null,
         };
     }
 

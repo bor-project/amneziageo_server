@@ -152,6 +152,39 @@ public class ServiceWatchTests
     }
 
     [Fact]
+    public void XrayServesSubscriptionsOnThePanelWithoutAwg()
+    {
+        var facts = Fine() with { XrayOnPanel = true };
+        var services = ServiceChecks.Of(facts, Now);
+        var expected = new ServicePort("tcp", facts.PanelPort);
+
+        Assert.True(services[0].Works);
+        Assert.True(services[0].Shared);
+        Assert.Equal([expected], services[0].Ports);
+    }
+
+    [Fact]
+    public void AnInactiveXrayDoesNotProvideASubscriptionPort()
+    {
+        var facts = Fine();
+        var services = ServiceChecks.Of(facts, Now);
+        var fault = Assert.Single(services[0].Faults);
+
+        Assert.Equal(ServiceChecks.NoEndpoint, fault.Code);
+    }
+
+    [Fact]
+    public void XrayDoesNotHideTheFailureOfConfiguredAwgEndpoints()
+    {
+        var refused = new Dictionary<int, string> { [8446] = "Address already in use" };
+        var facts = Fine(Awg1) with { XrayOnPanel = true, Refused = refused };
+        var services = ServiceChecks.Of(facts, Now);
+        var fault = Assert.Single(services[0].Faults);
+
+        Assert.Equal(ServiceChecks.NoEndpoint, fault.Code);
+    }
+
+    [Fact]
     public void ThePortTheHostRefusedIsNamedAndLeavesTheSubscriptionsWithoutAnEndpoint()
     {
         var facts = Fine(Awg1) with { Refused = new Dictionary<int, string> { [8446] = "Address already in use" } };

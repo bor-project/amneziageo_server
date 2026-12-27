@@ -2,12 +2,13 @@ import { useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { v4 } from "uuid"
 import { Link, useSearchParams } from "react-router-dom"
-import { reason } from "@/api/auth"
+import { complaintCode, reason } from "@/api/auth"
 import {
-  importXrayAccount, issueXrayConfiguration, listXrayAccounts, listXrayImportCandidates,
+  issueXrayConfiguration, listXrayAccounts,
   readXrayAccount, revokeXrayConfiguration, saveXrayPolicy, saveXraySubscription,
 } from "@/api/xrayClients"
 import type { XrayAccountDetails, XrayConfiguration, XrayPolicy } from "@/api/xrayClients"
+import { stringifyXrayJson } from "@/api/xrayJson"
 import { useXrayInterfaces } from "@/api/xrayInterfaces"
 import type { XrayInterface } from "@/api/xrayInterfaces"
 import { Dialog } from "@/components/Dialog"
@@ -24,13 +25,14 @@ export function XrayClients() {
   const [params, setParams] = useSearchParams()
   const selected = params.get("id") ?? ""
   const select = (id: string) => setParams(id ? { id } : {})
-  const [dialog, setDialog] = useState<"create" | "import" | null>(null)
+  const [creating, setCreating] = useState(false)
   const accounts = useQuery({
     queryKey: ["xray", "accounts"],
     queryFn: ({ signal }) => listXrayAccounts(signal),
   })
   const inventory = useXrayInterfaces()
-  const interfaces = (inventory.data?.items ?? []).filter((row) => row.mode === "managed" && row.inboundId !== null && !row.pendingAction)
+  const interfaces = (inventory.data?.items ?? []).filter((row) =>
+    row.mode === "managed" && row.inboundId !== null && row.protocol !== null && !row.pendingAction)
   const details = useQuery({
     queryKey: ["xray", "account", selected],
     queryFn: ({ signal }) => readXrayAccount(selected, signal),
@@ -43,8 +45,7 @@ export function XrayClients() {
   return <section className="mt-4 space-y-4">
     <div className={"space-y-3 p-4 " + card}>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={primary} disabled={interfaces.length === 0} onClick={() => setDialog("create")}>{t("xrayClient.create")}</button>
-        <button type="button" className={secondary} disabled={interfaces.length === 0} onClick={() => setDialog("import")}>{t("xrayClient.import")}</button>
+        <button type="button" className={primary} disabled={interfaces.length === 0} onClick={() => setCreating(true)}>{t("xrayClient.create")}</button>
         <button type="button" className={secondary} onClick={() => void refresh()} disabled={accounts.isFetching || details.isFetching}>
           {t("xrayClient.refresh")}
         </button>
@@ -63,45 +64,33 @@ export function XrayClients() {
     </div>
     {details.error && <RequestProblem error={details.error} />}
     {details.data && <Account key={details.data.id} account={details.data} interfaces={interfaces} refresh={refresh} />}
-    {dialog && <AccountDialog mode={dialog} interfaces={interfaces} close={() => setDialog(null)}
-      saved={async (id) => { select(id); setDialog(null); await refresh() }} refresh={refresh} />}
+    {creating && <AccountDialog interfaces={interfaces} close={() => setCreating(false)}
+      saved={async (id) => { select(id); setCreating(false); await refresh() }} refresh={refresh} />}
   </section>
 }
 
-function AccountDialog({ mode, interfaces, close, saved, refresh }: {
-  mode: "create" | "import"; interfaces: XrayInterface[]; close: () => void
+function AccountDialog({ interfaces, close, saved, refresh }: {
+  interfaces: XrayInterface[]; close: () => void
   saved: (id: string) => Promise<void>; refresh: () => Promise<void>
 }) {
   const t = useText()
   const [id] = useState(() => v4())
   const [inbound, setInbound] = useState(interfaces[0]?.id ?? "")
-  const [email, setEmail] = useState("")
   const [name, setName] = useState("")
   const [subscription, setSubscription] = useState("")
-  const candidates = useQuery({
-    queryKey: ["xray", "import", inbound],
-    queryFn: ({ signal }) => listXrayImportCandidates(inbound, signal),
-    enabled: mode === "import" && inbound.length > 0,
-    retry: false,
-    gcTime: 0,
-  })
   const mutation = useMutation({
     mutationFn: async () => {
-      if (mode === "import") {
-        return (await importXrayAccount(inbound, email)).id
-      }
-
       await issueXrayConfiguration(inbound, { id, name: name.trim(), subscriptionId: subscription.trim() || undefined })
       return id
     },
     onSuccess: saved,
     onError: refresh,
   })
-  const title = t(mode === "create" ? "xrayClient.create" : "xrayClient.import")
-  const valid = inbound.length > 0 && (mode === "create" ? name.trim().length > 0 : (candidates.data ?? []).includes(email))
+  const title = t("xrayClient.create")
+  const valid = interfaces.some((row) => row.id === inbound) && name.trim().length > 0
   const cancel = () => { if (!mutation.isPending) close() }
 
-  return <Dialog title={title} onClose={cancel} actions={<div className="grid w-full gap-2 min-[450px]:grid-cols-2 min-[450px]:auto-rows-fr">
+  return <Dialog title={title} onClose={cancel} actions={<div className="grid w-full auto-rows-fr gap-2 min-[450px]:grid-cols-2">
     <button type="button" className={secondary} disabled={mutation.isPending} onClick={cancel}>{t("configs.cancel")}</button>
     <button type="submit" form="xray-account-dialog" className={primary} disabled={!valid || mutation.isPending}>{title}</button>
   </div>}>
@@ -109,21 +98,10 @@ function AccountDialog({ mode, interfaces, close, saved, refresh }: {
       event.preventDefault()
       if (valid && !mutation.isPending) mutation.mutate()
     }}>
-      <InboundPicker id="xray-account-inbound" value={inbound} rows={interfaces} disabled={mutation.isPending}
-        select={(value) => { setInbound(value); setEmail("") }} />
-      {mode === "create" ? <>
-        <Line id="xray-account-name" caption={t("clients.name")} value={name} onChange={setName} disabled={mutation.isPending} />
-        <Line id="xray-account-subscription" caption={t("xrayInterface.subscriptionId")} value={subscription} password
-          placeholder={t("xrayInterface.newSubscription")} onChange={setSubscription} disabled={mutation.isPending} />
-      </> : <>
-        <label className={label} htmlFor="xray-import-email">{t("xrayClient.providerName")}</label>
-        <select id="xray-import-email" className={field} value={email} onChange={(event) => setEmail(event.target.value)}
-          disabled={candidates.isFetching || mutation.isPending}>
-          <option value="">{t(candidates.isFetching ? "clients.loading" : "xrayClient.select")}</option>
-          {(candidates.data ?? []).map((candidate) => <option key={candidate} value={candidate}>{candidate}</option>)}
-        </select>
-        {candidates.error && <RequestProblem error={candidates.error} />}
-      </>}
+      <InboundPicker id="xray-account-inbound" value={inbound} rows={interfaces} disabled={mutation.isPending} select={setInbound} />
+      <Line id="xray-account-name" caption={t("clients.name")} value={name} onChange={setName} disabled={mutation.isPending} />
+      <Line id="xray-account-subscription" caption={t("xrayInterface.subscriptionId")} value={subscription} password
+        placeholder={t("xrayInterface.newSubscription")} onChange={setSubscription} disabled={mutation.isPending} />
       {mutation.error && <RequestProblem error={mutation.error} />}
     </form>
   </Dialog>
@@ -148,7 +126,8 @@ function Account({ account, interfaces, refresh }: {
   const t = useText()
   const [inbound, setInbound] = useState("")
   const [selected, setSelected] = useState("")
-  const available = interfaces.filter((row) => !account.configurations.some((variant) => variant.interfaceId === row.id))
+  const legacy = account.problem === "xray-panel-changed"
+  const available = legacy ? [] : interfaces.filter((row) => !account.configurations.some((variant) => variant.interfaceId === row.id))
   const configuration = account.configurations.find((variant) => variant.id === selected) ?? account.configurations[0]
   const attach = useMutation({
     mutationFn: async (target: string) => issueXrayConfiguration(target, { id: v4(), clientId: account.id }),
@@ -164,10 +143,14 @@ function Account({ account, interfaces, refresh }: {
       </div>
       {account.problem && <RequestProblem word={reason(account.problem)} />}
       {account.traffic && <div className="flex flex-wrap gap-4 text-sm">
-        <span>{t("xrayClient.upload")}: {bytes(t, account.traffic.upload)}</span>
-        <span>{t("xrayClient.download")}: {bytes(t, account.traffic.download)}</span>
+        <span>{t("xrayClient.upload")}: {bytes(t, Number(account.traffic.upload))}</span>
+        <span>{t("xrayClient.download")}: {bytes(t, Number(account.traffic.download))}</span>
+        {account.status === "ip-limited" && !!account.traffic.blockedUntil && <span>
+          {t("xrayClient.blockedUntil", { time: new Date(account.traffic.blockedUntil).toLocaleString() })}
+        </span>}
       </div>}
-      {account.policy && <Policy key={JSON.stringify(account.policy)} id={account.id} policy={account.policy} refresh={refresh} />}
+      {!legacy && <Policy id={account.id} policy={account.policy} revision={account.policyRevision}
+        hosts={account.availableHosts ?? []} refresh={refresh} />}
     </section>
     <section className={"space-y-3 p-4 " + card}>
       <h2 className="font-semibold">{t("xrayInterface.issued")}</h2>
@@ -187,13 +170,13 @@ function Account({ account, interfaces, refresh }: {
           {account.configurations.map((variant) => <option key={variant.id} value={variant.id}>{variant.interfaceName}</option>)}
         </select>
       </div>}
-      {configuration && <Binding key={configuration.id} configuration={configuration} refresh={refresh} />}
+      {configuration && <Binding key={configuration.id} configuration={configuration} refresh={refresh} legacy={legacy} />}
     </section>
-    <Subscription key={account.subscriptionId} account={account} refresh={refresh} />
+    {!legacy && <Subscription key={account.subscriptionId} account={account} refresh={refresh} />}
   </div>
 }
 
-function Binding({ configuration, refresh }: { configuration: XrayConfiguration; refresh: () => Promise<void> }) {
+function Binding({ configuration, refresh, legacy }: { configuration: XrayConfiguration; refresh: () => Promise<void>; legacy: boolean }) {
   const t = useText()
   const [confirm, setConfirm] = useState(false)
   const retry = useMutation({
@@ -211,25 +194,25 @@ function Binding({ configuration, refresh }: { configuration: XrayConfiguration;
     onSuccess: async () => { setConfirm(false); await refresh() },
   })
   const close = () => { if (!remove.isPending) setConfirm(false) }
-  const title = t("xrayInterface.revoke")
+  const title = t(legacy ? "xrayClient.unlink" : "xrayInterface.revoke")
 
   return <>
     <div className="flex flex-wrap items-center gap-2">
-      {!configuration.ready && <>
+      {!legacy && !configuration.ready && <>
         <span>{t("xrayInterface.pending")}</span>
         <button type="button" className={secondary} onClick={() => retry.mutate()} disabled={retry.isPending}>{t("xrayInterface.retry")}</button>
       </>}
       <button type="button" className={danger} onClick={() => setConfirm(true)} disabled={retry.isPending}>{title}</button>
     </div>
     {retry.error && <RequestProblem error={retry.error} />}
-    {confirm && <Dialog title={title} onClose={close} actions={<div className="grid w-full gap-2 min-[450px]:grid-cols-2 min-[450px]:auto-rows-fr">
+    {confirm && <Dialog title={title} onClose={close} actions={<div className="grid w-full auto-rows-fr gap-2 min-[450px]:grid-cols-2">
       <button type="button" className={secondary} onClick={close} disabled={remove.isPending}>{t("configs.cancel")}</button>
       <button type="button" className={danger} onClick={() => remove.mutate()} disabled={remove.isPending}>{title}</button>
     </div>}>
       <p>{configuration.interfaceName}</p>
       {remove.error && <RequestProblem error={remove.error} />}
     </Dialog>}
-    {configuration.ready && configuration.links.length === 0 && <RequestProblem word="xrayInterface.configurationUnavailable" />}
+    {!legacy && configuration.ready && configuration.links.length === 0 && <RequestProblem word="xrayInterface.configurationUnavailable" />}
     <div className="grid gap-3 md:grid-cols-2">
       {configuration.links.map((link, index) =>
         <XrayLinkQr key={link} value={link} index={index} />)}
@@ -259,45 +242,115 @@ function Subscription({ account, refresh }: { account: XrayAccountDetails; refre
   </section>
 }
 
-function Policy({ id, policy, refresh }: { id: string; policy: XrayPolicy; refresh: () => Promise<void> }) {
+function policyInputs(policy: XrayPolicy) {
+  return {
+    enabled: policy.enabled,
+    group: policy.group,
+    term: { expiry: localDate(policy.expiryTime), keepRelative: policy.expiryTime < 0 },
+    limit: String(policy.trafficLimit),
+    ipLimit: String(policy.ipLimit),
+    hwidLimit: String(policy.limitHwid ?? 0),
+    selection: { hostIds: policy.hostIds ?? [], restricted: !!policy.hostIds?.length },
+  }
+}
+
+type PolicyChanges = Partial<ReturnType<typeof policyInputs>>
+type PolicyVersion = { policy: XrayPolicy; revision: string | null }
+
+function policyEdit(policy: XrayPolicy, revision: string | null, edits: PolicyChanges) {
+  const initial = policyInputs(policy)
+  const changes = { ...edits }
+  for (const key of Object.keys(changes) as (keyof PolicyChanges)[]) {
+    if (JSON.stringify(changes[key]) === JSON.stringify(initial[key])) delete changes[key]
+  }
+  return Object.keys(changes).length ? { policy, revision, changes } : null
+}
+
+function Policy({ id, policy: latest, revision, hosts, refresh }: {
+  id: string
+  policy: XrayPolicy | null
+  revision: string | null
+  hosts: XrayAccountDetails["availableHosts"]
+  refresh: () => Promise<void>
+}) {
   const t = useText()
-  const [enabled, setEnabled] = useState(policy.enabled)
-  const [group, setGroup] = useState(policy.group)
-  const [expiry, setExpiry] = useState(() => localDate(policy.expiryTime))
-  const [keepRelative, setKeepRelative] = useState(policy.expiryTime < 0)
-  const [limit, setLimit] = useState(String(policy.trafficLimit))
-  const [ipLimit, setIpLimit] = useState(String(policy.ipLimit))
-  const timestamp = expiry ? Date.parse(expiry) : keepRelative ? policy.expiryTime : 0
-  const draft = { enabled, group: group.trim(), expiryTime: timestamp, trafficLimit: Number(limit), ipLimit: Number(ipLimit) }
-  const valid = Number.isFinite(timestamp) && /^\d+$/.test(limit) && Number.isSafeInteger(draft.trafficLimit)
+  const [edit, setEdit] = useState<ReturnType<typeof policyEdit>>(null)
+  const save = useMutation({
+    mutationFn: (next: PolicyVersion) => saveXrayPolicy(id, next.policy, next.revision),
+    onSuccess: async () => { await refresh(); setEdit(null) },
+    onError: refresh,
+  })
+  const policy = edit?.policy ?? latest
+  if (!policy) return null
+
+  const inputs = { ...policyInputs(policy), ...edit?.changes }
+  const { enabled, group, limit, ipLimit, hwidLimit, term: { expiry, keepRelative }, selection: { hostIds, restricted } } = inputs
+  const update = (patch: PolicyChanges) => {
+    if (!edit && save.error) save.reset()
+    setEdit((current) => policyEdit(current?.policy ?? policy, current ? current.revision : revision, { ...current?.changes, ...patch }))
+  }
+  const stale = edit && latest && (edit.revision !== revision || (!revision && stringifyXrayJson(policy) !== stringifyXrayJson(latest)))
+  const conflict = stale || (edit && complaintCode(save.error) === "xray-revision")
+  const missing = hostIds.filter((id) => !hosts.some((host) => host.id === id))
+  const choices = [...hosts, ...missing.map((id) => ({ id, name: t("xrayClient.missingHost", { id }) }))]
+  const timestamp = !edit?.changes.term || keepRelative ? policy.expiryTime : expiry ? Date.parse(expiry) : 0
+  const trafficLimit = /^\d{1,19}$/.test(limit) ? BigInt(limit) : -1n
+  const draft = {
+    enabled, group: group.trim(), expiryTime: timestamp, trafficLimit, ipLimit: Number(ipLimit),
+    limitHwid: Number(hwidLimit), hostIds: restricted ? hostIds : [],
+  }
+  const valid = Number.isFinite(timestamp) && trafficLimit >= 0n && trafficLimit <= 9223372036854775807n
     && /^\d+$/.test(ipLimit) && draft.ipLimit <= 2147483647 && group.trim().length <= 64
-  const save = useMutation({ mutationFn: () => saveXrayPolicy(id, draft), onSettled: refresh })
-  const changed = Object.entries(draft).some(([field, value]) => policy[field as keyof XrayPolicy] !== value)
+    && /^\d+$/.test(hwidLimit) && draft.limitHwid <= 2147483647 && (!restricted || hostIds.length > 0)
+  const maySave = latest && edit && valid && !conflict && !save.isPending
 
   return <form className="space-y-3" onSubmit={(event) => {
     event.preventDefault()
-    if (valid && changed && !save.isPending) save.mutate()
+    if (maySave && edit) save.mutate({ policy: draft, revision: edit.revision })
   }}>
     <label className="flex items-center gap-2">
-      <input type="checkbox" checked={enabled} disabled={save.isPending} onChange={(event) => setEnabled(event.target.checked)} />
+      <input type="checkbox" checked={enabled} disabled={save.isPending} onChange={(event) => update({ enabled: event.target.checked })} />
       {t("clients.enabled")}
     </label>
     <div className="grid gap-3 sm:grid-cols-2">
-      <Line id="xray-client-policy-group" caption={t("xrayClient.group")} value={group} onChange={setGroup} disabled={save.isPending} />
+      <Line id="xray-client-policy-group" caption={t("xrayClient.group")} value={group} onChange={(group) => update({ group })} disabled={save.isPending} />
       <div>
         <label className={label} htmlFor="xray-client-policy-expiry">{t("xrayClient.expiry")}</label>
         <input id="xray-client-policy-expiry" type="datetime-local" step="0.001" className={"mt-1 " + field}
-          value={expiry} disabled={save.isPending || keepRelative} onChange={(event) => setExpiry(event.target.value)} />
+          value={expiry} disabled={save.isPending || keepRelative}
+          onChange={(event) => update({ term: { expiry: event.target.value, keepRelative: false } })} />
         {policy.expiryTime < 0 && <label className="flex items-center gap-2">
-          <input type="checkbox" checked={keepRelative} disabled={save.isPending} onChange={(event) => setKeepRelative(event.target.checked)} />
+          <input type="checkbox" checked={keepRelative} disabled={save.isPending}
+            onChange={(event) => update({ term: { expiry: "", keepRelative: event.target.checked } })} />
           {t("xrayClient.relativeExpiry")}
         </label>}
       </div>
-      <Line id="xray-client-policy-quota" caption={t("xrayClient.quota")} value={limit} onChange={setLimit} disabled={save.isPending} />
-      <Line id="xray-client-policy-ip" caption={t("xrayClient.ipLimit")} value={ipLimit} onChange={setIpLimit} disabled={save.isPending} />
+      <Line id="xray-client-policy-quota" caption={t("xrayClient.quota")} value={limit} onChange={(limit) => update({ limit })} disabled={save.isPending} />
+      <Line id="xray-client-policy-ip" caption={t("xrayClient.ipLimit")} value={ipLimit} onChange={(ipLimit) => update({ ipLimit })} disabled={save.isPending} />
+      <Line id="xray-client-policy-hwid" caption={t("xrayClient.hwidLimit")} value={hwidLimit} onChange={(hwidLimit) => update({ hwidLimit })} disabled={save.isPending} />
     </div>
-    {save.error && <RequestProblem error={save.error} />}
-    <button type="submit" className={secondary} disabled={save.isPending || !valid || !changed}>{t("clients.save")}</button>
+    {choices.length > 0 && <fieldset className="space-y-2" disabled={save.isPending}>
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={restricted} onChange={(event) => update({ selection: { hostIds, restricted: event.target.checked } })} />
+        {t("xrayClient.limitHosts")}
+      </label>
+      {restricted && <div className="grid gap-2 pl-5 sm:grid-cols-2">
+        {choices.map((host) => <label key={host.id} className="flex min-w-0 items-center gap-2">
+          <input type="checkbox" checked={hostIds.includes(host.id)} onChange={(event) =>
+            update({ selection: { restricted, hostIds: event.target.checked ? [...hostIds, host.id] : hostIds.filter((id) => id !== host.id) } })} />
+          <span className="wrap-anywhere">{host.name || host.id}</span>
+        </label>)}
+      </div>}
+    </fieldset>}
+    {!latest ? <RequestProblem word="xray.error.unavailable" /> : conflict ? <div className="space-y-2" role="alert">
+      <RequestProblem word="xrayClient.policyChanged" />
+      {stale && edit ? <button type="button" className={secondary} disabled={save.isPending} onClick={() => {
+        setEdit(policyEdit(latest, revision, edit.changes))
+        save.reset()
+      }}>{t("xrayClient.updateDraft")}</button> :
+        <button type="button" className={secondary} onClick={() => void refresh()}>{t("xrayClient.refresh")}</button>}
+    </div> : edit && save.error && <RequestProblem error={save.error} />}
+    <button type="submit" className={secondary} disabled={!maySave}>{t("clients.save")}</button>
   </form>
 }
 

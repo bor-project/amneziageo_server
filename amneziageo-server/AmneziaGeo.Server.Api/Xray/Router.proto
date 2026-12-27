@@ -1,0 +1,21 @@
+syntax = "proto3";
+package xray.app.router.command;
+option csharp_namespace = "AmneziaGeo.Server.Api.Xray.Rpc";
+
+service RoutingService {
+  rpc TestRoute(RouteQuery) returns (RouteContext);
+}
+message RouteQuery {
+  RouteContext context = 1;
+}
+message RouteContext {
+  string inbound = 1;
+  enum Network { UNKNOWN = 0; TCP = 2; UDP = 3; }
+  Network network = 2;
+  repeated bytes addresses = 4;
+  uint32 port = 6;
+  string domain = 7;
+  string user = 9;
+  repeated string groups = 11;
+  string outbound = 12;
+}

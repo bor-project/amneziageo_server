@@ -1,5 +1,5 @@
 import { OutboundRemove } from "@/pages/OutboundRemove"
-import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom"
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import {
   draftOf,
   useAddOutbound,
@@ -13,6 +13,7 @@ import type { Outbound } from "@/api/outbounds"
 import { AdminDetails } from "@/components/AdminDetails"
 import { RequestProblem } from "@/components/RequestProblem"
 import { OutboundForm } from "@/components/OutboundForm"
+import { XrayOutboundForm } from "@/components/XrayOutboundForm"
 import { ChannelState } from "@/components/RouteStates"
 import { connectionCaption, connectionsOf, connectionEdit, proxyLabel } from "@/components/outboundConnections"
 import { Part } from "@/components/fields"
@@ -27,8 +28,13 @@ import { useSpot } from "@/store/spots"
 
 export function OutboundPage({ addingConnection = false }: { addingConnection?: boolean }) {
   const { outboundId } = useParams()
+  const [query] = useSearchParams()
   if (addingConnection) {
     return <NewOutbound parentId={Number(outboundId)} />
+  }
+
+  if (outboundId === undefined && query.get("transport") === "xray") {
+    return <XrayOutboundForm peer={query.get("peer")} />
   }
 
   return outboundId === undefined ? <NewOutbound /> : <HeldOutbound outboundId={Number(outboundId)} />
@@ -112,6 +118,10 @@ function HeldOutbound({ outboundId }: { outboundId: number }) {
     ) : (
       <Navigate to={back} replace />
     )
+  }
+
+  if (held.kind === "xray") {
+    return <XrayOutboundForm key={held.id} held={held} peer={held.xrayPeer ?? null} />
   }
 
   return (

@@ -9,7 +9,7 @@ public sealed class LinkedDiscovery(OutboundStore store, LinkedHello hello, Outb
 {
     public async Task<OutboundConfig> RefreshAsync(OutboundConfig held, CancellationToken ct)
     {
-        if (!OutboundKind.HasLink(held.Kind))
+        if (!OutboundKind.HasAwg(held.Kind))
         {
             return held;
         }
@@ -42,7 +42,7 @@ public sealed class LinkedDiscoveryWatch(IServiceScopeFactory scopes, TimeProvid
                 var store = services.GetRequiredService<OutboundStore>();
                 var outbounds = await store.ListAsync(stoppingToken).ConfigureAwait(false);
                 var refresher = services.GetRequiredService<LinkedDiscovery>();
-                foreach (var outbound in outbounds.Where(one => one.IsEnabled && OutboundKind.HasLink(one.Kind)))
+                foreach (var outbound in outbounds.Where(one => one.IsEnabled && OutboundKind.HasAwg(one.Kind)))
                 {
                     if (outbound.Discovery.CheckedUtc is { } checkedUtc
                         && time.GetUtcNow() - checkedUtc < TimeSpan.FromMinutes(settings.LinkedRefreshMinutes))

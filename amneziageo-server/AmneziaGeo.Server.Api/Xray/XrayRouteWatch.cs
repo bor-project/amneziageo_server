@@ -56,7 +56,7 @@ internal sealed class XrayRouteWatch : BackgroundService
                 }
                 catch (Exception ex) when (ex is XrayFailure or InvalidOperationException or IOException)
                 {
-                    _logger.LogWarning(ex, "Could not update 3X-UI routing");
+                    _logger.LogWarning(ex, "Could not update Xray routing");
                 }
             }
         }

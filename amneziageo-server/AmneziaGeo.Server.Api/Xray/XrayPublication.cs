@@ -50,7 +50,7 @@ internal static class XrayPublication
         }
     }
 
-    private static (string Address, int Port) Location(string location, string defaultAddress, int defaultPort)
+    internal static (string Address, int Port) Location(string location, string defaultAddress, int defaultPort)
     {
         var text = location.Trim();
         var firstColon = text.IndexOf(':');

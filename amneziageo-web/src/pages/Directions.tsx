@@ -12,7 +12,7 @@ import { RoutingSettings, RoutingToolbar } from "@/components/RoutingEditor"
 import { LinkedServerActions } from "@/components/ServerEntry"
 import { useMayPair } from "@/components/useServerEntry"
 import { Rows } from "@/components/Rows"
-import { alarmLine, card } from "@/components/styles"
+import { alarmLine, card, secondary } from "@/components/styles"
 import { bytes } from "@/format"
 import { useLanguage, useText } from "@/i18n"
 import { ChannelState } from "@/components/RouteStates"
@@ -49,8 +49,10 @@ export function Directions() {
 
   return (
     <>
-      <RoutingToolbar actions={<LinkedServerActions role="amnezia" mayPair={mayPair}
-        mayImport={mayPair || (may && outbounds.isSuccess)} />}>
+      <RoutingToolbar actions={<>
+        <LinkedServerActions role="amnezia" mayPair={mayPair} mayImport={mayPair || (may && outbounds.isSuccess)} />
+        {may && <Link to="/routing/channels/new?transport=xray" className={secondary}>{t("outbounds.addXray")}</Link>}
+      </>}>
         <Find value={find} onChange={filter} className="min-w-0 flex-[1_1_12rem] sm:max-w-72" />
       </RoutingToolbar>
       <FederationPeers find={find} manage={mayPair} />

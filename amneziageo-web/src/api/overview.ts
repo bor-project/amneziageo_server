@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { TunnelFirewallCheck } from "./firewall"
 import { client } from "./client"
 import { recheckDns, type DnsRouteFailure } from "./dns"
+import { xrayStatusKey } from "./xray"
 
 export interface Portion {
   used: number
@@ -117,6 +118,7 @@ export function useCheckServices() {
       return Promise.all([
         cache.invalidateQueries({ queryKey: ["services"] }),
         cache.invalidateQueries({ queryKey: ["components"] }),
+        cache.invalidateQueries({ queryKey: xrayStatusKey }),
       ])
     },
   })
@@ -148,6 +150,7 @@ export function useServiceEvents(enabled: boolean) {
       const report = cache.getQueryData<ServicesReport>(key)
       if (report?.checked && !report.checking?.length && (previous?.checking?.length || report.checked !== previous?.checked)) {
         void cache.invalidateQueries({ queryKey: ["components"] })
+        void cache.invalidateQueries({ queryKey: xrayStatusKey })
       }
     }
 

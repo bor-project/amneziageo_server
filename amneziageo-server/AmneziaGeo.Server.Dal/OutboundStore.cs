@@ -77,6 +77,7 @@ public sealed class OutboundStore
             .ConfigureAwait(false);
 
         var outbounds = await new LinkedPaths(_db).ResolveAsync([.. found.Select(Read)], ct).ConfigureAwait(false);
+        outbounds = await AuthorizeXrayAsync(outbounds, ct).ConfigureAwait(false);
         if (outbounds.All(one => one.ProxyId is null))
         {
             return outbounds;
@@ -167,6 +168,12 @@ public sealed class OutboundStore
             Position = await NextPositionAsync(ct).ConfigureAwait(false),
         };
 
+        if (full.Kind == OutboundKind.Xray)
+        {
+            var number = mark - OutboundRules.FirstMark + 1;
+            full = full with { Address = [$"169.254.{number}.1/32", $"fd42:a6:{number:x}::1/128"] };
+        }
+
         full = await ResolveAsync(full, ct).ConfigureAwait(false);
         var fault = OutboundRules.Check(full) ?? await CheckConnectionAsync(full, ct).ConfigureAwait(false);
         if (fault is not null)
@@ -200,6 +207,11 @@ public sealed class OutboundStore
             return Missing(id);
         }
 
+        if (entity.Kind != draft.Kind && (draft.Kind == OutboundKind.Xray || entity.Kind == OutboundKind.Xray))
+        {
+            return OutboundResult.No(OutboundOutcome.Invalid, "xray-outbound-kind", "choose a separate connection for this transport");
+        }
+
         if (await TakenAsync(draft.Name, id, ct).ConfigureAwait(false))
         {
             return Taken(draft.Name);
@@ -209,6 +221,7 @@ public sealed class OutboundStore
         var full = await ResolveAsync(draft with
         {
             Id = id, ParentId = entity.ParentId, Mark = mark, Position = entity.Position, Table = OutboundRules.TableOf(mark, draft.Kind),
+            Address = entity.Kind == OutboundKind.Xray ? Parts(entity.Address) : draft.Address,
         }, ct).ConfigureAwait(false);
         var fault = OutboundRules.Check(full) ?? await CheckConnectionAsync(full, ct).ConfigureAwait(false);
         if (fault is not null)
@@ -317,6 +330,7 @@ public sealed class OutboundStore
     private async Task<OutboundConfig> ResolveAsync(OutboundConfig outbound, CancellationToken ct)
     {
         outbound = (await new LinkedPaths(_db).ResolveAsync([outbound], ct).ConfigureAwait(false))[0];
+        outbound = (await AuthorizeXrayAsync([outbound], ct).ConfigureAwait(false))[0];
         if (outbound.ProxyId is not { } id)
         {
             return outbound;
@@ -326,6 +340,22 @@ public sealed class OutboundStore
         var proxy = await catalog.FindAsync(id, ct).ConfigureAwait(false);
         var link = proxy is null ? null : Link(outbound, proxy, await catalog.TargetsAsync(proxy, ct).ConfigureAwait(false));
         return outbound with { ProxyLink = link };
+    }
+
+    private async Task<IReadOnlyList<OutboundConfig>> AuthorizeXrayAsync(IReadOnlyList<OutboundConfig> outbounds, CancellationToken ct)
+    {
+        if (!outbounds.Any(item => item.Kind == OutboundKind.Xray && item.XrayPeer is not null))
+        {
+            return outbounds;
+        }
+
+        var store = new FederationStore(_db, _time);
+        var peers = await store.ListExchangeAsync(ct).ConfigureAwait(false);
+        var eligible = peers.Where(peer => peer is { Credentials: not null } && peer.Error != "unauthorized"
+            && peer.Policy.Roles.Any(role => role.Role == "amnezia" && role.ReceiveCatalog))
+            .ToDictionary(peer => peer.Peer.Id, peer => peer.Credentials!.LinkId);
+        return [.. outbounds.Select(item => item.Kind == OutboundKind.Xray && item.XrayPeer is { } id
+            ? item with { XrayAllowed = eligible.TryGetValue(id, out var link) && item.XrayPeerLink == link } : item)];
     }
 
     private static OutboundProxyLink? Link(OutboundConfig outbound, TransportProxyEntity proxy, ProxyTargets? targets)
@@ -368,9 +398,10 @@ public sealed class OutboundStore
             return new OutboundFault("bad-outbound-connection", "a linked server with connections requires a tunnel");
         }
 
-        var peer = Curve25519.PublicOf(outbound.PrivateKey);
+        var peer = OutboundKind.HasAwg(outbound.Kind) ? Curve25519.PublicOf(outbound.PrivateKey) : null;
         var addresses = outbound.Address.Select(InterfaceAddress).ToHashSet();
-        if (others.Any(one => one.PublicKey == peer || Parts(one.Address).Select(InterfaceAddress).Any(addresses.Contains)))
+        if (others.Any(one => peer is not null && one.PublicKey == peer
+            || Parts(one.Address).Select(InterfaceAddress).Any(addresses.Contains)))
         {
             return new OutboundFault("outbound-peer-in-use", "connections to a linked server require distinct peer keys and addresses");
         }
@@ -454,6 +485,9 @@ public sealed class OutboundStore
     {
         Id = entity.Id,
         ParentId = entity.ParentId,
+        XrayPeer = entity.XrayPeer,
+        XrayPeerLink = entity.XrayPeerLink,
+        XrayCredential = entity.XrayCredential,
         ProxyId = entity.ProxyId,
         ProxyToken = entity.ProxyToken,
         Discovery = ReadDiscovery(entity.DiscoveryJson),
@@ -520,6 +554,9 @@ public sealed class OutboundStore
         entity.Host = outbound.Host.Trim();
         entity.Port = outbound.Port;
         entity.ParentId = outbound.ParentId;
+        entity.XrayPeer = outbound.XrayPeer;
+        entity.XrayPeerLink = outbound.XrayPeerLink;
+        entity.XrayCredential = outbound.XrayCredential;
         entity.ProxyId = outbound.ProxyId;
         entity.ProxyToken = outbound.ProxyToken;
         entity.DiscoveryJson = DiscoveryText(outbound.Discovery);

@@ -1,0 +1,418 @@
+using System.Buffers.Text;
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+using AmneziaGeo.Server.Api.ClientUpdates;
+using AmneziaGeo.Server.Api.Federation;
+using AmneziaGeo.Server.Api.Services;
+using AmneziaGeo.Server.Api.Subscriptions;
+using AmneziaGeo.Server.Api.Xray;
+using AmneziaGeo.Server.Awg.Client;
+using AmneziaGeo.Server.Awg.Config;
+using AmneziaGeo.Server.Core.Panel;
+using AmneziaGeo.Server.Core.Tls;
+using AmneziaGeo.Server.Dal;
+using AmneziaGeo.Server.Routing.Template;
+using AmneziaGeo.Server.Subscriptions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace AmneziaGeo.Server.Tests;
+
+#pragma warning disable xUnit1030
+
+public sealed class XrayHelloApiTests
+{
+    [Fact]
+    public async Task HttpsOfferBindsTheExportAndKeepsAbsenceAndRevocationSeparate()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench();
+        using var certificate = Certificate(bench.Clock.Now);
+        var firstId = Guid.NewGuid();
+        var secondId = Guid.NewGuid();
+        var credential = Guid.NewGuid();
+        var account = new XrayClientEntity
+        {
+            Id = Guid.NewGuid(), PanelId = "provider", ProviderEmail = "client@example.test", Name = "Client",
+            SubscriptionId = "Family_f1", Credential = "newly-protected-credential",
+        };
+        var first = Binding(bench.Db, firstId, account, "one");
+        var second = Binding(bench.Db, secondId, account, "two");
+        bench.Db.XrayConfigurations.AddRange(first, second);
+        await bench.Db.SaveChangesAsync(ct).ConfigureAwait(false);
+        var preset = new RoutingPreset { Name = "Policy", Proxy = ["domain:example.test"], ReadOnly = true };
+        var saved = await bench.Presets.AddAsync(preset, ct).ConfigureAwait(false);
+        Assert.True(saved.IsOk, saved.Message);
+        var template = new ClientTemplate
+        {
+            Name = TemplateDefaults.Name, DnsMode = DnsChoice.Own, Dns = ["9.9.9.9"],
+            Presets = [saved.Record!.Id], PresetsOnly = true,
+        };
+        var changed = await bench.Templates.ChangeDefaultAsync(template, null, ct).ConfigureAwait(false);
+        Assert.True(changed.IsOk, changed.Message);
+
+        var firstLink = $"vless://{credential:D}@same.example.test:443?type=xhttp&security=reality#Alpha";
+        var secondLink = $"vless://{credential:D}@same.example.test:443?type=grpc&security=tls#Beta";
+        var feed = new Feed
+        {
+            Current = new XraySubscription([new(first.Id, "Alpha", [firstLink]), new(second.Id, "Beta", [secondLink])]),
+        };
+        var rows = new[] { Row(first, firstLink), Row(second, secondLink) };
+        var subscriptions = new SubscriptionState { Current = new SubscriptionSettings { IsEnabled = true } };
+        var signer = new FederationSignatures(NullLogger<FederationSignatures>.Instance);
+        var builder = Application(certificate);
+        builder.Configuration[$"XrayHello:Profiles:{first.Id:D}:TemplateId"] = "0";
+        builder.Services.AddSingleton(bench.Db).AddSingleton(bench.Presets).AddSingleton(bench.Templates)
+            .AddSingleton(bench.Geo).AddSingleton(bench.Resolver).AddSingleton<TimeProvider>(bench.Clock)
+            .AddSingleton(subscriptions).AddSingleton(signer).AddSingleton<PanelSettings>().AddSingleton<CertificateSelection>()
+            .AddScoped<FederationStore>().AddSingleton<IFederationAvailability, Available>()
+            .AddSingleton<IXraySubscriptionSource>(feed).AddSingleton<ClientUpdateState>()
+            .AddSingleton<SourcesOffer>().AddSingleton<UpdatesOffer>().AddScoped<XrayHelloOffer>()
+            .AddScoped<XrayHelloFeatures>().AddScoped<FederationXrayHelloSources>();
+
+        await using var app = builder.Build();
+        app.UsePathBase("/panel");
+        app.MapGet("/export", async Task<IResult> (HttpContext http) =>
+        {
+            var result = await XrayHelloLinks.ExportAsync(rows, http, ct).ConfigureAwait(false);
+            return Results.Ok(result);
+        });
+        XrayHelloOffer.MapHello(app);
+        await app.StartAsync(ct).ConfigureAwait(false);
+        using var client = Client(app, certificate);
+        var exported = await client.GetFromJsonAsync<XrayConfigurationView[]>("/panel/export", ct).ConfigureAwait(false);
+        var alpha = Assert.Single(exported![0].Links);
+        var beta = Assert.Single(exported[1].Links);
+        Assert.EndsWith("#Alpha", alpha, StringComparison.Ordinal);
+        Assert.Equal(credential.ToString("D"), XraySubscriptionMember.VlessAddress(alpha)!.UserInfo);
+        var (alphaSigned, alphaTicket, alphaKey) = ReadTicket(alpha, signer);
+        var (betaSigned, betaTicket, _) = ReadTicket(beta, signer);
+        Assert.Equal(first.Id, alphaTicket.Profile);
+        Assert.Equal(second.Id, betaTicket.Profile);
+        Assert.Equal(first.InterfaceId, alphaTicket.Node);
+        Assert.Equal(second.InterfaceId, betaTicket.Node);
+        Assert.Equal(alphaTicket.Subscription, betaTicket.Subscription);
+        Assert.NotEqual(alphaTicket.Fingerprint, betaTicket.Fingerprint);
+        Assert.Equal(new Uri(client.BaseAddress!, "/panel/api/xray/hello").AbsoluteUri, alphaTicket.Address);
+        Assert.False(MatchesLink(secondLink, alphaTicket));
+        Assert.True(MatchesLink(firstLink, alphaTicket));
+
+        var nonce = FederationSignatures.NewNonce();
+        var initial = await AskAsync(alphaSigned, nonce).ConfigureAwait(false);
+        var accepted = Verify(initial, alphaSigned, alphaTicket, alphaKey, nonce, 0);
+        Assert.Equal("offered", accepted.Status);
+        Assert.Equal(FeatureNames.Server, accepted.Offer!.Server);
+        var alphaFeatures = accepted.Offer.Features;
+        var profile = Read<XrayOfferedProfile>(alphaFeatures, "xrayProfile");
+        Assert.Equal("xray-" + first.Id.ToString("D"), profile.Member);
+        Assert.Equal([alphaTicket.Fingerprint], profile.Variants);
+        var subscription = Read<SubscriptionFeature>(alphaFeatures, FeatureNames.Subscription);
+        Assert.EndsWith("/Family_f1?format=xray", subscription.Url, StringComparison.Ordinal);
+        Assert.Equal(SubscriptionAnswer.ConfigRevision(firstLink), subscription.ConfigurationRevision);
+        Assert.Equal("own", Read<DnsFeature>(alphaFeatures, FeatureNames.Dns).Mode);
+        var presets = Read<PresetsFeature>(alphaFeatures, FeatureNames.Presets);
+        Assert.True(presets.Only);
+        Assert.True(Assert.Single(presets.Lists).ReadOnly);
+        Assert.False(alphaFeatures.ContainsKey(FeatureNames.Proxies));
+        Assert.DoesNotContain(credential.ToString("D"), JsonSerializer.Serialize(accepted), StringComparison.Ordinal);
+
+        var betaNonce = FederationSignatures.NewNonce();
+        var other = await AskAsync(betaSigned, betaNonce).ConfigureAwait(false);
+        var offeredBeta = Verify(other, betaSigned, betaTicket, alphaKey, betaNonce, 0);
+        Assert.DoesNotContain(FeatureNames.Presets, offeredBeta.Offer!.Features.Keys);
+        Assert.DoesNotContain(FeatureNames.Dns, offeredBeta.Offer.Features.Keys);
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Verify(initial, betaSigned, betaTicket, alphaKey, nonce, 0));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Verify(initial, alphaSigned, alphaTicket, alphaKey, betaNonce, 0));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Verify(initial, alphaSigned, alphaTicket, alphaKey, nonce, accepted.Revision + 1));
+
+        var settings = subscriptions.Current;
+        subscriptions.Current = settings with { IsEnabled = false };
+        var unpublishedExport = await client.GetFromJsonAsync<XrayConfigurationView[]>("/panel/export", ct).ConfigureAwait(false);
+        var (unpublishedSigned, unpublishedTicket, unpublishedKey) = ReadTicket(Assert.Single(unpublishedExport![0].Links), signer);
+        var unpublishedNonce = FederationSignatures.NewNonce();
+        var unpublished = await AskAsync(unpublishedSigned, unpublishedNonce).ConfigureAwait(false);
+        Assert.Equal("unpublished", Verify(unpublished, unpublishedSigned, unpublishedTicket, unpublishedKey,
+            unpublishedNonce, accepted.Revision).Status);
+        subscriptions.Current = settings;
+
+        var forged = alphaSigned with { Payload = betaSigned.Payload };
+        using var invalid = await client.PostAsJsonAsync(alphaTicket.Address, new XrayHelloRequest(forged, nonce), ct)
+            .ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.NotFound, invalid.StatusCode);
+
+        feed.Current = new XraySubscription([], false);
+        using var failed = await client.PostAsJsonAsync(alphaTicket.Address, new XrayHelloRequest(alphaSigned, nonce), ct)
+            .ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
+
+        bench.Clock.Now = bench.Clock.Now.AddSeconds(1);
+        feed.Current = new XraySubscription([]);
+        var absentNonce = FederationSignatures.NewNonce();
+        var absent = await AskAsync(alphaSigned, absentNonce).ConfigureAwait(false);
+        Assert.Equal("unpublished", Verify(absent, alphaSigned, alphaTicket, alphaKey, absentNonce, accepted.Revision).Status);
+        bench.Db.XrayConfigurations.Remove(first);
+        await bench.Db.SaveChangesAsync(ct).ConfigureAwait(false);
+        bench.Clock.Now = bench.Clock.Now.AddSeconds(1);
+        var revokeNonce = FederationSignatures.NewNonce();
+        var revoked = await AskAsync(alphaSigned, revokeNonce).ConfigureAwait(false);
+        var withdrawal = Verify(revoked, alphaSigned, alphaTicket, alphaKey, revokeNonce, accepted.Revision);
+        Assert.Equal("revoked", withdrawal.Status);
+        Assert.Null(withdrawal.Offer);
+
+        async Task<FederationSignedMessage> AskAsync(FederationSignedMessage ticket, string requestNonce)
+        {
+            var request = new XrayHelloRequest(ticket, requestNonce);
+            using var response = await client.PostAsJsonAsync(alphaTicket.Address, request, ct).ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            var answer = await response.Content.ReadFromJsonAsync<FederationSignedMessage>(ct).ConfigureAwait(false);
+            return Assert.IsType<FederationSignedMessage>(answer);
+        }
+
+        XrayHelloAnswer Verify(
+            FederationSignedMessage reply,
+            FederationSignedMessage ticket,
+            XrayHelloTicket details,
+            byte[] key,
+            string expectedNonce,
+            long minimumRevision)
+        {
+            var verified = signer.VerifyDocument<XrayHelloAnswer>(reply, key, 512 * 1024);
+            Assert.NotNull(verified);
+            Assert.Equal("xray-hello-response-v1", verified.Purpose);
+            Assert.Equal(ticket.SenderId, verified.Issuer);
+            Assert.Equal(ticket.SenderId, reply.SenderId);
+            Assert.Equal(details.Node, verified.Node);
+            Assert.Equal(details.Profile, verified.Profile);
+            Assert.Equal(details.Subscription, verified.Subscription);
+            Assert.Equal(details.Fingerprint, verified.Fingerprint);
+            Assert.Equal(expectedNonce, verified.Nonce);
+            Assert.True(FederationSignatures.Fresh(verified.IssuedAt, bench.Clock.Now));
+            Assert.True(verified.Revision >= minimumRevision);
+            return verified;
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARealMirrorRequiresTheBoundGrantAndReturnsItsAuthorizedView(bool publicOnly)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var origin = new Bench();
+        using var receiver = new Bench();
+        using var certificate = Certificate(receiver.Clock.Now);
+        var originStore = new FederationStore(origin.Db);
+        var mirrorStore = new FederationStore(receiver.Db);
+        var issuer = await originStore.GetSigningIdentityAsync(ct).ConfigureAwait(false);
+        var mirror = await mirrorStore.GetSigningIdentityAsync(ct).ConfigureAwait(false);
+        var signer = new FederationSignatures(NullLogger<FederationSignatures>.Instance);
+        var issuerPublic = signer.ReadPublicKey(FederationSignatures.PublicKey(issuer))!;
+        var mirrorPublic = signer.ReadPublicKey(FederationSignatures.PublicKey(mirror))!;
+        var protector = new EphemeralDataProtectionProvider();
+        var protection = new FederationReplicaProtection(protector,
+            NullLogger<FederationReplicaProtection>.Instance);
+        var availability = new Available();
+        var builder = Application(certificate);
+        builder.Services.AddSingleton(mirrorStore).AddSingleton(signer).AddSingleton(protection)
+            .AddSingleton<TimeProvider>(receiver.Clock).AddSingleton<IFederationAvailability>(availability);
+        await using var app = builder.Build();
+        var settings = new SubscriptionSettings { IsEnabled = true };
+        FederationXrayHelloSources.Map(app, _ => settings, false);
+        await app.StartAsync(ct).ConfigureAwait(false);
+        using var client = Client(app, certificate);
+        var root = client.BaseAddress!.AbsoluteUri;
+        var now = receiver.Clock.Now;
+        const string linkId = "fixture-link";
+        const string receive = """[{"role":"subscriptions","direction":"receive"}]""";
+        const string send = """[{"role":"subscriptions","direction":"send"}]""";
+        var outbound = new FederationCredentials(linkId, mirrorPublic);
+        var inbound = new FederationCredentials(linkId, issuerPublic);
+        Assert.True(await originStore.AddPeerAsync(mirror.ServerId, root, send, now, ct, outbound, publishToClients: true)
+            .ConfigureAwait(false));
+        Assert.True(await mirrorStore.AddPeerAsync(issuer.ServerId, "https://issuer.example.test/", receive, now, ct, inbound)
+            .ConfigureAwait(false));
+        Assert.True(await originStore.ReceiveExchangeAsync(mirror.ServerId, linkId, 1, "[]", now, ct).ConfigureAwait(false));
+        if (!publicOnly)
+        {
+            await GrantsOwnershipAsync(originStore, mirror.ServerId).ConfigureAwait(false);
+            await GrantsOwnershipAsync(mirrorStore, issuer.ServerId).ConfigureAwait(false);
+        }
+
+        var account = new XrayClientEntity
+        {
+            Id = Guid.NewGuid(), PanelId = "fixture", ProviderEmail = "xray@example.test", Name = "Xray",
+            SubscriptionId = "Family_f1", Credential = "protected-credential",
+        };
+        var profile = Binding(origin.Db, Guid.NewGuid(), account, "bound");
+        origin.Db.XrayConfigurations.Add(profile);
+        await origin.Db.SaveChangesAsync(ct).ConfigureAwait(false);
+        var state = await originStore.FindExchangeAsync(mirror.ServerId, ct).ConfigureAwait(false);
+        var grants = await originStore.SetXrayGrantsAsync(mirror.ServerId, linkId, state!.Policy.Revision,
+            "subscriptions", publicOnly, [account.Id], [], ct).ConfigureAwait(false);
+        var grant = Assert.Single(grants!);
+        var sources = new FederationXrayHelloSources(originStore, availability);
+        var subscription = LinkedProfileAccess.Subscription(issuer.ServerId, account.SubscriptionId);
+        var offered = await sources.OfferAsync(issuer, profile, subscription, now, ct).ConfigureAwait(false);
+        var source = Assert.Single(offered);
+        Assert.Equal(publicOnly ? "public" : "full", source.View);
+
+        var uuid = Guid.NewGuid();
+        var link = $"vless://{uuid:D}@xray.example.test:443?type=xhttp&path=%2Fprivate&security=reality";
+        var endpoint = ConfigDefaults.Fresh("awg0") with { Id = 15, Host = "vpn.example.test", Address = ["10.0.0.1/24"] };
+        var awg = ClientDefaults.Fresh(endpoint.Id, "Legacy") with { Id = 71, Address = ["10.0.0.2/32"] };
+        var awgLink = ClientLink.Link(endpoint, awg);
+        var sheet = new ClientSheet(awg.Name, endpoint.Name, ClientText.Endpoint(endpoint), "test.conf",
+            ClientText.Text(endpoint, awg), awgLink, awg.Id, endpoint.Id);
+        var publication = new SubscriptionPublication
+        {
+            Format = SubscriptionPublication.CurrentFormat, Version = 1, Id = account.SubscriptionId, Configs = [sheet],
+            Xray = [new XraySubscriptionMember(profile.Id, account.Name, [link], now.AddMinutes(2))],
+            Order = ["71", "xray-" + profile.Id.ToString("D")],
+        };
+        var hashBytes = RefreshTokenStore.Fingerprint(grant.Token);
+        var hash = Base64Url.EncodeToString(hashBytes);
+        var document = StandaloneFederationSource.Document(hash, publication, publicOnly)!;
+        var encoded = JsonSerializer.Serialize(document, FederationProtocol.Json);
+        var body = protection.Protect(hash, encoded);
+        var replica = new FederationReplica(hashBytes, body, Extended: true, PublicOnly: publicOnly);
+        var nonce = FederationSignatures.NewNonce();
+        Assert.True(await mirrorStore.ReceiveReplicasAsync(issuer.ServerId, linkId, 4, now, [replica], ct, true,
+            publicVersion: true).ConfigureAwait(false));
+        var request = new XrayMirrorRequest(source.Pass, nonce);
+        using var response = await client.PostAsJsonAsync(source.Address, request, ct).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var reply = await response.Content.ReadFromJsonAsync<FederationSignedMessage>(ct).ConfigureAwait(false);
+        var answer = signer.VerifyDocument<XrayMirrorAnswer>(reply, mirrorPublic, 512 * 1024);
+        Assert.NotNull(answer);
+        Assert.Equal(nonce, answer.Nonce);
+        Assert.Equal(4, answer.Revision);
+        Assert.Equal(profile.Id, answer.Profile);
+        Assert.Equal(subscription, answer.Subscription);
+        var json = JsonSerializer.Serialize(answer);
+        Assert.DoesNotContain("vpn://", json, StringComparison.Ordinal);
+        if (publicOnly)
+        {
+            Assert.Null(answer.Profiles);
+            Assert.Equal(profile.Id, answer.Projection!.Id);
+            Assert.DoesNotContain(uuid.ToString("D"), json, StringComparison.Ordinal);
+            Assert.DoesNotContain("private", json, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Null(answer.Projection);
+            var original = Assert.Single(answer.Profiles!);
+            Assert.Equal(profile.Id, original.Id);
+            Assert.Equal(link, Assert.Single(original.Links));
+        }
+
+        var pass = signer.VerifyDocument<XrayMirrorPass>(source.Pass, issuerPublic, 2048)!;
+        var misbound = pass with { Profile = Guid.NewGuid() };
+        var proof = FederationSignatures.SignDocument(issuer, misbound);
+        var altered = new XrayMirrorRequest(proof, nonce);
+        using var refused = await client.PostAsJsonAsync(source.Address, altered, ct).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+
+        Assert.True(await mirrorStore.ReceiveReplicasAsync(issuer.ServerId, linkId, 5, now, [], ct, true,
+            publicVersion: true).ConfigureAwait(false));
+        Assert.False(await mirrorStore.ReceiveReplicasAsync(issuer.ServerId, linkId, 4, now, [replica], ct, true,
+            publicVersion: true).ConfigureAwait(false));
+        using var withdrawn = await client.PostAsJsonAsync(source.Address, request, ct).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.NotFound, withdrawn.StatusCode);
+
+        async Task GrantsOwnershipAsync(FederationStore store, Guid peer)
+        {
+            var exchange = await store.FindExchangeAsync(peer, ct).ConfigureAwait(false);
+            var policy = exchange!.Policy;
+            var roles = policy.Roles.Select(role => role with { Own = true }).ToArray();
+            var edited = policy with { Roles = roles };
+            Assert.True(await store.SetPeerPolicyAsync(peer, linkId, edited, ct).ConfigureAwait(false));
+        }
+    }
+
+    private static XrayConfigurationEntity Binding(AppDbContext db, Guid id, XrayClientEntity account, string tag)
+    {
+        var inbound = new XrayInterfaceEntity { Id = Guid.NewGuid(), PanelId = "provider", Name = tag, Tag = tag, Managed = true };
+        db.XrayInterfaces.Add(inbound);
+        return new XrayConfigurationEntity { Id = id, Client = account, InterfaceId = inbound.Id, Ready = true };
+    }
+
+    private static XrayConfigurationView Row(XrayConfigurationEntity binding, string link) =>
+        new(binding.Id, binding.Client.Id, binding.InterfaceId, "", binding.Client.Name, binding.Client.SubscriptionId, true, [link]);
+
+    private static bool MatchesLink(string link, XrayHelloTicket ticket) => XrayHelloLinks.Fingerprint(link) == ticket.Fingerprint;
+
+    private static T Read<T>(IReadOnlyDictionary<string, object> features, string feature)
+    {
+        var element = Assert.IsType<JsonElement>(features[feature]);
+        var value = element.Deserialize<T>(FederationProtocol.Json);
+        return Assert.IsType<T>(value);
+    }
+
+    private static (FederationSignedMessage Signed, XrayHelloTicket Ticket, byte[] Key) ReadTicket(
+        string link,
+        FederationSignatures signer)
+    {
+        var uri = new Uri(link);
+        var query = QueryHelpers.ParseQuery(uri.Query);
+        var encoded = Assert.Single(query[XrayHelloLinks.Parameter]);
+        var wrapper = Base64Url.DecodeFromChars(encoded);
+        var signed = JsonSerializer.Deserialize<FederationSignedMessage>(wrapper, FederationProtocol.Json)!;
+        var payload = Base64Url.DecodeFromChars(signed.Payload);
+        var bootstrap = JsonSerializer.Deserialize<XrayHelloTicket>(payload, FederationProtocol.Json)!;
+        var key = signer.ReadPublicKey(bootstrap.SigningKey)!;
+        var verified = signer.VerifyDocument<XrayHelloTicket>(signed, key, 2048);
+        Assert.Equal(bootstrap, verified);
+        return (signed, bootstrap, key);
+    }
+
+    private static WebApplicationBuilder Application(X509Certificate2 certificate)
+    {
+        var builder = WebApplication.CreateSlimBuilder([]);
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
+        return builder;
+    }
+
+    private static X509Certificate2 Certificate(DateTimeOffset now)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256);
+        return request.CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+    }
+
+    private static HttpClient Client(WebApplication app, X509Certificate2 certificate)
+    {
+        var expected = certificate.GetCertHashString(HashAlgorithmName.SHA256);
+        var handler = new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            ServerCertificateCustomValidationCallback = (_, peer, _, _) =>
+                peer?.GetCertHashString(HashAlgorithmName.SHA256) == expected
+        };
+        var address = new Uri(Assert.Single(app.Urls));
+        return new HttpClient(handler) { BaseAddress = address };
+    }
+
+    private sealed class Feed : IXraySubscriptionSource
+    {
+        public XraySubscription? Current { get; set; }
+
+        public Task<XraySubscription?> ReadXrayAsync(string id, CancellationToken ct) =>
+            Task.FromResult(id == "Family_f1" ? Current : null);
+    }
+
+    private sealed class Available : IFederationAvailability
+    {
+        public Task<string[]> ReadAsync(CancellationToken ct) => Task.FromResult<string[]>(["subscriptions", "amnezia"]);
+    }
+}

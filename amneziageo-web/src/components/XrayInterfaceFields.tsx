@@ -1,38 +1,86 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import type { FormEvent } from "react"
 import type { XrayFields } from "@/api/xrayInterfaces"
-import { Line, Part } from "@/components/fields"
+import { parseXrayJson, stringifyXrayJson } from "@/api/xrayJson"
+import { Line, Part, Switch } from "@/components/fields"
 import { field, label, primary } from "@/components/styles"
+import { XrayAdvanced } from "@/components/XrayAdvanced"
+import { XrayVariants } from "@/components/XrayVariants"
 import { useText } from "@/i18n"
 
-export function XrayInterfaceForm({ start, hasKey, busy, onReview }: {
+const sections = ["xhttpSettings", "realitySettings", "sniffing", "sockopt"] as const
+type Section = typeof sections[number]
+
+function parseSettings(text: string): Record<string, unknown> | null {
+  if (!text.trim()) return {}
+  try {
+    const parsed: unknown = parseXrayJson(text)
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>
+  } catch {
+    return null
+  }
+  return null
+}
+
+export function XrayInterfaceForm({ start, hasKey, busy, onReview, onDirty }: {
   start: XrayFields
   hasKey: boolean
   busy: boolean
   onReview: (fields: XrayFields) => void
+  onDirty: (dirty: boolean) => void
 }) {
   const t = useText()
-  const [values, setValues] = useState(() => ({
-    ...start,
+  const [submitted, setSubmitted] = useState(false)
+  const [advanced, setAdvanced] = useState<Partial<Record<Section, string>>>({})
+  const [variants, setVariants] = useState(start.publishedVariants)
+  const [initial] = useState(() => ({
+    name: start.name,
+    listen: start.listen,
+    host: start.host,
+    path: start.path,
+    mode: start.mode,
+    target: start.target,
+    publishedHost: start.publishedHost,
     port: String(start.port),
-    publishedPort: start.publishedPort === null ? "" : String(start.publishedPort),
+    publishedPort: String(start.publishedPort ?? ""),
     serverNames: formatList(start.serverNames),
     shortIds: formatList(start.shortIds),
+    subSortIndex: start.subSortIndex ?? 0,
+    excludeFromSubscription: start.excludeFromSubscription ?? false,
     privateKey: "",
   }))
+  const [values, setValues] = useState(initial)
+  const dirty = variants !== start.publishedVariants
+    || Object.entries(initial).some(([key, value]) => value !== values[key as keyof typeof values])
+    || sections.some((key) => advanced[key] !== undefined && advanced[key] !== stringifyXrayJson(start[key] ?? {}, 2))
+  useEffect(() => onDirty(dirty), [dirty, onDirty])
 
-  function set(key: keyof typeof values, value: string) {
+  function set<K extends keyof typeof values>(key: K, value: typeof values[K]) {
     setValues((current) => ({ ...current, [key]: value }))
   }
 
+  const parsed: Pick<XrayFields, Section> = {}
+  for (const key of sections) {
+    const text = advanced[key]
+    if (text !== undefined) parsed[key] = parseSettings(text)
+  }
+  const invalid = sections.some((key) => parsed[key] === null)
+
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (busy) {
+    setSubmitted(true)
+    if (busy || invalid || !values.publishedHost.trim()) {
       return
     }
 
     onReview({
       ...values,
+      ...parsed,
+      publishedHost: values.publishedHost.trim(),
+      publishedVariants: variants !== start.publishedVariants ? variants : undefined,
+      subSortIndex: values.subSortIndex !== (start.subSortIndex ?? 0) ? values.subSortIndex : undefined,
+      excludeFromSubscription: values.excludeFromSubscription !== (start.excludeFromSubscription ?? false)
+        ? values.excludeFromSubscription : undefined,
       port: Number(values.port),
       publishedPort: values.publishedPort.trim() === "" ? null : Number(values.publishedPort),
       serverNames: split(values.serverNames),
@@ -68,11 +116,25 @@ export function XrayInterfaceForm({ start, hasKey, busy, onReview }: {
         value={values.privateKey} onChange={(value) => set("privateKey", value)} disabled={busy} />
     </Part>
     <Part title={t("xrayInterface.publication")}>
-      <Line id="xray-public-host" caption={t("xrayInterface.publicHost")} value={values.publishedHost} onChange={(value) => set("publishedHost", value)} disabled={busy} />
+      <Line id="xray-public-host" caption={t("xrayInterface.publicHost")} value={values.publishedHost} onChange={(value) => set("publishedHost", value)} disabled={busy}
+        fault={submitted && !values.publishedHost.trim() ? t("xrayInterface.error.host") : ""} />
       <Line id="xray-public-port" caption={t("xrayInterface.publicPort")} value={values.publishedPort} onChange={(value) => set("publishedPort", value)} disabled={busy} />
+      <div>
+        <label className={label} htmlFor="xray-order">{t("xrayInterface.subscriptionOrder")}</label>
+        <input id="xray-order" type="number" min={0} max={2147483647} defaultValue={values.subSortIndex}
+          className={"mt-1 " + field} disabled={busy} onChange={(event) => set("subSortIndex", Number(event.target.value))} />
+      </div>
+      <Switch id="xray-exclude" caption={t("xrayInterface.exclude")} value={values.excludeFromSubscription}
+        onChange={(value) => set("excludeFromSubscription", value)} disabled={busy} />
     </Part>
+    <XrayVariants groups={variants ?? []} host={values.publishedHost} port={values.publishedPort || values.port}
+      onChange={setVariants} busy={busy} />
+    {sections.map((key) => <XrayAdvanced key={key} section={key} busy={busy}
+      text={advanced[key] ?? stringifyXrayJson(start[key] ?? {}, 2)}
+      data={advanced[key] === undefined ? start[key] ?? {} : parsed[key] ?? null}
+      onChange={(text) => setAdvanced((current) => ({ ...current, [key]: text }))} />)}
     <div className="flex justify-end">
-      <button type="submit" className={primary} disabled={busy}>{t("xrayInterface.preview")}</button>
+      <button type="submit" className={primary} disabled={busy || invalid}>{t("xrayInterface.preview")}</button>
     </div>
   </form>
 }

@@ -18,6 +18,7 @@ internal static class FederationReplicaDelivery
     internal static void MapXrayFeeds(
         IEndpointRouteBuilder routes, Func<HttpContext, SubscriptionSettings> subscriptions, bool configs)
     {
+        FederationXrayHelloSources.Map(routes, subscriptions, configs);
         var group = routes.MapGroup("/api/federation");
         group.MapGet("/subscriptions/{token}/{memberId:long}", (HttpContext http, string token, long memberId,
             FederationStore store, FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>

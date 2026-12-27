@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Api.Auth;
+using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Auth;
 using Microsoft.AspNetCore.Mvc;
 
@@ -24,10 +25,10 @@ internal static partial class XrayEndpoints
 
         group.MapGet("/", ListAsync).RequireScope(Scopes.ReadState);
         var writes = group.MapGroup("").RequireScope(Scopes.ManageInterfaces);
-        var size = new RequestSizeLimitAttribute(16 * 1024);
+        var size = new RequestSizeLimitAttribute(64 * 1024);
         writes.MapPost("/preview", PreviewAsync).WithMetadata(size);
-        writes.MapPost("/apply", ApplyAsync).WithMetadata(size).AddEndpointFilter(PublishSubscriptionChangeAsync);
-        writes.MapPost("/{id:guid}/retry", RetryAsync).AddEndpointFilter(PublishSubscriptionChangeAsync);
+        writes.MapPost("/apply", ApplyAsync).WithMetadata(size).AddEndpointFilter(PublishSubscriptionChangeAsync).Recheck(ServiceChanges.Subscriptions);
+        writes.MapPost("/{id:guid}/retry", RetryAsync).AddEndpointFilter(PublishSubscriptionChangeAsync).Recheck(ServiceChanges.Subscriptions);
         MapXrayConfigurations(group);
     }
 

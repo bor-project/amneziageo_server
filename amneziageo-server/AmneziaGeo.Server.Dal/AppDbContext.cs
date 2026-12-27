@@ -39,6 +39,8 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
 
     public DbSet<XrayInterfaceEntity> XrayInterfaces => Set<XrayInterfaceEntity>();
 
+    public DbSet<XrayCoreEntity> XrayCore => Set<XrayCoreEntity>();
+
     public DbSet<XrayConfigurationEntity> XrayConfigurations => Set<XrayConfigurationEntity>();
 
     public DbSet<XrayClientEntity> XrayClients => Set<XrayClientEntity>();
@@ -150,6 +152,8 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
             entity.Property(config => config.WebSocketPath).HasMaxLength(ConfigRules.MaxWebSocketPathLength);
             entity.HasIndex(config => config.Name).IsUnique();
         });
+
+        builder.Entity<XrayCoreEntity>().Property(row => row.Configuration).IsConcurrencyToken();
 
         builder.Entity<XrayClientEntity>(entity =>
         {

@@ -29,8 +29,6 @@ internal sealed record XrayRouteTestAnswer(string Inbound, string Verdict, strin
 internal sealed class XrayRouteService
 {
     private readonly AppDbContext _db;
-    private readonly XuiSettings _settings;
-    private readonly XuiConnection _connection;
     private readonly IXrayRouting _engine;
     private readonly IXrayInterfaceReader _interfaces;
     private readonly XrayConfigurationService _clients;
@@ -44,8 +42,6 @@ internal sealed class XrayRouteService
     /// </summary>
     public XrayRouteService(
         AppDbContext db,
-        XuiSettings settings,
-        XuiConnection connection,
         IXrayRouting engine,
         IXrayInterfaceReader interfaces,
         XrayConfigurationService clients,
@@ -55,8 +51,6 @@ internal sealed class XrayRouteService
         ILogger<XrayRouteService> logger)
     {
         _db = db;
-        _settings = settings;
-        _connection = connection;
         _engine = engine;
         _interfaces = interfaces;
         _clients = clients;
@@ -68,11 +62,7 @@ internal sealed class XrayRouteService
 
     public async Task<XrayRouteChoices> ChoicesAsync(CancellationToken ct)
     {
-        var stored = await _settings.ReadAsync(ct).ConfigureAwait(false);
-        if (stored is null)
-        {
-            return new XrayRouteChoices([], []);
-        }
+        var stored = await _engine.ReadAsync(ct).ConfigureAwait(false);
 
         var inbounds = await InboundsAsync(stored.PanelId, ct).ConfigureAwait(false);
         var clients = await _db.XrayClients.AsNoTracking().Where(row => row.PanelId == stored.PanelId)
@@ -111,9 +101,7 @@ internal sealed class XrayRouteService
                 throw new XrayFailure("xray-routing-incompatible");
             }
 
-            await WriteAsync(candidate, ct).ConfigureAwait(false);
-            using var finish = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await _connection.SetRoutingAsync(candidate.Template.PanelId, request.Enabled, finish.Token).ConfigureAwait(false);
+            await WriteAsync(candidate, request.Enabled, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -123,7 +111,7 @@ internal sealed class XrayRouteService
 
     public async Task FollowAsync(CancellationToken ct)
     {
-        var stored = await _settings.ReadAsync(ct).ConfigureAwait(false);
+        var stored = await _engine.ReadAsync(ct).ConfigureAwait(false);
         if (stored is not { RoutingEnabled: true })
         {
             return;
@@ -131,7 +119,7 @@ internal sealed class XrayRouteService
         await _writes.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            stored = await _settings.ReadAsync(ct).ConfigureAwait(false);
+            stored = await _engine.ReadAsync(ct).ConfigureAwait(false);
             if (stored is not { RoutingEnabled: true })
             {
                 return;
@@ -143,7 +131,7 @@ internal sealed class XrayRouteService
             }
             if (candidate.Preview.CanApply && !JsonNode.DeepEquals(candidate.Template.Document, candidate.Change.Template))
             {
-                await WriteAsync(candidate, ct).ConfigureAwait(false);
+                await WriteAsync(candidate, true, ct).ConfigureAwait(false);
             }
         }
         finally
@@ -166,7 +154,7 @@ internal sealed class XrayRouteService
         {
             throw new XrayFailure("xray-routing-target");
         }
-        var settings = await _settings.ReadAsync(ct).ConfigureAwait(false) ?? throw new XrayFailure("xray-not-configured");
+        var settings = await _engine.ReadAsync(ct).ConfigureAwait(false);
         var inventory = await _interfaces.ReadInterfacesAsync(false, ct).ConfigureAwait(false);
         EnsurePanel(settings, inventory.PanelId);
         var active = await ActiveAsync(inventory, ct).ConfigureAwait(false);
@@ -197,27 +185,21 @@ internal sealed class XrayRouteService
 
     private async Task<Candidate> PrepareAsync(bool enabled, CancellationToken ct)
     {
-        var settings = await _settings.ReadAsync(ct).ConfigureAwait(false) ?? throw new XrayFailure("xray-not-configured");
         var template = await _engine.ReadAsync(ct).ConfigureAwait(false);
-        EnsurePanel(settings, template.PanelId);
         var inventory = await _interfaces.ReadInterfacesAsync(false, ct).ConfigureAwait(false);
-        EnsurePanel(settings, inventory.PanelId);
+        EnsurePanel(template, inventory.PanelId);
         var active = await ActiveAsync(inventory, ct).ConfigureAwait(false);
         var inbounds = active.Select(item => item.Inbound).ToArray();
         var clients = await ClientsAsync(inventory.PanelId, active, ct).ConfigureAwait(false);
         var inboundKeys = inbounds.Select(row => XrayRouteBuilder.Selector(row.Id)).ToArray();
         var clientKeys = clients.Where(row => row.Inbounds.Length > 0)
             .Select(row => XrayRouteBuilder.Selector(row.Id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var local = template.SharedNetwork && settings.SharedNetwork;
+        var local = true;
         var plan = await _routes.BuildForXrayAsync(inboundKeys, clientKeys, local, ct).ConfigureAwait(false);
-        var resolver = local ? Resolver() : null;
+        var resolver = Resolver();
         var change = XrayRouteBuilder.Build(template.Document, plan, inbounds, clients, local, resolver, enabled);
         var issues = change.Issues.ToList();
-        if (enabled && template.SharedRules)
-        {
-            issues.Add(new XrayRouteIssue(null, "shared-priority", string.Empty, Blocking: false));
-        }
-        if (enabled && active.Any(item => !XuiJson.Flag(item.Snapshot.Sniffing, "enabled"))
+        if (enabled && active.Any(item => !XrayJson.Flag(item.Snapshot.Sniffing, "enabled"))
             && plan.Legs.Any(leg => leg.IsOnHost && (leg.Domains.Count > 0 || leg.Rule.Protocol == RouteProtocol.BitTorrent)))
         {
             issues.Add(new XrayRouteIssue(null, "sniffing", string.Empty, Blocking: false));
@@ -226,7 +208,7 @@ internal sealed class XrayRouteService
         var canApply = !issues.Any(issue => issue.Blocking);
         var preview = new XrayRoutePreview(
             change.Revision,
-            settings.RoutingEnabled,
+            template.RoutingEnabled,
             canApply,
             local,
             entries,
@@ -307,10 +289,10 @@ internal sealed class XrayRouteService
         }
     }
 
-    private Task WriteAsync(Candidate candidate, CancellationToken ct) =>
-        _engine.ReplaceAsync(candidate.Template, candidate.Change, candidate.ProbeInbound, ct);
+    private Task WriteAsync(Candidate candidate, bool enabled, CancellationToken ct) =>
+        _engine.ReplaceAsync(candidate.Template, candidate.Change, enabled, candidate.ProbeInbound, ct);
 
-    private static void EnsurePanel(XuiStored settings, string panelId)
+    private static void EnsurePanel(XrayRouteTemplate settings, string panelId)
     {
         if (panelId != settings.PanelId)
         {

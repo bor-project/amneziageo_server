@@ -122,14 +122,14 @@ public sealed record RouteWays(
     public (OutboundConfig[] Enabled, OutboundConfig[] Available) Members(Balancer balancer)
     {
         var enabled = balancer.Members.Select(Outbound).OfType<OutboundConfig>()
-            .Where(member => member.IsEnabled).ToArray();
+            .Where(member => member.IsEnabled && member.XrayAllowed).ToArray();
         var live = enabled.Where(member => IsAlive(member.Name)).ToArray();
         if (live.Length > 0)
         {
             return (enabled, live);
         }
 
-        var ready = enabled.Where(HasInstalledTunnel).ToArray();
+        var ready = enabled.Where(HasInstalledAwg).ToArray();
         return (enabled, ready.Length < 2 ? ready : [LeastLoss(ready)]);
     }
 
@@ -190,10 +190,10 @@ public sealed record RouteWays(
     public bool IsAlive(string name) => Alive is null || Alive.Contains(name);
 
     public bool CanUse(OutboundConfig outbound) =>
-        outbound.IsEnabled && (IsAlive(outbound.Name) || HasInstalledTunnel(outbound));
+        outbound.IsEnabled && outbound.XrayAllowed && (IsAlive(outbound.Name) || HasInstalledAwg(outbound));
 
-    private bool HasInstalledTunnel(OutboundConfig outbound) =>
-        OutboundKind.HasLink(outbound.Kind) && Paths.ContainsKey(outbound.Name);
+    private bool HasInstalledAwg(OutboundConfig outbound) =>
+        OutboundKind.HasAwg(outbound.Kind) && Paths.ContainsKey(outbound.Name);
 }
 
 /// <summary>

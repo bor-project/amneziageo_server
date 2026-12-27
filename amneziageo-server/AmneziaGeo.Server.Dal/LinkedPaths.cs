@@ -10,7 +10,7 @@ internal sealed class LinkedPaths(AppDbContext db)
 {
     internal async Task<IReadOnlyList<OutboundConfig>> ResolveAsync(IReadOnlyList<OutboundConfig> outbounds, CancellationToken ct)
     {
-        var names = outbounds.Where(one => OutboundKind.HasLink(one.Kind)).Select(one => one.Name).ToArray();
+        var names = outbounds.Where(one => OutboundKind.HasAwg(one.Kind)).Select(one => one.Name).ToArray();
         if (names.Length == 0)
         {
             return outbounds;
@@ -66,7 +66,7 @@ internal sealed class LinkedPaths(AppDbContext db)
 
         foreach (var use in next)
         {
-            if (!ways.TryGetValue(use.Way, out var outbound) || !OutboundKind.HasLink(outbound.Kind))
+            if (!ways.TryGetValue(use.Way, out var outbound) || !OutboundKind.HasAwg(outbound.Kind))
             {
                 if (use.Choice is not null)
                 {

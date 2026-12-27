@@ -1,7 +1,7 @@
 # Linked servers
 
 The linked servers page lists saved VPN connections and services paired by invitation. Routing rules and balancers
-use saved VPN connections. A connection can use an AmneziaWG tunnel or carry it through a WebSocket proxy. The API retains the technical name `outbounds`.
+use saved VPN connections. A connection can use AmneziaWG, AmneziaWG over WebSocket, or Xray. The API retains the technical name `outbounds`.
 Each connection has its own mark and routing table; packets marked for it use that path.
 
 The panel opens a separate settings page from **Routing → Linked servers**. DNS saved here is the source for rules
@@ -16,6 +16,23 @@ controls `I1` through `I5` for AmneziaWG. Choose **QUIC**, **STUN**, **SIP/UDP**
 preset, **Custom** to edit the packets or **Do not use** to clear them.
 The API returns the `I1` description for `POST /api/outbounds/cps/{profile}`. Use
 `quic`, `stun`, `sip` or `dns` for `{profile}`. The request requires `routing:write`.
+
+## Xray directions
+
+Use **Add Xray connection** in **Routing → Linked servers** for an external VLESS server. For your own server, pair the panels by invitation, enable receiving the AmneziaGeo role and open the peer's Xray section. Paste the individual VLESS link exported from the peer's HTTPS panel. This binds the direction to the existing peer identity and leaves its service grants on the same link. To rotate the connection, edit the existing direction and paste the replacement link. The initial transports are XHTTP and RAW with REALITY.
+
+The Linux packages and Docker image include Xray-core 26.12.22. AmneziaGeo runs it locally as a TUN client for each Xray direction. To select a different executable for outbound connections, set `Xray__OutboundExecutable` to its absolute path. The server configures the direction's routing table and uses the existing outbound marks and balancers. Local Xray inbounds can use those same marks. [Xray TUN configuration](https://xtls.github.io/en/config/inbounds/tun.html)
+
+Docker needs `NET_ADMIN` and the host's `/dev/net/tun` device for outbound Xray connections. The installer maps the device when present. For an existing installation or a manual Compose deployment, check that `test -c /dev/net/tun` succeeds on the host. Include the following settings under `services.panel` and recreate the panel container with `docker compose up -d panel`.
+
+```yaml
+cap_add:
+  - NET_ADMIN
+devices:
+  - /dev/net/tun:/dev/net/tun
+```
+
+**Check now** sends a DNS request through the selected TUN. A usable direction requires a response. Select the probe resolver in the connection settings. Disabling the direction withdraws the interface and route. A revoked or disabled pair withdraws the route for its own connections. External connections remain ordinary routing entries. All connections use the existing rule and balancer references.
 
 ## Exchange between linked servers
 

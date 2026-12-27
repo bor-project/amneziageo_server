@@ -25,6 +25,7 @@ public sealed class OutboundHost : IDisposable
     private readonly CarrierHost? _carriers;
 
     private readonly ProbeLive? _probes;
+    private readonly IXrayOutbound? _xray;
 
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> _resolve;
     private readonly Func<IPEndPoint, bool> _hasRoute;
@@ -46,13 +47,15 @@ public sealed class OutboundHost : IDisposable
         CarrierHost? carriers = null,
         ProbeLive? probes = null,
         Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null,
-        Func<IPEndPoint, bool>? hasRoute = null)
+        Func<IPEndPoint, bool>? hasRoute = null,
+        IXrayOutbound? xray = null)
     {
         _network = network;
         _devices = devices;
         _time = time ?? TimeProvider.System;
         _carriers = carriers;
         _probes = probes;
+        _xray = xray;
         _resolve = resolve ?? HostAddress.ResolveAsync;
         _hasRoute = hasRoute ?? HostAddress.HasRoute;
     }
@@ -79,11 +82,11 @@ public sealed class OutboundHost : IDisposable
         {
             await _network.SealAsync(ct).ConfigureAwait(false);
             _sealed = true;
-            if (!outbound.IsEnabled)
+            if (!outbound.IsEnabled || !outbound.XrayAllowed)
             {
                 await TakeOffAsync(outbound, ct).ConfigureAwait(false);
-
-                return OutboundState.Missing(outbound.Name);
+                var fault = outbound.XrayAllowed ? "" : "xray-outbound-access";
+                return OutboundState.Missing(outbound.Name, fault);
             }
 
             if (MissingProxy(outbound))
@@ -129,7 +132,7 @@ public sealed class OutboundHost : IDisposable
     {
         ArgumentNullException.ThrowIfNull(outbound);
 
-        if (!outbound.IsEnabled || !_ruled.ContainsKey(outbound.Mark))
+        if (!outbound.IsEnabled || !outbound.XrayAllowed || !_ruled.ContainsKey(outbound.Mark))
         {
             return false;
         }
@@ -161,6 +164,29 @@ public sealed class OutboundHost : IDisposable
         if (!outbound.IsEnabled || !OutboundKind.HasLink(outbound.Kind))
         {
             return false;
+        }
+
+        if (outbound.Kind == OutboundKind.Xray)
+        {
+            if (!outbound.XrayAllowed)
+            {
+                if (!_ruled.ContainsKey(outbound.Mark) && !_network.HasLink(outbound.Name))
+                {
+                    return false;
+                }
+
+                await WithdrawAsync(outbound, ct).ConfigureAwait(false);
+                return true;
+            }
+
+            if (_xray?.IsRunning(outbound) == true && _network.HasLink(outbound.Name)
+                && _network.IsUp(outbound.Name) && _ruled.ContainsKey(outbound.Mark))
+            {
+                return false;
+            }
+
+            var state = await ApplyAsync(outbound, ct).ConfigureAwait(false);
+            return state.HasLink;
         }
 
         if (await FollowPathAsync(outbound, ct).ConfigureAwait(false))
@@ -229,8 +255,12 @@ public sealed class OutboundHost : IDisposable
         }
 
         _carriers?.Withdraw(outbound.Name);
+        if (outbound.Kind == OutboundKind.Xray && _xray is not null)
+        {
+            await _xray.StopAsync(outbound.Name, ct).ConfigureAwait(false);
+        }
         await _network.ClearRouteAsync(outbound.Table, ct).ConfigureAwait(false);
-        if (_network.HasLink(outbound.Name))
+        if (outbound.Kind != OutboundKind.Xray && _network.HasLink(outbound.Name))
         {
             await _network.RemoveLinkAsync(outbound.Name, ct).ConfigureAwait(false);
         }
@@ -289,6 +319,26 @@ public sealed class OutboundHost : IDisposable
 
         var now = _time.GetUtcNow();
         var reading = _probes?.Find(outbound, now);
+        if (outbound.Kind == OutboundKind.Xray)
+        {
+            if (!outbound.IsEnabled || !outbound.XrayAllowed)
+            {
+                var fault = outbound.XrayAllowed ? "" : "xray-outbound-access";
+                return OutboundState.Missing(outbound.Name, fault) with { Counted = false };
+            }
+
+            var online = _xray?.IsRunning(outbound) == true && _network.HasLink(outbound.Name)
+                && _network.IsUp(outbound.Name) && _ruled.ContainsKey(outbound.Mark);
+            var reached = online && reading is { IsReached: true, LastSuccess: { } last }
+                && now - last <= ProbeDefaults.FreshFor(outbound.ProbeEvery);
+            var endpoint = outbound.Host + ":" + outbound.Port;
+            var faultCode = online ? string.Empty : "xray-outbound-core";
+            return new OutboundState(outbound.Name, online, endpoint, null, 0, 0, reached, faultCode, reading)
+            {
+                Counted = false,
+            };
+        }
+
         if (!OutboundKind.HasLink(outbound.Kind))
         {
             return new OutboundState(outbound.Name, true, string.Empty, null, 0, 0, true, string.Empty, reading)
@@ -341,6 +391,28 @@ public sealed class OutboundHost : IDisposable
 
     private async Task RaiseAsync(OutboundConfig outbound, CancellationToken ct)
     {
+        if (outbound.Kind == OutboundKind.Xray)
+        {
+            var runtime = _xray ?? throw new InvalidOperationException("xray-outbound-core");
+            var applied = false;
+            try
+            {
+                await runtime.StartAsync(outbound, ct).ConfigureAwait(false);
+                var tunMtu = await _network.UpAsync(outbound.Name, outbound.Address, outbound.Mtu, ct).ConfigureAwait(false);
+                await _network.RouteAsync(outbound.Name, outbound.Table, tunMtu, ct).ConfigureAwait(false);
+                applied = true;
+            }
+            finally
+            {
+                if (!applied)
+                {
+                    await runtime.StopAsync(outbound.Name, CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+
+            return;
+        }
+
         var previous = _network.HasLink(outbound.Name)
             ? _devices.Find(outbound.Name)?.Peers.FirstOrDefault(one => one.PublicKey == outbound.PeerKey)
             : null;

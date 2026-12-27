@@ -238,6 +238,19 @@ public sealed partial class FederationStore
         byte[] tokenHash, DateTimeOffset cutoff, CancellationToken ct, string? role = null, bool publicOnly = false,
         Guid? source = null, string? linkId = null)
     {
+        var snapshot = await FindVersionedReplicaAsync(tokenHash, cutoff, ct, role, publicOnly, source, linkId).ConfigureAwait(false);
+        return snapshot?.Replica;
+    }
+
+    public async Task<(FederationReplica Replica, long Revision)?> FindVersionedReplicaAsync(
+        byte[] tokenHash,
+        DateTimeOffset cutoff,
+        CancellationToken ct,
+        string? role,
+        bool publicOnly,
+        Guid? source,
+        string? linkId)
+    {
         var peers = _db.Set<FederationPeerEntity>().Where(peer => !peer.Disabled && peer.RemoteBlock == null
             && peer.LinkId != null && peer.PeerKey != null
             && peer.ExchangeError != "unauthorized"
@@ -246,22 +259,29 @@ public sealed partial class FederationStore
             ? await _db.Set<FederationPublicReplicaEntity>().AsNoTracking()
                 .Where(row => row.TokenHash == tokenHash && row.ReceivedUtc >= cutoff.UtcDateTime)
                 .Join(peers, row => new { Id = row.PeerId, LinkId = (string?)row.LinkId }, peer => new { peer.Id, peer.LinkId },
-                    (row, peer) => new ReplicaCacheMatch(row.Body, row.Role, true, peer.RolesJson, peer.PolicyJson, row.TransportProofs))
+                    (row, peer) => new ReplicaCacheMatch(row.Body, row.Role, true, peer.RolesJson, peer.PolicyJson, row.TransportProofs,
+                        peer.ReplicaReceiveRevision))
                 .ToArrayAsync(ct).ConfigureAwait(false)
             : await _db.Set<FederationReplicaEntity>().AsNoTracking()
                 .Where(row => row.TokenHash == tokenHash && row.ReceivedUtc >= cutoff.UtcDateTime)
                 .Join(peers, row => new { Id = row.PeerId, LinkId = (string?)row.LinkId }, peer => new { peer.Id, peer.LinkId },
-                    (row, peer) => new ReplicaCacheMatch(row.Body, row.Role, row.Extended, peer.RolesJson, peer.PolicyJson, null))
+                    (row, peer) => new ReplicaCacheMatch(row.Body, row.Role, row.Extended, peer.RolesJson, peer.PolicyJson, null,
+                        peer.ReplicaReceiveRevision))
                 .ToArrayAsync(ct).ConfigureAwait(false);
 
         var allowed = rows.Where(row => ReadRolePolicies(row.RolesJson, row.PolicyJson)
             .Any(policy => policy.Role == row.Role && (publicOnly || policy.Own) && policy is { ReceiveReplicas: true, ServeReplicas: true })).Take(2).ToArray();
-        return allowed is [var match] && (role is null || match.Role == role)
-            ? new FederationReplica(tokenHash, match.Body, match.Role, match.Extended, publicOnly, TransportProofs: match.TransportProofs) : null;
+        if (allowed is not [var match] || role is not null && match.Role != role)
+        {
+            return null;
+        }
+
+        var replica = new FederationReplica(tokenHash, match.Body, match.Role, match.Extended, publicOnly, TransportProofs: match.TransportProofs);
+        return (replica, match.ReceivedRevision);
     }
 
     private sealed record ReplicaCacheMatch(
-        string Body, string Role, bool Extended, string RolesJson, string? PolicyJson, string? TransportProofs);
+        string Body, string Role, bool Extended, string RolesJson, string? PolicyJson, string? TransportProofs, long ReceivedRevision);
 
     private IQueryable<FederationPublicReplicaEntity> PublicReplicaRows(Guid peerId, string linkId) =>
         _db.Set<FederationPublicReplicaEntity>().Where(row => row.PeerId == peerId && row.LinkId == linkId);

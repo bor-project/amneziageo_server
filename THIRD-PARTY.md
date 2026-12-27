@@ -6,6 +6,7 @@ AmneziaGeo server is distributed under GPL-3.0 or later. It is built from the co
 
 - AmneziaWG kernel module (Amnezia VPN, WireGuard LLC): GPL-2.0.
 - wstunnel (Erèbe): BSD-3-Clause.
+- Xray-core 26.12.22 (XTLS) is distributed under MPL-2.0. The package includes the license in `licenses/Xray-core.txt`. [Source code](https://github.com/XTLS/Xray-core/tree/v26.12.22)
 
 ## Service
 

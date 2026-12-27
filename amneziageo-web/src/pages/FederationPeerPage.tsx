@@ -9,6 +9,7 @@ import {
 } from "@/api/federation"
 import type { FederationPeer, FederationRole } from "@/api/federation"
 import { scopes } from "@/api/scopes"
+import { useOutbounds } from "@/api/outbounds"
 import { useTail } from "@/components/crumbs"
 import { Dialog } from "@/components/Dialog"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
@@ -29,6 +30,7 @@ import { holds } from "@/store/authSlice"
 import { useAppSelector } from "@/store/hooks"
 import { LinkStatus, OpenPanel } from "@/components/ServerEntry"
 import { useServerEntry } from "@/components/useServerEntry"
+import { ChannelState } from "@/components/RouteStates"
 
 const originLabels = {
   subscriptions: "tab.subscriptions", amnezia: "routing.linkedServers", proxy: "proxies.title", updates: "info.updates",
@@ -63,6 +65,7 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
   const t = useText()
   const language = useLanguage()
   const canShare = holds(useAppSelector((state) => state.auth.user), scopes.manageClients)
+  const canRoute = holds(useAppSelector((state) => state.auth.user), scopes.manageRouting)
   const navigate = useNavigate()
   const cache = useQueryClient()
   const installed = useFederationRoles().data ?? []
@@ -100,6 +103,8 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
   const policy = peer.exchange?.enabled && state.canEnable ? peer.policy : undefined
 
   const editor = usePeerEditor(peer, services, installed, policy, canShare && !!mayExchange)
+  const canLinkXray = (!selected || selected === "amnezia") && !!peer.policy?.roles.some((one) =>
+    one.role === "amnezia" && one.receiveCatalog)
   const pending = change.isPending || !!editor.saving
   const isChecking = change.isPending && change.variables === "check"
   const { prompt } = useEditorExit(editor.dirty, !!editor.saving)
@@ -157,6 +162,7 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
       {policy && editor.edit && <FederationPolicyCard peer={peer} edit={editor.edit} services={services}
         canShare={canShare} locked={pending || editor.stale} setDraft={editor.setPolicy} />}
     </article>
+    {canLinkXray && <PeerXrayOutbounds peer={serverId} canAdd={canRoute && !!mayExchange && !pending && !editor.dirty} />}
     {canShare && window.location.protocol === "https:" && mayExchange &&
       peer.policy?.roles.some((one) => (!selected || one.role === selected) && installed.includes(one.role) && one.own && one.allowRecovery && one.receiveReplicas) &&
       <FederationRecoveryCard serverId={serverId} role={selected === "amnezia" || selected === "subscriptions" ? selected : undefined} />}
@@ -195,6 +201,26 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
     {editor.confirm && <ConfirmChanges editor={editor} address={peer.address} />}
     {!editor.saving && editor.created.length > 0 && <ReplicaLinks created={editor.created} onClose={() => editor.setCreated([])} />}
   </div>
+}
+
+function PeerXrayOutbounds({ peer, canAdd }: { peer: string; canAdd: boolean }) {
+  const t = useText()
+  const language = useLanguage()
+  const connections = useOutbounds()
+  const own = connections.data?.filter((item) => item.xrayPeer === peer) ?? []
+  if (own.length === 0 && !canAdd) { return null }
+
+  return <section className={`space-y-3 p-4 ${card}`}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-sm font-semibold text-ink">Xray</h2>
+      {canAdd && <Link to={`/routing/channels/new?transport=xray&peer=${encodeURIComponent(peer)}`}
+        className={secondary}>{t("outbounds.addXray")}</Link>}
+    </div>
+    {own.map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+      <Link to={`/routing/channels/${item.id}/edit`} className="font-medium text-brand-ink">{item.name}</Link>
+      <ChannelState outbound={item} t={t} language={language} />
+    </div>)}
+  </section>
 }
 
 function ConfirmChanges({ editor, address }: { editor: ReturnType<typeof usePeerEditor>; address: string }) {

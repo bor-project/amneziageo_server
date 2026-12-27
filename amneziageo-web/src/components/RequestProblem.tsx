@@ -28,6 +28,8 @@ const help: Partial<Record<TextKey, TextKey>> = {
   "certificate.renewFailed": "services.adminRenew",
   "certificate.renewUnavailable": "services.adminCertificate",
   "inbound.notApplied": "admin.inbound",
+  "xray.error.missing": "admin.xrayMissing",
+  "xray.error.failed": "admin.xrayFailed",
 }
 
 type Failure = { error?: unknown; word?: TextKey; code?: string }

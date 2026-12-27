@@ -6,5 +6,9 @@ export function kindKey(kind: OutboundKind): TextKey {
     return "outbounds.kindWg"
   }
 
+  if (kind === "xray") {
+    return "outbounds.kindXray"
+  }
+
   return kind === "ws" ? "outbounds.kindWs" : "outbounds.kindLocal"
 }

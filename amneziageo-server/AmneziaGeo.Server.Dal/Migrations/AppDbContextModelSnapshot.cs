@@ -544,6 +544,15 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.ToTable("ClientUpdates");
                 });
 
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayCoreEntity", b =>
+                {
+                    b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("INTEGER");
+                    b.Property<string>("Configuration").IsRequired().IsConcurrencyToken().HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+                    b.ToTable("XrayCore");
+                });
+
             modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayClientEntity", b =>
                 {
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("TEXT");
@@ -1530,6 +1539,17 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("ProxyToken")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("XrayCredential")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("XrayPeer")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("XrayPeerLink")
                         .IsRequired()
                         .HasColumnType("TEXT");
 

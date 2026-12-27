@@ -1,5 +1,7 @@
 namespace AmneziaGeo.Server.Subscriptions;
 
+public sealed record XraySubscriptionQuery(string? Device, string? MemberId = null);
+
 /// <summary>
 /// Reads Xray links from a subscription.
 /// </summary>
@@ -9,6 +11,11 @@ public interface IXraySubscriptionSource
     /// Returns null for an unknown subscription or a feed with unavailable links.
     /// </summary>
     Task<XraySubscription?> ReadXrayAsync(string id, CancellationToken ct);
+
+    Task<XraySubscription?> ReadXrayAsync(
+        string id,
+        XraySubscriptionQuery? query,
+        CancellationToken ct) => ReadXrayAsync(id, ct);
 }
 
 /// <summary>

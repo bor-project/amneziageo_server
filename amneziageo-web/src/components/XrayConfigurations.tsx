@@ -106,12 +106,12 @@ function Export({ config, refresh }: { config: Configuration; refresh: () => Pro
         password disabled={update.isPending} />
       {update.error && <RequestProblem error={update.error} />}
       <button type="submit" className={secondary} disabled={update.isPending || subscription.trim() === config.subscriptionId}>
-        {t("xray.save")}
+        {t("clients.save")}
       </button>
     </form>
     <button className={danger} type="button" onClick={() => setConfirm(true)}>{t("xrayInterface.revoke")}</button>
     {confirm && <Dialog title={t("xrayInterface.revoke")} onClose={() => { if (!remove.isPending) setConfirm(false) }}
-      actions={<div className="grid w-full grid-cols-1 gap-2 min-[450px]:grid-cols-2 min-[450px]:auto-rows-fr">
+      actions={<div className="grid w-full auto-rows-fr gap-2 min-[450px]:grid-cols-2">
         <button className={secondary} type="button" disabled={remove.isPending} onClick={() => setConfirm(false)}>{t("configs.cancel")}</button>
         <button className={danger} type="button" disabled={remove.isPending} onClick={() => remove.mutate()}>{t("xrayInterface.revoke")}</button>
       </div>}>

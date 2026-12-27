@@ -93,9 +93,19 @@ public sealed class SubscriptionFeed : ISubscriptionSource, ISubscriptionSetSour
         ReadAsync(id, host, keep: true, ct);
 
     /// <inheritdoc />
-    public async Task<SubscriptionSet?> ReadSetAsync(string id, string host, CancellationToken ct)
+    public Task<SubscriptionSet?> ReadSetAsync(string id, string host, CancellationToken ct)
     {
-        var xray = _xray is null ? null : await _xray.ReadXrayAsync(id, ct).ConfigureAwait(false);
+        var query = new XraySubscriptionQuery(null);
+        return ReadSetAsync(id, host, query, ct);
+    }
+
+    public async Task<SubscriptionSet?> ReadSetAsync(
+        string id,
+        string host,
+        XraySubscriptionQuery query,
+        CancellationToken ct)
+    {
+        var xray = _xray is null ? null : await _xray.ReadXrayAsync(id, query, ct).ConfigureAwait(false);
         var awg = await ReadAsync(id, host, keep: false, ct).ConfigureAwait(false);
         return awg is null && xray is null ? null : new SubscriptionSet(awg, xray);
     }

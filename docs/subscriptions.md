@@ -1,9 +1,8 @@
 # The subscriptions
 
 A subscription is an address a client application reads its configurations from and comes back to on its own.
-The panel hands the subscriptions out the way x-ui does: every client carries the name of a subscription, and a
-subscription carries every client under its name, so one person with several devices reads all of them from one
-address.
+Clients sharing a subscription ID form one set. A person with several devices can refresh all of them
+from the same address.
 
 ## Rights
 
@@ -175,9 +174,27 @@ Resolve each URL against the subscription origin. AWG keeps its numeric member I
 reorder operations preserve member IDs. An expired or revoked file is unavailable even if a browser
 or app retained its URL. Restarting a request with an unchanged ETag returns 304.
 
-Keep the provider URLs for 3X-UI Xray JSON, Clash/Mihomo and subscriptions with 3X-UI HWID limits.
-AmneziaGeo leaves those settings in 3X-UI and omits accounts with a provider HWID limit from the
-AmneziaGeo VLESS and mixed feeds. Happ uses the standard VLESS subscription URL.
+AmneziaGeo builds the VLESS links from its [local Xray settings](xray-migration.md).
+Use the standard Xray subscription URL in Happ. The mixed index, raw links and Base64 feed are
+different formats. An application expecting Clash/Mihomo or Xray JSON needs a compatible feed.
+Server-only options such as the REALITY private key, sniffing and socket settings stay on the server.
+
+### Device and address limits
+
+The client policy can restrict the subscription to selected published variants. If all allowed variants
+are hidden, disabled or detached, the server omits that profile. To remove the filter, explicitly save
+an empty list. A client with a positive device limit needs one nonempty `X-Hwid` request header.
+The server remembers a device digest on first use and refuses new devices after the limit is reached.
+Reset the limit to zero to clear the device list. The header identifies a requesting installation.
+Treat the URL as a secret even when this option is enabled.
+
+A request without a device cannot obtain a restricted profile. This includes new static publications,
+replicas and hello requests without device information. Refresh or revoke older publications separately.
+To invalidate a previously copied VLESS link, disable or revoke access on the inbound.
+
+When updating a client policy, read `policyRevision` from the client and send its quoted value
+in `If-Match`. HTTP 412 means the policy changed. Reload the policy before resubmitting edits.
+A legacy request that omits `limitHwid` or `hostIds` preserves their current values.
 
 ### Publish a version locally
 
@@ -292,6 +309,9 @@ A full grant requires **Full** trust on both sides. See
 A full subscription replica serves AmneziaWG at its unqualified URL. Use `?format=xray` for standard
 Base64 VLESS, `?format=xray-plain` for lines, or `?format=mixed` for the index and its member
 download URLs. The grant's URLs use a separate token. Keep them private.
+
+Individual Xray links exported from the HTTPS panel can advertise a subscription
+and its permitted mirrors through [Xray hello](xray-hello.md).
 
 The public JSON includes an optional `xray` array with stable binding IDs, address variants and
 expiry. If present, `order` lists the available entries across both protocols. Each Xray variant

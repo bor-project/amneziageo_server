@@ -83,7 +83,7 @@ public sealed class ProbeRunner
     {
         ArgumentNullException.ThrowIfNull(outbound);
 
-        if (!outbound.IsEnabled || outbound.Probe.Length == 0)
+        if (!outbound.IsEnabled || !outbound.XrayAllowed || outbound.Probe.Length == 0)
         {
             return false;
         }

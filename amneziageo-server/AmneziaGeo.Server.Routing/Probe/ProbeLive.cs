@@ -263,7 +263,7 @@ public sealed class ProbeLive
             !wasBad && session.Degraded, wasBad && !session.Degraded, reading);
     }
 
-    private static bool Checks(OutboundConfig outbound) => outbound.IsEnabled && outbound.Probe.Length > 0;
+    private static bool Checks(OutboundConfig outbound) => outbound.IsEnabled && outbound.XrayAllowed && outbound.Probe.Length > 0;
 
     private static string Fingerprint(OutboundConfig outbound) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
     {
@@ -271,6 +271,7 @@ public sealed class ProbeLive
         outbound.PrivateKey, outbound.PublicKey, outbound.PeerKey, outbound.PresharedKey, outbound.Address, outbound.Dns,
         outbound.Mtu, outbound.Keepalive, outbound.Mark, outbound.Table, outbound.Obfuscation,
         outbound.Probe, outbound.ProbeEvery,
+        outbound.XrayCredential, outbound.XrayPeerLink, outbound.XrayAllowed,
     })));
 
     private sealed class Session

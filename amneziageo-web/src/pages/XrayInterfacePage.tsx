@@ -7,6 +7,7 @@ import { scopes } from "@/api/scopes"
 import { useXrayApply, useXrayInterfaces, useXrayPreview, useXrayRetry } from "@/api/xrayInterfaces"
 import type { XrayAction, XrayFields, XrayInterface, XrayInterfacePreview, XrayInterfaceRequest } from "@/api/xrayInterfaces"
 import { Dialog } from "@/components/Dialog"
+import { useEditorExit } from "@/components/EditorExit"
 import { RequestProblem } from "@/components/RequestProblem"
 import { Rows } from "@/components/Rows"
 import { Part, Shown } from "@/components/fields"
@@ -23,8 +24,6 @@ type Proposal = { request: XrayInterfaceRequest; impact: XrayInterfacePreview }
 
 const verbs: Record<XrayAction, TextKey> = {
   create: "xrayInterface.create",
-  attach: "xrayInterface.attach",
-  manage: "xrayInterface.manage",
   edit: "xrayInterface.edit",
   switch: "xrayInterface.changeState",
   detach: "xrayInterface.detach",
@@ -61,6 +60,9 @@ export function XrayInterfaceRows({ find }: { find: string }) {
   const query = useXrayInterfaces()
   const all = query.data?.items ?? []
   const filter = find.trim().toLowerCase()
+  if (query.error && !query.data) {
+    return <div className="mt-4" role="alert"><RequestProblem error={query.error} /></div>
+  }
   if (all.length === 0) {
     return null
   }
@@ -74,7 +76,7 @@ export function XrayInterfaceRows({ find }: { find: string }) {
           key: "name", lead: true, caption: t("configs.name"), sort: (one) => one.name,
           cell: (one) => <Link className="font-semibold text-brand-ink hover:text-brand-lit" to={"/interfaces/xray/" + one.id}>{one.name}</Link>,
         },
-        { key: "mode", caption: t("xrayInterface.type"), cell: (one) => t(one.mode === "managed" ? "xrayInterface.managed" : "xrayInterface.observed") },
+        { key: "mode", caption: t("xrayInterface.transport"), cell: (one) => transport(one) },
         { key: "listen", caption: t("xrayInterface.listener"), cell: (one) => endpoint(one.listen, one.port) },
         { key: "public", caption: t("xrayInterface.publication"), cell: (one) => endpoint(one.publishedHost, one.publishedPort) },
         { key: "state", caption: t("xrayInterface.changeState"), cell: (one) => one.pendingAction ? t("xrayInterface.pending") : stateCaption(t, one.enabled) },
@@ -99,23 +101,25 @@ function InterfaceEditor({ inboundId }: { inboundId?: string }) {
   const retry = useXrayRetry()
   const [id] = useState(() => v4())
   const [initial] = useState(newFields)
-  const [selection, select] = useState("")
   const [proposed, propose] = useState<Proposal | null>(null)
   const location = useLocation()
   const installation = useInstallation()
   const [outcome, setOutcome] = useState<"saved" | "recorded" | "pending" | null>(() =>
     (location.state as { xrayOutcome?: "saved" | "recorded" | "pending" } | null)?.xrayOutcome ?? null)
   const [epoch, setEpoch] = useState(0)
+  const [dirty, setDirty] = useState(false)
+  const [discard, setDiscard] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const list = query.data
   const held = inboundId === undefined ? undefined : list?.items.find((one) => one.id === inboundId)
-  const candidate = list?.available.find((one) => String(one.inboundId) === selection)
-  const busy = preview.isPending || apply.isPending || retry.isPending
-  const changeError = preview.error ?? apply.error ?? retry.error
+  const busy = preview.isPending || apply.isPending || retry.isPending || refreshing
+  const changeError = preview.error ?? apply.error ?? retry.error ?? query.error
+  const { leave, prompt } = useEditorExit(dirty, busy)
   useTail([{ label: held?.name ?? t("xrayInterface.title") }])
 
   function submit(action: XrayAction, current?: XrayInterface, fields?: XrayFields) {
     const panelId = held?.panelId ?? list?.panelId
-    if (!panelId || busy) {
+    if (!panelId || busy || (dirty && action !== "edit" && action !== "create")) {
       return
     }
 
@@ -130,8 +134,25 @@ function InterfaceEditor({ inboundId }: { inboundId?: string }) {
     preview.mutate(request, { onSuccess: (impact) => propose({ request, impact }) })
   }
 
-  function refreshed() {
-    void query.refetch().then(() => setEpoch((value) => value + 1))
+  function resetEditor() {
+    setDirty(false)
+    setEpoch((value) => value + 1)
+  }
+
+  async function refreshed() {
+    setDiscard(false)
+    setRefreshing(true)
+    try {
+      const current = await query.refetch()
+      if (current.isSuccess) {
+        preview.reset()
+        apply.reset()
+        retry.reset()
+        resetEditor()
+      }
+    } finally {
+      setRefreshing(false)
+    }
   }
 
   function commit(proposal: Proposal) {
@@ -140,11 +161,12 @@ function InterfaceEditor({ inboundId }: { inboundId?: string }) {
         propose(null)
         preview.reset()
         setOutcome(result.state)
-        setEpoch((value) => value + 1)
         if (proposal.request.action === "detach" || proposal.request.action === "delete") {
-          navigate("/interfaces", { replace: true })
+          leave(() => navigate("/interfaces", { replace: true }))
         } else if (inboundId === undefined) {
-          navigate("/interfaces/xray/" + result.id, { replace: true, state: { xrayOutcome: result.state } })
+          leave(() => navigate("/interfaces/xray/" + result.id, { replace: true, state: { xrayOutcome: result.state } }))
+        } else if (proposal.request.action === "edit" || !dirty) {
+          resetEditor()
         }
       },
       onError: () => { propose(null); preview.reset() },
@@ -166,83 +188,72 @@ function InterfaceEditor({ inboundId }: { inboundId?: string }) {
 
   return <div className="space-y-4 pb-6">
     {inboundId === undefined && installation.installed("amnezia") && <InterfaceType xray />}
-    {list.problem && list.problem !== "xray-not-configured" && (
-      <div role="alert" className="mt-4"><RequestProblem word={reason(list.problem)} /></div>
-    )}
-    {!held && manager && list.panelId === null && list.problem === "xray-not-configured" && <div className={"p-4 " + card}>
-      <RequestProblem word="xray.error.not-configured" />
-      {holds(user, scopes.manageAccess) && <Link to="/settings/xray" className={"mt-2 " + tool}>{t("xray.title")}</Link>}
-    </div>}
-    {!held && manager && list.panelId !== null && <>
-      <Part title={t("xrayInterface.binding")}>
-        <Shown id="xray-panel" caption={t("xrayInterface.panel")} value={list.address ?? ""} wide />
-        <div>
-          <label htmlFor="xray-existing" className={label}>{t("xrayInterface.inbound")}</label>
-          <select id="xray-existing" value={selection} className={"mt-1 " + field} disabled={busy}
-            onChange={(event) => select(event.target.value)}>
-            <option value="">{t("xrayInterface.create")}</option>
-            {list.available.map((one) => <option key={one.inboundId} value={String(one.inboundId)}>{one.name + " · " + one.tag}</option>)}
-          </select>
-        </div>
-      </Part>
-      {candidate ? <>
-        <Profile one={candidate} />
-        <button type="button" className={primary} disabled={busy} onClick={() => submit("attach", candidate)}>{t("xrayInterface.preview")}</button>
-      </> : list.canCreate ? (
-        <XrayInterfaceForm key={epoch} start={initial} hasKey={false} busy={busy} onReview={(fields) => submit("create", undefined, fields)} />
-      ) : <RequestProblem word="xrayInterface.error.readOnly" />}
-    </>}
+    {list.problem && <div role="alert" className="mt-4"><RequestProblem word={reason(list.problem)} /></div>}
+    {!held && manager && !list.problem && (list.panelId && list.canCreate ? (
+      <XrayInterfaceForm key={epoch} start={initial} hasKey={false} busy={busy} onDirty={setDirty} onReview={(fields) => submit("create", undefined, fields)} />
+    ) : <RequestProblem word={list.coreState === "missing" ? "xray.error.missing" : "xrayInterface.error.readOnly"} />)}
     {held && <>
       <Part title={t("xrayInterface.summary")}>
-        <Shown id="xray-linked-panel" caption={t("xrayInterface.panel")} value={list.panelId === held.panelId ? list.address ?? held.panelId : held.panelId} />
+        <Shown id="xray-transport" caption={t("xrayInterface.transport")} value={transport(held)} />
         <Shown id="xray-tag" caption={t("xrayInterface.tag")} value={held.tag} />
-        <Shown id="xray-mode-read" caption={t("xrayInterface.binding")} value={t(held.mode === "managed" ? "xrayInterface.managed" : "xrayInterface.observed")} />
         <Shown id="xray-state" caption={t("xrayInterface.changeState")} value={stateCaption(t, held.enabled)} />
-        <Shown id="xray-runtime" caption={t("xrayInterface.runtime")} value={runtimeCaption(t, list.coreState)} />
+        <Shown id="xray-runtime" caption={t("xrayInterface.runtime")} value={t(`xray.${list.coreState ?? "unknown"}`)} />
       </Part>
       {held.pendingAction && <div className={"p-4 " + card} role="status">
         <p>{t("xrayInterface.pending")}</p>
         {held.operationError && <p className="mt-2"><RequestProblem word={reason(held.operationError)} /></p>}
-        <button type="button" className={"mt-3 " + secondary} disabled={busy} onClick={() => retry.mutate(held.id, {
+        <button type="button" className={"mt-3 " + secondary} disabled={busy || dirty} onClick={() => retry.mutate(held.id, {
           onSuccess: (result) => {
-            if (held.pendingAction === "delete" && result.state === "recorded") navigate("/interfaces", { replace: true })
-            else { setOutcome(result.state); setEpoch((value) => value + 1) }
+            if (held.pendingAction === "delete" && result.state === "recorded") leave(() => navigate("/interfaces", { replace: true }))
+            else { setOutcome(result.state); resetEditor() }
           },
         })}>{t("xrayInterface.retry")}</button>
       </div>}
-      {held.canEdit && held.fields && !held.pendingAction ? (
-        <BoundForm key={held.id + "/" + epoch} held={held} busy={busy} submit={(fields, base) => submit("edit", base, fields)} />
+      {held.canEdit && held.fields && (!held.pendingAction || dirty) ? (
+        <BoundForm key={held.id + "/" + epoch} held={held} busy={busy || !!held.pendingAction} onDirty={setDirty}
+          submit={(fields, base) => submit("edit", base, fields)} />
       ) : <Profile one={held} />}
       {manager && !held.pendingAction && <div className="flex flex-wrap gap-2">
-        {held.canControl && held.mode === "observed" && <button type="button" className={primary} disabled={busy}
-          onClick={() => submit("manage", held)}>{t("xrayInterface.manage")}</button>}
-        {held.canEdit && <button type="button" className={secondary} disabled={busy} onClick={() => submit("switch", held)}>
+        {held.canEdit && <button type="button" className={secondary} disabled={busy || dirty} onClick={() => submit("switch", held)}>
           {t(held.enabled ? "action.turnOff" : "action.turnOn")}
         </button>}
-        <button type="button" className={secondary} disabled={busy} onClick={() => submit("detach", held)}>{t("xrayInterface.detach")}</button>
-        {held.canDelete && <button type="button" className={danger} disabled={busy} onClick={() => submit("delete", held)}>{t("xrayInterface.delete")}</button>}
+        {list.panelId && held.panelId !== list.panelId && <button type="button" className={secondary} disabled={busy || dirty}
+          onClick={() => submit("detach", held)}>{t("xrayInterface.detach")}</button>}
+        {held.canDelete && <button type="button" className={danger} disabled={busy || dirty} onClick={() => submit("delete", held)}>{t("xrayInterface.delete")}</button>}
       </div>}
     </>}
-    {held?.mode === "managed" && held.inboundId !== null && holds(user, scopes.manageClients) && <XrayConfigurations inbound={held.id} />}
+    {dirty && <button className={secondary} disabled={busy} type="button" onClick={() => setDiscard(true)}>{t("configs.discardChange")}</button>}
+    {held?.mode === "managed" && held.protocol && held.inboundId !== null && !held.pendingAction && holds(user, scopes.manageClients) &&
+      <XrayConfigurations inbound={held.id} />}
     {outcome && <p role="status" className="text-sm text-ink-soft">{t(outcome === "recorded" ? "xrayInterface.recorded" : outcome === "saved" ? "xrayInterface.saved" : "xrayInterface.pending")}</p>}
     {changeError && <div role="alert" className="flex flex-wrap items-center gap-2">
       <RequestProblem error={changeError} />
-      <button type="button" className={tool} disabled={busy} onClick={refreshed}>{t("xrayInterface.refresh")}</button>
+      <button type="button" className={tool} disabled={busy} onClick={() => dirty ? setDiscard(true) : void refreshed()}>{t("xrayInterface.refresh")}</button>
     </div>}
     {proposed && <Review proposal={proposed} locked={apply.isPending} cancel={() => { propose(null); preview.reset() }} confirm={() => commit(proposed)} />}
+    {discard && <Dialog title={t("editor.unsaved")} onClose={() => setDiscard(false)}
+      actions={<div className="grid w-full auto-rows-fr gap-2 min-[480px]:grid-cols-2">
+        <button type="button" className={secondary} onClick={() => setDiscard(false)}>{t("editor.stay")}</button>
+        <button type="button" className={danger} disabled={busy} onClick={() => void refreshed()}>{t("configs.discardChange")}</button>
+      </div>} />}
+    {prompt}
   </div>
 }
 
-function BoundForm({ held, busy, submit }: { held: XrayInterface; busy: boolean; submit: (fields: XrayFields, base: XrayInterface) => void }) {
+function BoundForm({ held, busy, submit, onDirty }: {
+  held: XrayInterface
+  busy: boolean
+  submit: (fields: XrayFields, base: XrayInterface) => void
+  onDirty: (dirty: boolean) => void
+}) {
   const [base] = useState(held)
-  return <XrayInterfaceForm start={base.fields!} hasKey={base.hasPrivateKey} busy={busy} onReview={(fields) => submit(fields, base)} />
+  return <XrayInterfaceForm start={base.fields!} hasKey={base.hasPrivateKey} busy={busy} onDirty={onDirty} onReview={(fields) => submit(fields, base)} />
 }
 
 function Profile({ one }: { one: XrayInterface }) {
   const t = useText()
 
   return <Part title={t("xrayInterface.listener")}>
-    <Shown id="xray-view-protocol" caption={t("xrayInterface.transport")} value={[one.protocol, one.transport, one.security].filter(Boolean).join(" + ")} />
     <Shown id="xray-view-listen" caption={t("xrayInterface.listen")} value={endpoint(one.listen, one.port)} />
     <Shown id="xray-view-public" caption={t("xrayInterface.publication")} value={endpoint(one.publishedHost, one.publishedPort)} />
     <Shown id="xray-view-clients" caption={t("configs.clients")} value={one.clients?.toString() ?? "—"} />
@@ -258,7 +269,7 @@ function Review({ proposal, locked, cancel, confirm }: { proposal: Proposal; loc
   const { impact, request } = proposal
   const title = request.action === "switch" ? t(request.enabled ? "action.turnOn" : "action.turnOff") : t(verbs[request.action])
   const blocked = impact.blocked !== null
-  const actions = blocked ? "grid w-full" : "grid w-full grid-cols-1 gap-2 min-[450px]:grid-cols-2 min-[450px]:auto-rows-fr"
+  const actions = blocked ? "grid w-full" : "grid w-full auto-rows-fr gap-2 min-[450px]:grid-cols-2"
   return <Dialog title={title} onClose={() => { if (!locked) cancel() }} actions={
     <div className={actions}>
       <button className={secondary} type="button" disabled={locked} onClick={cancel}>{t("configs.cancel")}</button>
@@ -287,10 +298,8 @@ function stateCaption(t: ReturnType<typeof useText>, enabled: boolean | null) {
   return t(enabled === null ? "xray.unknown" : enabled ? "xrayInterface.enabled" : "xrayInterface.disabled")
 }
 
-function runtimeCaption(t: ReturnType<typeof useText>, state: "running" | "stop" | "error" | "unknown" | null) {
-  if (state === "stop") return t("xray.stopped")
-  if (state === "error") return t("xray.coreError")
-  return t("xrayInterface.runtimeUnverified")
+function transport(one: XrayInterface) {
+  return [one.protocol, one.transport, one.security].filter(Boolean).join(" + ").toUpperCase() || "—"
 }
 
 function newFields(): XrayFields {

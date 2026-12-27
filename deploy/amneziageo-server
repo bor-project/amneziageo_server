@@ -1562,6 +1562,9 @@ write_compose() {
     project=amneziageo-instance-$instance
     network=$(instance_network) || return 1
   fi
+  if [ -c /dev/net/tun ]; then
+    network+=$'\n    devices: ["/dev/net/tun:/dev/net/tun"]'
+  fi
   cat > "$docker_dir/compose.yaml" <<EOF
 name: $project
 

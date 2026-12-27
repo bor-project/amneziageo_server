@@ -46,6 +46,12 @@ public sealed record XraySubscriptionMember(
 public interface ISubscriptionSetSource
 {
     Task<SubscriptionSet?> ReadSetAsync(string id, string host, CancellationToken ct);
+
+    Task<SubscriptionSet?> ReadSetAsync(
+        string id,
+        string host,
+        XraySubscriptionQuery query,
+        CancellationToken ct) => ReadSetAsync(id, host, ct);
 }
 
 /// <summary>

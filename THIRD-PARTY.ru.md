@@ -6,6 +6,7 @@
 
 - Модуль ядра AmneziaWG (Amnezia VPN, WireGuard LLC): GPL-2.0.
 - wstunnel (Erèbe): BSD-3-Clause.
+- Xray-core 26.12.22 (XTLS) распространяется по лицензии MPL-2.0. Текст лицензии входит в пакет в файле `licenses/Xray-core.txt`. [Исходный код](https://github.com/XTLS/Xray-core/tree/v26.12.22)
 
 ## Служба
 

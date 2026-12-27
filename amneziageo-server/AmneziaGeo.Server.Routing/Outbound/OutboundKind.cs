@@ -20,10 +20,12 @@ public static class OutboundKind
     /// </summary>
     public const string Ws = "ws";
 
+    public const string Xray = "xray";
+
     /// <summary>
     /// Every kind an outbound takes.
     /// </summary>
-    public static readonly string[] All = [Local, Wg, Ws];
+    public static readonly string[] All = [Local, Wg, Ws, Xray];
 
     /// <summary>
     /// Tells whether a kind is one the server knows.
@@ -33,7 +35,9 @@ public static class OutboundKind
     /// <summary>
     /// Tells whether a kind carries an interface of its own.
     /// </summary>
-    public static bool HasLink(string? kind) => kind is Wg or Ws;
+    public static bool HasLink(string? kind) => kind is Wg or Ws or Xray;
+
+    public static bool HasAwg(string? kind) => kind is Wg or Ws;
 
     /// <summary>
     /// Tells whether a kind speaks to its server through a websocket proxy.

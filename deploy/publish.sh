@@ -163,6 +163,10 @@ else
   done
 
   bash "$root/deploy/build-proxy-tools.sh" "$runtime" "$out"
+  bash "$root/deploy/package-xray.sh" "$runtime" "$out/publish"
+  case "$(uname -m):$runtime" in
+    x86_64:linux-x64|aarch64:linux-arm64) "$out/publish/xray" version ;;
+  esac
   cp "$root/THIRD-PARTY.md" "$root/THIRD-PARTY.ru.md" "$out/publish/"
   mkdir -p "$out/publish/licenses"
   cp "$root/licenses/BouncyCastle.Cryptography.txt" "$out/publish/licenses/"

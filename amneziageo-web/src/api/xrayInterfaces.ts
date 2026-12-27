@@ -1,8 +1,32 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
 import { scopes } from "./scopes"
+import type { XrayStatus } from "./xray"
+import { readXrayJson, stringifyXrayJson } from "./xrayJson"
 import { holds } from "@/store/authSlice"
 import { useAppSelector } from "@/store/hooks"
+
+export interface XrayHostOptions {
+  security: "same" | "reality"
+  sni: string
+  host: string
+  path: string
+  fingerprint: string
+  alpn: string
+  addressSni: boolean
+  emptySni: boolean
+}
+
+export interface XrayHostGroup {
+  id: string
+  addresses: string[]
+  port: number
+  disabled: boolean
+  hidden: boolean
+  sortOrder: number
+  remark: string
+  options: XrayHostOptions | null
+}
 
 export interface XrayFields {
   name: string
@@ -17,9 +41,16 @@ export interface XrayFields {
   privateKey: string | null
   publishedHost: string
   publishedPort: number | null
+  xhttpSettings?: Record<string, unknown> | null
+  realitySettings?: Record<string, unknown> | null
+  sniffing?: Record<string, unknown> | null
+  sockopt?: Record<string, unknown> | null
+  publishedVariants?: XrayHostGroup[] | null
+  subSortIndex?: number
+  excludeFromSubscription?: boolean
 }
 
-export type XrayAction = "create" | "attach" | "manage" | "edit" | "switch" | "detach" | "delete"
+export type XrayAction = "create" | "edit" | "switch" | "detach" | "delete"
 
 export interface XrayInterface {
   id: string
@@ -27,7 +58,7 @@ export interface XrayInterface {
   inboundId: number | null
   tag: string
   name: string
-  mode: "available" | "observed" | "managed"
+  mode: "observed" | "managed"
   protocol: string | null
   transport: string | null
   security: string | null
@@ -35,7 +66,6 @@ export interface XrayInterface {
   port: number | null
   enabled: boolean | null
   canEdit: boolean
-  canControl: boolean
   canDelete: boolean
   publishedHost: string
   publishedPort: number | null
@@ -49,12 +79,10 @@ export interface XrayInterface {
 
 interface XrayInterfaceList {
   panelId: string | null
-  address: string | null
-  coreState: "running" | "stop" | "error" | "unknown" | null
+  coreState: XrayStatus["coreState"] | null
   problem: string | null
   canCreate: boolean
   items: XrayInterface[]
-  available: XrayInterface[]
 }
 
 export interface XrayInterfaceRequest {
@@ -87,13 +115,17 @@ interface OperationResult {
 const path = "/interfaces/xray"
 const queryKey = ["xray", "interfaces"]
 const operationOptions = { timeout: 60000 }
+const jsonOptions = { ...operationOptions, headers: { "Content-Type": "application/json" } }
 
 export function useXrayInterfaces() {
   const user = useAppSelector((state) => state.auth.user)
   const manager = holds(user, scopes.manageInterfaces)
   return useQuery({
     queryKey: [...queryKey, manager],
-    queryFn: async ({ signal }) => (await client.get<XrayInterfaceList>(path, { signal, timeout: 25000 })).data,
+    queryFn: async ({ signal }) => (await client.get<XrayInterfaceList>(path, {
+      signal, timeout: 25000,
+      transformResponse: readXrayJson,
+    })).data,
     retry: false,
   })
 }
@@ -102,7 +134,7 @@ export function useXrayPreview() {
   return useMutation({
     gcTime: 0,
     mutationFn: async (request: XrayInterfaceRequest) =>
-      (await client.post<XrayInterfacePreview>(path + "/preview", request, operationOptions)).data,
+      (await client.post<XrayInterfacePreview>(path + "/preview", stringifyXrayJson(request), jsonOptions)).data,
   })
 }
 
@@ -111,8 +143,8 @@ export function useXrayApply() {
   return useMutation({
     gcTime: 0,
     mutationFn: async (request: XrayInterfaceRequest) =>
-      (await client.post<OperationResult>(path + "/apply", request, operationOptions)).data,
-    onSettled: async () => { await cache.invalidateQueries({ queryKey }) },
+      (await client.post<OperationResult>(path + "/apply", stringifyXrayJson(request), jsonOptions)).data,
+    onSettled: async () => { await cache.invalidateQueries({ queryKey: ["xray"] }) },
   })
 }
 
@@ -121,6 +153,6 @@ export function useXrayRetry() {
   return useMutation({
     mutationFn: async (id: string) =>
       (await client.post<OperationResult>(path + "/" + id + "/retry", null, operationOptions)).data,
-    onSettled: async () => { await cache.invalidateQueries({ queryKey }) },
+    onSettled: async () => { await cache.invalidateQueries({ queryKey: ["xray"] }) },
   })
 }
