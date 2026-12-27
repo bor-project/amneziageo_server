@@ -24,6 +24,8 @@ internal sealed class XuiSettings
         _logger = logger;
     }
 
+    internal bool HasSavedConnection => File.Exists(_file);
+
     public async Task<XuiStored?> ReadAsync(CancellationToken ct)
     {
         try

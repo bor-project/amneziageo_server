@@ -5,7 +5,7 @@ namespace AmneziaGeo.Server.Api.Xray;
 internal interface IXrayInventory
 {
     Task<IReadOnlyList<XrayInbound>> ListInboundsAsync(CancellationToken ct);
-    Task<IReadOnlyList<XrayHostGroup>> ListHostsAsync(CancellationToken ct);
+    Task<IReadOnlyList<XrayHostGroup>> ListHostsAsync(CancellationToken ct, string? panelId = null);
 }
 
 internal interface IXrayInbounds
@@ -19,6 +19,7 @@ internal interface IXrayClients
 {
     Task<IReadOnlyList<XrayClient>> ListClientsAsync(int inboundId, CancellationToken ct);
     Task<XrayChange<XrayClient>> EnsureVlessClientAsync(XrayClientCreate request, CancellationToken ct);
+    Task<XrayChange<XrayClient>> DetachVlessClientAsync(XrayClientCreate request, CancellationToken ct);
 }
 
 internal interface IXrayRuntime
@@ -55,7 +56,7 @@ internal sealed record XrayInboundState(Guid OperationId, int Id, bool Enabled);
 internal sealed record XrayInboundName(Guid OperationId, int Id, string Remark);
 internal sealed record XrayHostGroup(string Id, int[] InboundIds, string[] Addresses, int Port, bool Disabled);
 internal sealed record XrayClient(string Email, bool Enabled);
-internal sealed record XrayClientCreate(Guid OperationId, int InboundId, string InboundTag, Guid Credential);
+internal sealed record XrayClientCreate(Guid OperationId, int InboundId, string InboundTag, Guid Credential, string? PanelId = null);
 
 internal enum XrayChangeState
 {

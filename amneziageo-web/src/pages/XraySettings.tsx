@@ -66,7 +66,11 @@ function Editor({ settings }: { settings: XrayConnection }) {
       setToken("")
       await cache.cancelQueries({ queryKey: ["xray", "status"] })
       cache.setQueryData(["xray", "status"], connected.data)
-      await cache.invalidateQueries({ queryKey: ["xray", "settings"] })
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ["xray", "settings"] }),
+        cache.invalidateQueries({ queryKey: ["xray", "interfaces"] }),
+        cache.invalidateQueries({ queryKey: ["components"] }),
+      ])
     } catch (error) {
       setProblem(complaint(error))
     } finally {

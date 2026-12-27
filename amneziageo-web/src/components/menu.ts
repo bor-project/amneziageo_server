@@ -88,15 +88,20 @@ export const subscriptions: Item[] = [
   { to: "/subscriptions", label: "tab.subscriptions", icon: "feed", scope: scopes.readState, or: scopes.manageAccess },
 ]
 
-type Requirement = FederationRole | "names"
+type Requirement = FederationRole | "names" | "interfaces"
 
 export function applicable(
   needs: Requirement | undefined,
-  { installed, embedded }: { installed: (role: FederationRole) => boolean; embedded: (role: FederationRole) => boolean },
+  { installed, embedded, xrayInterfaces }: {
+    installed: (role: FederationRole) => boolean
+    embedded: (role: FederationRole) => boolean
+    xrayInterfaces?: boolean
+  },
 ) {
   if (needs === "names") {
     return embedded("amnezia") || embedded("proxy")
   }
+  if (needs === "interfaces") return installed("amnezia") || xrayInterfaces === true
   return !needs || installed(needs)
 }
 
@@ -138,7 +143,7 @@ export const settings = settingsBlocks.flat().flatMap((group) => group.items)
 
 export const sections: Section[] = [
   { to: "/", label: "nav.overview", icon: "home", scopes: [scopes.readState] },
-  { to: "/interfaces", label: "nav.interfaces", icon: "shield", scopes: [scopes.readState], needs: "amnezia" },
+  { to: "/interfaces", label: "nav.interfaces", icon: "shield", scopes: [scopes.readState], needs: "interfaces" },
   { to: "/clients", label: "nav.clients", icon: "devices", scopes: [scopes.readState], needs: "amnezia" },
   { to: "/routing", label: "nav.routing", icon: "fork", scopes: [scopes.readState], needs: "amnezia" },
   { to: "/updates", label: "info.updates", icon: "download", scopes: [scopes.readState, [scopes.manageAccess, scopes.manageClientUpdates]], needs: "updates" },

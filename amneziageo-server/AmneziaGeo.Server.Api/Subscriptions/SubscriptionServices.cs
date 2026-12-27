@@ -48,8 +48,8 @@ public static class SubscriptionServices
             var settings = state.Current;
             var path = context.Request.Path;
             if (settings.IsEnabled
-                && settings.Separate
-                && settings.Port == panel.Port
+                && (settings.Separate && settings.Port == panel.Port
+                    || !settings.Separate && SubscriptionAnswer.RequestsXray(context))
                 && (SubscriptionAnswer.Asked(path, settings)
                     ?? SubscriptionAnswer.AskedHold(path, settings)
                     ?? SubscriptionAnswer.AskedConfig(path, settings)?.Subscription) is not null)

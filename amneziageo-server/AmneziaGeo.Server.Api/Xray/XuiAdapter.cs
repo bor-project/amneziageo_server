@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 
 namespace AmneziaGeo.Server.Api.Xray;
 
-internal sealed class XuiAdapter : IXrayInventory, IXrayInbounds, IXrayClients
+internal sealed partial class XuiAdapter : IXrayInventory, IXrayInbounds, IXrayClients
 {
     private readonly XuiConnection _connection;
 
@@ -23,9 +23,14 @@ internal sealed class XuiAdapter : IXrayInventory, IXrayInbounds, IXrayClients
         return [.. rows.Select(row => row.Inbound)];
     }
 
-    public async Task<IReadOnlyList<XrayHostGroup>> ListHostsAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<XrayHostGroup>> ListHostsAsync(CancellationToken ct, string? panelId = null)
     {
         var session = await _connection.OpenAsync(ct).ConfigureAwait(false);
+        if (panelId is not null)
+        {
+            CheckPanel(session, panelId);
+        }
+
         var json = await session.Api.GetAsync("hosts/list", ct).ConfigureAwait(false);
         var groups = XuiJson.List(json);
         return [.. groups.Select(HostGroup)];
@@ -183,6 +188,52 @@ internal sealed class XuiAdapter : IXrayInventory, IXrayInbounds, IXrayClients
         }
     }
 
+    public Task<XrayChange<XrayClient>> DetachVlessClientAsync(XrayClientCreate request, CancellationToken ct) =>
+        WriteAsync<XrayClient>((session, token) => DetachClientAsync(session, request, token), ct);
+
+    private static async Task<XrayChange<XrayClient>> DetachClientAsync(
+        XuiSession session,
+        XrayClientCreate request,
+        CancellationToken ct)
+    {
+        if (request.PanelId is { } panelId)
+        {
+            CheckPanel(session, panelId);
+        }
+
+        var email = ManagedName(request.OperationId);
+        var current = await DetachedAsync(ct).ConfigureAwait(false);
+        if (current is not null)
+        {
+            return current;
+        }
+
+        var payload = new { inboundIds = new[] { request.InboundId } };
+        var route = "clients/" + email + "/detach";
+        return await CommitAsync<XrayClient>(session, route, payload, DetachedAsync, ct).ConfigureAwait(false);
+
+        async Task<XrayChange<XrayClient>?> DetachedAsync(CancellationToken token)
+        {
+            var inbounds = await ReadInboundsAsync(session, token).ConfigureAwait(false);
+            var target = inbounds.SingleOrDefault(row => row.Inbound.Id == request.InboundId);
+            if (target is null && inbounds.Any(row => row.Inbound.Tag == request.InboundTag)
+                || target is not null && (!target.Inbound.Local || target.Inbound.Tag != request.InboundTag))
+            {
+                return Conflict<XrayClient>();
+            }
+
+            var member = target is null ? default : Clients(target).FirstOrDefault(one =>
+                XuiJson.String(one, "email") == email);
+            if (member.ValueKind == JsonValueKind.Undefined)
+            {
+                return new XrayChange<XrayClient>(XrayChangeState.Recorded);
+            }
+
+            var assigned = XuiJson.String(member, "id");
+            return Guid.TryParse(assigned, out var held) && held == request.Credential ? null : Conflict<XrayClient>();
+        }
+    }
+
     private static async Task<XrayChange<XrayClient>> EnsureClientAsync(
         XuiSession session,
         XrayClientCreate request,
@@ -191,6 +242,11 @@ internal sealed class XuiAdapter : IXrayInventory, IXrayInbounds, IXrayClients
         if (request.OperationId == Guid.Empty || request.Credential == Guid.Empty || request.InboundId <= 0)
         {
             return new XrayChange<XrayClient>(XrayChangeState.Rejected, Code: "xray-client-request");
+        }
+
+        if (request.PanelId is { } panelId)
+        {
+            CheckPanel(session, panelId);
         }
 
         var email = ManagedName(request.OperationId);

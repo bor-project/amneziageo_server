@@ -56,6 +56,10 @@ export function useDisconnectXray() {
       await cache.cancelQueries({ queryKey: statusKey })
       cache.setQueryData<XrayConnection>(settingsKey, { url: null, hasToken: false })
       cache.removeQueries({ queryKey: statusKey })
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ["xray", "interfaces"] }),
+        cache.invalidateQueries({ queryKey: ["components"] }),
+      ])
     },
   })
 }
