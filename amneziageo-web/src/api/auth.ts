@@ -24,6 +24,7 @@ export interface Session {
 const complaints: Record<string, TextKey> = {
   "xray-client-missing": "xrayInterface.configurationMissing",
   "xray-client-request": "xrayInterface.configurationName",
+  "xray-client-policy": "xrayClient.invalidPolicy",
   "xray-inbound-missing": "xrayInterface.error.missing",
   "xray-no-pending": "xrayInterface.error.missing",
   "xray-read-only": "xrayInterface.error.readOnly",

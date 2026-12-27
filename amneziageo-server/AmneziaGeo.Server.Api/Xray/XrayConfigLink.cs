@@ -15,7 +15,13 @@ internal static class XrayConfigLink
         "uplinkDataKey", "noGRPCHeader", "noSSEHeader", "scMaxEachPostBytes", "scMinPostsIntervalMs", "scStreamUpServerSecs"
     ];
 
-    internal static string? Build(XrayInterfaceSnapshot inbound, Guid credential, string address, int port, string title)
+    internal static string? Build(
+        XrayInterfaceSnapshot inbound,
+        Guid credential,
+        string address,
+        int port,
+        string title,
+        XrayHostOptions? options = null)
     {
         if (!inbound.Editable || credential == Guid.Empty || !ValidPublication(address, port))
         {
@@ -44,17 +50,53 @@ internal static class XrayConfigLink
         var fingerprint = XuiJson.String(settings, "fingerprint");
         var serverName = inbound.Fields.ServerNames.FirstOrDefault(name => name.Length > 0) ?? "127.0.0.1";
         var shortId = inbound.Fields.ShortIds.FirstOrDefault() ?? string.Empty;
+        var security = options?.Security switch
+        {
+            null or "" or "same" or "reality" => "reality",
+            "tls" => "tls",
+            "none" => "none",
+            _ => null
+        };
+        if (security is null)
+        {
+            return null;
+        }
+
         var extra = Options(inbound.Stream);
+        var path = options is { Path.Length: > 0 } ? options.Path : inbound.Fields.Path;
+        var httpHost = options is { Host.Length: > 0 } ? options.Host : inbound.Fields.Host;
+        var sni = options switch
+        {
+            { EmptySni: true } => "",
+            { AddressSni: true } => address.Trim('[', ']'),
+            { Sni.Length: > 0 } => options.Sni,
+            _ => serverName
+        };
+        var defaultFingerprint = fingerprint.Length > 0 ? fingerprint : "chrome";
+        var selectedFingerprint = options is { Fingerprint.Length: > 0 } ? options.Fingerprint : defaultFingerprint;
         var items = new Dictionary<string, string?>
         {
-            ["type"] = "xhttp", ["security"] = "reality", ["encryption"] = "none",
-            ["sni"] = serverName, ["fp"] = fingerprint.Length > 0 ? fingerprint : "chrome",
-            ["pbk"] = encoded, ["sid"] = shortId, ["path"] = inbound.Fields.Path, ["mode"] = inbound.Fields.Mode,
-            ["spx"] = XuiJson.String(settings, "spiderX"),
+            ["type"] = "xhttp", ["security"] = security, ["encryption"] = "none",
+            ["path"] = path, ["mode"] = inbound.Fields.Mode
         };
-        if (inbound.Fields.Host.Length > 0)
+        if (security is "reality" or "tls")
         {
-            items["host"] = inbound.Fields.Host;
+            items["sni"] = sni;
+            items["fp"] = selectedFingerprint;
+            if (options is { Alpn.Length: > 0 })
+            {
+                items["alpn"] = options.Alpn;
+            }
+        }
+        if (security == "reality")
+        {
+            items["pbk"] = encoded;
+            items["sid"] = shortId;
+            items["spx"] = XuiJson.String(settings, "spiderX");
+        }
+        if (httpHost.Length > 0)
+        {
+            items["host"] = httpHost;
         }
         if (extra.Count > 0)
         {

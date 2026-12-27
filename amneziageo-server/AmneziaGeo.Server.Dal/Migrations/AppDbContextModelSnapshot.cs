@@ -544,18 +544,31 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.ToTable("ClientUpdates");
                 });
 
-            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayConfigurationEntity", b =>
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayClientEntity", b =>
                 {
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("TEXT");
                     b.Property<string>("Credential").IsRequired().HasColumnType("TEXT");
-                    b.Property<Guid>("InterfaceId").HasColumnType("TEXT");
                     b.Property<string>("Name").IsRequired().HasMaxLength(64).HasColumnType("TEXT");
-                    b.Property<bool>("Ready").HasColumnType("INTEGER");
+                    b.Property<string>("PanelId").IsRequired().HasMaxLength(128).HasColumnType("TEXT");
+                    b.Property<string>("ProviderEmail").IsRequired().HasMaxLength(256).HasColumnType("TEXT").UseCollation("NOCASE");
                     b.Property<string>("SubscriptionId").IsRequired().HasMaxLength(64).HasColumnType("TEXT");
 
                     b.HasKey("Id");
-                    b.HasIndex("InterfaceId");
                     b.HasIndex("SubscriptionId");
+                    b.HasIndex("PanelId", "ProviderEmail").IsUnique();
+                    b.ToTable("XrayClients");
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayConfigurationEntity", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("TEXT");
+                    b.Property<Guid>("ClientId").HasColumnType("TEXT");
+                    b.Property<Guid>("InterfaceId").HasColumnType("TEXT");
+                    b.Property<bool>("Ready").HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+                    b.HasIndex("InterfaceId");
+                    b.HasIndex("ClientId", "InterfaceId").IsUnique();
                     b.ToTable("XrayConfigurations");
                 });
 
@@ -2429,11 +2442,19 @@ namespace AmneziaGeo.Server.Dal.Migrations
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayConfigurationEntity", b =>
                 {
+                    b.HasOne("AmneziaGeo.Server.Dal.XrayClientEntity", "Client")
+                        .WithMany()
+                        .HasForeignKey("ClientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("AmneziaGeo.Server.Dal.XrayInterfaceEntity", null)
                         .WithMany()
                         .HasForeignKey("InterfaceId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("Client");
                 });
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.ConfigDraftEntity", b =>

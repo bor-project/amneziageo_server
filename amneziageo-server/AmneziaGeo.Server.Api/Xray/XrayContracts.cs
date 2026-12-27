@@ -22,6 +22,15 @@ internal interface IXrayClients
     Task<XrayChange<XrayClient>> DetachVlessClientAsync(XrayClientCreate request, CancellationToken ct);
 }
 
+internal interface IXrayClientPolicyWriter
+{
+    Task<XrayChange<XrayClient>> SetPolicyAsync(
+        XrayClientIdentity identity,
+        XrayClientPolicy policy,
+        IReadOnlyDictionary<int, string> inbounds,
+        CancellationToken ct);
+}
+
 internal interface IXrayRuntime
 {
     Task<XrayStatus> ReadStatusAsync(CancellationToken ct);
@@ -54,9 +63,17 @@ internal sealed record XrayInboundCreate(
     JsonElement Sniffing);
 internal sealed record XrayInboundState(Guid OperationId, int Id, bool Enabled);
 internal sealed record XrayInboundName(Guid OperationId, int Id, string Remark);
-internal sealed record XrayHostGroup(string Id, int[] InboundIds, string[] Addresses, int Port, bool Disabled);
+internal sealed record XrayHostGroup(
+    string Id, int[] InboundIds, string[] Addresses, int Port, bool Disabled,
+    bool Hidden = false, int SortOrder = 0, string Remark = "", XrayHostOptions? Options = null);
+internal sealed record XrayHostOptions(
+    string Security, string Sni, string Host, string Path, string Fingerprint, string Alpn, bool AddressSni, bool EmptySni);
 internal sealed record XrayClient(string Email, bool Enabled);
-internal sealed record XrayClientCreate(Guid OperationId, int InboundId, string InboundTag, Guid Credential, string? PanelId = null);
+internal sealed record XrayClientCreate(
+    Guid OperationId, int InboundId, string InboundTag, Guid Credential, string? PanelId = null,
+    string? ProviderEmail = null, bool AttachExisting = false);
+internal sealed record XrayClientIdentity(string PanelId, string Email, Guid Credential);
+internal sealed record XrayClientPolicy(bool Enabled, long ExpiryTime, long TrafficLimit, int IpLimit, string Group);
 
 internal enum XrayChangeState
 {

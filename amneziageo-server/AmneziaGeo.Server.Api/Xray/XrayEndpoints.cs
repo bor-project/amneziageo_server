@@ -48,6 +48,7 @@ internal static partial class XrayEndpoints
         builder.Services.AddSingleton<IXrayInventory>(services => services.GetRequiredService<XuiAdapter>());
         builder.Services.AddSingleton<IXrayInbounds>(services => services.GetRequiredService<XuiAdapter>());
         builder.Services.AddSingleton<IXrayClients>(services => services.GetRequiredService<XuiAdapter>());
+        builder.Services.AddSingleton<IXrayClientPolicyWriter>(services => services.GetRequiredService<XuiAdapter>());
     }
 
     internal static void MapXray(this IEndpointRouteBuilder routes)
@@ -71,6 +72,7 @@ internal static partial class XrayEndpoints
         settings.MapPut("/", SaveAsync).WithMetadata(size);
         settings.MapDelete("/", RemoveAsync);
         MapXrayInterfaces(routes);
+        MapXrayClients(routes);
     }
 
     private static async Task<IResult> ReadAsync(XuiConnection connection, CancellationToken ct)
@@ -111,7 +113,8 @@ internal static partial class XrayEndpoints
             "xray-route" or "xray-redirect" or "xray-response" => (422, "The 3X-UI API did not answer at this address. Check the full HTTPS panel address."),
             "xray-tls" => (422, "The server could not verify the 3X-UI certificate. Check its name and certificate chain."),
             "xray-timeout" => (504, "3X-UI did not respond in time. Check that the panel is available and retry."),
-            "xray-client-missing" or "xray-inbound-missing" or "xray-no-pending" => (404, "The Xray inbound or its pending operation was not found."),
+            "xray-client-missing" => (404, "The Xray client was not found. Reload the client list."),
+            "xray-inbound-missing" or "xray-no-pending" => (404, "The Xray inbound or its pending operation was not found."),
             "xray-read-only" or "xray-version" => (409, "This operation is unavailable for the current 3X-UI connection."),
             "xray-revision" or "xray-identity-conflict" => (409, "The inbound changed. Reload it and review the operation again."),
             "xray-operation-pending" => (409, "Check the outcome of the pending operation first."),
@@ -122,7 +125,9 @@ internal static partial class XrayEndpoints
             "xray-auto-tag" => (409, "Set a stable inbound tag in 3X-UI before changing its port."),
             "xray-fields" or "xray-listen" or "xray-port" or "xray-path" or "xray-mode" or "xray-target"
                 or "xray-server-names" or "xray-short-ids" or "xray-private-key" or "xray-host"
-                or "xray-inbound-request" or "xray-client-request" => (400, "Check the Xray inbound fields."),
+                or "xray-inbound-request" => (400, "Check the Xray inbound fields."),
+            "xray-client-request" => (400, "Check the Xray client fields."),
+            "xray-client-policy" => (400, "Check the access expiry, traffic limit, IP limit and group."),
             "xray-rejected" => (422, "3X-UI rejected the inbound change. Check the settings in 3X-UI."),
             "xray-settings" => (500, "The server could not access its 3X-UI settings. Contact the server administrator."),
             _ => (502, "The server could not reach 3X-UI. Check whether the panel is running and accessible.")

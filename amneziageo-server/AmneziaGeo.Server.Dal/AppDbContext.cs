@@ -41,6 +41,8 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
 
     public DbSet<XrayConfigurationEntity> XrayConfigurations => Set<XrayConfigurationEntity>();
 
+    public DbSet<XrayClientEntity> XrayClients => Set<XrayClientEntity>();
+
     public DbSet<ClientEntity> Clients => Set<ClientEntity>();
 
     public DbSet<TrafficEntity> Traffic => Set<TrafficEntity>();
@@ -150,11 +152,20 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
             entity.HasIndex(config => config.Name).IsUnique();
         });
 
-        builder.Entity<XrayConfigurationEntity>(entity =>
+        builder.Entity<XrayClientEntity>(entity =>
         {
+            entity.Property(one => one.PanelId).HasMaxLength(128);
+            entity.Property(one => one.ProviderEmail).HasMaxLength(256).UseCollation("NOCASE");
             entity.Property(one => one.Name).HasMaxLength(64);
             entity.Property(one => one.SubscriptionId).HasMaxLength(64);
+            entity.HasIndex(one => new { one.PanelId, one.ProviderEmail }).IsUnique();
             entity.HasIndex(one => one.SubscriptionId);
+        });
+
+        builder.Entity<XrayConfigurationEntity>(entity =>
+        {
+            entity.HasIndex(one => new { one.ClientId, one.InterfaceId }).IsUnique();
+            entity.HasOne(one => one.Client).WithMany().HasForeignKey(one => one.ClientId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<XrayInterfaceEntity>().WithMany().HasForeignKey(one => one.InterfaceId).OnDelete(DeleteBehavior.Restrict);
         });
 
