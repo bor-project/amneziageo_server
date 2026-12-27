@@ -17,7 +17,7 @@ namespace AmneziaGeo.Server.Api.Subscriptions;
 /// <summary>
 /// Gathers what a subscription hands out.
 /// </summary>
-public sealed class SubscriptionFeed : ISubscriptionSource
+public sealed class SubscriptionFeed : ISubscriptionSource, ISubscriptionSetSource
 {
     private readonly ClientStore _clients;
 
@@ -42,6 +42,7 @@ public sealed class SubscriptionFeed : ISubscriptionSource
     private readonly ServiceServer? _runtime;
     private readonly IServiceProvider? _services;
     private readonly CertificateSelection? _selection;
+    private readonly IXraySubscriptionSource? _xray;
 
     /// <summary>
     /// ctor
@@ -61,7 +62,9 @@ public sealed class SubscriptionFeed : ISubscriptionSource
         TransportProxyStore? proxies = null,
         PanelSettings? runningPanel = null,
         ServiceServer? runtime = null,
-        IServiceProvider? services = null, CertificateSelection? selection = null)
+        IServiceProvider? services = null,
+        CertificateSelection? selection = null,
+        IXraySubscriptionSource? xray = null)
     {
         _clients = clients;
         _configs = configs;
@@ -79,6 +82,7 @@ public sealed class SubscriptionFeed : ISubscriptionSource
         _runtime = runtime;
         _services = services;
         _selection = selection;
+        _xray = xray;
     }
 
     /// <summary>
@@ -87,6 +91,14 @@ public sealed class SubscriptionFeed : ISubscriptionSource
     /// </summary>
     public Task<ClientFeed?> ReadAsync(string id, string host, CancellationToken ct) =>
         ReadAsync(id, host, keep: true, ct);
+
+    /// <inheritdoc />
+    public async Task<SubscriptionSet?> ReadSetAsync(string id, string host, CancellationToken ct)
+    {
+        var xray = _xray is null ? null : await _xray.ReadXrayAsync(id, ct).ConfigureAwait(false);
+        var awg = await ReadAsync(id, host, keep: false, ct).ConfigureAwait(false);
+        return awg is null && xray is null ? null : new SubscriptionSet(awg, xray);
+    }
 
     /// <inheritdoc />
     public async Task<string?> RevisionAsync(

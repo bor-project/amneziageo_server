@@ -2523,6 +2523,7 @@ export const en = {
   "xrayRouting.errorCore": "Start Xray in 3X-UI and apply routing again.",
   "xrayRouting.errorUnconfirmed": "3X-UI did not confirm the routing change. Review its Xray status and refresh the preview.",
   "xrayRouting.errorRecovery": "The last routing configuration could not be verified. Check the Xray template in 3X-UI.",
+  "xrayClient.mixedSubscription": "Mixed subscription",
   "xrayClient.tab": "Xray",
   "xrayClient.qr": "VLESS QR · {address}",
   "xrayClient.create": "Add Xray client",

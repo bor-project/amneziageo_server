@@ -255,6 +255,7 @@ function Subscription({ account, refresh }: { account: XrayAccountDetails; refre
     </form>
     {save.error && <RequestProblem error={save.error} />}
     {account.subscription && <XrayExportQr caption={t("clients.qrSubscription")} value={account.subscription} tail="subscription" />}
+    {account.mixedSubscription && <XrayExportQr caption={t("xrayClient.mixedSubscription")} value={account.mixedSubscription} tail="mixed-subscription" />}
   </section>
 }
 

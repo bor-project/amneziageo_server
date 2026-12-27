@@ -53,6 +53,7 @@ internal static partial class XrayEndpoints
         builder.Services.AddSingleton<IXrayInbounds>(services => services.GetRequiredService<XuiAdapter>());
         builder.Services.AddSingleton<IXrayClients>(services => services.GetRequiredService<XuiAdapter>());
         builder.Services.AddSingleton<IXrayClientPolicyWriter>(services => services.GetRequiredService<XuiAdapter>());
+        builder.Services.AddSingleton<IXraySubscriptionPolicy>(services => services.GetRequiredService<XuiAdapter>());
     }
 
     internal static void MapXray(this IEndpointRouteBuilder routes)

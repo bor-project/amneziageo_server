@@ -156,6 +156,29 @@ clients use in the subscription URL.
 `GET /health` returns HTTP 204 over TLS. To receive connections from other machines, set a listen address
 reachable by those clients. Use `0.0.0.0` for all IPv4 addresses or `::` for both IPv4 and IPv6.
 
+### Subscription formats
+
+Use the same subscription ID on the AmneziaWG and Xray accounts to form one set. In the Xray account,
+the panel offers both the VLESS subscription URL and the mixed subscription URL.
+
+| Request | Response |
+|---|---|
+| `GET /sub/<id>` | Existing AmneziaWG feed or browser page |
+| `GET /sub/<id>?format=xray` | Base64-encoded VLESS links for Happ and other Xray clients |
+| `GET /sub/<id>?format=xray-plain` | One VLESS link per line in UTF-8 |
+| `GET /sub/<id>?format=mixed` | Versioned JSON index with ordered `awg` and `xray` items |
+| `HEAD /sub/<id>?format=mixed` with `If-None-Match` | Waits for an authenticated index revision to change |
+
+Mixed index entries have `id`, `name`, `protocol`, `revision` and a same-origin download `url`.
+Resolve each URL against the subscription origin. AWG keeps its numeric member ID. Xray has one
+`xray-<UUID>` per inbound binding and the file lists its VLESS Host variants in order. Rename and
+reorder operations preserve member IDs. An expired or revoked file is unavailable even if a browser
+or app retained its URL. Restarting a request with an unchanged ETag returns 304.
+
+Keep the provider URLs for 3X-UI Xray JSON, Clash/Mihomo and subscriptions with 3X-UI HWID limits.
+AmneziaGeo leaves those settings in 3X-UI and omits accounts with a provider HWID limit from the
+AmneziaGeo VLESS and mixed feeds. Happ uses the standard VLESS subscription URL.
+
 ### Publish a version locally
 
 Use the same account and `Subscriptions__Directory` for the server and the local publish command. Give the
@@ -165,6 +188,13 @@ backups contain the subscription secrets and exported configurations.
 ```bash
 ./AmneziaGeo.Server.Subscriptions.Host publish /path/to/private/publication.json
 ```
+
+An operator with `access:write` and `clients:write` can export the current set with
+`POST /api/subscription/publication`. Pass `id`, a positive `version` and an optional UTC `expiresAt`
+as JSON. Save the response in a private file and publish it on the subscription host. Publish the
+next snapshot through the same command after source changes. The host can serve the current
+snapshot when the panel is unavailable. The expiry bounds how long an offline host can continue to
+serve that snapshot. To revoke before expiry, publish a higher version with `isEnabled: false`.
 
 A publication contains one complete subscription. The following example uses placeholders for profile material.
 Replace them with a matching `.conf` export, `vpn://` link and client public key before publishing.
@@ -208,6 +238,11 @@ Replace them with a matching `.conf` export, `vpn://` link and client public key
   List a key here if it should retain that permission even while its profile is absent from `configs`.
 - `upload`, `download` and `total` are the published usage snapshot. Supply byte counts, with `total` set to zero
   for unlimited usage. The host serves these values until another version is published.
+- Format 2 adds an optional `xray` array with a stable binding UUID `id`, `name`, ordered VLESS
+  `links` and optional UTC `expiresAt` per binding. The optional top-level `expiresAt` applies to the
+  whole publication, including device holds. The optional `order` array lists each member ID once
+  across both protocols. Format 2 is for owner-operated subscription hosts. Linked-server grants
+  continue to use format 1.
 
 Publication replaces the served version in one transaction. An enabled subscription with no profiles has an
 empty feed. To revoke access, publish a higher version with `"isEnabled": false` and empty `configs` and

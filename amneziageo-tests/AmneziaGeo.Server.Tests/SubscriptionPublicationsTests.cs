@@ -245,7 +245,7 @@ public sealed class SubscriptionPublicationsTests
         var sheet = Assert.Single(first.Configs);
         var invalid = new[]
         {
-            candidate with { Format = 2 },
+            candidate with { Format = SubscriptionPublication.CurrentFormat + 1 },
             candidate with { Id = "../outside" },
             candidate with { Version = 0 },
             candidate with { PublicKeys = ["wrong"] },
@@ -406,6 +406,182 @@ public sealed class SubscriptionPublicationsTests
         }
     }
 
+    [Fact]
+    public async Task MixedViewsKeepLegacyLinksAndStableMemberAddressesAcrossPublications()
+    {
+        using var directory = new PublicationDirectory();
+        var store = directory.Open();
+        var (legacy, _) = Sample();
+        var first = Vless("one");
+        var second = Vless("two");
+        var awg = Assert.Single(legacy.Configs);
+        var awgId = ConfigItems.Id(awg.MemberId);
+        var initial = legacy with
+        {
+            Format = SubscriptionPublication.CurrentFormat,
+            Xray = [first, second],
+            Order = [XrayId(first), awgId, XrayId(second)],
+        };
+        Assert.True(await store.PublishAsync(initial, Ct).ConfigureAwait(false));
+        Assert.False(await directory.Open().PublishAsync(initial, Ct).ConfigureAwait(false));
+        using var services = Services(directory.Open());
+        var settings = SubscriptionDefaults.Settings with { IsEnabled = true, Domains = [Host] };
+        var route = settings.Prefix + Id;
+        var native = await RequestAsync(services, settings, route).ConfigureAwait(false);
+        var awgBytes = Encoding.UTF8.GetBytes(awg.Link);
+        Assert.Equal(Convert.ToBase64String(awgBytes), native.Body);
+
+        var mixedPath = route + "?format=mixed";
+        var mixed = await RequestAsync(services, settings, mixedPath).ConfigureAwait(false);
+        Assert.Equal(200, mixed.Response.StatusCode);
+        var rows = Items(mixed.Body);
+        Assert.Equal(initial.Order, rows.Select(row => row.Id));
+        Assert.Equal(["xray", "awg", "xray"], rows.Select(row => row.Protocol));
+        Assert.DoesNotContain("vless://", mixed.Body);
+        var awgFile = await RequestAsync(services, settings, rows[1].Url).ConfigureAwait(false);
+        Assert.Equal(awg.Link, awgFile.Body);
+        var xrayFile = await RequestAsync(services, settings, rows[0].Url).ConfigureAwait(false);
+        Assert.Equal(string.Join('\n', first.Links), xrayFile.Body);
+        Assert.Equal("\"" + rows[0].Revision + "\"", xrayFile.Response.Headers.ETag.ToString());
+        var cached = await RequestAsync(services, settings, rows[0].Url, tag: xrayFile.Response.Headers.ETag)
+            .ConfigureAwait(false);
+        Assert.Equal(304, cached.Response.StatusCode);
+
+        var raw = await RequestAsync(services, settings, route + "?format=xray-plain").ConfigureAwait(false);
+        var encoded = await RequestAsync(services, settings, route + "?format=xray").ConfigureAwait(false);
+        var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(encoded.Body));
+        Assert.Equal(string.Join('\n', first.Links.Concat(second.Links)), raw.Body);
+        Assert.Equal(raw.Body, decoded);
+        var unchanged = await RequestAsync(services, settings, mixedPath, tag: mixed.Response.Headers.ETag).ConfigureAwait(false);
+        Assert.Equal(304, unchanged.Response.StatusCode);
+
+        var reordered = initial with { Version = 2, Order = [XrayId(second), awgId, XrayId(first)] };
+        Assert.True(await store.PublishAsync(reordered, Ct).ConfigureAwait(false));
+        var reorderedLinks = await RequestAsync(services, settings, route + "?format=xray-plain").ConfigureAwait(false);
+        Assert.Equal(string.Join('\n', second.Links.Concat(first.Links)), reorderedLinks.Body);
+
+        var write = initial with { Version = 3, Xray = [second], Order = [XrayId(second), awgId] };
+        Assert.True(await store.PublishAsync(write, Ct).ConfigureAwait(false));
+        var updated = await RequestAsync(services, settings, mixedPath, tag: mixed.Response.Headers.ETag).ConfigureAwait(false);
+        var next = Items(updated.Body);
+        Assert.Equal(write.Order, next.Select(row => row.Id));
+        Assert.Equal(rows[2].Url, next[0].Url);
+        Assert.Equal(rows[2].Revision, next[0].Revision);
+        Assert.NotEqual(mixed.Response.Headers.ETag, updated.Response.Headers.ETag);
+        var removed = await RequestAsync(services, settings, rows[0].Url).ConfigureAwait(false);
+        Assert.Equal(404, removed.Response.StatusCode);
+        var old = await RequestAsync(services, settings, route).ConfigureAwait(false);
+        Assert.Equal(native.Body, old.Body);
+        Assert.Equal(native.Response.Headers.ETag, old.Response.Headers.ETag);
+    }
+
+    [Fact]
+    public async Task MixedPublicationsCheckExpiryAndRejectRollbacks()
+    {
+        using var directory = new PublicationDirectory();
+        var clock = new PublicationClock();
+        var store = new SubscriptionPublications(directory.Path, clock);
+        var (legacy, _) = Sample();
+        var before = clock.GetUtcNow();
+        var memberExpiry = before.AddMinutes(1);
+        var publicationExpiry = before.AddMinutes(2);
+        var profile = Vless("temporary") with { ExpiresAt = memberExpiry };
+        var publication = legacy with
+        {
+            Format = SubscriptionPublication.CurrentFormat,
+            Xray = [profile],
+            ExpiresAt = publicationExpiry,
+        };
+        Assert.True(await store.PublishAsync(publication, Ct).ConfigureAwait(false));
+        using var services = Services(store);
+        var settings = SubscriptionDefaults.Settings with { IsEnabled = true, Domains = [Host] };
+        var route = settings.Prefix + Id;
+        var direct = route + "/" + XrayId(profile);
+        var initial = await RequestAsync(services, settings, direct).ConfigureAwait(false);
+        Assert.Equal(200, initial.Response.StatusCode);
+        var invalid = publication with { Version = 2, Xray = [profile, profile] };
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.PublishAsync(invalid, Ct)).ConfigureAwait(false);
+
+        clock.Now = memberExpiry;
+        var expired = await RequestAsync(services, settings, direct).ConfigureAwait(false);
+        Assert.Equal(404, expired.Response.StatusCode);
+        var awg = await RequestAsync(services, settings, route + "?format=mixed").ConfigureAwait(false);
+        Assert.Equal("awg", Assert.Single(Items(awg.Body)).Protocol);
+        clock.Now = publicationExpiry;
+        var xray = await RequestAsync(services, settings, route + "?format=xray").ConfigureAwait(false);
+        var mixed = await RequestAsync(services, settings, route + "?format=mixed").ConfigureAwait(false);
+        var native = await RequestAsync(services, settings, route).ConfigureAwait(false);
+        Assert.Equal(404, xray.Response.StatusCode);
+        Assert.Equal(404, mixed.Response.StatusCode);
+        Assert.Equal(404, native.Response.StatusCode);
+        var key = Assert.Single(legacy.PublicKeys);
+        Assert.False(await store.HasKeyAsync(Id, key, Ct).ConfigureAwait(false));
+
+        var renewed = profile with { ExpiresAt = null };
+        var restored = publication with { Version = 2, Xray = [renewed], ExpiresAt = null };
+        Assert.True(await store.PublishAsync(restored, Ct).ConfigureAwait(false));
+        var revoke = restored with { Version = 3, IsEnabled = false };
+        Assert.True(await store.PublishAsync(revoke, Ct).ConfigureAwait(false));
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.PublishAsync(restored, Ct)).ConfigureAwait(false);
+        var revoked = await RequestAsync(services, settings, direct).ConfigureAwait(false);
+        Assert.Equal(404, revoked.Response.StatusCode);
+    }
+
+    private static ConfigItem[] Items(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var items = document.RootElement.GetProperty("items");
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        return items.Deserialize<ConfigItem[]>(options)!;
+    }
+
+    private static string XrayId(XraySubscriptionMember member) => $"xray-{member.Id:D}";
+
+    private static XraySubscriptionMember Vless(string name)
+    {
+        var credential = Guid.NewGuid();
+        var id = Guid.NewGuid();
+        var first = $"vless://{credential:D}@first.example:443?security=tls#{name}";
+        var second = $"vless://{credential:D}@second.example:443?security=tls#{name}";
+        return new XraySubscriptionMember(id, name, [first, second]);
+    }
+
+    private sealed class PublicationClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UnixEpoch;
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private static async Task<(HttpResponse Response, string Body)> RequestAsync(
+        ServiceProvider services,
+        SubscriptionSettings settings,
+        string url,
+        string method = "GET",
+        string? tag = null)
+    {
+        var parts = url.Split('?', 2);
+        var context = new DefaultHttpContext { RequestServices = services, RequestAborted = Ct };
+        context.Request.Scheme = "https";
+        context.Request.Method = method;
+        context.Request.Host = new HostString(Host);
+        context.Request.Path = parts[0];
+        if (parts.Length == 2)
+        {
+            context.Request.QueryString = new QueryString("?" + parts[1]);
+        }
+        if (tag is not null)
+        {
+            context.Request.Headers.IfNoneMatch = tag;
+        }
+
+        using var body = new MemoryStream();
+        context.Response.Body = body;
+        var scopes = services.GetRequiredService<IServiceScopeFactory>();
+        await SubscriptionAnswer.WriteAsync(context, settings, scopes).ConfigureAwait(false);
+        return (context.Response, Encoding.UTF8.GetString(body.ToArray()));
+    }
+
     private static (SubscriptionPublication Publication, TunnelClient Client) Sample(
         TunnelClient? client = null, long version = 1)
     {
@@ -428,6 +604,8 @@ public sealed class SubscriptionPublicationsTests
     {
         var services = new ServiceCollection()
             .AddSingleton<ISubscriptionSource>(store)
+            .AddSingleton<IXraySubscriptionSource>(store)
+            .AddSingleton<ISubscriptionSetSource>(store)
             .AddSingleton<SubscriptionChanges>()
             .AddSingleton<DeviceHolds>();
         if (page is not null)

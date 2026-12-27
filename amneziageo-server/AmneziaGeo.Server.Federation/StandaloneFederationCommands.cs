@@ -294,7 +294,7 @@ internal static class StandaloneFederationCommands
         var id = await ReadFileAsync(file, ct).ConfigureAwait(false);
         var publications = services.GetRequiredService<SubscriptionPublications>();
         if (!ClientRules.IsSubscription(id)
-            || await publications.ReadPublicationAsync(id, ct).ConfigureAwait(false) is not { IsEnabled: true, Configs.Count: > 0 } publication)
+            || await publications.ReadPublicationAsync(id, ct).ConfigureAwait(false) is not { Format: SubscriptionPublication.LegacyFormat, IsEnabled: true, Configs.Count: > 0 } publication)
         {
             return Refuse("The enabled local publication was not found.");
         }

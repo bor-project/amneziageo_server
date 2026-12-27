@@ -79,6 +79,8 @@ var chain = new X509Certificate2Collection(certificates.OfType<X509Certificate2>
 
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.None);
 builder.Services.AddSingleton<ISubscriptionSource>(publications);
+builder.Services.AddSingleton<IXraySubscriptionSource>(publications);
+builder.Services.AddSingleton<ISubscriptionSetSource>(publications);
 builder.Services.AddSingleton<SubscriptionChanges>();
 builder.AddStandaloneFederation(directory, "subscriptions", settings, publications);
 builder.Services.AddSingleton<DeviceHolds>();

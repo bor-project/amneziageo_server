@@ -78,7 +78,10 @@ public sealed class SubscriptionChanges
                 var revision = await ReadAsync(read, ct).ConfigureAwait(false);
                 if (revision is null)
                 {
-                    response.StatusCode = StatusCodes.Status404NotFound;
+                    if (response.StatusCode == StatusCodes.Status200OK)
+                    {
+                        response.StatusCode = StatusCodes.Status404NotFound;
+                    }
                     return;
                 }
 

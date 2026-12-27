@@ -1,6 +1,7 @@
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Crypto;
+using AmneziaGeo.Server.Subscriptions;
 
 namespace AmneziaGeo.Server.Api.Services;
 
@@ -163,25 +164,6 @@ public sealed record UpdateSourceFeature(string Url, bool Default, string Pin);
 /// The ordered release sources and primary fields for clients using the previous format.
 /// </summary>
 public sealed record UpdatesFeature(string Url, bool Default, string Pin, IReadOnlyList<UpdateSourceFeature> Sources);
-
-/// <summary>
-/// One configuration a subscription publishes.
-/// </summary>
-/// <param name="Id">The identifier the file of the configuration is asked by at the address of the subscription.</param>
-/// <param name="Name">The name the client shows the configuration under.</param>
-/// <param name="Updated">When the configuration was last changed.</param>
-/// <param name="Revision">The mark of the file, the digest of the text its address hands out.</param>
-/// <param name="Default">Whether the client makes the configuration active when none is.</param>
-/// <param name="Required">Whether the client takes a newer file of it without asking.</param>
-/// <param name="Url">The address the file of the configuration is fetched from.</param>
-public sealed record ConfigItem(
-    string Id,
-    string Name,
-    DateTimeOffset Updated,
-    string Revision,
-    bool Default,
-    bool Required,
-    string Url);
 
 /// <summary>
 /// Arguments of the configs feature.

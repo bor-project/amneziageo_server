@@ -26,8 +26,8 @@ internal static partial class XrayEndpoints
         var writes = group.MapGroup("").RequireScope(Scopes.ManageInterfaces);
         var size = new RequestSizeLimitAttribute(16 * 1024);
         writes.MapPost("/preview", PreviewAsync).WithMetadata(size);
-        writes.MapPost("/apply", ApplyAsync).WithMetadata(size);
-        writes.MapPost("/{id:guid}/retry", RetryAsync);
+        writes.MapPost("/apply", ApplyAsync).WithMetadata(size).AddEndpointFilter(PublishSubscriptionChangeAsync);
+        writes.MapPost("/{id:guid}/retry", RetryAsync).AddEndpointFilter(PublishSubscriptionChangeAsync);
         MapXrayConfigurations(group);
     }
 

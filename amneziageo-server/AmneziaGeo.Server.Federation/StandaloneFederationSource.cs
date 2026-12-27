@@ -33,7 +33,7 @@ internal sealed class StandaloneFederationSource(
         foreach (var grant in rows)
         {
             var publication = await publications.ReadPublicationAsync(grant.PublicationId, ct).ConfigureAwait(false);
-            if (publication is not { IsEnabled: true, Configs.Count: > 0 })
+            if (publication is not { Format: SubscriptionPublication.LegacyFormat, IsEnabled: true, Configs.Count: > 0 })
             {
                 continue;
             }
@@ -68,6 +68,11 @@ internal sealed class StandaloneFederationSource(
     internal static FederationReplicaDocument? Document(
         string tokenHash, SubscriptionPublication publication, bool publicOnly)
     {
+        if (publication.Format != SubscriptionPublication.LegacyFormat)
+        {
+            return null;
+        }
+
         if (publicOnly)
         {
             if (publication.Configs.Count is < 1 or > FederationStore.MaxReplicaMembers)
