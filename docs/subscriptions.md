@@ -220,6 +220,8 @@ temporarily unavailable, the server returns HTTP 503.
 The client policy can restrict the subscription to selected published variants. If all allowed variants
 are hidden, disabled or detached, the server omits that profile. To remove the filter, explicitly save
 an empty list. A client with a positive device limit needs one nonempty `X-Hwid` request header.
+Use one stable installation ID of 1 to 128 characters without commas or control characters.
+Send it on [hello](xray-hello.md#shared-endpoint-and-installation-identity), feed, file and watch requests.
 The server remembers a device digest on first use and refuses new devices after the limit is reached.
 Reset the limit to zero to clear the device list. The header identifies a requesting installation.
 Treat the URL as a secret even when this option is enabled.

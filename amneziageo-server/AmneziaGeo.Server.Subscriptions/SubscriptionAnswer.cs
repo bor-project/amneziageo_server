@@ -478,8 +478,11 @@ public static class SubscriptionAnswer
             : WriteConfigAsync(context, settings, scopes, item.Subscription, item.Config, includeRevision: true);
     }
 
-    private static XraySubscriptionQuery XrayQuery(HttpRequest request, string? memberId = null)
+    public static XraySubscriptionQuery XrayQuery(
+        HttpRequest request,
+        string? memberId = null)
     {
+        ArgumentNullException.ThrowIfNull(request);
         var values = request.Headers[DeviceHeader];
         var device = values.Count == 1 ? values[0]?.Trim() : null;
         if (device is not { Length: > 0 and <= MaxDevice } || device.Contains(',') || device.Any(char.IsControl))

@@ -43,7 +43,6 @@ internal static partial class XrayEndpoints
         MapXrayInterfaces(routes);
         MapXrayClients(routes);
         MapXrayRouting(routes);
-        XrayHelloOffer.MapHello(routes);
     }
 
     private static async Task<IResult> StatusAsync(

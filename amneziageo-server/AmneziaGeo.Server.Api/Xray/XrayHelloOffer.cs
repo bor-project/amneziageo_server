@@ -6,7 +6,6 @@ using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Core.Tls;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Subscriptions;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace AmneziaGeo.Server.Api.Xray;
@@ -22,7 +21,6 @@ internal sealed class XrayHelloOffer
 {
     private const string Purpose = "xray-hello-response-v1";
     private const int MaxReplyBytes = 512 * 1024;
-    private static readonly string Version = typeof(XrayHelloOffer).Assembly.GetName().Version?.ToString() ?? "0.0.0";
     private readonly AppDbContext _db;
     private readonly FederationStore _store;
     private readonly FederationSignatures _signatures;
@@ -58,26 +56,18 @@ internal sealed class XrayHelloOffer
         _clock = clock;
     }
 
-    internal static void MapHello(IEndpointRouteBuilder routes)
-    {
-        var limit = new RequestSizeLimitAttribute(4096);
-        routes.MapPost(XrayHelloLinks.Path, ReadAsync).WithMetadata(limit);
-    }
-
-    private static Task<IResult> ReadAsync(
-        XrayHelloRequest request,
+    internal async Task<IResult> OfferAsync(
         HttpContext context,
-        XrayHelloOffer hello,
+        XrayHelloRequest request,
         CancellationToken ct)
     {
-        SetHeaders(context);
-        return hello.OfferAsync(context, request, ct);
-    }
-
-    internal async Task<IResult> OfferAsync(HttpContext context, XrayHelloRequest request, CancellationToken ct)
-    {
+        var path = context.Request.Path.Value;
+        if (path is not (XrayHelloLinks.Path or XrayHelloLinks.LegacyPath))
+        {
+            return Results.NotFound();
+        }
         var now = _clock.GetUtcNow();
-        if (XrayHelloLinks.Address(context.Request) is not { } address
+        if (XrayHelloLinks.Address(context.Request, path) is not { } address
             || !FederationSignatures.ValidNonce(request.Nonce)
             || request.Ticket is not { SenderId: var issuer } signed
             || issuer == Guid.Empty || issuer != await _store.GetIdentityAsync(ct).ConfigureAwait(false))
@@ -116,7 +106,8 @@ internal sealed class XrayHelloOffer
             return Reply("unpublished");
         }
 
-        var feed = await _source.ReadXrayAsync(row.Client.SubscriptionId, ct).ConfigureAwait(false);
+        var query = SubscriptionAnswer.XrayQuery(context.Request) with { RequiredProfile = row.Id };
+        var feed = await _source.ReadXrayAsync(row.Client.SubscriptionId, query, ct).ConfigureAwait(false);
         if (feed is null || !feed.Available)
         {
             return Unavailable();
@@ -137,11 +128,14 @@ internal sealed class XrayHelloOffer
         var revision = SubscriptionAnswer.Revision(body);
         var memberBody = string.Join('\n', member.Links);
         var configurationRevision = SubscriptionAnswer.ConfigRevision(memberBody);
-        var features = await _features.ReadAsync(context, row, identity, ticket.Subscription, now, ct).ConfigureAwait(false);
+        var features = await _features.ReadAsync(context, row, identity, ticket.Subscription, now, member.RequiresDevice, ct)
+            .ConfigureAwait(false);
         var variants = member.Links.Select(XrayHelloLinks.Fingerprint).Distinct(StringComparer.Ordinal).ToArray();
         var memberId = "xray-" + row.Id.ToString("D");
-        features[FeatureNames.Subscription] = new SubscriptionFeature(subscriptionUrl, revision, "", ConfigurationRevision: configurationRevision);
-        features["xrayProfile"] = new XrayOfferedProfile(issuer, row.InterfaceId, row.Id, ticket.Subscription, memberId, variants);
+        var source = new SubscriptionFeature(subscriptionUrl, revision, "", ConfigurationRevision: configurationRevision);
+        var profile = new XrayOfferedProfile(issuer, row.InterfaceId, row.Id, ticket.Subscription, memberId, variants);
+        features.Add(FeatureNames.Subscription, source);
+        features.Add("xrayProfile", profile);
 
         var current = await BindingAsync(ticket.Profile, ct).ConfigureAwait(false);
         if (!Matches(current, ticket, issuer))
@@ -159,7 +153,7 @@ internal sealed class XrayHelloOffer
             return Reply("unpublished");
         }
 
-        var offer = new FeatureResponse(FeatureNames.Server, Version, row.Client.Name, features);
+        var offer = features.Build(row.Client.Name);
         return Reply("offered", offer);
 
         IResult Reply(string status, FeatureResponse? offer = null)

@@ -8,6 +8,7 @@ using AmneziaGeo.Server.Api.ClientUpdates;
 using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Subscriptions;
+using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Api.Xray;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Awg.Config;
@@ -40,11 +41,7 @@ public sealed class XrayHelloApiTests
         var firstId = Guid.NewGuid();
         var secondId = Guid.NewGuid();
         var credential = Guid.NewGuid();
-        var account = new XrayClientEntity
-        {
-            Id = Guid.NewGuid(), PanelId = "provider", ProviderEmail = "client@example.test", Name = "Client",
-            SubscriptionId = "Family_f1", Credential = "newly-protected-credential",
-        };
+        var account = Account();
         var first = Binding(bench.Db, firstId, account, "one");
         var second = Binding(bench.Db, secondId, account, "two");
         bench.Db.XrayConfigurations.AddRange(first, second);
@@ -71,22 +68,7 @@ public sealed class XrayHelloApiTests
         var signer = new FederationSignatures(NullLogger<FederationSignatures>.Instance);
         var builder = Application(certificate);
         builder.Configuration[$"XrayHello:Profiles:{first.Id:D}:TemplateId"] = "0";
-        builder.Services.AddSingleton(bench.Db).AddSingleton(bench.Presets).AddSingleton(bench.Templates)
-            .AddSingleton(bench.Geo).AddSingleton(bench.Resolver).AddSingleton<TimeProvider>(bench.Clock)
-            .AddSingleton(subscriptions).AddSingleton(signer).AddSingleton<PanelSettings>().AddSingleton<CertificateSelection>()
-            .AddScoped<FederationStore>().AddSingleton<IFederationAvailability, Available>()
-            .AddSingleton<IXraySubscriptionSource>(feed).AddSingleton<ClientUpdateState>()
-            .AddSingleton<SourcesOffer>().AddSingleton<UpdatesOffer>().AddScoped<XrayHelloOffer>()
-            .AddScoped<XrayHelloFeatures>().AddScoped<FederationXrayHelloSources>();
-
-        await using var app = builder.Build();
-        app.UsePathBase("/panel");
-        app.MapGet("/export", async Task<IResult> (HttpContext http) =>
-        {
-            var result = await XrayHelloLinks.ExportAsync(rows, http, ct).ConfigureAwait(false);
-            return Results.Ok(result);
-        });
-        XrayHelloOffer.MapHello(app);
+        await using var app = Panel(builder, bench, subscriptions, signer, feed, rows);
         await app.StartAsync(ct).ConfigureAwait(false);
         using var client = Client(app, certificate);
         var exported = await client.GetFromJsonAsync<XrayConfigurationView[]>("/panel/export", ct).ConfigureAwait(false);
@@ -102,7 +84,8 @@ public sealed class XrayHelloApiTests
         Assert.Equal(second.InterfaceId, betaTicket.Node);
         Assert.Equal(alphaTicket.Subscription, betaTicket.Subscription);
         Assert.NotEqual(alphaTicket.Fingerprint, betaTicket.Fingerprint);
-        Assert.Equal(new Uri(client.BaseAddress!, "/panel/api/xray/hello").AbsoluteUri, alphaTicket.Address);
+        var shared = new Uri(client.BaseAddress!, "/panel/api/hello");
+        Assert.Equal(shared.AbsoluteUri, alphaTicket.Address);
         Assert.False(MatchesLink(secondLink, alphaTicket));
         Assert.True(MatchesLink(firstLink, alphaTicket));
 
@@ -200,6 +183,141 @@ public sealed class XrayHelloApiTests
             Assert.True(verified.Revision >= minimumRevision);
             return verified;
         }
+    }
+
+    [Fact]
+    public async Task LegacyAndSharedHelloRequireTheSignedPanelPathAndRejectMixedCredentials()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench();
+        using var certificate = Certificate(bench.Clock.Now);
+        var (binding, link, feed) = await SeedAsync(bench, ct).ConfigureAwait(false);
+        var rows = new[] { Row(binding, link) };
+        var subscriptions = new SubscriptionState { Current = new SubscriptionSettings { IsEnabled = true } };
+        var signer = new FederationSignatures(NullLogger<FederationSignatures>.Instance);
+        var builder = Application(certificate);
+        await using var app = Panel(builder, bench, subscriptions, signer, feed, rows);
+        await app.StartAsync(ct).ConfigureAwait(false);
+        using var client = Client(app, certificate);
+        var exported = await client.GetFromJsonAsync<XrayConfigurationView[]>("/panel/export", ct).ConfigureAwait(false);
+        var currentLink = Assert.Single(exported![0].Links);
+        var (current, ticket, key) = ReadTicket(currentLink, signer);
+        var legacy = new Uri(client.BaseAddress!, "/panel/api/xray/hello");
+        var previous = ticket with { Address = legacy.AbsoluteUri };
+        var store = new FederationStore(bench.Db);
+        var issuer = await store.GetSigningIdentityAsync(ct).ConfigureAwait(false);
+        var oldLink = XrayHelloLinks.Append(link, issuer, previous);
+        var (old, _, _) = ReadTicket(oldLink, signer);
+        var nonce = FederationSignatures.NewNonce();
+        var request = new XrayHelloRequest(old, nonce);
+        using var response = await client.PostAsJsonAsync(legacy, request, ct).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var signed = await response.Content.ReadFromJsonAsync<FederationSignedMessage>(ct).ConfigureAwait(false);
+        var maxReply = 512 * 1024;
+        var answer = signer.VerifyDocument<XrayHelloAnswer>(signed, key, maxReply);
+        Assert.NotNull(answer);
+        Assert.Equal("offered", answer.Status);
+        Assert.Equal(nonce, answer.Nonce);
+        Assert.Equal(binding.Id, answer.Profile);
+        Assert.Equal(ticket.Fingerprint, answer.Fingerprint);
+
+        await RejectAddressAsync(old, ticket.Address).ConfigureAwait(false);
+        await RejectAddressAsync(current, legacy.AbsoluteUri).ConfigureAwait(false);
+        await RejectAddressAsync(current, "/api/hello").ConfigureAwait(false);
+        await RejectAddressAsync(old, "/api/xray/hello").ConfigureAwait(false);
+
+        var peerFields = new Dictionary<string, object>
+        {
+            ["key"] = "peer",
+            ["time"] = bench.Clock.Now.ToUnixTimeSeconds(),
+            ["proof"] = "proof",
+            ["says"] = new { iv = "iv", data = "data" },
+        };
+        foreach (var field in peerFields)
+        {
+            var mixed = new Dictionary<string, object>
+            {
+                ["ticket"] = current,
+                ["nonce"] = FederationSignatures.NewNonce(),
+                [field.Key] = field.Value,
+            };
+            using var refused = await client.PostAsJsonAsync(ticket.Address, mixed, ct).ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        }
+
+        async Task RejectAddressAsync(FederationSignedMessage proof, string address)
+        {
+            var fresh = FederationSignatures.NewNonce();
+            var body = new XrayHelloRequest(proof, fresh);
+            using var rejected = await client.PostAsJsonAsync(address, body, ct).ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.NotFound, rejected.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task SharedRootAndSingleSlotServeBothHelloProtocolsAndEnforcePanelDomains()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench();
+        using var certificate = Certificate(bench.Clock.Now);
+        var (binding, link, feed) = await SeedAsync(bench, ct).ConfigureAwait(false);
+        var rows = new[] { Row(binding, link) };
+        var subscriptions = new SubscriptionState { Current = new SubscriptionSettings { IsEnabled = true } };
+        var signer = new FederationSignatures(NullLogger<FederationSignatures>.Instance);
+        var builder = Application(certificate);
+        using var slots = new AnswerSlots(1);
+        var share = new ServiceShare();
+        builder.Services.AddSingleton(slots).AddSingleton(share).AddSingleton<SpeedTickets>().AddSingleton<ServiceDesk>();
+        await using var app = Panel(builder, bench, subscriptions, signer, feed, rows, sharedPort: true);
+        await app.StartAsync(ct).ConfigureAwait(false);
+        using var client = Client(app, certificate);
+        client.Timeout = TimeSpan.FromSeconds(10);
+        var root = client.BaseAddress!;
+        var endpoint = new ServiceEndpoint(1, "awg0", false, 0, root.Port, "");
+        var endpoints = new[] { endpoint };
+        share.Point = new AmneziaGeo.Server.Api.Services.ServicePoint(root.Port, endpoints, "", "");
+        var exported = await client.GetFromJsonAsync<XrayConfigurationView[]>("/export", ct).ConfigureAwait(false);
+        var currentLink = Assert.Single(exported![0].Links);
+        var (proof, ticket, key) = ReadTicket(currentLink, signer);
+        var address = new Uri(root, "/api/hello");
+        Assert.Equal(address.AbsoluteUri, ticket.Address);
+
+        var nonce = FederationSignatures.NewNonce();
+        var request = new XrayHelloRequest(proof, nonce);
+        var empty = new { };
+        var xray = client.PostAsJsonAsync(address, request, ct);
+        var awg = client.PostAsJsonAsync(address, empty, ct);
+        var replies = await Task.WhenAll(xray, awg).ConfigureAwait(false);
+        using var offered = replies[0];
+        using var refused = replies[1];
+        Assert.Equal(HttpStatusCode.OK, offered.StatusCode);
+        var signed = await offered.Content.ReadFromJsonAsync<FederationSignedMessage>(ct).ConfigureAwait(false);
+        var maxReply = 512 * 1024;
+        var answer = signer.VerifyDocument<XrayHelloAnswer>(signed, key, maxReply);
+        Assert.NotNull(answer);
+        Assert.Equal("offered", answer.Status);
+        Assert.Equal(nonce, answer.Nonce);
+        Assert.Equal(binding.Id, answer.Profile);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        var failure = await refused.Content.ReadFromJsonAsync<HelloFailure>(ct).ConfigureAwait(false);
+        Assert.Equal("bad-key", failure?.Error);
+
+        var mixed = new { ticket = proof, nonce = FederationSignatures.NewNonce(), key = "peer" };
+        using var invalid = await client.PostAsJsonAsync(address, mixed, ct).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+
+        var other = new UriBuilder(address) { Host = "outside.example.test" };
+        var otherTicket = ticket with { Address = other.Uri.AbsoluteUri };
+        var store = new FederationStore(bench.Db);
+        var issuer = await store.GetSigningIdentityAsync(ct).ConfigureAwait(false);
+        var otherProof = FederationSignatures.SignDocument(issuer, otherTicket);
+        var otherNonce = FederationSignatures.NewNonce();
+        var otherBody = new XrayHelloRequest(otherProof, otherNonce);
+        using var foreign = new HttpRequestMessage(HttpMethod.Post, address);
+        foreign.Headers.Host = other.Uri.Authority;
+        foreign.Content = JsonContent.Create(otherBody);
+        using var denied = await client.SendAsync(foreign, ct).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
     }
 
     [Theory]
@@ -337,6 +455,70 @@ public sealed class XrayHelloApiTests
             var edited = policy with { Roles = roles };
             Assert.True(await store.SetPeerPolicyAsync(peer, linkId, edited, ct).ConfigureAwait(false));
         }
+    }
+
+    private static XrayClientEntity Account() => new()
+    {
+        Id = Guid.NewGuid(), PanelId = "provider", ProviderEmail = "client@example.test", Name = "Client",
+        SubscriptionId = "Family_f1", Credential = "newly-protected-credential",
+    };
+
+    private static async Task<(XrayConfigurationEntity Binding, string Link, Feed Feed)> SeedAsync(
+        Bench bench,
+        CancellationToken ct)
+    {
+        var account = Account();
+        var bindingId = Guid.NewGuid();
+        var binding = Binding(bench.Db, bindingId, account, "bound");
+        bench.Db.XrayConfigurations.Add(binding);
+        await bench.Db.SaveChangesAsync(ct).ConfigureAwait(false);
+        var credential = Guid.NewGuid();
+        var link = $"vless://{credential:D}@same.example.test:443?type=xhttp&security=reality#Alpha";
+        var member = new XraySubscriptionMember(binding.Id, account.Name, [link]);
+        var subscription = new XraySubscription([member]);
+        var feed = new Feed { Current = subscription };
+        return (binding, link, feed);
+    }
+
+    private static WebApplication Panel(
+        WebApplicationBuilder builder,
+        Bench bench,
+        SubscriptionState subscriptions,
+        FederationSignatures signer,
+        Feed feed,
+        XrayConfigurationView[] rows,
+        bool sharedPort = false)
+    {
+        var settings = sharedPort
+            ? new PanelSettings { Domains = ["127.0.0.1"] }
+            : new PanelSettings { Path = "panel" };
+        builder.Services.AddSingleton(bench.Db).AddSingleton(bench.Presets).AddSingleton(bench.Templates)
+            .AddSingleton(bench.Geo).AddSingleton(bench.Resolver).AddSingleton<TimeProvider>(bench.Clock)
+            .AddSingleton(subscriptions).AddSingleton(signer).AddSingleton(settings).AddSingleton<CertificateSelection>()
+            .AddScoped<FederationStore>().AddSingleton<IFederationAvailability, Available>()
+            .AddSingleton<IXraySubscriptionSource>(feed).AddSingleton<ClientUpdateState>()
+            .AddSingleton<SourcesOffer>().AddSingleton<UpdatesOffer>().AddScoped<XrayHelloOffer>()
+            .AddScoped<XrayHelloFeatures>().AddScoped<FederationXrayHelloSources>();
+        var app = builder.Build();
+        if (sharedPort)
+        {
+            var caller = IPAddress.Parse("192.0.2.10");
+            app.Use((HttpContext context, RequestDelegate next) =>
+            {
+                context.Connection.RemoteIpAddress = caller;
+                return next(context);
+            });
+            app.UseEndpointServices();
+            app.UseAnswerSlots();
+        }
+        app.UsePanel();
+        app.MapGet("/export", async Task<IResult> (HttpContext http) =>
+        {
+            var result = await XrayHelloLinks.ExportAsync(rows, http, http.RequestAborted).ConfigureAwait(false);
+            return Results.Ok(result);
+        });
+        HelloEndpoint.Map(app);
+        return app;
     }
 
     private static XrayConfigurationEntity Binding(AppDbContext db, Guid id, XrayClientEntity account, string tag)

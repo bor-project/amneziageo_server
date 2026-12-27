@@ -126,6 +126,7 @@ app.MapRules();
 app.MapRoutingExchange();
 app.MapResolver();
 app.MapPanel();
+HelloEndpoint.Map(app);
 app.MapXray();
 app.MapTerms();
 app.MapSubscriptions();

@@ -20,25 +20,26 @@ internal sealed class XrayHelloFeatures
         _configuration = configuration;
     }
 
-    internal async Task<SortedDictionary<string, object>> ReadAsync(
+    internal async Task<HelloOfferBuilder> ReadAsync(
         HttpContext context,
         XrayConfigurationEntity row,
         FederationSigningIdentity identity,
         string subscription,
         DateTimeOffset now,
+        bool requiresDevice,
         CancellationToken ct)
     {
-        var features = new SortedDictionary<string, object>(StringComparer.Ordinal);
+        var features = new HelloOfferBuilder();
         var sources = _services.GetRequiredService<SourcesOffer>();
         if (await sources.ReadAsync(context, false, ct).ConfigureAwait(false) is { } geo)
         {
-            features[FeatureNames.Sources] = geo;
+            features.Add(FeatureNames.Sources, geo);
         }
 
         var updates = _services.GetRequiredService<UpdatesOffer>();
         if (await updates.OutsideAsync(context, ct).ConfigureAwait(false) is { } releases)
         {
-            features[FeatureNames.Updates] = releases;
+            features.Add(FeatureNames.Updates, releases);
         }
 
         var template = await TemplateAsync(row.Id, ct).ConfigureAwait(false);
@@ -49,20 +50,26 @@ internal sealed class XrayHelloFeatures
             if (presets.Count > 0)
             {
                 var name = row.Client.Name;
-                features[FeatureNames.Presets] = PresetsOffer.Project(presets, template.PresetsOnly, name);
+                var lists = PresetsOffer.Project(presets, template.PresetsOnly, name);
+                features.Add(FeatureNames.Presets, lists);
             }
         }
 
         if (await DnsAsync(template, ct).ConfigureAwait(false) is { } dns)
         {
-            features[FeatureNames.Dns] = dns;
+            features.Add(FeatureNames.Dns, dns);
+        }
+
+        if (requiresDevice)
+        {
+            return features;
         }
 
         var replicas = _services.GetRequiredService<FederationXrayHelloSources>();
         var mirrors = await replicas.OfferAsync(identity, row, subscription, now, ct).ConfigureAwait(false);
         if (mirrors.Length > 0)
         {
-            features["xraySources"] = mirrors;
+            features.Add("xraySources", mirrors);
         }
 
         return features;
