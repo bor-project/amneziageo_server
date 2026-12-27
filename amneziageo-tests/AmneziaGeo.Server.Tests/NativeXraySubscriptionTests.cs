@@ -1,18 +1,24 @@
+using System.Buffers.Text;
 using System.Text;
 using System.Text.Json;
 using AmneziaGeo.Server.Api.ClientUpdates;
 using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Api.Dns;
+using AmneziaGeo.Server.Api.Federation;
+using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Api.Xray;
 using AmneziaGeo.Server.Core.Panel;
+using AmneziaGeo.Server.Core.Tls;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Dns;
 using AmneziaGeo.Server.Routing.Traffic;
 using AmneziaGeo.Server.Subscriptions;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -272,6 +278,215 @@ public sealed class NativeXraySubscriptionTests
             var text = Encoding.UTF8.GetString(bytes);
             return (context.Response.StatusCode, text, headers.ETag.ToString());
         }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SignedHelloAppliesTheNativeDevicePolicyAndReturnsThePublishedRevisions(bool alreadyRegistered)
+    {
+        const string domain = "subscription.example.org";
+        const string subscription = "Gate_Shared";
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench();
+        var state = new NativeXrayState();
+        var target = Add(state, 1, "zulu", 1);
+        var other = Add(state, 2, "alpha", 0);
+        bench.Db.XrayInterfaces.AddRange(target, other);
+        await bench.Db.SaveChangesAsync(ct).ConfigureAwait(false);
+        var settings = SubscriptionDefaults.Settings with { IsEnabled = true, Domains = [domain] };
+        await using var app = HelloApplication(bench, settings);
+        using var scope = app.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var store = services.GetRequiredService<NativeXrayStore>();
+        await store.SaveAsync(state, ct).ConfigureAwait(false);
+        var service = services.GetRequiredService<XrayConfigurationService>();
+        var hello = services.GetRequiredService<XrayHelloOffer>();
+        var signatures = services.GetRequiredService<FederationSignatures>();
+        var update = new XraySubscriptionRequest(subscription);
+        foreach (var binding in new[] { target, other })
+        {
+            var request = new XrayImportRequest(binding.Id, binding.Name);
+            var id = await service.ImportAsync(request, ct).ConfigureAwait(false);
+            await service.SetSubscriptionAsync(id, update, true, ct).ConfigureAwait(false);
+        }
+
+        var rows = await service.ListAsync(target.Id, ct).ConfigureAwait(false);
+        var export = Context();
+        var profiles = await XrayHelloLinks.ExportAsync(rows, export, ct).ConfigureAwait(false);
+        var profile = Assert.Single(profiles);
+        var link = Assert.Single(profile.Links, item => item.Contains("@zulu.example.org:", StringComparison.Ordinal));
+        var (original, encoded) = XrayHelloLinks.Split(link);
+        Assert.NotNull(encoded);
+        var bytes = Base64Url.DecodeFromChars(encoded);
+        var ticket = JsonSerializer.Deserialize<FederationSignedMessage>(bytes, FederationProtocol.Json)!;
+        var identity = services.GetRequiredService<FederationStore>();
+        var issuer = await identity.GetSigningIdentityAsync(ct).ConfigureAwait(false);
+        var key = FederationSignatures.PublicKey(issuer);
+        var publicKey = signatures.ReadPublicKey(key)!;
+        var details = signatures.VerifyDocument<XrayHelloTicket>(ticket, publicKey, 2048);
+        Assert.NotNull(details);
+        Assert.Equal("https://subscription.example.org/api/hello", details.Address);
+        var memberId = "xray-" + profile.Id.ToString("D");
+        var memberPath = settings.Prefix + subscription + "/" + memberId;
+        var memberUrl = "https://" + domain + memberPath;
+        var member = new Uri(memberUrl);
+
+        var forged = ticket with { Signature = string.Empty };
+        var challenge = FederationSignatures.NewNonce();
+        var unauthenticated = await SendAsync(forged, challenge, "phone").ConfigureAwait(false);
+        var status = Assert.IsAssignableFrom<IStatusCodeHttpResult>(unauthenticated);
+        Assert.Equal(404, status.StatusCode);
+        await DeniedAsync().ConfigureAwait(false);
+        await DeniedAsync("  ").ConfigureAwait(false);
+        await DeniedAsync("phone,tablet").ConfigureAwait(false);
+        await DeniedAsync("phone", "tablet").ConfigureAwait(false);
+        var oversized = new string('a', 129);
+        await DeniedAsync(oversized).ConfigureAwait(false);
+        var devices = bench.Db.XrayDevices.AsNoTracking();
+        Assert.Empty(devices);
+        if (alreadyRegistered)
+        {
+            await GetAsync(member).ConfigureAwait(false);
+            await DeniedAsync("tablet").ConfigureAwait(false);
+            var registered = Assert.Single(devices);
+            Assert.Equal(profile.ClientId, registered.ClientId);
+        }
+
+        var answer = await AskAsync(" phone ").ConfigureAwait(false);
+        Assert.Equal("offered", answer.Status);
+        Assert.NotNull(answer.Offer);
+        var registeredTarget = devices.Where(item => item.ClientId == profile.ClientId);
+        Assert.Single(registeredTarget);
+        var features = answer.Offer.Features;
+        var sourceJson = Assert.IsType<JsonElement>(features[FeatureNames.Subscription]);
+        var source = sourceJson.Deserialize<SubscriptionFeature>(FederationProtocol.Json)!;
+        var offeredJson = Assert.IsType<JsonElement>(features["xrayProfile"]);
+        var offered = offeredJson.Deserialize<XrayOfferedProfile>(FederationProtocol.Json)!;
+        Assert.Equal(memberId, offered.Member);
+        var variant = Assert.Single(offered.Variants);
+        var fingerprint = XrayHelloLinks.Fingerprint(original);
+        Assert.Equal(fingerprint, variant);
+        var address = new Uri(source.Url);
+        var feed = await GetAsync(address).ConfigureAwait(false);
+        var lines = Convert.FromBase64String(feed.Body);
+        var plain = Encoding.UTF8.GetString(lines);
+        Assert.Contains("alpha.example.org", plain);
+        Assert.Contains("zulu.example.org", plain);
+        Assert.DoesNotContain("direct.example.org", plain);
+        var single = await GetAsync(member).ConfigureAwait(false);
+        Assert.Equal(original, single.Body);
+        var expectedFeed = "\"" + source.Revision + "\"";
+        var expectedMember = "\"" + source.ConfigurationRevision + "\"";
+        Assert.Equal(expectedFeed, feed.Tag);
+        Assert.Equal(expectedMember, single.Tag);
+        var again = await AskAsync("phone").ConfigureAwait(false);
+        Assert.Equal("offered", again.Status);
+        await DeniedAsync("tablet").ConfigureAwait(false);
+        Assert.Single(registeredTarget);
+
+        DefaultHttpContext Context()
+        {
+            var context = new DefaultHttpContext { RequestServices = services, RequestAborted = ct };
+            context.Request.Host = new HostString(domain);
+            context.Request.Scheme = "https";
+            return context;
+        }
+
+        Task<IResult> SendAsync(
+            FederationSignedMessage document,
+            string nonce,
+            params string[] hwids)
+        {
+            var context = Context();
+            context.Request.Method = "POST";
+            context.Request.Path = ServiceDesk.HelloPath;
+            if (hwids.Length != 0)
+            {
+                context.Request.Headers[SubscriptionAnswer.DeviceHeader] = hwids;
+            }
+            var body = new XrayHelloRequest(document, nonce);
+            return hello.OfferAsync(context, body, ct);
+        }
+
+        async Task<XrayHelloAnswer> AskAsync(params string[] hwids)
+        {
+            var nonce = FederationSignatures.NewNonce();
+            var result = await SendAsync(ticket, nonce, hwids).ConfigureAwait(false);
+            var value = Assert.IsAssignableFrom<IValueHttpResult>(result);
+            var signed = Assert.IsType<FederationSignedMessage>(value.Value);
+            const int maxAnswer = 512 * 1024;
+            var verified = signatures.VerifyDocument<XrayHelloAnswer>(signed, publicKey, maxAnswer);
+            Assert.NotNull(verified);
+            Assert.Equal("xray-hello-response-v1", verified.Purpose);
+            Assert.Equal(nonce, verified.Nonce);
+            Assert.Equal(profile.Id, verified.Profile);
+            return verified;
+        }
+
+        async Task DeniedAsync(params string[] hwids)
+        {
+            var denied = await AskAsync(hwids).ConfigureAwait(false);
+            Assert.Equal("unpublished", denied.Status);
+            Assert.Null(denied.Offer);
+        }
+
+        async Task<(string Body, string Tag)> GetAsync(Uri uri)
+        {
+            var context = Context();
+            context.Request.Method = "GET";
+            context.Request.Path = uri.AbsolutePath;
+            context.Request.QueryString = new QueryString(uri.Query);
+            context.Request.Headers[SubscriptionAnswer.DeviceHeader] = "phone";
+            using var output = new MemoryStream();
+            context.Response.Body = output;
+            var scopes = services.GetRequiredService<IServiceScopeFactory>();
+            await SubscriptionAnswer.WriteAsync(context, settings, scopes).ConfigureAwait(false);
+            Assert.Equal(200, context.Response.StatusCode);
+            var data = output.ToArray();
+            var body = Encoding.UTF8.GetString(data);
+            var tag = context.Response.Headers.ETag.ToString();
+            return (body, tag);
+        }
+    }
+
+    private static WebApplication HelloApplication(
+        Bench bench,
+        SubscriptionSettings settings)
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.AddXray();
+        var protection = new EphemeralDataProtectionProvider();
+        var store = new NativeXrayStore(bench.Scopes, protection, NullLogger<NativeXrayStore>.Instance);
+        var health = new PanelHealth(string.Empty, bench.DatabasePath);
+        var subscriptions = new SubscriptionState { Current = settings };
+        var core = new RunningCore();
+        builder.Services.AddSingleton(bench.Db).AddSingleton(bench.Geo).AddSingleton(bench.Resolver)
+            .AddSingleton<TimeProvider>(bench.Clock).AddSingleton<IDataProtectionProvider>(protection)
+            .AddSingleton(store).AddSingleton(health).AddSingleton<LocalComponents>()
+            .AddSingleton<IXrayCoreProcess>(core).AddSingleton(subscriptions).AddSingleton<ClientUpdateState>()
+            .AddSingleton<PanelSettings>().AddSingleton<CertificateSelection>().AddSingleton<FederationSignatures>()
+            .AddScoped<FederationStore>().AddSingleton<IFederationAvailability, NoMirrors>()
+            .AddSingleton<SourcesOffer>().AddSingleton<UpdatesOffer>();
+        return builder.Build();
+    }
+
+    private sealed class NoMirrors : IFederationAvailability
+    {
+        public Task<string[]> ReadAsync(CancellationToken ct) => Task.FromResult<string[]>([]);
+    }
+
+    private sealed class RunningCore : IXrayCoreProcess
+    {
+        public string State => "running";
+        public bool Running => true;
+        public int Port => 26711;
+        public Task<string> VersionAsync(CancellationToken ct) => Task.FromResult("fixture");
+        public Task ValidateAsync(string config, CancellationToken ct) => Task.CompletedTask;
+        public Task RestartAsync(string? config, CancellationToken ct) => Task.CompletedTask;
+        public Task<NativeXrayUsage> UsageAsync(bool withAddresses, CancellationToken ct) => Task.FromResult(NativeXrayUsage.Empty);
+        public Task<XrayRouteResult> TestAsync(XrayRouteQuestion question, CancellationToken ct) => throw new NotSupportedException();
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private static XrayInterfaceEntity Add(NativeXrayState state, int id, string name, int order)

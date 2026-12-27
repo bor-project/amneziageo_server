@@ -31,7 +31,7 @@ public sealed class ServiceDesk
     /// <summary>
     /// The path the hello sits at.
     /// </summary>
-    public const string HelloPath = "/api/hello";
+    public const string HelloPath = HelloEndpoint.Path;
 
     /// <summary>
     /// The path the legs of a measurement sit under.
@@ -102,7 +102,14 @@ public sealed class ServiceDesk
     /// <summary>
     /// Answers one request that reached the services of a port.
     /// </summary>
-    public async Task AnswerAsync(HttpContext context, ServicePoint point)
+    public Task AnswerAsync(
+        HttpContext context,
+        ServicePoint point) => AnswerAsync(context, point, null);
+
+    internal async Task AnswerAsync(
+        HttpContext context,
+        ServicePoint point,
+        RequestDelegate? sharedPanel)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(point);
@@ -130,7 +137,8 @@ public sealed class ServiceDesk
                 await PassAsync(context, point).ConfigureAwait(false);
                 break;
             case Wanted.Hello:
-                await _slots.AnswerAsync(() => HelloAsync(context, point), context.RequestAborted).ConfigureAwait(false);
+                await HelloEndpoint.ServiceAsync(context, _slots, token => HelloAsync(context, point, token), sharedPanel, _logger)
+                    .ConfigureAwait(false);
                 break;
             case Wanted.Geo:
                 using (var scope = _scopes.CreateScope())
@@ -181,18 +189,12 @@ public sealed class ServiceDesk
         return Upgrades(context) && Route(context, point) == Wanted.None;
     }
 
-    private async Task HelloAsync(HttpContext context, ServicePoint point)
+    private async Task HelloAsync(
+        HttpContext context,
+        ServicePoint point,
+        HelloRequest request)
     {
         var ct = context.RequestAborted;
-        var request = await ReadAsync(context).ConfigureAwait(false);
-        if (request is null)
-        {
-            await RefuseAsync(context, StatusCodes.Status400BadRequest, new HelloFailure("bad-request", "the body is not a hello request"))
-                .ConfigureAwait(false);
-
-            return;
-        }
-
         var proven = await ProveAsync(request, point, ct).ConfigureAwait(false);
         if (proven.Failure is { } failure)
         {
@@ -215,48 +217,49 @@ public sealed class ServiceDesk
                 return;
             }
 
-            await ReplyAsync(new SortedDictionary<string, object>(StringComparer.Ordinal)
-            {
-                [LinkedVpnTransport.Feature] = result,
-            }).ConfigureAwait(false);
+            var transportOffer = new HelloOfferBuilder();
+            transportOffer.Add(LinkedVpnTransport.Feature, result);
+            await ReplyAsync(transportOffer).ConfigureAwait(false);
             return;
         }
 
         var client = await HeardAsync(words, proven, ct).ConfigureAwait(false);
         var peer = new HelloPeer(client, proven.Endpoint!, proven.Template, context);
-        var offered = new SortedDictionary<string, object>(StringComparer.Ordinal);
+        var offered = new HelloOfferBuilder();
         foreach (var feature in _features)
         {
             if (await feature.OfferAsync(peer, ct).ConfigureAwait(false) is { } arguments)
             {
                 if (arguments is LinkedOffers linked)
                 {
-                    offered[feature.Name] = linked.Catalog;
+                    offered.Add(feature.Name, linked.Catalog);
                     if (linked.Vpn.Entries.Length > 0)
                     {
-                        offered[LinkedVpn.Feature] = linked.Vpn;
+                        offered.Add(LinkedVpn.Feature, linked.Vpn);
                     }
 
                     if (linked.Access.Entries.Length > 0)
                     {
-                        offered["linkedProfileAccess"] = linked.Access;
+                        offered.Add("linkedProfileAccess", linked.Access);
                     }
                 }
                 else
                 {
-                    offered[feature.Name] = arguments;
+                    offered.Add(feature.Name, arguments);
                 }
             }
         }
 
         await ReplyAsync(offered).ConfigureAwait(false);
 
-        Task ReplyAsync(SortedDictionary<string, object> features)
+        Task ReplyAsync(HelloOfferBuilder features)
         {
-            var body = JsonSerializer.SerializeToUtf8Bytes(
-                new FeatureResponse(FeatureNames.Server, Version(), proven.Client!.Name, features), _json);
+            var offer = features.Build(proven.Client!.Name);
+            var body = JsonSerializer.SerializeToUtf8Bytes(offer, _json);
+            var nonce = Trim(request.Nonce);
+            var answer = PeerToken.Seal(proven.Shared, nonce, body);
             context.Response.Headers.CacheControl = "no-store";
-            return WriteAsync(context, StatusCodes.Status200OK, PeerToken.Seal(proven.Shared, Trim(request.Nonce), body));
+            return WriteAsync(context, StatusCodes.Status200OK, answer);
         }
     }
 
@@ -828,19 +831,6 @@ public sealed class ServiceDesk
         await WriteAsync(context, StatusCodes.Status200OK, new { bytes = taken }).ConfigureAwait(false);
     }
 
-    private async Task<HelloRequest?> ReadAsync(HttpContext context)
-    {
-        try
-        {
-            return await JsonSerializer.DeserializeAsync<HelloRequest>(context.Request.Body, _json, context.RequestAborted)
-                .ConfigureAwait(false);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
     private Task RefuseAsync(HttpContext context, int status, HelloFailure failure) =>
         WriteAsync(context, status, failure);
 
@@ -849,9 +839,6 @@ public sealed class ServiceDesk
         context.Response.StatusCode = status;
         await context.Response.WriteAsJsonAsync(value, _json, context.RequestAborted).ConfigureAwait(false);
     }
-
-    private static string Version() =>
-        typeof(ServiceDesk).Assembly.GetName().Version?.ToString() ?? "0.0.0";
 
     private static string Trim(string? value) => value is null ? string.Empty : value.Trim();
 

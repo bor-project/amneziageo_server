@@ -1,6 +1,9 @@
 namespace AmneziaGeo.Server.Subscriptions;
 
-public sealed record XraySubscriptionQuery(string? Device, string? MemberId = null);
+public sealed record XraySubscriptionQuery(string? Device, string? MemberId = null)
+{
+    public Guid? RequiredProfile { get; init; }
+}
 
 /// <summary>
 /// Reads Xray links from a subscription.

@@ -1,6 +1,7 @@
 using System.Buffers.Text;
 using System.Text.Json;
 using AmneziaGeo.Server.Api.Federation;
+using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Subscriptions;
 using Microsoft.AspNetCore.Http.Extensions;
@@ -17,13 +18,16 @@ internal sealed record XrayHelloRequest(FederationSignedMessage? Ticket, string?
 
 internal static class XrayHelloLinks
 {
-    internal const string Path = "/api/xray/hello";
+    internal const string Path = HelloEndpoint.Path;
+    internal const string LegacyPath = "/api/xray/hello";
     internal const string Parameter = "ag-hello";
     internal const string Purpose = "xray-hello-ticket-v1";
     internal const int MaxTicketBytes = 2048;
     private const int MaxEncodedLength = 4096;
 
-    internal static string? Address(HttpRequest request)
+    internal static string? Address(
+        HttpRequest request,
+        string path = Path)
     {
         if (!request.IsHttps || !request.Host.HasValue)
         {
@@ -32,7 +36,8 @@ internal static class XrayHelloLinks
 
         var root = UriHelper.BuildAbsolute("https", request.Host, request.PathBase);
         var origin = FederationProtocol.Address(root);
-        return origin is null ? null : new Uri(origin, Path[1..]).AbsoluteUri;
+        var resource = path[1..];
+        return origin is null ? null : new Uri(origin, resource).AbsoluteUri;
     }
 
     internal static async Task<IReadOnlyList<XrayConfigurationView>> ExportAsync(

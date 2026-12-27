@@ -9,6 +9,27 @@ A standard link without a ticket provides a standalone profile. A separately ent
 URL remains the user's selected source. The [subscription formats](subscriptions.md#subscription-formats)
 carry the connection profiles. Obtain a signed individual link from the issuer's HTTPS panel.
 
+## Shared endpoint and installation identity
+
+[AmneziaWG and Xray](services.md#shared-hello-endpoint) use `POST /api/hello`. New Xray tickets
+carry the full HTTPS address with the panel prefix. Always send the request to that exact address.
+Tickets exported with the earlier `/api/xray/hello` path remain valid on that path. Replacing the
+path on either type of ticket gives HTTP 404. Use JSON with `ticket` and `nonce` only. Mixing a
+ticket with `key`, `time`, `proof` or `says` gives HTTP 400.
+
+Use one stable `X-Hwid` header for the hello, subscription, conditional requests and individual files
+from this publisher. The [device policy](subscriptions.md#device-and-address-limits) is checked after
+ticket verification. The first accepted request can register the installation. A repeated request for
+the same installation reuses its slot. A missing or malformed header or an exhausted limit produces a
+signed `unpublished` for a device-restricted profile. Keep the local profile and any manually entered
+subscription URL. The server checks the requested binding before reading the rest of the set.
+
+For an accepted request, the subscription revision covers the exact Base64 response body of the
+`format=xray` view for this device. It is the first 32 lowercase hexadecimal characters of the
+SHA-256 digest of its UTF-8 bytes. The `configurationRevision` is the full lowercase SHA-256 digest
+of the selected member's original links joined by LF without a trailing newline. Both use the allowed
+address variants. Mirrors that cannot enforce a device limit are omitted for a restricted binding.
+
 ## Profile binding
 
 `ag-hello` is Base64url without padding of a JSON envelope with `senderId`, `payload` and `signature`. This is the existing federation signed-document format. `payload` is Base64url of the UTF-8 JSON bytes. `signature` is ECDSA P-256 with SHA-256 in IEEE P1363 format, encoded as Base64url. Verify those bytes directly with the DER SubjectPublicKeyInfo in `signingKey` from the ticket payload.

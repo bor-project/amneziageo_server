@@ -122,7 +122,8 @@ public static class ServiceRegistration
             var panel = under.HasValue && context.Request.Path.StartsWithSegments(under);
             if (!panel && share.Point is { } point && (desk.Takes(context, point) || desk.Strays(context, point)))
             {
-                await desk.AnswerAsync(context, point).ConfigureAwait(false);
+                var sharedPanel = under.HasValue ? null : next;
+                await desk.AnswerAsync(context, point, sharedPanel).ConfigureAwait(false);
 
                 return;
             }

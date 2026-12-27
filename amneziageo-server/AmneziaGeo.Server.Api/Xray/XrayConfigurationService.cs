@@ -542,14 +542,40 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         var now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
         var result = new List<XraySubscriptionMember>();
         var permissions = new Dictionary<Guid, XraySubscriptionAccess>();
+        var required = default(XraySubscriptionMember);
+        if (query?.RequiredProfile is { } profile)
+        {
+            var target = ready.SingleOrDefault(item => item.Id == profile);
+            if (target is null)
+            {
+                return [];
+            }
+            required = await PublishAsync(target).ConfigureAwait(false);
+            if (required is null)
+            {
+                return [];
+            }
+        }
+
         foreach (var config in ordered)
+        {
+            var published = config.Id == required?.Id ? required : await PublishAsync(config).ConfigureAwait(false);
+            if (published is not null)
+            {
+                result.Add(published);
+            }
+        }
+
+        return result;
+
+        async Task<XraySubscriptionMember?> PublishAsync(XrayConfigurationEntity config)
         {
             var binding = parents[config.InterfaceId];
             if (binding.InboundId is not { } id || !rows.TryGetValue(id, out var row)
                 || row.Inbound.Tag != binding.Tag || !row.Inbound.Enabled
                 || subscription && (XrayJson.Flag(row.Data, "excludeFromSub") || XrayJson.Flag(row.Data, "excludeFromSubscription")))
             {
-                continue;
+                return null;
             }
 
             var secret = ReadCredential(config.Client);
@@ -557,13 +583,13 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             var member = XrayClientState.Member(row, email);
             if (!HasCredential(member, secret))
             {
-                continue;
+                return null;
             }
             var policy = XrayClientState.Policy(member);
             var memberState = XrayClientState.Status(policy, traffic[email], now);
             if (memberState != "active")
             {
-                continue;
+                return null;
             }
 
             var sites = externalSites ?? row.Fields.PublishedVariants ?? [];
@@ -575,7 +601,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
                     || policy.HostIds is { Length: > 0 } selected && !sites.Any(site =>
                         !site.Hidden && !site.Disabled && selected.Contains(site.Id, StringComparer.Ordinal)))
                 {
-                    continue;
+                    return null;
                 }
 
                 if (!permissions.TryGetValue(config.ClientId, out var access))
@@ -587,7 +613,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
 
                 if (!access.Allowed)
                 {
-                    continue;
+                    return null;
                 }
 
                 if (access.HostIds is { } hostIds)
@@ -596,23 +622,25 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
                     hosts = [.. sites.Where(site => hostIds.Contains(site.Id))];
                     if (!hosts.Any(site => site.InboundIds.Contains(row.Inbound.Id)))
                     {
-                        continue;
+                        return null;
                     }
                 }
             }
 
             var variants = XrayPublication.Build(binding, row, hosts, panelHost, config.Client.Name, secret,
                 subscription, allowDirect, _interfaces.OwnsInbounds);
-            if (variants.Length > 0)
+            if (variants.Length == 0)
             {
-                var expiresAt = policy.ExpiryTime is > 0 and <= 253402300799999
-                    ? DateTimeOffset.FromUnixTimeMilliseconds(policy.ExpiryTime)
-                    : default(DateTimeOffset?);
-                result.Add(new XraySubscriptionMember(config.Id, config.Client.Name, variants, expiresAt));
+                return null;
             }
+            var expiresAt = policy.ExpiryTime is > 0 and <= 253402300799999
+                ? DateTimeOffset.FromUnixTimeMilliseconds(policy.ExpiryTime)
+                : default(DateTimeOffset?);
+            return new XraySubscriptionMember(config.Id, config.Client.Name, variants, expiresAt)
+            {
+                RequiresDevice = policy.LimitHwid > 0
+            };
         }
-
-        return result;
     }
 
     private async Task<XrayInterfaceEntity> ManagedInterfaceAsync(Guid id, CancellationToken ct)

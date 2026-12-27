@@ -41,6 +41,17 @@ Holding the ports of the endpoint open, item 23 of the menu of the server, opens
 with its UDP port, and the TCP port with the number of its UDP port while the services moved, see
 [firewall.md](firewall.md).
 
+## Shared hello endpoint
+
+Both protocols use `POST /api/hello`. An AmneziaWG request goes to its service port with the token
+below. An [Xray request](xray-hello.md) goes to the HTTPS address in the signed export, including
+the panel prefix. It carries a `ticket`, a `nonce` and the installation's `X-Hwid` header when
+available. A request mixing ticket and AmneziaWG credentials is rejected. The panel and the endpoint
+can share the same port. Panel access rules still apply to the ticket request.
+
+Both return a `FeatureResponse` in their respective protected envelopes. Read the common features
+from that response and apply only the capabilities offered for this profile.
+
 ## The token
 
 A client proves the keys of its file, and every request carries the same four fields:

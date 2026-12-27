@@ -12,6 +12,9 @@ public sealed record XraySubscriptionMember(
     IReadOnlyList<string> Links,
     DateTimeOffset? ExpiresAt = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool RequiresDevice { get; init; }
+
     internal string MemberId => "xray-" + Id.ToString("D");
 
     internal string Body() => Body(Links, encode: false);
