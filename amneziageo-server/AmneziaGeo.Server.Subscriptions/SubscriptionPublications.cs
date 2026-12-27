@@ -349,7 +349,7 @@ public sealed class SubscriptionPublications : ISubscriptionSource, IXraySubscri
             {
                 if (member is null || member.Id == Guid.Empty || !memberIds.Add(member.MemberId)
                     || string.IsNullOrWhiteSpace(member.Name) || member.Name.Any(char.IsControl)
-                    || member.Links is not { Count: > 0 } links || links.Any(link => !IsVless(link))
+                    || member.Links is not { Count: > 0 } links || links.Any(link => XraySubscriptionMember.VlessAddress(link) is null)
                     || links.Count != links.Distinct(StringComparer.Ordinal).Count())
                 {
                     throw new InvalidDataException("The publication contains an invalid Xray profile or duplicate member ID.");
@@ -362,14 +362,5 @@ public sealed class SubscriptionPublications : ISubscriptionSource, IXraySubscri
         {
             throw new InvalidDataException("The publication order must contain each member ID once.");
         }
-    }
-
-    private static bool IsVless(string? link)
-    {
-        return link is { Length: > 8 and <= 8192 } && link.StartsWith("vless://", StringComparison.Ordinal)
-            && !link.Any(char.IsWhiteSpace) && !link.Any(char.IsControl)
-            && Uri.TryCreate(link, UriKind.Absolute, out var address)
-            && address.HostNameType != UriHostNameType.Unknown && address.Port is > 0 and <= 65535
-            && Guid.TryParseExact(address.UserInfo, "D", out var credential) && credential != Guid.Empty;
     }
 }

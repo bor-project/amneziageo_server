@@ -39,7 +39,8 @@ public sealed partial class FederationStore
                 }
 
                 var opposite = await CountReplicaSelectionsAsync(peerId, linkId, role, ct, !publicOnly).ConfigureAwait(false);
-                if (clientIds.Count + groups.Count + opposite > MaxReplicaGrants)
+                var xray = await CountXrayGrantsAsync(peerId, linkId, role, ct).ConfigureAwait(false);
+                if (clientIds.Count + groups.Count + opposite + xray > MaxReplicaGrants)
                 {
                     return null;
                 }
@@ -75,6 +76,13 @@ public sealed partial class FederationStore
         var groups = role == "subscriptions"
             ? await GetReplicaGroupGrantsAsync(peerId, linkId, ct, publicOnly).ConfigureAwait(false) : [];
         return clients.Length + groups.Length;
+    }
+
+    public async Task<int> CountXrayGrantsAsync(Guid peerId, string linkId, string role, CancellationToken ct)
+    {
+        var full = await GetXrayGrantsAsync(peerId, linkId, role, false, ct).ConfigureAwait(false);
+        var projected = await GetXrayGrantsAsync(peerId, linkId, role, true, ct).ConfigureAwait(false);
+        return full.Length + projected.Length;
     }
 
     private async Task<FederationReplicaGroupGrant[]> GetReplicaSelectionsAsync(

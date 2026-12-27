@@ -314,6 +314,11 @@ internal static class FederationExchangeEndpoints
             http.Response.Headers[FederationReplicaSync.VersionHeader] = "4";
         }
 
+        if (reply.Data is not null && http.Request.Headers[FederationReplicaSync.XrayVersionHeader] == "5")
+        {
+            http.Response.Headers[FederationReplicaSync.XrayVersionHeader] = "5";
+        }
+
         return reply.Data is { } data ? Results.Ok(data) : Results.StatusCode(reply.Status);
     }
 

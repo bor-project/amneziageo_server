@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Api.Auth;
+using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Auth;
@@ -109,6 +110,7 @@ internal static partial class XrayEndpoints
             && result is IStatusCodeHttpResult { StatusCode: >= 200 and < 300 })
         {
             http.RequestServices.GetRequiredService<SubscriptionChanges>().Published();
+            http.RequestServices.GetService<FederationChanges>()?.Publish("amnezia", "subscriptions");
         }
 
         return result;

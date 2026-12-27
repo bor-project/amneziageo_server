@@ -293,14 +293,25 @@ internal static class StandaloneFederationCommands
 
         var id = await ReadFileAsync(file, ct).ConfigureAwait(false);
         var publications = services.GetRequiredService<SubscriptionPublications>();
+        var time = services.GetRequiredService<TimeProvider>();
         if (!ClientRules.IsSubscription(id)
-            || await publications.ReadPublicationAsync(id, ct).ConfigureAwait(false) is not { Format: SubscriptionPublication.LegacyFormat, IsEnabled: true, Configs.Count: > 0 } publication)
+            || await publications.ReadPublicationAsync(id, ct).ConfigureAwait(false) is not { IsEnabled: true } publication
+            || publication.ExpiresAt <= time.GetUtcNow())
         {
             return Refuse("The enabled local publication was not found.");
         }
 
-        if (StandaloneFederationSource.Document(string.Empty, publication, publicOnly) is null)
+        try
         {
+            if (StandaloneFederationSource.Document(string.Empty, publication, publicOnly) is null)
+            {
+                return Refuse("The publication has no configurations eligible for this grant.");
+            }
+        }
+        catch (InvalidDataException ex)
+        {
+            services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(StandaloneFederationCommands).FullName!)
+                .LogWarning(ex, "Invalid local publication");
             return Refuse("The publication contains an invalid or oversized configuration.");
         }
 
@@ -318,7 +329,9 @@ internal static class StandaloneFederationCommands
         }
         else
         {
-            Console.WriteLine(new Uri(address, $"api/federation/subscriptions/{token}").AbsoluteUri);
+            var format = publication.Xray is not { Count: > 0 } ? string.Empty
+                : publication.Configs.Count > 0 ? "?format=mixed" : "?format=xray";
+            Console.WriteLine(new Uri(address, $"api/federation/subscriptions/{token}{format}").AbsoluteUri);
         }
 
         return 0;

@@ -40,7 +40,7 @@ internal static class LinkedVpn
         foreach (var row in rows)
         {
             var protection = provider.GetRequiredService<FederationReplicaProtection>();
-            if (FederationReplicaDelivery.ReadCached(row, protection, logger) is not { PublicProfiles: [var profile] } document
+            if (FederationReplicaDelivery.ReadCached(row, protection, logger, now) is not { PublicProfiles: [var profile] } document
                 || !FederationReplicaSync.ValidPublicDocument(document) || profile.ClientPublicKey != clientKey
                 || LinkedProfileAccess.VerifiedStamp(profile, "amnezia", state,
                     provider.GetRequiredService<FederationSignatures>(), now) is not { } stamp)

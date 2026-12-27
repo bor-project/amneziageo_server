@@ -27,6 +27,17 @@ public sealed record XraySubscriptionMember(
         && Guid.TryParseExact(id.AsSpan(5), "D", out var parsed)
         && parsed != Guid.Empty
         && id.AsSpan(5).SequenceEqual(parsed.ToString("D"));
+
+    /// <summary>
+    /// Reads the endpoint of a VLESS profile.
+    /// </summary>
+    public static Uri? VlessAddress(string? link) =>
+        link is { Length: > 8 and <= 8192 } && link.StartsWith("vless://", StringComparison.Ordinal)
+        && !link.Any(char.IsWhiteSpace) && !link.Any(char.IsControl)
+        && Uri.TryCreate(link, UriKind.Absolute, out var address)
+        && address.HostNameType != UriHostNameType.Unknown && address.Port is > 0 and <= 65535
+        && Guid.TryParseExact(address.UserInfo, "D", out var credential) && credential != Guid.Empty
+            ? address : null;
 }
 
 /// <summary>

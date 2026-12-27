@@ -15,16 +15,23 @@ internal sealed record FederationReplicaDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long[]? MemberIds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Role = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FederationPublicProfile[]? PublicProfiles = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FederationSignedMessage[]? TransportProofs = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FederationSignedMessage[]? TransportProofs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FederationXrayProfile[]? Xray = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FederationPublicXrayProfile[]? PublicXray = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Order = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ExpiresAt = null)
 {
     [JsonIgnore]
     internal string DeliveryRole => Role ?? "subscriptions";
 
     [JsonIgnore]
-    internal bool IsPublic => PublicProfiles is not null;
+    internal bool IsPublic => PublicProfiles is not null || PublicXray is not null;
 
     [JsonIgnore]
-    internal bool Extended => Role is not null || MemberIds is not null || IsPublic;
+    internal bool Extended => Role is not null || MemberIds is not null || IsPublic || IsXrayFormat;
+
+    [JsonIgnore]
+    internal bool IsXrayFormat => Xray is not null || PublicXray is not null || Order is not null || ExpiresAt is not null;
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -80,14 +87,18 @@ internal sealed class FederationReplicaSync
     internal const int ExpandedVersion = 2;
     internal const int PublicVersion = 3;
     internal const int BoundVersion = 4;
+    internal const int XrayVersion = 5;
     internal const string VersionHeader = "AmneziaGeo-Replica-Version";
+    internal const string XrayVersionHeader = "AmneziaGeo-Xray-Replica";
     internal const int MaxBodyBytes = 2 * 1024 * 1024;
     internal const int MaxBoundBodyBytes = 4 * 1024 * 1024;
     internal const int MaxDocumentBytes = 128 * 1024;
     private const int MaxPayloadBytes = (MaxBodyBytes - 512) / 4 * 3;
     private const int MaxBoundPayloadBytes = (MaxBoundBodyBytes - 512) / 4 * 3;
 
-    internal static bool SupportsPublic(int version) => version is PublicVersion or BoundVersion;
+    internal static bool SupportsPublic(int version) => version is PublicVersion or BoundVersion or XrayVersion;
+
+    internal static bool SupportsBindings(int version) => version is BoundVersion or XrayVersion;
 
     internal async Task<string[]?> AcceptOriginalsAsync(FederationExchangeState state, CancellationToken ct)
     {
@@ -106,7 +117,8 @@ internal sealed class FederationReplicaSync
         FederationExchangeState state,
         CancellationToken ct,
         string[]? consent,
-        bool bound = false)
+        bool bound = false,
+        bool xray = false)
     {
         if (state.Credentials is not { } link || !Supports(state, PublicVersion)
             || FederationProtocol.Address(state.Peer.HttpsAddress) is not { } address)
@@ -114,9 +126,16 @@ internal sealed class FederationReplicaSync
             return false;
         }
 
-        var version = bound && FederationPeerPolicy.SupportsProfiles(state.Peer.RolesJson, "subscriptions")
+        var legacyVersion = bound && FederationPeerPolicy.SupportsProfiles(state.Peer.RolesJson, "subscriptions")
             ? BoundVersion : PublicVersion;
+        var version = xray ? XrayVersion : legacyVersion;
         var status = await RefreshAsync(state, link, address, version, ct, consent).ConfigureAwait(false);
+        if (version == XrayVersion && status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+        {
+            version = legacyVersion;
+            status = await RefreshAsync(state, link, address, version, ct, consent).ConfigureAwait(false);
+        }
+
         if (version == BoundVersion && status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
         {
             status = await RefreshAsync(state, link, address, PublicVersion, ct, consent).ConfigureAwait(false);
@@ -150,9 +169,10 @@ internal sealed class FederationReplicaSync
             LegacyVersion => "replicate",
             ExpandedVersion => "replicate-v2",
             BoundVersion => "replicate-v4",
+            XrayVersion => "replicate-v5",
             _ => "replicate-v3",
         };
-        var limit = version == BoundVersion ? MaxBoundBodyBytes : MaxBodyBytes;
+        var limit = SupportsBindings(version) ? MaxBoundBodyBytes : MaxBodyBytes;
         var reply = await _transport.CallAsync<FederationSignedMessage>(address, endpoint, null, request, ct, limit)
             .ConfigureAwait(false);
         if (reply?.Status is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
@@ -294,7 +314,7 @@ internal sealed class FederationReplicaSync
             return true;
         }
 
-        if (message.ReplicaVersion != BoundVersion || bytes > MaxBoundPayloadBytes
+        if (!SupportsBindings(message.ReplicaVersion) || bytes > MaxBoundPayloadBytes
             || !message.Replicas.Any(replica => replica.TransportProofs is not null))
         {
             return false;
@@ -317,7 +337,7 @@ internal sealed class FederationReplicaSync
         string? replyTo,
         DateTimeOffset now)
     {
-        var limit = version == BoundVersion ? MaxBoundPayloadBytes : MaxPayloadBytes;
+        var limit = SupportsBindings(version) ? MaxBoundPayloadBytes : MaxPayloadBytes;
         var message = _signatures.VerifyDocument<FederationReplicaMessage>(signed, state, limit);
         var bytes = (signed?.Payload?.Length ?? 0) * 3 / 4;
         return message is { Revision: > 0 } && message.ReplicaVersion == version && message.SenderId == state.Peer.Id
@@ -337,7 +357,7 @@ internal sealed class FederationReplicaSync
         FederationExchangeState state,
         DateTimeOffset now)
     {
-        var profiles = item.PublicProfiles!;
+        var profiles = item.PublicProfiles ?? [];
         for (var index = 0; index < profiles.Length; index++)
         {
             var profile = profiles[index];
@@ -370,7 +390,8 @@ internal sealed class FederationReplicaSync
 
         var text = item.Extended ? JsonSerializer.Serialize(item, FederationProtocol.Json) : item.Body!;
         var body = _protection.Protect(item.TokenHash, text);
-        var count = item.PublicProfiles?.Length ?? item.MemberIds?.Length ?? 1;
+        var awg = item.PublicProfiles?.Length ?? item.MemberIds?.Length ?? (item.Body is null ? 0 : 1);
+        var count = awg + (item.Xray?.Length ?? item.PublicXray?.Length ?? 0);
         return new FederationReplica(hash, body, item.DeliveryRole, item.Extended, item.IsPublic, count, bindings);
     }
 
@@ -431,16 +452,24 @@ internal sealed class FederationReplicaSync
         && documents.GroupBy(item => item.DeliveryRole).All(role => role.Count() <= FederationStore.MaxReplicaGrants)
         && documents.Select(item => item.TokenHash).Distinct(StringComparer.Ordinal).Count() == documents.Length;
 
-    private static bool ValidDocument(FederationReplicaDocument document, int version) =>
-        document.IsPublic ? SupportsPublic(version) && ValidPublicDocument(document) && ValidBindings(document, version)
+    private static bool ValidDocument(FederationReplicaDocument document, int version)
+    {
+        if (document.IsXrayFormat)
+        {
+            return version == XrayVersion && FederationXrayReplica.Valid(document)
+                && (!document.IsPublic || ValidBindings(document, version));
+        }
+
+        return document.IsPublic ? SupportsPublic(version) && ValidPublicDocument(document) && ValidBindings(document, version)
         : document.TransportProofs is null && (!document.Extended || version >= ExpandedVersion)
             && (document.Role is null || (document.Role == "amnezia" && document.MemberIds is not null))
             && FederationReplicaFormat.Links(document.Body, document.MemberIds) is not null;
+    }
 
     private static bool ValidBindings(FederationReplicaDocument document, int version)
     {
-        var profiles = document.PublicProfiles!;
-        if (version != BoundVersion || document.DeliveryRole != "subscriptions" || profiles.All(profile => profile.Proof is null))
+        var profiles = document.PublicProfiles ?? [];
+        if (!SupportsBindings(version) || document.DeliveryRole != "subscriptions" || profiles.All(profile => profile.Proof is null))
         {
             return document.TransportProofs is null;
         }
@@ -472,6 +501,7 @@ internal static class FederationReplicaEndpoints
             .WithMetadata(new RequestSizeLimitAttribute(FederationReplicaSync.MaxBodyBytes));
         var boundLimit = new RequestSizeLimitAttribute(FederationReplicaSync.MaxBoundBodyBytes);
         routes.MapPost("/api/federation/exchange/replicate-v4", AcceptBoundAsync).WithMetadata(boundLimit);
+        routes.MapPost("/api/federation/exchange/replicate-v5", AcceptXrayAsync).WithMetadata(boundLimit);
         routes.MapPost("/api/federation/exchange/replicate-v3", AcceptPublicAsync)
             .WithMetadata(new RequestSizeLimitAttribute(FederationReplicaSync.MaxBodyBytes));
     }
@@ -494,6 +524,10 @@ internal static class FederationReplicaEndpoints
     private static Task<IResult> AcceptPublicAsync(
         FederationSignedMessage request, HttpContext http, FederationReplicaSync sync, CancellationToken ct) =>
         AcceptAsync(request, http, sync, FederationReplicaSync.PublicVersion, ct);
+
+    private static Task<IResult> AcceptXrayAsync(
+        FederationSignedMessage request, HttpContext http, FederationReplicaSync sync, CancellationToken ct) =>
+        AcceptAsync(request, http, sync, FederationReplicaSync.XrayVersion, ct);
 
     private static async Task<IResult> AcceptAsync(
         FederationSignedMessage request, HttpContext http, FederationReplicaSync sync, int version, CancellationToken ct)

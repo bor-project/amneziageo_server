@@ -241,7 +241,7 @@ internal static class LinkedProfileAccess
             source: pass.Issuer, linkId: pass.Link).ConfigureAwait(false);
         now = time.GetUtcNow();
         if (replica is null || pass.Expires <= now.UtcTicks
-            || FederationReplicaDelivery.ReadCached(replica, protection, logger) is not { } document
+            || FederationReplicaDelivery.ReadCached(replica, protection, logger, now) is not { } document
             || !FederationReplicaSync.ValidPublicDocument(document)
             || document.PublicProfiles!.SingleOrDefault(item => item.MemberId == pass.Member) is not { Proof: not null } profile
             || profile.ClientPublicKey != pass.ClientKey

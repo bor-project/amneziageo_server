@@ -58,7 +58,8 @@ public sealed partial class FederationStore
 
                 var groups = await GetReplicaGroupGrantsAsync(peerId, linkId, ct, publicOnly).ConfigureAwait(false);
                 var opposite = await CountReplicaSelectionsAsync(peerId, linkId, "subscriptions", ct, !publicOnly).ConfigureAwait(false);
-                return clientIds.Count + groups.Length + opposite > MaxReplicaGrants ? null
+                var xray = await CountXrayGrantsAsync(peerId, linkId, "subscriptions", ct).ConfigureAwait(false);
+                return clientIds.Count + groups.Length + opposite + xray > MaxReplicaGrants ? null
                     : await SaveSubscriptionClientsAsync(peerId, linkId, clientIds, expectedClientIds, ct, publicOnly).ConfigureAwait(false);
             },
             ct);

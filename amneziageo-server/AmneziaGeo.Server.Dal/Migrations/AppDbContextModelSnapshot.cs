@@ -1254,6 +1254,25 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.ToTable("FederationReplicaSelections", (string)null);
                 });
 
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationXrayGrantEntity", b =>
+                {
+                    b.Property<Guid>("Id").HasColumnType("TEXT");
+                    b.Property<Guid>("ClientId").HasColumnType("TEXT");
+                    b.Property<string>("LinkId").IsRequired().HasColumnType("TEXT");
+                    b.Property<Guid?>("MemberId").HasColumnType("TEXT");
+                    b.Property<Guid>("PeerId").HasColumnType("TEXT");
+                    b.Property<bool>("PublicOnly").HasColumnType("INTEGER");
+                    b.Property<string>("Role").IsRequired().HasColumnType("TEXT");
+                    b.Property<byte[]>("SourceTokenHash").IsRequired().HasColumnType("BLOB");
+                    b.Property<byte[]>("TokenHash").IsRequired().HasColumnType("BLOB");
+                    b.HasKey("Id");
+                    b.HasIndex("ClientId");
+                    b.HasIndex("MemberId");
+                    b.HasIndex("TokenHash").IsUnique();
+                    b.HasIndex("PeerId", "LinkId", "Role", "PublicOnly");
+                    b.ToTable("FederationXrayGrants", (string)null);
+                });
+
             modelBuilder.Entity("AmneziaGeo.Server.Dal.GeoSourceEntity", b =>
                 {
                     b.Property<long>("Id")
@@ -2526,6 +2545,16 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .IsRequired();
 
                     b.Navigation("Session");
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationXrayGrantEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.FederationPeerEntity", null)
+                        .WithMany().HasForeignKey("PeerId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+                    b.HasOne("AmneziaGeo.Server.Dal.XrayClientEntity", null)
+                        .WithMany().HasForeignKey("ClientId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+                    b.HasOne("AmneziaGeo.Server.Dal.XrayConfigurationEntity", null)
+                        .WithMany().HasForeignKey("MemberId").OnDelete(DeleteBehavior.Cascade);
                 });
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.RoutingEntryRuleEntity", b =>

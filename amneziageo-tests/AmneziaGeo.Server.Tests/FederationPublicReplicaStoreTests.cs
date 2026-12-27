@@ -59,6 +59,55 @@ public sealed class FederationPublicReplicaStoreTests
     }
 
     [Fact]
+    public async Task XraySelectionsBindToTheLinkOwnershipAccountAndSubscription()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        var ct = TestContext.Current.CancellationToken;
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        using var db = CreateContext(connection);
+        await db.Database.MigrateAsync(ct).ConfigureAwait(false);
+        var store = new FederationStore(db);
+        var role = "subscriptions";
+        var peer = await AddPeerAsync(store, SubscriptionsBoth, ct).ConfigureAwait(false);
+        var receiveRoles = """[{"role":"subscriptions","direction":"receive"}]""";
+        var receiveOnly = await AddPeerAsync(store, receiveRoles, ct).ConfigureAwait(false);
+        var account = new XrayClientEntity
+        {
+            Id = Guid.NewGuid(), PanelId = "provider", ProviderEmail = "test", Name = "Xray", SubscriptionId = "shared-id",
+        };
+        var inbound = new XrayInterfaceEntity { Id = Guid.NewGuid(), PanelId = "provider", Name = "Inbound", Tag = "xray" };
+        var member = new XrayConfigurationEntity { Id = Guid.NewGuid(), Client = account, InterfaceId = inbound.Id, Ready = true };
+        db.AddRange(inbound, member);
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+
+        var choice = Assert.Single(await store.ReadXrayChoicesAsync(role, ct).ConfigureAwait(false));
+        Assert.Equal(account.Id, choice.Id);
+        var one = Assert.Single(await store.ReadXrayChoicesAsync("amnezia", ct).ConfigureAwait(false));
+        Assert.Equal(member.Id, one.Id);
+        Assert.Equal("Inbound", one.InterfaceName);
+        var revision = (await store.FindExchangeAsync(peer, ct).ConfigureAwait(false))!.Policy.Revision;
+        Assert.Null(await store.SetXrayGrantsAsync(peer, Link, revision, role, false, [account.Id], [], ct).ConfigureAwait(false));
+        Assert.Null(await store.SetXrayGrantsAsync(receiveOnly, Link, revision, role, true, [account.Id], [], ct).ConfigureAwait(false));
+        var issued = await store.SetXrayGrantsAsync(peer, Link, revision, role, true, [account.Id], [], ct).ConfigureAwait(false);
+        var token = Assert.Single(issued!).Token;
+        Assert.Null(await store.SetXrayGrantsAsync(peer, Link, revision, role, true, [account.Id], [], ct).ConfigureAwait(false));
+        var grant = Assert.Single(await store.GetXrayGrantsAsync(peer, Link, role, true, ct).ConfigureAwait(false));
+        Assert.Equal(RefreshTokenStore.Fingerprint(token), grant.TokenHash);
+
+        await SetOwnershipAsync(store, peer, true, ct).ConfigureAwait(false);
+        var owned = (await store.FindExchangeAsync(peer, ct).ConfigureAwait(false))!.Policy.Revision;
+        var full = await store.SetXrayGrantsAsync(peer, Link, owned, role, false, [account.Id], [], ct).ConfigureAwait(false);
+        Assert.Single(full!);
+        await SetOwnershipAsync(store, peer, false, ct).ConfigureAwait(false);
+        await SetOwnershipAsync(store, peer, true, ct).ConfigureAwait(false);
+        Assert.Empty(await store.GetXrayGrantsAsync(peer, Link, role, false, ct).ConfigureAwait(false));
+        Assert.Single(await store.GetXrayGrantsAsync(peer, Link, role, true, ct).ConfigureAwait(false));
+        account.SubscriptionId = "rotated";
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        Assert.Empty(await store.GetXrayGrantsAsync(peer, Link, role, true, ct).ConfigureAwait(false));
+    }
+
+    [Fact]
     public async Task PublicAndFullSelectionsShareThePerRoleLimit()
     {
         using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");

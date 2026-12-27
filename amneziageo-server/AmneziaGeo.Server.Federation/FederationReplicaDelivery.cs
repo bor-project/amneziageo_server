@@ -1,5 +1,6 @@
 using System.Buffers.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Dal;
@@ -7,23 +8,70 @@ using AmneziaGeo.Server.Subscriptions;
 
 namespace AmneziaGeo.Server.Api.Subscriptions;
 
-internal sealed record FederationPublicAnswer(string View, string Role, FederationPublicProfile[] Profiles);
+internal sealed record FederationPublicAnswer(
+    string View, string Role, FederationPublicProfile[] Profiles,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FederationPublicXrayProfile[]? Xray = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Order = null);
 
 internal static class FederationReplicaDelivery
 {
+    internal static void MapXrayFeeds(
+        IEndpointRouteBuilder routes, Func<HttpContext, SubscriptionSettings> subscriptions, bool configs)
+    {
+        var group = routes.MapGroup("/api/federation");
+        group.MapGet("/subscriptions/{token}/{memberId:long}", (HttpContext http, string token, long memberId,
+            FederationStore store, FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
+        {
+            var settings = subscriptions(http);
+            return WriteConfigAsync(http, token, memberId, store, protection, settings, time, ct, "subscriptions");
+        });
+        group.MapGet("/subscriptions/{token}/xray-{memberId:guid}", (HttpContext http, string token, Guid memberId,
+            FederationStore store, FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
+        {
+            var settings = subscriptions(http);
+            return WriteXrayConfigAsync(http, token, memberId, store, protection, settings, time, "subscriptions", ct);
+        });
+        group.MapGet("/public/subscriptions/{token}/xray-{memberId:guid}", (HttpContext http, string token, Guid memberId,
+            FederationStore store, FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
+        {
+            var settings = subscriptions(http);
+            return WritePublicAsync(http, token, store, protection, settings, time, "subscriptions", ct, xrayId: memberId);
+        });
+
+        if (configs)
+        {
+            group.MapGet("/xray/configs/{token}", (HttpContext http, string token,
+                FederationStore store, FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
+            {
+                var settings = subscriptions(http) with { IsEnabled = true, Domains = [] };
+                return WriteXrayConfigAsync(http, token, null, store, protection, settings, time, "amnezia", ct);
+            });
+        }
+    }
+
     internal static async Task WriteSubscriptionAsync(
         HttpContext context, string token, FederationStore store, FederationReplicaProtection protection,
         SubscriptionSettings settings, TimeProvider time, CancellationToken ct)
     {
         var document = await ReadAsync(context, token, store, protection, settings, time, "subscriptions", ct).ConfigureAwait(false);
-        if (document?.Body is not { } body)
+        var format = context.Request.Query["format"].ToString();
+        var now = time.GetUtcNow();
+        var path = context.Request.PathBase.Add(context.Request.Path).ToUriComponent();
+        var body = Body(document, format, path, now);
+        if (body is null)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return;
         }
 
-        await SubscriptionAnswer.WriteNativeFeedAsync(context, body, settings with { Title = string.Empty })
-            .ConfigureAwait(false);
+        var delivery = settings with { Title = string.Empty };
+        if (format is "mixed" or "xray" or "xray-plain")
+        {
+            await SubscriptionAnswer.WriteSetBodyAsync(context, body, delivery, format).ConfigureAwait(false);
+            return;
+        }
+
+        await SubscriptionAnswer.WriteNativeFeedAsync(context, body, delivery).ConfigureAwait(false);
     }
 
     internal static Task WatchSubscriptionAsync(
@@ -46,13 +94,16 @@ internal static class FederationReplicaDelivery
             var document = await ReadAsync(context, token, store, protection, settings, time, "subscriptions", ct, watch: true)
                 .ConfigureAwait(false);
             var active = current();
-            if (document?.Body is not { } body || !active.IsEnabled
+            if (document is null || !active.IsEnabled
                 || !active.Domains.SequenceEqual(settings.Domains, StringComparer.OrdinalIgnoreCase))
             {
                 return null;
             }
 
-            return SubscriptionAnswer.Revision(body);
+            var format = context.Request.Query["format"].ToString();
+            var path = context.Request.PathBase.Add(context.Request.Path).ToUriComponent();
+            var body = Body(document, format, path, time.GetUtcNow());
+            return body is null ? null : SubscriptionAnswer.Revision(body);
         }
     }
 
@@ -73,18 +124,28 @@ internal static class FederationReplicaDelivery
         await SubscriptionAnswer.WriteConfigLinkAsync(context, links[index], includeRevision: true).ConfigureAwait(false);
     }
 
-    internal static async Task WritePublicAsync(HttpContext context, string token, FederationStore store,
-        FederationReplicaProtection protection, SubscriptionSettings settings, TimeProvider time, string role, CancellationToken ct,
-        long? memberId = null)
+    internal static async Task WritePublicAsync(
+        HttpContext context,
+        string token,
+        FederationStore store,
+        FederationReplicaProtection protection,
+        SubscriptionSettings settings,
+        TimeProvider time,
+        string role,
+        CancellationToken ct,
+        long? memberId = null,
+        Guid? xrayId = null)
     {
         var document = await ReadAsync(context, token, store, protection, settings, time, role, ct, publicOnly: true)
             .ConfigureAwait(false);
-        if (document?.PublicProfiles is not { } profiles || !FederationReplicaSync.ValidPublicDocument(document))
+        if (document is not { IsPublic: true } || (document.IsXrayFormat
+            ? !FederationXrayReplica.Valid(document) : !FederationReplicaSync.ValidPublicDocument(document)))
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return;
         }
 
+        var profiles = xrayId is null ? document.PublicProfiles ?? [] : [];
         if (memberId is { } id)
         {
             var profile = profiles.SingleOrDefault(item => item.MemberId == id);
@@ -97,11 +158,71 @@ internal static class FederationReplicaDelivery
             profiles = [profile];
         }
 
-        var answer = new FederationPublicAnswer("public", role, [.. profiles.Select(item => item with { Proof = null })]);
+        var now = time.GetUtcNow();
+        var xray = memberId is null ? document.PublicXray?.Where(item => item.Active(now)
+            && (xrayId is null || item.Id == xrayId)).ToArray() : null;
+        if (profiles.Length == 0 && xray is not { Length: > 0 })
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        var order = default(string[]);
+        if (document.Order is { } original && memberId is null && xrayId is null)
+        {
+            var awgIds = profiles.Select(item => ConfigItems.Id(item.MemberId));
+            var xrayIds = (xray ?? []).Select(item => "xray-" + item.Id.ToString("D"));
+            var ids = awgIds.Concat(xrayIds).ToHashSet(StringComparer.Ordinal);
+            order = [.. original.Where(ids.Contains)];
+        }
+
+        var views = profiles.Select(item => item with { Proof = null }).ToArray();
+        var answer = new FederationPublicAnswer("public", role, views, xray is { Length: > 0 } ? xray : null, order);
         var json = JsonSerializer.Serialize(answer, FederationProtocol.Json);
         context.Response.Headers.ETag = "\"" + SubscriptionAnswer.Revision(json) + "\"";
         context.Response.ContentType = "application/json; charset=utf-8";
         await context.Response.WriteAsync(json, ct).ConfigureAwait(false);
+    }
+
+    internal static async Task WriteXrayConfigAsync(
+        HttpContext context,
+        string token,
+        Guid? memberId,
+        FederationStore store,
+        FederationReplicaProtection protection,
+        SubscriptionSettings settings,
+        TimeProvider time,
+        string role,
+        CancellationToken ct)
+    {
+        var document = await ReadAsync(context, token, store, protection, settings, time, role, ct).ConfigureAwait(false);
+        var now = time.GetUtcNow();
+        var eligible = document?.Xray?.Where(profile => profile.Active(now) && (memberId is null || profile.Id == memberId))
+            .ToArray();
+        if (eligible is not [var profile])
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        var body = string.Join('\n', profile.Links);
+        await SubscriptionAnswer.WriteConfigLinkAsync(context, body, includeRevision: true).ConfigureAwait(false);
+    }
+
+    private static string? Body(FederationReplicaDocument? document, string format, string path, DateTimeOffset now)
+    {
+        if (document is null)
+        {
+            return null;
+        }
+
+        if (format is not ("mixed" or "xray" or "xray-plain"))
+        {
+            return document.Body;
+        }
+
+        var set = FederationXrayReplica.Set(document, now);
+        return SubscriptionAnswer.SetBody(set, format, path);
     }
 
     private static async Task<FederationReplicaDocument?> ReadAsync(
@@ -129,7 +250,8 @@ internal static class FederationReplicaDelivery
         }
 
         var hash = RefreshTokenStore.Fingerprint(token);
-        var cutoff = time.GetUtcNow() - FederationReplicaSync.CacheLifetime;
+        var now = time.GetUtcNow();
+        var cutoff = now - FederationReplicaSync.CacheLifetime;
         var replica = await store.FindReplicaAsync(hash, cutoff, ct, role, publicOnly).ConfigureAwait(false);
         if (replica is null || replica.PublicOnly != publicOnly
             || !await context.RequestServices.GetRequiredService<IFederationAvailability>()
@@ -138,11 +260,17 @@ internal static class FederationReplicaDelivery
             return null;
         }
 
-        return ReadCached(replica, protection, context.RequestServices.GetRequiredService<ILoggerFactory>()
-            .CreateLogger(typeof(FederationReplicaDelivery).FullName!));
+        var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
+            .CreateLogger(typeof(FederationReplicaDelivery).FullName!);
+        var deliveredAt = time.GetUtcNow();
+        return ReadCached(replica, protection, logger, deliveredAt);
     }
 
-    internal static FederationReplicaDocument? ReadCached(FederationReplica replica, FederationReplicaProtection protection, ILogger logger)
+    internal static FederationReplicaDocument? ReadCached(
+        FederationReplica replica,
+        FederationReplicaProtection protection,
+        ILogger logger,
+        DateTimeOffset now)
     {
         var encoded = Base64Url.EncodeToString(replica.TokenHash);
         if (protection.Read(encoded, replica.Body) is not { } body)
@@ -159,7 +287,9 @@ internal static class FederationReplicaDelivery
         {
             var document = JsonSerializer.Deserialize<FederationReplicaDocument>(body, FederationProtocol.Json);
             return document is not null && document.Extended && document.TokenHash == encoded
-                && document.DeliveryRole == replica.Role && document.IsPublic == replica.PublicOnly ? document : null;
+                && document.DeliveryRole == replica.Role && document.IsPublic == replica.PublicOnly
+                && (document.ExpiresAt is null || document.ExpiresAt > now)
+                && (!document.IsXrayFormat || FederationXrayReplica.Valid(document)) ? document : null;
         }
         catch (JsonException ex)
         {
