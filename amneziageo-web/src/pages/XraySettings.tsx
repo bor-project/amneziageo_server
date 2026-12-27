@@ -6,7 +6,7 @@ import { putXrayConnection, useDisconnectXray, useXraySettings, useXrayStatus } 
 import type { XrayConnection, XrayStatus } from "@/api/xray"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import { ConfirmRemoval, FormFooter } from "@/components/FormFooter"
-import { Line, Part } from "@/components/fields"
+import { Line, Part, Switch } from "@/components/fields"
 import { RequestProblem } from "@/components/RequestProblem"
 import { primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
@@ -49,12 +49,13 @@ function Editor({ settings }: { settings: XrayConnection }) {
   const cache = useQueryClient()
   const [address, setAddress] = useState(settings.url ?? "")
   const [token, setToken] = useState("")
+  const [sharedNetwork, setSharedNetwork] = useState(settings.sharedNetwork)
   const [saving, setSaving] = useState(false)
   const [problem, setProblem] = useState<TextKey | null>(null)
   const disconnect = useDisconnectXray()
   const status = useXrayStatus(settings.hasToken)
   const pending = saving || disconnect.isPending
-  const dirty = address.trim() !== (settings.url ?? "") || token.length > 0
+  const dirty = address.trim() !== (settings.url ?? "") || token.length > 0 || sharedNetwork !== settings.sharedNetwork
   const needsToken = !settings.hasToken || address.trim() !== settings.url
   const { prompt } = useEditorExit(dirty, pending)
 
@@ -62,7 +63,7 @@ function Editor({ settings }: { settings: XrayConnection }) {
     setSaving(true)
     setProblem(null)
     try {
-      const connected = await putXrayConnection(address.trim(), token)
+      const connected = await putXrayConnection(address.trim(), token, sharedNetwork)
       setToken("")
       await cache.cancelQueries({ queryKey: ["xray", "status"] })
       cache.setQueryData(["xray", "status"], connected.data)
@@ -92,6 +93,8 @@ function Editor({ settings }: { settings: XrayConnection }) {
         <Line id="xray-token" caption={t("xray.token")} value={token} onChange={setToken}
           placeholder={settings.hasToken && !needsToken ? t("xray.tokenSaved") : ""}
           password wide disabled={pending} />
+        <Switch id="xray-shared-network" caption={t("xrayRouting.sharedNetwork")} value={sharedNetwork}
+          onChange={setSharedNetwork} disabled={pending} />
       </Part>
       {settings.hasToken && <Part title={t("xray.status")}>
         {status.error !== null && <div role="alert" className="text-alarm sm:col-span-2"><RequestProblem error={status.error} /></div>}

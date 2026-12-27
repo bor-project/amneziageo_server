@@ -4,9 +4,9 @@ using Microsoft.AspNetCore.DataProtection;
 
 namespace AmneziaGeo.Server.Api.Xray;
 
-internal sealed record XuiStored(string Url, string Token, string PanelId);
-internal sealed record XuiSettingsView(string? Url, bool HasToken);
-internal sealed record XuiSettingsRequest(string? Url, string? Token);
+internal sealed record XuiStored(string Url, string Token, string PanelId, bool RoutingEnabled = false, bool SharedNetwork = false);
+internal sealed record XuiSettingsView(string? Url, bool HasToken, bool SharedNetwork = false);
+internal sealed record XuiSettingsRequest(string? Url, string? Token, bool SharedNetwork = false);
 
 internal sealed class XuiSettings
 {
@@ -64,12 +64,30 @@ internal sealed class XuiSettings
         }
     }
 
-    public async Task SaveAsync(Uri address, string token, string panelId, CancellationToken ct)
+    public Task SaveAsync(
+        Uri address,
+        string token,
+        string panelId,
+        CancellationToken ct,
+        bool routingEnabled = false,
+        bool sharedNetwork = false)
     {
         var url = address.AbsoluteUri;
         var protector = _protector.CreateProtector(url);
         var secured = protector.Protect(token);
-        var next = new XuiStored(url, secured, panelId);
+        var next = new XuiStored(url, secured, panelId, routingEnabled, sharedNetwork);
+        return WriteAsync(next, ct);
+    }
+
+    internal Task SetRoutingAsync(XuiStored current, bool enabled, CancellationToken ct)
+    {
+        return current.RoutingEnabled == enabled
+            ? Task.CompletedTask
+            : WriteAsync(current with { RoutingEnabled = enabled }, ct);
+    }
+
+    private async Task WriteAsync(XuiStored next, CancellationToken ct)
+    {
         var temporary = _file + ".next";
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows())

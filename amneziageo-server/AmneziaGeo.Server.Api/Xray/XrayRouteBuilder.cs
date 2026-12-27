@@ -1,0 +1,440 @@
+using System.Globalization;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using AmneziaGeo.Server.Geo;
+using AmneziaGeo.Server.Routing.Balance;
+using AmneziaGeo.Server.Routing.Outbound;
+using AmneziaGeo.Server.Routing.Route;
+
+namespace AmneziaGeo.Server.Api.Xray;
+
+internal sealed record XrayRouteInbound(Guid Id, string Name, string Tag);
+internal sealed record XrayRouteUser(Guid Id, string Name, string Email, Guid[] Inbounds);
+internal sealed record XrayRouteIssue(long? Rule, string Code, string Detail, bool Blocking = true);
+internal sealed record XrayRouteChange(
+    JsonObject Template,
+    string Revision,
+    string Probe,
+    IReadOnlyList<XrayRouteIssue> Issues,
+    IReadOnlyList<string> Added,
+    IReadOnlyList<string> Removed,
+    IReadOnlyList<string> Changed);
+
+internal static class XrayRouteBuilder
+{
+    private const string Prefix = "amneziageo-routing-";
+    internal const string Direct = Prefix + "direct";
+    internal const string Block = Prefix + "block";
+    internal const string Held = Prefix + "held";
+    internal const string Dns = Prefix + "dns";
+    private const string ObserverTag = Prefix + "observer";
+
+    internal static string Selector(Guid id) => "xray:" + id.ToString("D");
+
+    internal static string MarkTag(uint mark) => Prefix + "mark-" + mark.ToString("x", CultureInfo.InvariantCulture);
+
+    internal static string LinkedTag(long id) => "amneziageo-path-" + id.ToString(CultureInfo.InvariantCulture) + "-out";
+
+    internal static XrayRouteChange Build(
+        JsonObject before,
+        RoutePlan plan,
+        IReadOnlyList<XrayRouteInbound> inbounds,
+        IReadOnlyList<XrayRouteUser> clients,
+        bool sharedNetwork,
+        string? resolver,
+        bool enabled)
+    {
+        var after = (JsonObject)before.DeepClone();
+        var routing = Object(after, "routing");
+        var rules = Array(routing, "rules");
+        var outbounds = Array(after, "outbounds");
+        var balancers = Array(routing, "balancers");
+        var old = Owned(after, rules, outbounds, balancers);
+        var issues = new List<XrayRouteIssue>();
+        Strip(rules, "ruleTag");
+        Strip(outbounds, "tag");
+        Strip(balancers, "tag");
+        var observer = Observer();
+        if (JsonNode.DeepEquals(after["observatory"], observer)
+            && !balancers.Any(item => Property(item, "fallbackTag").Length > 0))
+        {
+            after.Remove("observatory");
+        }
+        if (!enabled)
+        {
+            var retained = Owned(after, rules, outbounds, balancers);
+            return Change(after, before, string.Empty, issues, old, retained);
+        }
+
+        if (inbounds.Count == 0)
+        {
+            issues.Add(new XrayRouteIssue(null, "no-inbounds", string.Empty));
+        }
+        if (Property(routing, "script").Length > 0)
+        {
+            issues.Add(new XrayRouteIssue(null, "routing-script", string.Empty));
+        }
+        if (outbounds.Count == 0)
+        {
+            issues.Add(new XrayRouteIssue(null, "outbounds-empty", string.Empty));
+        }
+        var available = outbounds.Select(item => Property(item, "tag")).ToArray();
+        var generated = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var groups = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var list = new List<JsonObject>();
+        var managedTags = inbounds.Select(inbound => inbound.Tag).Distinct(StringComparer.Ordinal).ToArray();
+        var selectors = clients.ToDictionary(client => Selector(client.Id), StringComparer.OrdinalIgnoreCase);
+        var needsIpResolution = false;
+        if (resolver is not null && IPEndPoint.TryParse(resolver, out var endpoint) && managedTags.Length > 0)
+        {
+            var address = endpoint.Address.ToString();
+            var addresses = new JsonArray(address);
+            var port = endpoint.Port.ToString(CultureInfo.InvariantCulture);
+            var allow = new JsonObject { ["action"] = "allow", ["network"] = "tcp,udp", ["ip"] = addresses, ["port"] = port };
+            var deny = new JsonObject { ["action"] = "block", ["delay"] = "0" };
+            var settings = new JsonObject { ["redirect"] = resolver, ["firewall"] = new JsonArray(allow, deny) };
+            var outbound = Freedom(Dns, settings);
+            generated.Add(Dns, outbound);
+            var dns = Rule(Prefix + "dns-rule", managedTags, [], null);
+            dns["network"] = "tcp,udp";
+            dns["port"] = "53";
+            dns["outboundTag"] = Dns;
+            list.Add(dns);
+        }
+        else if (plan.Dns.IsEnabled && managedTags.Length > 0)
+        {
+            issues.Add(new XrayRouteIssue(null, "resolver-unavailable", string.Empty, Blocking: false));
+        }
+
+        foreach (var leg in plan.Legs.Where(leg => leg.Rule.IsEnabled))
+        {
+            var entry = leg.Rule;
+            var targets = inbounds.Where(inbound => Selects(entry.Inbounds, inbound.Id)).ToArray();
+            if (targets.Length == 0)
+            {
+                if (entry.Inbounds.Any(RouteRules.IsXraySelector))
+                {
+                    issues.Add(new XrayRouteIssue(entry.Id, "inbound-unavailable", entry.Name, Blocking: false));
+                }
+                continue;
+            }
+            if (entry.Clients.Count > 0 && !entry.Clients.Any(selectors.ContainsKey))
+            {
+                if (entry.Clients.Any(RouteRules.IsXraySelector))
+                {
+                    issues.Add(new XrayRouteIssue(entry.Id, "client-unavailable", entry.Name, Blocking: false));
+                }
+                continue;
+            }
+            if (!leg.IsOnHost)
+            {
+                var code = leg.Fault?.Code ?? "rule-unavailable";
+                issues.Add(new XrayRouteIssue(entry.Id, code, entry.Name));
+                continue;
+            }
+            if (entry.ProxyChoice is { Length: > 0 })
+            {
+                issues.Add(new XrayRouteIssue(entry.Id, "proxy-choice", entry.Name));
+                continue;
+            }
+            if (entry.Criteria.Any(one => one.DnsMode is TrafficDnsMode.Custom or TrafficDnsMode.System
+                || one.DnsMembers.Count > 0))
+            {
+                issues.Add(new XrayRouteIssue(entry.Id, "resolver-scope", entry.Name, Blocking: false));
+            }
+
+            var address = leg.Cidrs4.Concat(leg.Cidrs6).ToArray();
+            var names = leg.Domains.Select(Domain).Distinct(StringComparer.Ordinal).ToArray();
+            needsIpResolution |= address.Length > 0 && entry.HasTargets;
+            var exit = Exit(leg);
+            if (exit is null)
+            {
+                continue;
+            }
+            foreach (var target in targets)
+            {
+                var users = Users(entry, target, selectors);
+                if (entry.Clients.Count > 0 && users.Length == 0)
+                {
+                    continue;
+                }
+                var id = entry.Id.ToString(CultureInfo.InvariantCulture);
+                var key = Prefix + "rule-" + id + "-" + target.Id.ToString("N");
+                if (!entry.HasTargets || names.Length > 0)
+                {
+                    var fields = Rule(key + "-domain", [target.Tag], users, entry);
+                    fields[exit.Value.Key] = exit.Value.Tag;
+                    if (entry.HasTargets)
+                    {
+                        fields["domain"] = Values(names);
+                    }
+                    list.Add(fields);
+                }
+                if (entry.HasTargets && address.Length > 0)
+                {
+                    var fields = Rule(key + "-ip", [target.Tag], users, entry);
+                    fields[exit.Value.Key] = exit.Value.Tag;
+                    fields["ip"] = Values(address);
+                    list.Add(fields);
+                }
+            }
+        }
+
+        if (needsIpResolution && !string.Equals(Property(routing, "domainStrategy"), "IPOnDemand", StringComparison.OrdinalIgnoreCase))
+        {
+            issues.Add(new XrayRouteIssue(null, "domain-strategy", string.Empty, Blocking: false));
+        }
+        if (list.Count == 0)
+        {
+            var retained = Owned(after, rules, outbounds, balancers);
+            return Change(after, before, string.Empty, issues, old, retained);
+        }
+
+        var payload = JsonSerializer.Serialize(new { list, generated, groups });
+        var fingerprint = Hash(payload);
+        var probe = "amneziageo-" + fingerprint[..20].ToLowerInvariant() + ".invalid";
+        EnsureBlock();
+        var check = Rule(Prefix + "revision", managedTags, [], null);
+        check["domain"] = Values(["full:" + probe]);
+        check["outboundTag"] = Block;
+        list.Insert(0, check);
+
+        var start = rules.TakeWhile(item => Property(item, "outboundTag") == "api").Count();
+        foreach (var item in list.AsEnumerable().Reverse())
+        {
+            rules.Insert(start, item);
+        }
+        foreach (var item in generated.Values)
+        {
+            outbounds.Add(item);
+        }
+        foreach (var item in groups.Values)
+        {
+            balancers.Add(item);
+        }
+        if (groups.Count > 0 && after["observatory"] is null && after["burstObservatory"] is null)
+        {
+            after["observatory"] = observer;
+        }
+        var next = Owned(after, rules, outbounds, balancers);
+        return Change(after, before, probe, issues, old, next);
+
+        (string Key, string Tag)? Exit(RouteLeg leg)
+        {
+            if (leg.IsHeld)
+            {
+                EnsureBlock(Held);
+                return ("outboundTag", Held);
+            }
+            if (leg.IsBlock)
+            {
+                EnsureBlock();
+                return ("outboundTag", Block);
+            }
+            if (leg.IsDirect)
+            {
+                var direct = Freedom(Direct);
+                generated.TryAdd(Direct, direct);
+                return ("outboundTag", Direct);
+            }
+
+            var members = new List<string>();
+            foreach (var mark in leg.Exit.Marks)
+            {
+                var tag = MarkTag(mark);
+                if (mark == 0)
+                {
+                    tag = Direct;
+                    var direct = Freedom(tag);
+                    generated.TryAdd(tag, direct);
+                }
+                else if (sharedNetwork)
+                {
+                    var marked = Marked(tag, mark);
+                    generated.TryAdd(tag, marked);
+                }
+                else
+                {
+                    var outbound = plan.Ways.Outbounds.SingleOrDefault(one => one.Mark == mark);
+                    tag = outbound is null ? string.Empty : LinkedTag(outbound.Id);
+                    if (tag.Length == 0 || !available.Contains(tag, StringComparer.Ordinal)
+                        || available.Count(item => item.StartsWith(tag, StringComparison.Ordinal)) != 1)
+                    {
+                        var detail = outbound is null ? leg.Rule.Name : outbound.Name + " → " + tag;
+                        issues.Add(new XrayRouteIssue(leg.Rule.Id, "remote-outbound", detail));
+                        return null;
+                    }
+                }
+                members.Add(tag);
+            }
+            if (members.Count == 1)
+            {
+                return ("outboundTag", members[0]);
+            }
+            if (leg.Exit.Strategy != BalanceStrategy.Random || members.Count == 0)
+            {
+                issues.Add(new XrayRouteIssue(leg.Rule.Id, "balance-strategy", leg.Rule.Name));
+                return null;
+            }
+
+            EnsureBlock(Held);
+            var group = Prefix + "balancer-" + leg.Rule.Id.ToString(CultureInfo.InvariantCulture);
+            groups[group] = new JsonObject
+            {
+                ["tag"] = group,
+                ["selector"] = Values(members),
+                ["strategy"] = new JsonObject { ["type"] = "random" },
+                ["fallbackTag"] = Held
+            };
+            return ("balancerTag", group);
+        }
+
+        void EnsureBlock(string tag = Block)
+        {
+            var rule = new JsonObject { ["action"] = "block", ["delay"] = "0" };
+            var settings = new JsonObject { ["firewall"] = new JsonArray(rule) };
+            var outbound = Freedom(tag, settings);
+            generated.TryAdd(tag, outbound);
+        }
+    }
+
+    private static bool Selects(IReadOnlyList<string> selectors, Guid id) =>
+        selectors.Count == 0 || selectors.Contains(Selector(id), StringComparer.OrdinalIgnoreCase);
+
+    private static string[] Users(RouteRule entry, XrayRouteInbound inbound, IReadOnlyDictionary<string, XrayRouteUser> clients) =>
+        [.. entry.Clients.Where(clients.ContainsKey).Select(selector => clients[selector])
+            .Where(client => client.Inbounds.Contains(inbound.Id))
+            .Select(client => "regexp:(?i)^" + System.Text.RegularExpressions.Regex.Escape(client.Email) + "$")
+            .Distinct(StringComparer.Ordinal)];
+
+    private static JsonObject Rule(string tag, IReadOnlyList<string> inbounds, IReadOnlyList<string> users, RouteRule? entry)
+    {
+        var rule = new JsonObject { ["type"] = "field", ["ruleTag"] = tag, ["inboundTag"] = Values(inbounds) };
+        if (users.Count > 0)
+        {
+            rule["user"] = Values(users);
+        }
+        if (entry is null)
+        {
+            return rule;
+        }
+        if (entry.Ports.Count > 0)
+        {
+            rule["port"] = string.Join(',', entry.Ports);
+        }
+        if (entry.SourcePorts.Count > 0)
+        {
+            rule["sourcePort"] = string.Join(',', entry.SourcePorts);
+        }
+        if (entry.Protocol is RouteProtocol.Tcp or RouteProtocol.Udp)
+        {
+            rule["network"] = entry.Protocol;
+        }
+        if (entry.Protocol == RouteProtocol.BitTorrent)
+        {
+            rule["protocol"] = Values(["bittorrent"]);
+        }
+        return rule;
+    }
+
+    private static JsonObject Freedom(string tag, JsonObject? settings = null) =>
+        new() { ["tag"] = tag, ["protocol"] = "freedom", ["settings"] = settings ?? new JsonObject() };
+
+    private static JsonObject Marked(string tag, uint mark)
+    {
+        var outbound = Freedom(tag);
+        outbound["streamSettings"] = new JsonObject
+        {
+            ["sockopt"] = new JsonObject { ["mark"] = mark }
+        };
+        return outbound;
+    }
+
+    private static string Domain(GeoDomain domain) => domain.Kind switch
+    {
+        GeoDomainKind.Domain => "domain:" + domain.Value,
+        GeoDomainKind.Full => "full:" + domain.Value,
+        GeoDomainKind.Regex => "regexp:" + domain.Value,
+        _ => "keyword:" + domain.Value
+    };
+
+    private static JsonArray Values(IEnumerable<string> strings) =>
+        new(strings.Select(text => (JsonNode?)JsonValue.Create(text)).ToArray());
+
+    internal static string Property(JsonNode? item, string name) =>
+        item is JsonObject entry && entry[name] is JsonValue field && field.TryGetValue<string>(out var value)
+            ? value
+            : string.Empty;
+
+    private static JsonObject Object(JsonObject parent, string name)
+    {
+        if (parent[name] is null)
+        {
+            parent[name] = new JsonObject();
+        }
+        return parent[name] as JsonObject ?? throw new XrayFailure("xray-response");
+    }
+
+    private static JsonArray Array(JsonObject parent, string name)
+    {
+        if (parent[name] is null)
+        {
+            parent[name] = new JsonArray();
+        }
+        return parent[name] as JsonArray ?? throw new XrayFailure("xray-response");
+    }
+
+    private static void Strip(JsonArray items, string key)
+    {
+        foreach (var item in items.Where(item => Property(item, key).StartsWith(Prefix, StringComparison.Ordinal)).ToArray())
+        {
+            items.Remove(item);
+        }
+    }
+
+    private static JsonObject Observer() => new()
+    {
+        ["subjectSelector"] = new JsonArray(ObserverTag),
+        ["probeURL"] = "http://127.0.0.1:0/",
+    };
+
+    private static Dictionary<string, string> Owned(JsonObject template, JsonArray rules, JsonArray outbounds, JsonArray balancers)
+    {
+        var items = rules.Select(item => (Tag: Property(item, "ruleTag"), Item: item))
+            .Concat(outbounds.Concat(balancers).Select(item => (Tag: Property(item, "tag"), Item: item)))
+            .Where(item => item.Tag.StartsWith(Prefix, StringComparison.Ordinal))
+            .ToDictionary(item => item.Tag, item => item.Item!.ToJsonString(), StringComparer.Ordinal);
+        var observer = Observer();
+        if (JsonNode.DeepEquals(template["observatory"], observer))
+        {
+            items.Add(ObserverTag, observer.ToJsonString());
+        }
+        return items;
+    }
+
+    private static XrayRouteChange Change(
+        JsonObject after,
+        JsonObject before,
+        string probe,
+        IReadOnlyList<XrayRouteIssue> issues,
+        Dictionary<string, string> old,
+        Dictionary<string, string> next)
+    {
+        var added = next.Keys.Except(old.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var removed = old.Keys.Except(next.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var changed = next.Keys.Where(tag => old.TryGetValue(tag, out var saved) && saved != next[tag])
+            .Order(StringComparer.Ordinal).ToArray();
+        var revision = Hash(before.ToJsonString() + "\n" + after.ToJsonString());
+        return new XrayRouteChange(after, revision, probe, issues, added, removed, changed);
+    }
+
+    private static string Hash(string text)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        var digest = SHA256.HashData(bytes);
+        return Convert.ToHexString(digest);
+    }
+}

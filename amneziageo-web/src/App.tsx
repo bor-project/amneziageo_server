@@ -53,6 +53,7 @@ import { OutboundPage } from "@/pages/OutboundPage"
 import { Password } from "@/pages/Password"
 import { RolePage } from "@/pages/RolePage"
 import { RouteTest } from "@/pages/RouteTest"
+import { XrayRouting } from "@/pages/XrayRouting"
 import { Rules } from "@/pages/Rules"
 import { RulePage } from "@/pages/RulePage"
 import { EntryPage } from "@/pages/EntryPage"
@@ -159,6 +160,7 @@ const router = createBrowserRouter(
               <Route path="rules" element={<RoutingTable />} />
               <Route path="addresses" element={<Rules />} />
               <Route element={<RequireScope scope={scopes.manageRouting} />}>
+                <Route path="xray" element={<XrayRouting />} />
                 <Route path="addresses/new" element={<RulePage />} />
                 <Route path="rules/new" element={<EntryPage />} />
                 <Route path="rules/:entryId/edit" element={<EntryPage />} />

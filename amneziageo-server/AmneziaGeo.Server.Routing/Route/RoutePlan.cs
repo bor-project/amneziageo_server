@@ -274,7 +274,8 @@ public sealed record RoutePlan(IReadOnlyList<RouteLeg> Legs, IReadOnlyList<strin
         IReadOnlyList<TunnelClient>? clients = null,
         RouteBasic? basic = null,
         IReadOnlyDictionary<string, double>? latencies = null,
-        IReadOnlyDictionary<string, OutboundState>? paths = null)
+        IReadOnlyDictionary<string, OutboundState>? paths = null,
+        IReadOnlySet<string>? clientSelectors = null)
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(outbounds);
@@ -290,11 +291,12 @@ public sealed record RoutePlan(IReadOnlyList<RouteLeg> Legs, IReadOnlyList<strin
             ways = ways with { Paths = paths };
         }
         var interfaces = inbound.Where(name => name.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
-        var known = new RouteKnown(clients ?? [], interfaces);
+        var known = new RouteKnown(clients ?? [], interfaces) { ClientSelectors = clientSelectors };
         var identities = rules.Select(rule => rule.Id).ToHashSet();
         var ordered = (basic ?? RouteBasic.Empty).Rules()
             .Where(rule => !identities.Contains(rule.Id))
             .Concat(rules)
+            .Select(rule => clientSelectors is null ? KernelScope(rule) : rule)
             .OrderBy(rule => rule.Position)
             .ToArray();
         var requested = ordered.SelectMany(Targets).Select(RouteRules.Target).OfType<GeoRule>();
@@ -309,6 +311,18 @@ public sealed record RoutePlan(IReadOnlyList<RouteLeg> Legs, IReadOnlyList<strin
             Dns = dns ?? DnsDefaults.Settings,
             Ways = ways,
         };
+    }
+
+    private static RouteRule KernelScope(RouteRule rule)
+    {
+        if (rule.Inbounds.Count < 2 || !rule.Inbounds.Any(RouteRules.IsXraySelector))
+        {
+            return rule;
+        }
+        var inbounds = rule.Inbounds.Where(name => !RouteRules.IsXraySelector(name)).ToArray();
+        return inbounds.Length == 0
+            ? rule
+            : rule with { Inbounds = inbounds };
     }
 
     private static IEnumerable<string> Targets(RouteRule rule) =>
@@ -424,6 +438,8 @@ public sealed record RoutePlan(IReadOnlyList<RouteLeg> Legs, IReadOnlyList<strin
 /// <param name="Interfaces">The interfaces the clients arrive on.</param>
 public sealed record RouteKnown(IReadOnlyList<TunnelClient> Clients, IReadOnlyList<string> Interfaces)
 {
+    internal IReadOnlySet<string>? ClientSelectors { get; init; }
+
     /// <summary>
     /// Returns the addresses of the named clients.
     /// </summary>
@@ -444,7 +460,8 @@ public sealed record RouteKnown(IReadOnlyList<TunnelClient> Clients, IReadOnlyLi
     {
         ArgumentNullException.ThrowIfNull(rule);
 
-        if (rule.Clients.Count > 0 && !Clients.Any(client => Named(rule.Clients, client.Name)))
+        if (rule.Clients.Count > 0 && !Clients.Any(client => Named(rule.Clients, client.Name))
+            && !(ClientSelectors is not null && rule.Clients.Any(ClientSelectors.Contains)))
         {
             return new RouteFault("unknown-client", "the panel holds none of the clients the rule names");
         }

@@ -448,6 +448,7 @@ export function Multi({
   offers,
   placeholder,
   linkOf,
+  nameOf,
   onChange,
 }: {
   id: string
@@ -455,12 +456,13 @@ export function Multi({
   offers: string[]
   placeholder: string
   linkOf?: (item: string) => string | undefined
+  nameOf?: (item: string) => string | undefined
   onChange: (value: string[]) => void
 }) {
   const [text, setText] = useState("")
   const [open, setOpen] = useState(false)
   const left = offers.filter(
-    (offer) => !value.includes(offer) && offer.toLowerCase().includes(text.trim().toLowerCase()),
+    (offer) => !value.includes(offer) && (nameOf?.(offer) ?? offer).toLowerCase().includes(text.trim().toLowerCase()),
   )
 
   function add(line: string) {
@@ -493,14 +495,15 @@ export function Multi({
       <div className={`flex flex-wrap items-center gap-1 ${field}`}>
         {value.map((item) => {
           const to = linkOf?.(item)
+          const caption = nameOf?.(item) ?? item
 
           return (
             <span key={item} className="flex items-center gap-1 rounded bg-hover px-2 py-0.5 text-sm text-ink">
               {to === undefined ? (
-                item
+                caption
               ) : (
                 <Link to={to} className="text-brand-ink hover:text-brand-lit">
-                  {item}
+                  {caption}
                 </Link>
               )}
               <button
@@ -538,7 +541,7 @@ export function Multi({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => add(offer)}
               >
-                {offer}
+                {nameOf?.(offer) ?? offer}
               </button>
             ))}
           </div>

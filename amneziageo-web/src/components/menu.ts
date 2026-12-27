@@ -77,6 +77,7 @@ export const routingMain: Item[] = [
 
 export const routing: Item[] = [
   ...routingMain,
+  { to: "/routing/xray", label: "xrayClient.tab", icon: "route", scope: scopes.manageRouting },
   { to: "/routing/addresses", label: "routing.addresses", icon: "fork", scope: scopes.readState, unlisted: true },
   { to: "/routing/basic", label: "tab.basic", icon: "list", scope: scopes.readState, unlisted: true },
   { to: "/routing/test", label: "tab.test", icon: "flask", scope: scopes.readState, unlisted: true },

@@ -4,6 +4,7 @@ import { client } from "./client"
 export interface XrayConnection {
   url: string | null
   hasToken: boolean
+  sharedNetwork: boolean
 }
 
 export interface XrayStatus {
@@ -44,8 +45,8 @@ export function useXrayStatus(enabled: boolean) {
   })
 }
 
-export function putXrayConnection(url: string, token: string) {
-  return client.put<XrayStatus>(path, { url, token }, { timeout: 20000 })
+export function putXrayConnection(url: string, token: string, sharedNetwork: boolean) {
+  return client.put<XrayStatus>(path, { url, token, sharedNetwork }, { timeout: 20000 })
 }
 
 export function useDisconnectXray() {
@@ -54,7 +55,7 @@ export function useDisconnectXray() {
     mutationFn: async (_target: null) => { await client.delete(path) },
     onSuccess: async () => {
       await cache.cancelQueries({ queryKey: statusKey })
-      cache.setQueryData<XrayConnection>(settingsKey, { url: null, hasToken: false })
+      cache.setQueryData<XrayConnection>(settingsKey, { url: null, hasToken: false, sharedNetwork: false })
       cache.removeQueries({ queryKey: statusKey })
       await Promise.all([
         cache.invalidateQueries({ queryKey: ["xray", "interfaces"] }),

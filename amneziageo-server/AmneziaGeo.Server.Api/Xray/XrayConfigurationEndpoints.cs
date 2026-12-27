@@ -44,15 +44,22 @@ internal static partial class XrayEndpoints
         Guid id,
         XrayConfigurationRequest request,
         XrayConfigurationService service,
+        XrayRouteSignal routing,
         CancellationToken ct)
     {
         var ready = await service.CreateAsync(id, request, ct).ConfigureAwait(false);
+        routing.Changed();
         return Results.Ok(new { ready });
     }
 
-    private static async Task<IResult> RemoveConfigurationAsync(Guid id, XrayConfigurationService service, CancellationToken ct)
+    private static async Task<IResult> RemoveConfigurationAsync(
+        Guid id,
+        XrayConfigurationService service,
+        XrayRouteSignal routing,
+        CancellationToken ct)
     {
         await service.RemoveAsync(id, ct).ConfigureAwait(false);
+        routing.Changed();
         return Results.NoContent();
     }
 
@@ -120,9 +127,11 @@ internal static partial class XrayEndpoints
     private static async Task<IResult> ImportXrayClientAsync(
         XrayImportRequest request,
         XrayConfigurationService service,
+        XrayRouteSignal routing,
         CancellationToken ct)
     {
         var id = await service.ImportAsync(request, ct).ConfigureAwait(false);
+        routing.Changed();
         return Results.Ok(new { id });
     }
 
