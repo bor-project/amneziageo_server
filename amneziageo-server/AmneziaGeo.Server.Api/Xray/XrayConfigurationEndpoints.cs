@@ -35,7 +35,7 @@ internal static partial class XrayEndpoints
         var answer = rows.Select(row =>
         {
             var address = SubscriptionAnswer.XrayAddress(state.Current, panel, request.IsHttps, request.Host.Host, row.SubscriptionId, certificates);
-            return new { row.Id, row.Name, row.SubscriptionId, row.Ready, row.Links, Subscription = address };
+            return new { row.Id, row.ClientId, row.Name, row.SubscriptionId, row.Ready, row.Links, Subscription = address };
         });
         return Results.Ok(answer);
     }
@@ -62,7 +62,87 @@ internal static partial class XrayEndpoints
         XrayConfigurationService service,
         CancellationToken ct)
     {
-        await service.SetSubscriptionAsync(id, request, ct).ConfigureAwait(false);
+        await service.SetSubscriptionAsync(id, request, isClientId: false, ct).ConfigureAwait(false);
+        return Results.NoContent();
+    }
+
+    private static void MapXrayClients(IEndpointRouteBuilder routes)
+    {
+        var clients = routes.MapGroup("/api/clients/xray").RequireScope(Scopes.ManageClients);
+        clients.AddEndpointFilter(async (context, next) =>
+        {
+            context.HttpContext.Response.Headers.CacheControl = "no-store";
+            try
+            {
+                return await next(context).ConfigureAwait(false);
+            }
+            catch (XrayFailure ex)
+            {
+                return Problem(ex.Code);
+            }
+        });
+        var size = new RequestSizeLimitAttribute(8192);
+        clients.MapGet("/", ListXrayClientsAsync);
+        clients.MapGet("/{id:guid}", ReadXrayClientAsync);
+        clients.MapGet("/candidate/{id:guid}", ImportCandidatesAsync);
+        clients.MapPost("/import", ImportXrayClientAsync).WithMetadata(size);
+        clients.MapPut("/{id:guid}/policy", SetXrayClientPolicyAsync).WithMetadata(size);
+        clients.MapPut("/{id:guid}/subscription", SetXrayClientSubscriptionAsync).WithMetadata(size);
+    }
+
+    private static async Task<IResult> ListXrayClientsAsync(XrayConfigurationService service, CancellationToken ct)
+    {
+        var rows = await service.ListClientsAsync(ct).ConfigureAwait(false);
+        return Results.Ok(rows);
+    }
+
+    private static async Task<IResult> ReadXrayClientAsync(
+        Guid id,
+        HttpContext context,
+        XrayConfigurationService service,
+        SubscriptionState state,
+        PanelSettings panel,
+        CertificateSelection certificates,
+        CancellationToken ct)
+    {
+        var row = await service.ReadClientAsync(id, ct).ConfigureAwait(false);
+        var request = context.Request;
+        var subscription = SubscriptionAnswer.XrayAddress(state.Current, panel, request.IsHttps, request.Host.Host, row.SubscriptionId, certificates);
+        return Results.Ok(new { row.Id, row.Name, row.SubscriptionId, row.Status, row.Problem, row.Policy, row.Traffic, row.Configurations, Subscription = subscription });
+    }
+
+    private static async Task<IResult> ImportCandidatesAsync(Guid id, XrayConfigurationService service, CancellationToken ct)
+    {
+        var candidates = await service.ImportCandidatesAsync(id, ct).ConfigureAwait(false);
+        return Results.Ok(candidates);
+    }
+
+    private static async Task<IResult> ImportXrayClientAsync(
+        XrayImportRequest request,
+        XrayConfigurationService service,
+        CancellationToken ct)
+    {
+        var id = await service.ImportAsync(request, ct).ConfigureAwait(false);
+        return Results.Ok(new { id });
+    }
+
+    private static async Task<IResult> SetXrayClientPolicyAsync(
+        Guid id,
+        XrayClientPolicy policy,
+        XrayConfigurationService service,
+        CancellationToken ct)
+    {
+        await service.SetPolicyAsync(id, policy, ct).ConfigureAwait(false);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> SetXrayClientSubscriptionAsync(
+        Guid id,
+        XraySubscriptionRequest request,
+        XrayConfigurationService service,
+        CancellationToken ct)
+    {
+        await service.SetSubscriptionAsync(id, request, isClientId: true, ct).ConfigureAwait(false);
         return Results.NoContent();
     }
 }

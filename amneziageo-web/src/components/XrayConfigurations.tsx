@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Link } from "react-router-dom"
 import { v4 } from "uuid"
 import { client } from "@/api/client"
 import { Dialog } from "@/components/Dialog"
@@ -12,6 +13,7 @@ import { draw } from "@/qr"
 
 interface Configuration {
   id: string
+  clientId: string
   name: string
   subscriptionId: string
   subscription: string
@@ -37,7 +39,7 @@ export function XrayConfigurations({ inbound }: { inbound: string }) {
   const add = useMutation({
     mutationFn: async (draft: { id: string; name: string; subscriptionId?: string }) =>
       (await client.post<{ ready: boolean }>(path, draft, { timeout: 35000 })).data,
-    onSettled: async () => { await cache.invalidateQueries({ queryKey }) },
+    onSettled: async () => { await cache.invalidateQueries({ queryKey: ["xray"] }) },
   })
   const all = configs.data ?? []
   const selected = all.find((item) => item.id === active)
@@ -78,7 +80,8 @@ export function XrayConfigurations({ inbound }: { inbound: string }) {
         id: selected.id, name: selected.name, subscriptionId: selected.subscriptionId,
       })}>{t("xrayInterface.retry")}</button>
     </div>}
-    {selected?.ready && <Export key={selected.id} config={selected} refresh={() => cache.invalidateQueries({ queryKey })} />}
+    {selected && <Link className={secondary} to={"/clients/xray?id=" + selected.clientId}>{t("xrayClient.open")}</Link>}
+    {selected?.ready && <Export key={selected.id} config={selected} refresh={() => cache.invalidateQueries({ queryKey: ["xray"] })} />}
   </section>
 }
 
@@ -94,10 +97,6 @@ function Export({ config, refresh }: { config: Configuration; refresh: () => Pro
     mutationFn: async () => client.delete("/interfaces/xray/configurations/" + config.id),
     onSuccess: async () => { setConfirm(false); await refresh() },
   })
-  const linkRows = [
-    ...config.links.map((link, index) => ({ caption: t("clients.qrLink"), value: link, tail: "configuration-" + String(index + 1) })),
-    ...(config.subscription ? [{ caption: t("clients.qrSubscription"), value: config.subscription, tail: "subscription" }] : []),
-  ]
   return <>
     <form className="space-y-2" onSubmit={(event) => {
       event.preventDefault()
@@ -121,12 +120,20 @@ function Export({ config, refresh }: { config: Configuration; refresh: () => Pro
     </Dialog>}
     {config.links.length === 0 && <RequestProblem word="xrayInterface.configurationUnavailable" />}
     <div className="grid gap-4 md:grid-cols-2">
-      {linkRows.map((entry) => <ExportQr key={entry.tail} {...entry} />)}
+      {config.links.map((link, index) => <XrayLinkQr key={link} value={link} index={index} />)}
+      {config.subscription && <XrayExportQr caption={t("clients.qrSubscription")} value={config.subscription} tail="subscription" />}
     </div>
   </>
 }
 
-function ExportQr({ caption, value, tail }: { caption: string; value: string; tail: string }) {
+export function XrayLinkQr({ value, index }: { value: string; index: number }) {
+  const t = useText()
+  const address = new URL(value).host
+  const caption = t("xrayClient.qr", { address })
+  return <XrayExportQr caption={caption} value={value} tail={"configuration-" + String(index + 1)} />
+}
+
+export function XrayExportQr({ caption, value, tail }: { caption: string; value: string; tail: string }) {
   const t = useText()
   const code = useQuery({ queryKey: ["xray", "qr", value], queryFn: () => draw(value), gcTime: 0 })
   return <QrSheet caption={caption} text={value} picture={code.data ?? null} name={"xray-" + tail + ".png"} plain={false} note={null} t={t} />

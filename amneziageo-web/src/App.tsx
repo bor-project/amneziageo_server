@@ -19,6 +19,7 @@ import { Layout } from "@/components/Layout"
 import { RequireAuth, RequireScope } from "@/components/RequireAuth"
 import { Sectioned } from "@/components/Section"
 import { clients, interfaces, proxies, settings, subscriptions, updates } from "@/components/menu"
+import { XrayClients } from "@/components/XrayClients"
 import { RoutingSection } from "@/components/RoutingEditor"
 import { Balancers } from "@/pages/Balancers"
 import { Directions } from "@/pages/Directions"
@@ -121,6 +122,7 @@ const router = createBrowserRouter(
               <Route path="presets" element={<Presets />} />
               <Route path="presets/:presetId" element={<Navigate to="edit" replace />} />
               <Route element={<RequireScope scope={scopes.manageClients} />}>
+                <Route path="xray" element={<XrayClients />} />
                 <Route path="new" element={<NewClient />} />
                 <Route path="delete" element={<ClientsRemove />} />
                 <Route path=":clientId/delete" element={<RemovalRedirect client />} />

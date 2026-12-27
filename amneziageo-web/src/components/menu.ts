@@ -46,6 +46,12 @@ export const clients: Item[] = [
     add: { to: "/clients/new", scope: scopes.manageClients },
   },
   {
+    to: "/clients/xray",
+    label: "xrayClient.tab",
+    icon: "devices",
+    scope: scopes.manageClients,
+  },
+  {
     to: "/clients/templates",
     label: "tab.templates",
     icon: "layout",

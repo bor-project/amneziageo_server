@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 
 namespace AmneziaGeo.Server.Api.Xray;
 
-internal sealed partial class XuiAdapter : IXrayInventory, IXrayInbounds, IXrayClients
+internal sealed partial class XuiAdapter : IXrayInventory, IXrayInbounds, IXrayClients, IXrayClientPolicyWriter
 {
     private readonly XuiConnection _connection;
 
@@ -201,7 +201,7 @@ internal sealed partial class XuiAdapter : IXrayInventory, IXrayInbounds, IXrayC
             CheckPanel(session, panelId);
         }
 
-        var email = ManagedName(request.OperationId);
+        var email = request.ProviderEmail ?? ManagedName(request.OperationId);
         var current = await DetachedAsync(ct).ConfigureAwait(false);
         if (current is not null)
         {
@@ -209,7 +209,7 @@ internal sealed partial class XuiAdapter : IXrayInventory, IXrayInbounds, IXrayC
         }
 
         var payload = new { inboundIds = new[] { request.InboundId } };
-        var route = "clients/" + email + "/detach";
+        var route = "clients/" + Uri.EscapeDataString(email) + "/detach";
         return await CommitAsync<XrayClient>(session, route, payload, DetachedAsync, ct).ConfigureAwait(false);
 
         async Task<XrayChange<XrayClient>?> DetachedAsync(CancellationToken token)
@@ -223,7 +223,7 @@ internal sealed partial class XuiAdapter : IXrayInventory, IXrayInbounds, IXrayC
             }
 
             var member = target is null ? default : Clients(target).FirstOrDefault(one =>
-                XuiJson.String(one, "email") == email);
+                string.Equals(XuiJson.String(one, "email"), email, StringComparison.OrdinalIgnoreCase));
             if (member.ValueKind == JsonValueKind.Undefined)
             {
                 return new XrayChange<XrayClient>(XrayChangeState.Recorded);
@@ -249,17 +249,35 @@ internal sealed partial class XuiAdapter : IXrayInventory, IXrayInbounds, IXrayC
             CheckPanel(session, panelId);
         }
 
-        var email = ManagedName(request.OperationId);
+        var email = request.ProviderEmail ?? ManagedName(request.OperationId);
         var current = await FindAsync(ct).ConfigureAwait(false);
         if (current is not null)
         {
             return current;
         }
 
+        var inboundIds = new[] { request.InboundId };
+        if (request.AttachExisting)
+        {
+            var escapedEmail = Uri.EscapeDataString(email);
+            var lookup = "clients/get/" + escapedEmail;
+            var record = await session.Api.GetAsync(lookup, ct).ConfigureAwait(false);
+            var storedClient = XuiJson.Field(record, "client");
+            var storedCredential = XuiJson.String(storedClient, "uuid");
+            if (!Guid.TryParse(storedCredential, out var stored) || stored != request.Credential)
+            {
+                return Conflict<XrayClient>();
+            }
+
+            var route = "clients/" + escapedEmail + "/attach";
+            var attachment = new { inboundIds };
+            return await CommitAsync(session, route, attachment, FindAsync, ct).ConfigureAwait(false);
+        }
+
         var payload = new
         {
             client = new { email, id = request.Credential, enable = true },
-            inboundIds = new[] { request.InboundId }
+            inboundIds
         };
 
         return await CommitAsync(session, "clients/add", payload, FindAsync, ct).ConfigureAwait(false);
@@ -278,6 +296,12 @@ internal sealed partial class XuiAdapter : IXrayInventory, IXrayInbounds, IXrayC
                 string.Equals(XuiJson.String(item, "email"), email, StringComparison.OrdinalIgnoreCase));
             if (member.ValueKind == JsonValueKind.Undefined)
             {
+                var existing = rows.SelectMany(Clients).Where(item =>
+                    string.Equals(XuiJson.String(item, "email"), email, StringComparison.OrdinalIgnoreCase));
+                if (existing.Any(item => !MatchesCredential(item, request.Credential)))
+                {
+                    return Conflict<XrayClient>();
+                }
                 return null;
             }
 
@@ -290,6 +314,63 @@ internal sealed partial class XuiAdapter : IXrayInventory, IXrayInbounds, IXrayC
             var client = Client(member);
             return Recorded(client);
         }
+    }
+
+    public Task<XrayChange<XrayClient>> SetPolicyAsync(
+        XrayClientIdentity identity,
+        XrayClientPolicy policy,
+        IReadOnlyDictionary<int, string> inbounds,
+        CancellationToken ct) =>
+        WriteAsync<XrayClient>((session, token) => SetPolicyAsync(session, identity, policy, inbounds, token), ct);
+
+    private static async Task<XrayChange<XrayClient>> SetPolicyAsync(
+        XuiSession session,
+        XrayClientIdentity identity,
+        XrayClientPolicy policy,
+        IReadOnlyDictionary<int, string> inbounds,
+        CancellationToken ct)
+    {
+        CheckPanel(session, identity.PanelId);
+        var current = await FindAsync(ct).ConfigureAwait(false);
+        if (current is not null)
+        {
+            return current;
+        }
+
+        var route = "clients/update/" + Uri.EscapeDataString(identity.Email);
+        var fields = new
+        {
+            enable = policy.Enabled, expiryTime = policy.ExpiryTime, totalGB = policy.TrafficLimit, limitIp = policy.IpLimit, policy.Group
+        };
+        return await CommitAsync(session, route, fields, FindAsync, ct).ConfigureAwait(false);
+
+        async Task<XrayChange<XrayClient>?> FindAsync(CancellationToken token)
+        {
+            var rows = await ReadInboundsAsync(session, token).ConfigureAwait(false);
+            var memberships = rows.SelectMany(row => Clients(row)
+                .Where(member => string.Equals(XuiJson.String(member, "email"), identity.Email, StringComparison.OrdinalIgnoreCase))
+                .Select(member => (row.Inbound, Member: member))).ToArray();
+            if (memberships.Length == 0)
+            {
+                return new XrayChange<XrayClient>(XrayChangeState.Rejected, Code: "xray-client-missing");
+            }
+            if (memberships.Any(item => !item.Inbound.Local || item.Inbound.Protocol != "vless"
+                || !inbounds.TryGetValue(item.Inbound.Id, out var tag) || tag != item.Inbound.Tag
+                || !MatchesCredential(item.Member, identity.Credential)))
+            {
+                return Conflict<XrayClient>();
+            }
+
+            var confirmed = memberships.All(item => XrayClientState.Policy(item.Member) == policy);
+            var client = new XrayClient(identity.Email, policy.Enabled);
+            return confirmed ? Recorded(client) : null;
+        }
+    }
+
+    private static bool MatchesCredential(JsonElement client, Guid credential)
+    {
+        var id = XuiJson.String(client, "id");
+        return Guid.TryParse(id, out var held) && held == credential;
     }
 
     private async Task<XrayChange<T>> WriteAsync<T>(
@@ -456,7 +537,19 @@ internal sealed partial class XuiAdapter : IXrayInventory, IXrayInbounds, IXrayC
         var hosts = XuiJson.List(XuiJson.Field(item, "hosts")).Select(value => value.GetString()!).ToArray();
         var port = XuiJson.Number(item, "port");
         var disabled = XuiJson.Flag(item, "isDisabled");
-        return new XrayHostGroup(id, inbounds, hosts, port, disabled);
+        var hidden = XuiJson.Flag(item, "isHidden");
+        var sort = XuiJson.Number(item, "sortOrder");
+        var remark = XuiJson.String(item, "remark");
+        var security = XuiJson.String(item, "security");
+        var sni = XuiJson.String(item, "sni");
+        var host = XuiJson.String(item, "hostHeader");
+        var path = XuiJson.String(item, "path");
+        var fingerprint = XuiJson.String(item, "fingerprint");
+        var alpn = XuiJson.String(item, "alpn");
+        var addressSni = XuiJson.Flag(item, "overrideSniFromAddress");
+        var emptySni = XuiJson.Flag(item, "keepSniBlank");
+        var options = new XrayHostOptions(security, sni, host, path, fingerprint, alpn, addressSni, emptySni);
+        return new XrayHostGroup(id, inbounds, hosts, port, disabled, hidden, sort, remark, options);
     }
 
     private static string ManagedName(Guid id) => "ag-" + id.ToString("N");
