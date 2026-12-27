@@ -6,6 +6,7 @@ import { reason } from "@/api/auth"
 import { useClients } from "@/api/clients"
 import { useRouteTest, useRoutingEntries } from "@/api/routingEntries"
 import type { RouteAnswer, RouteMember, RouteStep } from "@/api/routingEntries"
+import { useXrayRoutingChoices, useXrayRoutingTest } from "@/api/xrayRouting"
 import { scopes } from "@/api/scopes"
 import { Line, Pick } from "@/components/fields"
 import { card, primary } from "@/components/styles"
@@ -31,7 +32,11 @@ export function RouteTest() {
   const test = useRouteTest()
   const user = useAppSelector((s) => s.auth.user)
   const may = holds(user, scopes.manageRouting)
+  const xray = useXrayRoutingChoices(may).data
+  const live = useXrayRoutingTest()
   const [question, setQuestion] = useState(start)
+  const [inbound, setInbound] = useState("")
+  const [xrayClient, setXrayClient] = useState("")
   const places = new Map((rules.data ?? []).map((one, at) => [one.id, at + 1]))
 
   function put(change: Partial<Question>) {
@@ -40,6 +45,13 @@ export function RouteTest() {
 
   function ask(event: FormEvent) {
     event.preventDefault()
+    if (inbound !== "") {
+      live.mutate({
+        target: question.target.trim(), port: number(question.port), protocol: question.protocol,
+        inbound, client: xrayClient || null,
+      })
+      return
+    }
     test.mutate({
       target: question.target.trim(),
       port: number(question.port),
@@ -70,30 +82,46 @@ export function RouteTest() {
           <option value="tcp">TCP</option>
           <option value="udp">UDP</option>
         </Pick>
-        <Pick id="test-client" caption={t("test.client")} value={question.client} onChange={(client) => put({ client })}>
+        {xray && xray.inbounds.length > 0 && <Pick id="test-inbound" caption={t("rules.inbounds")} value={inbound}
+          onChange={(value) => { setInbound(value); setXrayClient(""); live.reset(); test.reset() }}>
+          <option value="">{t("xrayRouting.awg")}</option>
+          {xray.inbounds.map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
+        </Pick>}
+        {inbound === "" ? <Pick id="test-client" caption={t("test.client")} value={question.client} onChange={(client) => put({ client })}>
           <option value="">{t("rules.pick")}</option>
           {(clients.data ?? []).map((one) => (
             <option key={one.id} value={one.name}>
               {one.name}
             </option>
           ))}
-        </Pick>
-        <Line
+        </Pick> : <Pick id="test-xray-client" caption={t("test.client")} value={xrayClient} onChange={setXrayClient}>
+          <option value="">{t("rules.pick")}</option>
+          {(xray?.clients ?? []).filter((one) => one.inboundIds?.includes(inbound))
+            .map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
+        </Pick>}
+        {inbound === "" && <Line
           id="test-source-port"
           caption={t("test.sourcePort")}
           value={question.sourcePort}
           onChange={(sourcePort) => put({ sourcePort })}
-        />
+        />}
         <div className="flex justify-end sm:col-span-2 lg:col-span-6">
-          <button type="submit" disabled={test.isPending || question.target.trim().length === 0} className={primary}>
-            {test.isPending ? t("test.busy") : t("test.run")}
+          <button type="submit" disabled={test.isPending || live.isPending || question.target.trim().length === 0} className={primary}>
+            {test.isPending || live.isPending ? t("test.busy") : t("test.run")}
           </button>
         </div>
       </form>
 
-      {test.error !== null && <div className="text-sm text-alarm"><RequestProblem error={test.error} /></div>}
+      {inbound === "" && test.error !== null && <div className="text-sm text-alarm"><RequestProblem error={test.error} /></div>}
 
-      {test.data && <Answer answer={test.data} places={places} may={may} t={t} />}
+      {inbound === "" && test.data && <Answer answer={test.data} places={places} may={may} t={t} />}
+      {inbound !== "" && live.error !== null && <div className="text-sm text-alarm"><RequestProblem error={live.error} /></div>}
+      {inbound !== "" && live.data && <div className={`space-y-2 p-4.5 ${card}`}>
+        <div className="font-semibold">{t("xrayRouting.live")} · {live.data.inbound}</div>
+        <div>{live.data.verdict === "default" ? t("xrayRouting.default")
+          : t(`test.${live.data.verdict}`, { name: live.data.outbound })}</div>
+        {live.data.balancers.length > 0 && <div className="break-all text-sm text-muted">{live.data.balancers.join(", ")}</div>}
+      </div>}
     </div>
   )
 }

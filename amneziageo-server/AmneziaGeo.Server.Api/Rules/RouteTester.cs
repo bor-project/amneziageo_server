@@ -123,7 +123,7 @@ public sealed class RouteTester
             verdict.Steps));
     }
 
-    private static string Host(string? text)
+    internal static string Host(string? text)
     {
         var body = (text ?? string.Empty).Trim();
 
@@ -132,7 +132,7 @@ public sealed class RouteTester
             : body.TrimEnd('.');
     }
 
-    private static int? Port(int? port) => port is null or (>= 1 and <= 65535) ? port ?? 0 : null;
+    internal static int? Port(int? port) => port is null or (>= 1 and <= 65535) ? port ?? 0 : null;
 
     private async Task<(RouteFault? Fault, IReadOnlyList<IPAddress> Sources, string Inbound)> FromAsync(
         string? client,

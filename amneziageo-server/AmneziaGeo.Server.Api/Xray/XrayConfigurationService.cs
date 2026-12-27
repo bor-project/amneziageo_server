@@ -61,6 +61,12 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             .Select(one => new XrayClientSummary(one.Id, one.Name)).ToListAsync(ct).ConfigureAwait(false);
     }
 
+    internal bool OwnsMember(XrayClientEntity client, JsonElement member)
+    {
+        var credential = ReadCredential(client);
+        return HasCredential(member, credential);
+    }
+
     public async Task<IReadOnlyList<XrayConfigurationView>> ListAsync(Guid interfaceId, CancellationToken ct)
     {
         var binding = await _db.XrayInterfaces.AsNoTracking().SingleOrDefaultAsync(one => one.Id == interfaceId, ct)

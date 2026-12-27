@@ -39,6 +39,10 @@ internal static partial class XrayEndpoints
         builder.Services.AddSingleton<XuiConnection>();
         builder.Services.AddSingleton<XuiAdapter>();
         builder.Services.AddSingleton<XrayInterfaceGate>();
+        builder.Services.AddSingleton<IXrayRouting, XuiRouting>();
+        builder.Services.AddSingleton<XrayRouteSignal>();
+        builder.Services.AddScoped<XrayRouteService>();
+        builder.Services.AddHostedService<XrayRouteWatch>();
         builder.Services.AddScoped<XrayInterfaceService>();
         builder.Services.AddScoped<XrayConfigurationService>();
         builder.Services.AddScoped<IXraySubscriptionSource>(services => services.GetRequiredService<XrayConfigurationService>());
@@ -73,6 +77,7 @@ internal static partial class XrayEndpoints
         settings.MapDelete("/", RemoveAsync);
         MapXrayInterfaces(routes);
         MapXrayClients(routes);
+        MapXrayRouting(routes);
     }
 
     private static async Task<IResult> ReadAsync(XuiConnection connection, CancellationToken ct)
@@ -87,16 +92,39 @@ internal static partial class XrayEndpoints
         return Results.Ok(result);
     }
 
-    private static async Task<IResult> SaveAsync(XuiSettingsRequest request, XuiConnection connection, CancellationToken ct)
+    private static async Task<IResult> SaveAsync(
+        XuiSettingsRequest request,
+        XuiConnection connection,
+        XrayInterfaceGate gate,
+        CancellationToken ct)
     {
-        var result = await connection.SaveAsync(request, ct).ConfigureAwait(false);
-        return Results.Ok(result);
+        await gate.Writes.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var result = await connection.SaveAsync(request, ct).ConfigureAwait(false);
+            return Results.Ok(result);
+        }
+        finally
+        {
+            gate.Writes.Release();
+        }
     }
 
-    private static async Task<IResult> RemoveAsync(XuiConnection connection, CancellationToken ct)
+    private static async Task<IResult> RemoveAsync(
+        XuiConnection connection,
+        XrayInterfaceGate gate,
+        CancellationToken ct)
     {
-        await connection.RemoveAsync(ct).ConfigureAwait(false);
-        return Results.NoContent();
+        await gate.Writes.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await connection.RemoveAsync(ct).ConfigureAwait(false);
+            return Results.NoContent();
+        }
+        finally
+        {
+            gate.Writes.Release();
+        }
     }
 
     private static IResult Problem(string code)
@@ -128,6 +156,15 @@ internal static partial class XrayEndpoints
                 or "xray-inbound-request" => (400, "Check the Xray inbound fields."),
             "xray-client-request" => (400, "Check the Xray client fields."),
             "xray-client-policy" => (400, "Check the access expiry, traffic limit, IP limit and group."),
+            "xray-routing-loopback" => (400, "Enter a loopback address for a core in the shared network namespace."),
+            "xray-routing-admin" => (403, "Use a 3X-UI admin API token to read and apply inbound routing."),
+            "xray-routing-enabled" => (409, "Disable AmneziaGeo routing in Routing → Xray before changing this connection."),
+            "xray-routing-revision" => (409, "The routing preview changed. Refresh it and review the current changes."),
+            "xray-routing-incompatible" => (409, "The Xray routing preview has conflicting settings. Review those settings before applying."),
+            "xray-routing-target" => (400, "Enter a host or IP address, a valid port and a transport protocol."),
+            "xray-routing-core" => (409, "Start Xray in 3X-UI, then apply routing again."),
+            "xray-routing-unconfirmed" => (422, "3X-UI did not confirm the routing change. Review its Xray status and refresh the preview."),
+            "xray-routing-recovery" => (502, "The last routing configuration could not be verified. Check the Xray template in 3X-UI."),
             "xray-rejected" => (422, "3X-UI rejected the inbound change. Check the settings in 3X-UI."),
             "xray-settings" => (500, "The server could not access its 3X-UI settings. Contact the server administrator."),
             _ => (502, "The server could not reach 3X-UI. Check whether the panel is running and accessible.")

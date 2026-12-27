@@ -25,12 +25,16 @@ internal sealed class XuiConnection : IXrayRuntime
     public async Task<XuiSettingsView> ReadSettingsAsync(CancellationToken ct)
     {
         var current = await _settings.ReadAsync(ct).ConfigureAwait(false);
-        return new XuiSettingsView(current?.Url, current is not null);
+        return new XuiSettingsView(current?.Url, current is not null, current?.SharedNetwork ?? false);
     }
 
     public async Task<XrayStatus> SaveAsync(XuiSettingsRequest request, CancellationToken ct)
     {
         var address = XuiSettings.Address(request.Url);
+        if (request.SharedNetwork && !address.IsLoopback)
+        {
+            throw new XrayFailure("xray-routing-loopback");
+        }
         await WriteGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -39,8 +43,14 @@ internal sealed class XuiConnection : IXrayRuntime
             var usingSavedToken = sameAddress && string.IsNullOrEmpty(request.Token);
             var token = usingSavedToken ? _settings.ReadToken(current!) : XuiSettings.CheckToken(request.Token);
             var session = await OpenAsync(address, token, usingSavedToken ? current!.PanelId : null, ct).ConfigureAwait(false);
+            if (current is { RoutingEnabled: true } &&
+                (current.PanelId != session.PanelId || current.Url != address.AbsoluteUri || current.SharedNetwork != request.SharedNetwork))
+            {
+                throw new XrayFailure("xray-routing-enabled");
+            }
             var result = await ObserveAsync(session, ct).ConfigureAwait(false);
-            await _settings.SaveAsync(address, token, session.PanelId, ct).ConfigureAwait(false);
+            var routing = current?.PanelId == session.PanelId && current.RoutingEnabled;
+            await _settings.SaveAsync(address, token, session.PanelId, ct, routing, request.SharedNetwork).ConfigureAwait(false);
             return result;
         }
         finally
@@ -54,7 +64,30 @@ internal sealed class XuiConnection : IXrayRuntime
         await WriteGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            var current = await _settings.ReadAsync(ct).ConfigureAwait(false);
+            if (current is { RoutingEnabled: true })
+            {
+                throw new XrayFailure("xray-routing-enabled");
+            }
             _settings.Delete();
+        }
+        finally
+        {
+            WriteGate.Release();
+        }
+    }
+
+    internal async Task SetRoutingAsync(string panelId, bool enabled, CancellationToken ct)
+    {
+        await WriteGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var current = await _settings.ReadAsync(ct).ConfigureAwait(false);
+            if (current?.PanelId != panelId)
+            {
+                throw new XrayFailure("xray-panel-changed");
+            }
+            await _settings.SetRoutingAsync(current, enabled, ct).ConfigureAwait(false);
         }
         finally
         {

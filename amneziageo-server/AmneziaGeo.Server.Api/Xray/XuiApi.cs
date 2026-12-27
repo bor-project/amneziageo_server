@@ -29,6 +29,15 @@ internal sealed class XuiApi
     public Task<JsonElement> PostAsync(string route, object payload, CancellationToken ct) =>
         SendAsync(HttpMethod.Post, route, payload, ct);
 
+    internal async Task<JsonElement> PostFormAsync(
+        string route,
+        IReadOnlyDictionary<string, string> fields,
+        CancellationToken ct)
+    {
+        using var content = new FormUrlEncodedContent(fields);
+        return await SendAsync(HttpMethod.Post, route, content, ct).ConfigureAwait(false);
+    }
+
     public async Task<bool> IsAllowedAsync(string route, CancellationToken ct)
     {
         try
@@ -51,7 +60,7 @@ internal sealed class XuiApi
         request.Headers.Accept.Add(accept);
         if (payload is not null)
         {
-            request.Content = JsonContent.Create(payload);
+            request.Content = payload as HttpContent ?? JsonContent.Create(payload);
         }
 
         try

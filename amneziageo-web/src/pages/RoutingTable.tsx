@@ -13,6 +13,7 @@ import { useEntryDefaults, useMoveEntry, usePlaceEntry, useRoutingEntries, useSw
 import type { RoutingEntry } from "@/api/routingEntries"
 import { scopes } from "@/api/scopes"
 import { useTrafficRules } from "@/api/trafficRules"
+import { useXrayRoutingChoices } from "@/api/xrayRouting"
 import { Dialog } from "@/components/Dialog"
 import { DnsChoiceLabel, EffectiveDns } from "@/components/EffectiveDns"
 import { DnsMark } from "@/components/DnsMark"
@@ -48,6 +49,11 @@ export function RoutingTable() {
   const defaults = useEntryDefaults()
   const [resetOpen, setResetOpen] = useState(false)
   const may = holds(useAppSelector((state) => state.auth.user), scopes.manageRouting)
+  const xray = useXrayRoutingChoices(may).data
+  const xrayClients = xray?.clients ?? []
+  const xrayInbounds = xray?.inbounds ?? []
+  const clientName = (value: string) => xrayClients.find((item) => item.value === value)?.name ?? value
+  const inboundName = (value: string) => xrayInbounds.find((item) => item.value === value)?.name ?? value
   const find = params.get("find") ?? ""
   const client = params.get("client") ?? ""
   const inbound = params.get("inbound") ?? ""
@@ -59,7 +65,8 @@ export function RoutingTable() {
   const filtered = regular.filter((one) => (client === "" || one.clients.length === 0 || one.clients.some((name) => name.toLowerCase() === client.toLowerCase()))
     && (inbound === "" || one.inbounds.length === 0 || one.inbounds.includes(inbound))
     && (rule === "" || definitions(one).some((definition) => definition.id === Number(rule)))
-    && [one.name, one.outbound, ...one.clients, ...one.inbounds, ...definitions(one).flatMap((definition) => [definition.name, ...definition.targets, ...definition.dns])]
+    && [one.name, one.outbound, ...one.clients.map(clientName), ...one.inbounds.map(inboundName),
+      ...definitions(one).flatMap((definition) => [definition.name, ...definition.targets, ...definition.dns])]
       .some((text) => text.toLowerCase().includes(find.trim().toLowerCase())))
   const shown = [...filtered, ...all.filter((one) => one.isDefault)]
 
@@ -85,9 +92,11 @@ export function RoutingTable() {
     </div>}>
       <Pick id="table-client" caption={t("routing.client")} value={client} onChange={(value) => filter("client", value)}>
         <option value="">{t("routing.all")}</option>{clients.map((one) => <option key={one.id} value={one.name}>{one.name}</option>)}
+        {xrayClients.map((one) => <option key={one.value} value={one.value}>{one.name} · Xray</option>)}
       </Pick>
       <Pick id="table-inbound" caption={t("routing.inbound")} value={inbound} onChange={(value) => filter("inbound", value)}>
         <option value="">{t("routing.all")}</option>{configs.map((one) => <option key={one.id} value={one.name}>{one.name}</option>)}
+        {xrayInbounds.map((one) => <option key={one.value} value={one.value}>{one.name} · Xray</option>)}
       </Pick>
       <Pick id="table-rule" caption={t("routing.addresses")} value={rule} onChange={(value) => filter("rule", value)}>
         <option value="">{t("routing.all")}</option>{rules.map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
@@ -105,13 +114,19 @@ export function RoutingTable() {
           { key: "place", caption: "№", width: 44, cell: (one) => one.isDefault ? "-" : number.get(one.id) },
           { key: "name", caption: t("routing.ruleName"), width: 144, lead: true, wrap: true, cell: (one) => {
             const name = one.isDefault ? t("routing.defaultRow") : one.name
+            const xrayOnly = [one.inbounds, one.clients]
+              .some((selectors) => selectors.length > 0 && selectors.every((value) => value.startsWith("xray:")))
+            const xrayScope = xrayOnly && ["unknown-inbound", "unknown-client"].includes(one.state.fault)
             return <div>
               <div className="flex items-center gap-2 font-semibold text-ink">
                 {may ? <Link to={`/routing/rules/${one.id}/edit`} className="hover:text-brand-ink">{name}</Link> : name}
                 <DnsMark checking={checkingDns} findings={findingsOf(report, "rule", one.id)} view="rule" />
               </div>
               {!one.isEnabled && <div className="mt-1 text-xs text-muted">{t("rules.off")}</div>}
-              {one.isEnabled && one.state.fault && <div className="mt-1 text-xs text-alarm">{t(reason(one.state.fault))}</div>}
+              {one.isEnabled && xrayScope && <div className="mt-1 text-xs text-muted">
+                {may ? <Link to="/routing/xray" className="text-brand-ink">Xray</Link> : "Xray"}
+              </div>}
+              {one.isEnabled && one.state.fault && !xrayScope && <div className="mt-1 text-xs text-alarm">{t(reason(one.state.fault))}</div>}
             </div>
           } },
           { key: "rules", caption: t("routing.destination"), width: 156, wrap: true, cell: (one) => {
@@ -123,8 +138,10 @@ export function RoutingTable() {
             </div>
           } },
           { key: "source", caption: t("routing.filters"), width: 122, cell: (one) => one.isDefault ? "-" : <div className="flex flex-col gap-1 text-xs">
-            {one.clients.length > 0 && <div><span className="text-muted">{t("routing.client")}: </span><Names values={one.clients} to={(name) => clientTo(name, clients)} /></div>}
-            {one.inbounds.length > 0 && <div><span className="text-muted">{t("routing.inbound")}: </span><Names values={one.inbounds} to={(name) => configTo(name, configs)} /></div>}
+            {one.clients.length > 0 && <div><span className="text-muted">{t("routing.client")}: </span>
+              <Names values={one.clients} to={(name) => clientTo(name, clients)} nameOf={clientName} /></div>}
+            {one.inbounds.length > 0 && <div><span className="text-muted">{t("routing.inbound")}: </span>
+              <Names values={one.inbounds} to={(name) => configTo(name, configs)} nameOf={inboundName} /></div>}
             {one.protocol !== "any" && <div>{one.protocol === "bittorrent" ? "BitTorrent" : one.protocol.toUpperCase()}</div>}
             {one.ports.length > 0 && <div><span className="text-muted">{t("rules.ports")}: </span>{one.ports.join(", ")}</div>}
             {one.sourcePorts.length > 0 && <div><span className="text-muted">{t("rules.sourcePorts")}: </span>{one.sourcePorts.join(", ")}</div>}
@@ -187,9 +204,14 @@ export function RoutingTable() {
 }
 
 
-function Names({ values, to }: { values: string[]; to: (name: string) => string | undefined }) {
+function Names({ values, to, nameOf }: {
+  values: string[]
+  to: (name: string) => string | undefined
+  nameOf: (value: string) => string
+}) {
   return <>{values.map((name, index) => {
     const link = to(name)
-    return <span key={name}>{index > 0 && ", "}{link ? <Link to={link} className="text-brand-ink">{name}</Link> : name}</span>
+    const caption = nameOf(name)
+    return <span key={name}>{index > 0 && ", "}{link ? <Link to={link} className="text-brand-ink">{caption}</Link> : caption}</span>
   })}</>
 }

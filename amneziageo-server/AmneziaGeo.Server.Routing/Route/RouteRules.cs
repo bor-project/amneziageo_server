@@ -252,7 +252,7 @@ public static class RouteRules
 
         foreach (var client in clients)
         {
-            if (ClientRules.CheckName(client) is not null)
+            if (!IsXraySelector(client) && ClientRules.CheckName(client) is not null)
             {
                 return new RouteFault("bad-rule-client", $"'{client}' is not a name a client takes");
             }
@@ -270,7 +270,7 @@ public static class RouteRules
 
         foreach (var inbound in inbounds)
         {
-            if (ConfigRules.CheckName(inbound) is not null)
+            if (!IsXraySelector(inbound) && ConfigRules.CheckName(inbound) is not null)
             {
                 return new RouteFault("bad-rule-inbound", $"'{inbound}' is not a name an interface takes");
             }
@@ -278,6 +278,10 @@ public static class RouteRules
 
         return null;
     }
+
+    public static bool IsXraySelector(string value) =>
+        value.StartsWith("xray:", StringComparison.OrdinalIgnoreCase)
+        && Guid.TryParseExact(value.AsSpan(5), "D", out var id) && id != Guid.Empty;
 
     private static RouteFault? CheckPorts(IReadOnlyList<string> ports, string code, string what)
     {

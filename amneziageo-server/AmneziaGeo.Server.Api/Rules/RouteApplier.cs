@@ -136,7 +136,19 @@ public sealed class RouteApplier
     /// <summary>
     /// Expands the rules the panel holds over the geo databases and the outbounds.
     /// </summary>
-    public async Task<RoutePlan> BuildAsync(CancellationToken ct)
+    public Task<RoutePlan> BuildAsync(CancellationToken ct) => BuildAsync(null, null, false, ct);
+
+    internal Task<RoutePlan> BuildForXrayAsync(
+        IReadOnlyList<string> inbounds,
+        IReadOnlySet<string> clients,
+        bool sharedNetwork,
+        CancellationToken ct) => BuildAsync(inbounds, clients, sharedNetwork, ct);
+
+    private async Task<RoutePlan> BuildAsync(
+        IReadOnlyList<string>? routeInbounds,
+        IReadOnlySet<string>? routeClients,
+        bool sharedNetwork,
+        CancellationToken ct)
     {
         var rules = await _rules.TableAsync(ct).ConfigureAwait(false);
         var outbounds = await _outbounds.ListAsync(ct).ConfigureAwait(false);
@@ -150,18 +162,30 @@ public sealed class RouteApplier
         var states = _host.States(outbounds);
         _live.Keep(states.Where(one => one.Carries).Select(one => one.Name));
         var latencies = Latencies(states);
+        var interfaces = routeInbounds ?? [.. configs.Select(config => config.Name)];
+        var index = GeoIndex.Load(sources, _files);
+        var paths = Paths(_host, outbounds, states);
+        var alive = _live.Alive;
+        if (sharedNetwork)
+        {
+            var usable = outbounds.Where(one => one.Mark == 0 || _host.HasRule(one.Mark))
+                .Select(one => one.Name).ToHashSet(StringComparer.Ordinal);
+            alive = states.Where(one => one.Carries && usable.Contains(one.Name))
+                .Select(one => one.Name).ToHashSet(StringComparer.Ordinal);
+        }
         var plan = RoutePlan.Build(
             rules,
             outbounds,
-            GeoIndex.Load(sources, _files),
-            [.. configs.Select(config => config.Name)],
+            index,
+            interfaces,
             resolver,
             balancers,
-            _live.Alive,
+            alive,
             clients,
             basic,
             latencies,
-            Paths(_host, outbounds, states)) with
+            paths,
+            routeClients) with
         {
             HostDns = SystemDns.Servers(configs.SelectMany(config => config.Address).Concat(resolver.Listen), resolver.Port, _logger),
             DnsOrigins = clients.Where(client => client.IsEnabled)
@@ -174,7 +198,10 @@ public sealed class RouteApplier
             Unanswered = _resolver.KeptOut,
         };
 
-        _plans.Keep(plan);
+        if (routeInbounds is null)
+        {
+            _plans.Keep(plan);
+        }
 
         return plan;
     }

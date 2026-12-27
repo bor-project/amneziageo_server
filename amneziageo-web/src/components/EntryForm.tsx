@@ -11,6 +11,7 @@ import { useConfigs } from "@/api/configs"
 import { useOutbounds } from "@/api/outbounds"
 import type { EntryCriterion, EntryDraft, RuleProtocol } from "@/api/routingEntries"
 import { useTrafficRules } from "@/api/trafficRules"
+import { useXrayRoutingChoices } from "@/api/xrayRouting"
 import { dnsChoice, dnsChosen, dnsPresets } from "@/components/dnsPolicy"
 import type { DnsChoice } from "@/components/dnsPolicy"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
@@ -47,6 +48,11 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
   const balancers = useBalancers().data ?? []
   const clients = useClients().data ?? []
   const configs = useConfigs().data ?? []
+  const xray = useXrayRoutingChoices().data
+  const xrayClients = xray?.clients ?? []
+  const xrayInbounds = xray?.inbounds ?? []
+  const clientName = (value: string) => xrayClients.find((item) => item.value === value)?.name
+  const inboundName = (value: string) => xrayInbounds.find((item) => item.value === value)?.name
   const [draft, setDraft] = useState(resume ?? start)
   const [resetOpen, setResetOpen] = useState(false)
   const [pickedWay, setPickedWay] = useState<Way>("server")
@@ -64,7 +70,8 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
   const addressNames = draft.ruleIds.map((id) => rules.find((one) => one.id === id)?.name ?? String(id))
   const selected = draft.ruleIds.flatMap((id) => rules.filter((one) => one.id === id))
   const skipRequired = draft.protocol === "bittorrent" || fresh && draft.action === "block" && transportScoped(draft)
-  const scoped = [draft.clients.join(", "), draft.inbounds.join(", "), draft.ports.join(", "),
+  const scoped = [draft.clients.map((value) => clientName(value) ?? value).join(", "),
+    draft.inbounds.map((value) => inboundName(value) ?? value).join(", "), draft.ports.join(", "),
     draft.sourcePorts.join(", "), draft.protocol === "any" ? "" : draft.protocol === "bittorrent" ? "BitTorrent" : draft.protocol.toUpperCase()].filter(Boolean).join(" · ")
 
   function put(change: Partial<EntryDraft>) {
@@ -159,13 +166,15 @@ export function EntryForm({ start, resume, isDefault = false, pending, error, on
       <div className="mt-4 grid gap-3.5 sm:grid-cols-2">
         <div>
           <span className={label}>{t("rules.clients")}</span>
-          <div className="mt-1"><Multi id="entry-clients" value={draft.clients} offers={clients.map((one) => one.name)} placeholder={t("rules.anyone")}
-            linkOf={(name) => clientTo(name, clients)} onChange={(value) => put({ clients: value })} /></div>
+          <div className="mt-1"><Multi id="entry-clients" value={draft.clients}
+            offers={[...clients.map((one) => one.name), ...xrayClients.map((one) => one.value)]} placeholder={t("rules.anyone")}
+            nameOf={clientName} linkOf={(name) => clientTo(name, clients)} onChange={(value) => put({ clients: value })} /></div>
         </div>
         <div>
           <span className={label}>{t("rules.interfaces")}</span>
-          <div className="mt-1"><Multi id="entry-inbounds" value={draft.inbounds} offers={configs.map((one) => one.name)} placeholder={t("rules.anyInbound")}
-            linkOf={(name) => configTo(name, configs)} onChange={(value) => put({ inbounds: value })} /></div>
+          <div className="mt-1"><Multi id="entry-inbounds" value={draft.inbounds}
+            offers={[...configs.map((one) => one.name), ...xrayInbounds.map((one) => one.value)]} placeholder={t("rules.anyInbound")}
+            nameOf={inboundName} linkOf={(name) => configTo(name, configs)} onChange={(value) => put({ inbounds: value })} /></div>
         </div>
         <Pick id="entry-protocol" caption={t("rules.protocol")} value={draft.protocol} onChange={(protocol) => put({ protocol: protocol as RuleProtocol })}>
           <option value="any">{t("rules.protocolAny")}</option><option value="tcp">TCP</option><option value="udp">UDP</option>

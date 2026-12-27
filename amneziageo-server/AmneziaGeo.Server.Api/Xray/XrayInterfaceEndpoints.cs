@@ -44,15 +44,21 @@ internal static partial class XrayEndpoints
         return Results.Ok(preview);
     }
 
-    private static async Task<IResult> ApplyAsync(XrayInterfaceRequest request, XrayInterfaceService service, CancellationToken ct)
+    private static async Task<IResult> ApplyAsync(
+        XrayInterfaceRequest request,
+        XrayInterfaceService service,
+        XrayRouteSignal routing,
+        CancellationToken ct)
     {
         var result = await service.ApplyAsync(request, ct).ConfigureAwait(false);
+        routing.Changed();
         return Results.Ok(result);
     }
 
-    private static async Task<IResult> RetryAsync(Guid id, XrayInterfaceService service, CancellationToken ct)
+    private static async Task<IResult> RetryAsync(Guid id, XrayInterfaceService service, XrayRouteSignal routing, CancellationToken ct)
     {
         var result = await service.RetryAsync(id, ct).ConfigureAwait(false);
+        routing.Changed();
         return Results.Ok(result);
     }
 }
