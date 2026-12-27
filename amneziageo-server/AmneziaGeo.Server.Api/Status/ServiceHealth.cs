@@ -180,6 +180,8 @@ public sealed record ServiceFacts(
 
     public bool TunnelRunning { get; init; } = true;
 
+    public bool XrayOnPanel { get; init; }
+
     public ListenPlan? PanelListeners { get; init; }
 
     public IReadOnlyList<TunnelFirewallCheck> TunnelFirewall { get; init; } = [];
@@ -418,14 +420,16 @@ public static class ServiceChecks
         var faults = new List<ServiceFault>();
         if (!settings.Separate)
         {
-            if (!endpoints.Exists(one => Served(facts, one)))
+            var panel = endpoints.Count == 0 && facts.XrayOnPanel;
+            if (!panel && !endpoints.Exists(one => Served(facts, one)))
             {
                 faults.Add(new ServiceFault(NoEndpoint, string.Empty));
             }
 
             Carry(facts, faults);
 
-            return new ServiceHealth(Subscription, string.Empty, [], false, [], faults, now);
+            var ports = panel ? new[] { new ServicePort(FirewallPlan.Tcp, facts.PanelPort) } : [];
+            return new ServiceHealth(Subscription, string.Empty, ports, panel, [], faults, now);
         }
 
         var port = new ServicePort(FirewallPlan.Tcp, settings.Port);

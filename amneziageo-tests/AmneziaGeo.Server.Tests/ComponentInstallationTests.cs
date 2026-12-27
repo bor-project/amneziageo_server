@@ -34,13 +34,7 @@ public sealed class ComponentInstallationTests
             new LocalRoles(true, true, true, true).Write(Path.Combine(directory.FullName, "installed-roles.json"));
             await using var app = await StartAsync(bench, directory).ConfigureAwait(false);
             var local = app.Services.GetRequiredService<LocalComponents>();
-            var options = new UpdateOptions { Docker = Path.Combine(directory.FullName, "missing.sock") };
-            var runtime = new ComponentRuntime(options, local, key => key switch
-            {
-                UpdateModes.ContainerVariable => "1",
-                "AMNEZIAGEO_INSTANCE" => "office",
-                _ => null,
-            });
+            var runtime = app.Services.GetRequiredService<ComponentRuntime>();
 
             var catalog = await runtime.ReadAsync(default).ConfigureAwait(false);
             Assert.Equal(local.Catalog, catalog);
@@ -97,6 +91,8 @@ public sealed class ComponentInstallationTests
             using var denied = await api.GetAsync("/api/components/installed").ConfigureAwait(false);
             Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
             var catalog = await api.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/components").ConfigureAwait(false);
+            var xray = catalog.GetProperty("xrayInterfaces").GetBoolean();
+            Assert.False(xray);
             Assert.Equal("proxy", Assert.Single(catalog.GetProperty("embedded").EnumerateArray()).GetString());
             Assert.True(catalog.GetProperty("proxy").GetProperty("installed").GetBoolean());
             api.DefaultRequestHeaders.Remove("X-View");
@@ -458,11 +454,22 @@ public sealed class ComponentInstallationTests
         var app = await PlainWireGuardApiTests.CreateAsync(bench, services: services =>
         {
             services.AddSingleton(new PanelHealth(string.Empty, Path.Combine(directory.FullName, "health")));
-            services.AddSingleton(new UpdateOptions());
+            var socket = Path.Combine(directory.FullName, "missing.sock");
+            var options = new UpdateOptions { Docker = socket };
+            services.AddSingleton(options);
             services.AddSingleton(provider => new LocalComponents(provider.GetRequiredService<IServiceScopeFactory>(),
                 provider.GetRequiredService<PanelHealth>(), provider.GetRequiredService<ClientUpdateState>(),
                 provider.GetRequiredService<ILogger<LocalComponents>>(), directory.FullName));
-            services.AddSingleton<ComponentRuntime>();
+            services.AddSingleton(provider =>
+            {
+                var local = provider.GetRequiredService<LocalComponents>();
+                return new ComponentRuntime(options, local, key => key switch
+                {
+                    UpdateModes.ContainerVariable => "1",
+                    "AMNEZIAGEO_INSTANCE" => "office",
+                    _ => null,
+                });
+            });
             if (monitor)
             {
                 services.AddSingleton<IProxyRunner>(new ProxyEndpointTests.Fronts());

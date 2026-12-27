@@ -301,21 +301,26 @@ public sealed class SourcesOffer : IHelloFeature
     {
         ArgumentNullException.ThrowIfNull(peer);
 
-        using var scope = _scopes.CreateScope();
-        var sources = await scope.ServiceProvider.GetRequiredService<GeoStore>().ListAsync(ct).ConfigureAwait(false);
         var local = peer.Context.Connection.LocalIpAddress;
         var reached = local?.IsIPv4MappedToIPv6 == true ? local.MapToIPv4() : local;
         var inside = reached is not null && PlainInside.Addresses(peer.Endpoint).Contains(reached);
+        return await ReadAsync(peer.Context, inside, ct).ConfigureAwait(false);
+    }
+
+    internal async Task<SourcesFeature?> ReadAsync(HttpContext context, bool inside, CancellationToken ct)
+    {
+        using var scope = _scopes.CreateScope();
+        var sources = await scope.ServiceProvider.GetRequiredService<GeoStore>().ListAsync(ct).ConfigureAwait(false);
         var items = sources.Where(source => source.IsEnabled)
             .OrderBy(source => source.Position)
             .Select(source =>
             {
-                var address = GeoDelivery.Address(peer.Context.Request, source, inside);
-                var certificate = peer.Context.Features.Get<ISslStreamFeature>()?.SslStream.LocalCertificate;
+                var address = GeoDelivery.Address(context.Request, source, inside);
+                var certificate = context.Features.Get<ISslStreamFeature>()?.SslStream.LocalCertificate;
                 var pin = address is not null && certificate is not null
                     ? Convert.ToHexStringLower(SHA256.HashData(certificate.GetRawCertData()))
                     : null;
-                var digest = address is not null && !peer.Context.Request.IsHttps ? source.Sha256 : null;
+                var digest = address is not null && !context.Request.IsHttps ? source.Sha256 : null;
                 return new SourceItem(source.Name, source.Kind, source.Url, address, pin, digest);
             })
             .ToList();
@@ -372,6 +377,11 @@ public sealed class PresetsOffer : IHelloFeature
 
         var naming = (await scope.ServiceProvider.GetRequiredService<PanelStore>().ReadAsync(ct).ConfigureAwait(false)).NameTemplate;
         var source = ClientText.Title(peer.Endpoint, peer.Client, naming, Host(peer, scope.ServiceProvider.GetService<CertificateSelection>()));
+        return Project(presets, template.PresetsOnly, source);
+    }
+
+    internal static PresetsFeature Project(IEnumerable<RoutingPreset> presets, bool only, string source)
+    {
         var lists = presets.Select(preset => new PresetItem(
                 preset.Name,
                 PresetRules.Rules(preset),
@@ -384,7 +394,7 @@ public sealed class PresetsOffer : IHelloFeature
                 preset.ReadOnly))
             .ToList();
 
-        return new PresetsFeature(lists, template.PresetsOnly);
+        return new PresetsFeature(lists, only);
     }
 
     // Returns the host the subscription names the configurations with, the one the client asked at without a subscription.

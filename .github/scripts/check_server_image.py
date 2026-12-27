@@ -173,6 +173,7 @@ def verify(image, fixture_image, isolated, wg_driver=None, previous_image=None):
 
     try:
         for binary, args in [('wstunnel', ['--version']), ('wstunnel-get', ['get-server', '--help']),
+                             ('xray', ['version']),
                              ('wstunnel-quic', ['server', '--help']),
                              ('AmneziaGeo.Server.Proxy.Host', ['get-server', '--help']),
                              ('AmneziaGeo.Server.Proxy.Host', ['credential'])]:

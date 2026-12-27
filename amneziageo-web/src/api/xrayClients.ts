@@ -1,4 +1,5 @@
 import { client } from "./client"
+import { readXrayJson, stringifyXrayJson } from "./xrayJson"
 
 export interface XrayAccount {
   id: string
@@ -19,8 +20,10 @@ export interface XrayConfiguration {
 export interface XrayPolicy {
   enabled: boolean
   expiryTime: number
-  trafficLimit: number
+  trafficLimit: number | bigint
   ipLimit: number
+  limitHwid: number | null
+  hostIds: string[] | null
   group: string
 }
 
@@ -28,10 +31,12 @@ export interface XrayAccountDetails extends XrayAccount {
   subscriptionId: string
   subscription: string
   mixedSubscription: string
-  status: "active" | "disabled" | "expired" | "spent" | "detached" | "pending" | "missing" | "unavailable"
+  status: "active" | "disabled" | "expired" | "spent" | "ip-limited" | "detached" | "pending" | "missing" | "unavailable"
   problem: string | null
   policy: XrayPolicy | null
-  traffic: { upload: number; download: number } | null
+  policyRevision: string | null
+  availableHosts: { id: string; name: string }[]
+  traffic: { upload: number | bigint; download: number | bigint; blockedUntil?: number | null } | null
   configurations: XrayConfiguration[]
 }
 
@@ -51,15 +56,7 @@ export async function listXrayAccounts(signal: AbortSignal) {
 }
 
 export async function readXrayAccount(id: string, signal: AbortSignal) {
-  return (await client.get<XrayAccountDetails>(accounts + "/" + id, { ...options, signal })).data
-}
-
-export async function listXrayImportCandidates(id: string, signal: AbortSignal) {
-  return (await client.get<string[]>(accounts + "/candidate/" + id, { ...options, signal })).data
-}
-
-export async function importXrayAccount(interfaceId: string, email: string) {
-  return (await client.post<{ id: string }>(accounts + "/import", { interfaceId, email }, options)).data
+  return (await client.get<XrayAccountDetails>(accounts + "/" + id, { ...options, signal, transformResponse: readXrayJson })).data
 }
 
 export async function issueXrayConfiguration(interfaceId: string, draft: ConfigurationDraft) {
@@ -70,8 +67,11 @@ export async function revokeXrayConfiguration(id: string) {
   await client.delete(inbounds + "/configurations/" + id, options)
 }
 
-export async function saveXrayPolicy(id: string, policy: XrayPolicy) {
-  await client.put(accounts + "/" + id + "/policy", policy, options)
+export async function saveXrayPolicy(id: string, policy: XrayPolicy, revision: string | null) {
+  await client.put(accounts + "/" + id + "/policy", stringifyXrayJson(policy), {
+    ...options,
+    headers: { "Content-Type": "application/json", "If-Match": revision ? `"${revision}"` : undefined },
+  })
 }
 
 export async function saveXraySubscription(id: string, subscriptionId: string) {

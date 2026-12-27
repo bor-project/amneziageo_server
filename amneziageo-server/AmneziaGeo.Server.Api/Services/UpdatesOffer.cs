@@ -63,6 +63,12 @@ public sealed class UpdatesOffer : IHelloFeature
         return await SourcesAsync(host, [peer.Endpoint], peer.Client, peer.Context, ct).ConfigureAwait(false);
     }
 
+    internal ValueTask<UpdatesFeature?> OutsideAsync(HttpContext context, CancellationToken ct)
+    {
+        var host = context.Request.Host.Host;
+        return SourcesAsync(host, [], null, context, ct);
+    }
+
     /// <summary>
     /// Encodes the sources delivered with a configuration.
     /// </summary>

@@ -109,7 +109,8 @@ internal sealed class XrayInterfaceService
                 case "detach":
                     _db.XrayInterfaces.Remove(binding!);
                     break;
-                case "edit" when review.Preview.Changes.All(one => one == "publication"):
+                case "edit" when review.Preview.Changes.Length == 0
+                    || !_reader.OwnsInbounds && review.Preview.Changes.All(one => one == "publication"):
                     Publication(binding!, operation.Fields!);
                     break;
                 default:
@@ -223,6 +224,11 @@ internal sealed class XrayInterfaceService
             throw new XrayFailure("xray-inbound-request");
         }
 
+        if (_reader.OwnsInbounds && request.Action is "attach" or "manage")
+        {
+            throw new XrayFailure("xray-inbound-request");
+        }
+
         var binding = await FindAsync(request.Id, ct).ConfigureAwait(false);
         if (binding?.PendingOperation is not null)
         {
@@ -256,6 +262,10 @@ internal sealed class XrayInterfaceService
 
         if (request.Action == "detach")
         {
+            if (_reader.OwnsInbounds && await _reader.IsCurrentAsync(request.PanelId, ct).ConfigureAwait(false))
+            {
+                throw new XrayFailure("xray-inbound-request");
+            }
             var detached = new XrayOperation(request.Id, "detach", binding!.PanelId, binding.InboundId, binding.Tag, null, null, null);
             return ReviewOf(detached, binding, null, ["binding"], new XrayDependencies(false, false, false), null);
         }
@@ -280,7 +290,11 @@ internal sealed class XrayInterfaceService
             }
             var input = request.Fields ?? throw new XrayFailure("xray-fields");
             fields = XrayInterfaceBuilder.Validate(input, true, false);
-            CheckPort(inventory, fields.Listen, fields.Port, null);
+            if (_reader.OwnsInbounds)
+            {
+                fields = NativeXrayInboundOptions.Validate(fields, null);
+            }
+            XrayInterfaceBuilder.CheckPort(inventory, fields.Listen, fields.Port, null);
             changes = ["binding", "listen", "transport", "reality", "publication"];
         }
         else
@@ -350,10 +364,14 @@ internal sealed class XrayInterfaceService
         {
             var input = request.Fields ?? throw new XrayFailure("xray-fields");
             fields = XrayInterfaceBuilder.Validate(input, false, inbound.HasPrivateKey);
+            if (_reader.OwnsInbounds)
+            {
+                fields = NativeXrayInboundOptions.Validate(fields, inbound);
+            }
             var baseline = WithPublication(inbound.Fields, binding);
             changes = XrayInterfaceBuilder.Changes(baseline, fields);
             addressChanged = changes.Contains("listen");
-            if (!XuiAdapter.PreservesTag(inbound, fields))
+            if (!XrayInterfaceBuilder.PreservesTag(inbound, fields))
             {
                 throw new XrayFailure("xray-auto-tag");
             }
@@ -370,13 +388,13 @@ internal sealed class XrayInterfaceService
         {
             var listen = fields?.Listen ?? inbound.Inbound.Listen;
             var port = fields?.Port ?? inbound.Inbound.Port;
-            CheckPort(inventory, listen, port, inbound.Inbound.Id);
+            XrayInterfaceBuilder.CheckPort(inventory, listen, port, inbound.Inbound.Id);
         }
 
-        var dependencies = XuiAdapter.ChecksDependencies(request.Action, request.Enabled, addressChanged)
+        var dependencies = XrayInterfaceBuilder.ChecksDependencies(request.Action, request.Enabled, addressChanged)
             ? await _reader.ReadDependenciesAsync(inventory, inbound, ct).ConfigureAwait(false)
             : new XrayDependencies(false, false, false);
-        var blocked = XuiAdapter.DependencyBlock(request.Action, inbound, dependencies);
+        var blocked = XrayInterfaceBuilder.DependencyBlock(request.Action, inbound, dependencies);
         return new ManagedReview(fields, changes, dependencies, blocked);
     }
 
@@ -408,8 +426,8 @@ internal sealed class XrayInterfaceService
         var pending = binding?.PendingOperation is { } value && manager ? PendingAction(value) : null;
         var stream = snapshot?.Stream ?? default;
         return new XrayInterfaceView(binding?.Id ?? Guid.Empty, binding?.PanelId ?? string.Empty, binding?.InboundId ?? inbound?.Id,
-            tag, string.IsNullOrWhiteSpace(name) ? tag : name, mode, inbound?.Protocol, XuiJson.String(stream, "network"),
-            XuiJson.String(stream, "security"), inbound?.Listen, inbound?.Port, enabled, editable && binding?.Managed == true,
+            tag, string.IsNullOrWhiteSpace(name) ? tag : name, mode, inbound?.Protocol, XrayJson.String(stream, "network"),
+            XrayJson.String(stream, "security"), inbound?.Listen, inbound?.Port, enabled, editable && binding?.Managed == true,
             editable, editable && binding is { Managed: true, CreatedHere: true }, binding?.PublishedHost ?? string.Empty,
             binding?.PublishedPort, manager ? snapshot?.Revision : null, manager ? fields : null, manager && snapshot?.HasPrivateKey == true,
             snapshot?.ClientCount, pending, manager ? binding?.OperationError : null);
@@ -459,9 +477,6 @@ internal sealed class XrayInterfaceService
         Id = operation.Id, PanelId = operation.PanelId, InboundId = inbound.Id,
         Tag = inbound.Tag, Name = inbound.Remark
     };
-
-    private static void CheckPort(XrayInterfaceInventory inventory, string listen, int port, int? id) =>
-        XuiAdapter.CheckPort(inventory, listen, port, id);
 
     private sealed record Review(
         XrayInterfacePreview Preview,

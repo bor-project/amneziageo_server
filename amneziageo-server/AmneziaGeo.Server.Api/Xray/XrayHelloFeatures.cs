@@ -1,0 +1,103 @@
+using AmneziaGeo.Server.Api.Federation;
+using AmneziaGeo.Server.Api.Services;
+using AmneziaGeo.Server.Awg.Client;
+using AmneziaGeo.Server.Awg.Config;
+using AmneziaGeo.Server.Dal;
+
+namespace AmneziaGeo.Server.Api.Xray;
+
+internal sealed class XrayHelloFeatures
+{
+    private readonly IServiceProvider _services;
+    private readonly IConfiguration _configuration;
+
+    /// <summary>
+    /// ctor
+    /// </summary>
+    public XrayHelloFeatures(IServiceProvider services, IConfiguration configuration)
+    {
+        _services = services;
+        _configuration = configuration;
+    }
+
+    internal async Task<SortedDictionary<string, object>> ReadAsync(
+        HttpContext context,
+        XrayConfigurationEntity row,
+        FederationSigningIdentity identity,
+        string subscription,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        var features = new SortedDictionary<string, object>(StringComparer.Ordinal);
+        var sources = _services.GetRequiredService<SourcesOffer>();
+        if (await sources.ReadAsync(context, false, ct).ConfigureAwait(false) is { } geo)
+        {
+            features[FeatureNames.Sources] = geo;
+        }
+
+        var updates = _services.GetRequiredService<UpdatesOffer>();
+        if (await updates.OutsideAsync(context, ct).ConfigureAwait(false) is { } releases)
+        {
+            features[FeatureNames.Updates] = releases;
+        }
+
+        var template = await TemplateAsync(row.Id, ct).ConfigureAwait(false);
+        if (template is not null && template.Presets.Count > 0)
+        {
+            var store = _services.GetRequiredService<PresetStore>();
+            var presets = await store.ListAsync(template.Presets, ct).ConfigureAwait(false);
+            if (presets.Count > 0)
+            {
+                var name = row.Client.Name;
+                features[FeatureNames.Presets] = PresetsOffer.Project(presets, template.PresetsOnly, name);
+            }
+        }
+
+        if (await DnsAsync(template, ct).ConfigureAwait(false) is { } dns)
+        {
+            features[FeatureNames.Dns] = dns;
+        }
+
+        var replicas = _services.GetRequiredService<FederationXrayHelloSources>();
+        var mirrors = await replicas.OfferAsync(identity, row, subscription, now, ct).ConfigureAwait(false);
+        if (mirrors.Length > 0)
+        {
+            features["xraySources"] = mirrors;
+        }
+
+        return features;
+    }
+
+    private async Task<ClientTemplate?> TemplateAsync(Guid profile, CancellationToken ct)
+    {
+        var key = $"XrayHello:Profiles:{profile:D}:TemplateId";
+        if (!long.TryParse(_configuration[key], out var template) || template < 0)
+        {
+            return null;
+        }
+
+        var store = _services.GetRequiredService<TemplateStore>();
+        var selected = template == 0 ? default(long?) : template;
+        return await store.EffectiveAsync(selected, ct).ConfigureAwait(false);
+    }
+
+    private async Task<DnsFeature?> DnsAsync(ClientTemplate? template, CancellationToken ct)
+    {
+        var mode = template?.DnsMode ?? DnsChoice.Auto;
+        var servers = template?.Dns ?? [];
+        if (mode == DnsChoice.Auto)
+        {
+            var store = _services.GetRequiredService<DnsStore>();
+            var held = await store.ReadAsync(ct).ConfigureAwait(false);
+            mode = held.FilesMode;
+            servers = held.FilesDns;
+        }
+
+        return mode switch
+        {
+            DnsChoice.Network => new DnsFeature(DnsChoiceName.Network, [], []),
+            DnsChoice.Own when servers.Count > 0 => new DnsFeature(DnsChoiceName.Own, servers, []),
+            _ => null
+        };
+    }
+}

@@ -18,7 +18,7 @@ COPY --from=web-tools /usr/local/lib/node_modules /usr/local/lib/node_modules
 COPY --from=proxy-tools /usr/local/cargo /usr/local/cargo
 COPY --from=proxy-tools /usr/local/rustup /usr/local/rustup
 RUN apt-get update \
- && apt-get install -y --no-install-recommends build-essential ca-certificates cmake git libclang-dev musl-tools patch \
+ && apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl git libclang-dev musl-tools patch unzip \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && case "$TARGETARCH" in \

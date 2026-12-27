@@ -4,6 +4,8 @@ namespace AmneziaGeo.Server.Api.Xray;
 
 internal interface IXrayInterfaceReader
 {
+    bool OwnsInbounds => false;
+    Task<bool> IsCurrentAsync(string panelId, CancellationToken ct) => Task.FromResult(true);
     Task<XrayInterfaceInventory> ReadInterfacesAsync(bool management, CancellationToken ct);
     Task<XrayDependencies> ReadDependenciesAsync(XrayInterfaceInventory inventory, XrayInterfaceSnapshot inbound, CancellationToken ct);
 }
@@ -46,7 +48,14 @@ internal sealed record XrayInterfaceFields(
     string[] ShortIds,
     string? PrivateKey,
     string PublishedHost,
-    int? PublishedPort);
+    int? PublishedPort,
+    JsonElement? XhttpSettings = null,
+    JsonElement? RealitySettings = null,
+    JsonElement? Sniffing = null,
+    JsonElement? Sockopt = null,
+    XrayHostGroup[]? PublishedVariants = null,
+    int? SubSortIndex = null,
+    bool? ExcludeFromSubscription = null);
 
 internal sealed record XrayInterfaceRequest(
     Guid Id,

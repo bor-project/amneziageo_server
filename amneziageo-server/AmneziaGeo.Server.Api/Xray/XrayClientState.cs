@@ -1,24 +1,37 @@
 using System.Text.Json;
+using AmneziaGeo.Server.Dal;
 
 namespace AmneziaGeo.Server.Api.Xray;
 
-internal sealed record XrayClientTraffic(long Upload, long Download, bool Enabled);
+internal sealed record XrayClientTraffic(long Upload, long Download, bool Enabled, long BlockedUntil = 0);
 
 internal static class XrayClientState
 {
+    internal static string Revision(XrayClientPolicy policy)
+    {
+        var current = policy with { LimitHwid = policy.LimitHwid ?? 0 };
+        var payload = JsonSerializer.Serialize(current);
+        return ConfigDraftStore.PayloadRevision(payload);
+    }
+
     internal static XrayClientPolicy Policy(JsonElement member)
     {
-        var enabled = XuiJson.Flag(member, "enable");
+        var enabled = XrayJson.Flag(member, "enable");
         var expiry = Number(member, "expiryTime");
         var trafficLimit = Number(member, "totalGB");
-        var ipLimit = XuiJson.Number(member, "limitIp");
-        var group = XuiJson.String(member, "group");
-        return new XrayClientPolicy(enabled, expiry, trafficLimit, ipLimit, group);
+        var ipLimit = XrayJson.Number(member, "limitIp");
+        var group = XrayJson.String(member, "group");
+        var devices = XrayJson.Number(member, "limitHwid");
+        var hosts = XrayJson.Field(member, "hostIds");
+        var allowed = hosts.ValueKind == JsonValueKind.Array
+            ? hosts.EnumerateArray().Select(id => id.ToString()).ToArray()
+            : null;
+        return new XrayClientPolicy(enabled, expiry, trafficLimit, ipLimit, group, devices, allowed);
     }
 
     internal static JsonElement Member(XrayInterfaceSnapshot row, string email)
     {
-        var list = XuiJson.Field(row.Settings, "clients");
+        var list = XrayJson.Field(row.Settings, "clients");
         return list.ValueKind == JsonValueKind.Array
             ? list.EnumerateArray().FirstOrDefault(member => IsEmail(member, email))
             : default;
@@ -26,7 +39,7 @@ internal static class XrayClientState
 
     internal static bool IsEmail(JsonElement member, string email)
     {
-        var saved = XuiJson.String(member, "email");
+        var saved = XrayJson.String(member, "email");
         return string.Equals(saved, email, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -34,7 +47,7 @@ internal static class XrayClientState
     {
         foreach (var row in rows.Where(row => row.Inbound.Local))
         {
-            var stats = XuiJson.Field(row.Data, "clientStats");
+            var stats = XrayJson.Field(row.Data, "clientStats");
             if (stats.ValueKind != JsonValueKind.Array)
             {
                 continue;
@@ -47,8 +60,9 @@ internal static class XrayClientState
                 var down = Number(traffic, "down");
                 var upload = Math.Max(0, up);
                 var download = Math.Max(0, down);
-                var enabled = XuiJson.Flag(traffic, "enable");
-                return new XrayClientTraffic(upload, download, enabled);
+                var enabled = XrayJson.Flag(traffic, "enable");
+                var blockedUntil = Number(traffic, "blockedUntil");
+                return new XrayClientTraffic(upload, download, enabled, blockedUntil);
             }
         }
 
@@ -69,12 +83,16 @@ internal static class XrayClientState
         {
             return "spent";
         }
+        if (traffic is not null && traffic.BlockedUntil > now)
+        {
+            return "ip-limited";
+        }
         return traffic?.Enabled == false || policy.TrafficLimit > 0 && traffic is null ? "unavailable" : "active";
     }
 
     private static long Number(JsonElement item, string name)
     {
-        var value = XuiJson.Field(item, name);
+        var value = XrayJson.Field(item, name);
         return value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number) ? number : 0;
     }
 }

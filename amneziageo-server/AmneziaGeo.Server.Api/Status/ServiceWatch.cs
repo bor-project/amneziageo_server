@@ -7,6 +7,7 @@ using AmneziaGeo.Server.Api.Rules;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Api.Web;
+using AmneziaGeo.Server.Api.Xray;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Core.Status;
@@ -352,6 +353,10 @@ public sealed class ServiceWatch : BackgroundService
             ? await scope.ServiceProvider.GetRequiredService<ConfigStore>().ListAsync(ct).ConfigureAwait(false)
             : [];
         var subscription = roles?.Subscriptions == false ? _subscriptions.Current with { IsEnabled = false } : _subscriptions.Current;
+        var activity = vpn && subscription.IsEnabled && !subscription.Separate
+            ? scope.ServiceProvider.GetService<IXrayActivity>()
+            : null;
+        var xray = activity is null ? null : await activity.ReadActivityAsync(ct).ConfigureAwait(false);
         var updates = roles?.Updates == false ? null : Updates();
         var updatePort = updates is { IsEnabled: true, Own: true, Fault.Length: 0 } ? updates.Port : 0;
         var checks = (IReadOnlyList<TunnelFirewallCheck>)Array.Empty<TunnelFirewallCheck>();
@@ -387,6 +392,7 @@ public sealed class ServiceWatch : BackgroundService
             Proxies = roles?.ProxyActive == false ? []
                 : await ProxiesAsync(scope.ServiceProvider.GetRequiredService<TransportProxyStore>(), ct).ConfigureAwait(false),
             TunnelRunning = vpn && _runtime?.Running != false,
+            XrayOnPanel = xray?.RunningInbounds > 0,
             TunnelFirewall = checks,
             PanelListeners = scope.ServiceProvider.GetService<ListenPlan>(),
         };

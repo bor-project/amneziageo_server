@@ -33,7 +33,7 @@ function channelStatus(outbound: TunnelSummary): ChannelStatus {
     return { text: "outbounds.notUp", tone: "text-muted", rank: 2 }
   }
 
-  if (outbound.kind !== "local") {
+  if (outbound.kind === "wg" || outbound.kind === "ws") {
     if (state.lastHandshake === null) {
       return { text: "outbounds.noHandshake", tone: "text-muted", rank: 5 }
     }
@@ -59,6 +59,10 @@ function channelStatus(outbound: TunnelSummary): ChannelStatus {
 
   if (health === "unavailable") {
     return { text: "outbounds.noProbe", tone: "text-alarm", rank: 4 }
+  }
+
+  if (outbound.kind === "xray" && state.carries && probe.lastSuccess) {
+    return { text: "outbounds.ready", tone: "text-good", rank: 0 }
   }
 
   return health === "healthy"

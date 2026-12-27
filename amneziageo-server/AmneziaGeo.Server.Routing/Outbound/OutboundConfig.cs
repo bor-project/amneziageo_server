@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Awg.Config;
+using System.Text.Json.Serialization;
 
 namespace AmneziaGeo.Server.Routing.Outbound;
 
@@ -15,6 +16,16 @@ public sealed record OutboundConfig
     public long? ParentId { get; init; }
 
     public long? ProxyId { get; init; }
+
+    public Guid? XrayPeer { get; init; }
+
+    [JsonIgnore]
+    public string XrayPeerLink { get; init; } = string.Empty;
+
+    [JsonIgnore]
+    public string XrayCredential { get; init; } = string.Empty;
+
+    public bool XrayAllowed { get; init; } = true;
 
     public string ProxyToken { get; init; } = string.Empty;
 

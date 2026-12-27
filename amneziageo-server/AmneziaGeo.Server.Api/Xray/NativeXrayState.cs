@@ -1,0 +1,96 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace AmneziaGeo.Server.Api.Xray;
+
+internal sealed record NativeXrayInbound(int Id, string Tag, XrayInterfaceFields Fields, bool Enabled);
+
+internal sealed record NativeXrayClient(
+    string Email,
+    Guid Credential,
+    XrayClientPolicy Policy,
+    List<int> InboundIds,
+    long Upload = 0,
+    long Download = 0,
+    long BlockedUntil = 0,
+    string[]? DeviceHashes = null,
+    Dictionary<string, int>? HostInbounds = null);
+
+internal sealed class NativeXrayState
+{
+    public string PanelId { get; init; } = Guid.NewGuid().ToString("N");
+    public int NextId { get; set; } = 1;
+    public List<NativeXrayInbound> Inbounds { get; init; } = [];
+    public List<NativeXrayClient> Clients { get; init; } = [];
+    public bool RoutingEnabled { get; set; } = true;
+    public JsonObject Template { get; set; } = new()
+    {
+        ["routing"] = new JsonObject { ["domainStrategy"] = "IPOnDemand", ["rules"] = new JsonArray() },
+        ["outbounds"] = new JsonArray(new JsonObject { ["protocol"] = "freedom", ["tag"] = "direct" })
+    };
+
+    internal NativeXrayState Copy()
+    {
+        var data = JsonSerializer.SerializeToUtf8Bytes(this);
+        return JsonSerializer.Deserialize<NativeXrayState>(data)!;
+    }
+
+    internal string? Build(int apiPort, long now, bool includeDisabled = false)
+    {
+        var inbounds = new JsonArray();
+        foreach (var inbound in Inbounds)
+        {
+            if (!inbound.Enabled && !includeDisabled)
+            {
+                continue;
+            }
+
+            var fields = inbound.Fields;
+            var config = XrayInterfaceBuilder.Create(Guid.Empty, fields);
+            var active = Clients.Where(client => client.InboundIds.Contains(inbound.Id) && NativeXrayClients.IsActive(client, now));
+            var users = active.Select(client => new { id = client.Credential, email = client.Email });
+            var settings = new { decryption = "none", clients = users };
+            var stream = JsonSerializer.SerializeToNode(config.StreamSettings)!;
+            var reality = stream["realitySettings"]!.AsObject();
+            reality.Remove("settings");
+            var item = new JsonObject
+            {
+                ["tag"] = inbound.Tag,
+                ["protocol"] = "vless",
+                ["port"] = fields.Port,
+                ["settings"] = JsonSerializer.SerializeToNode(settings),
+                ["streamSettings"] = stream,
+                ["sniffing"] = JsonSerializer.SerializeToNode(config.Sniffing)
+            };
+            if (fields.Listen.Length > 0)
+            {
+                item["listen"] = fields.Listen;
+            }
+            inbounds.Add(item);
+        }
+
+        if (inbounds.Count == 0)
+        {
+            return null;
+        }
+        var document = Template.DeepClone().AsObject();
+        document["inbounds"] = inbounds;
+        document["log"] = new JsonObject { ["loglevel"] = "warning" };
+        document["api"] = new JsonObject
+        {
+            ["tag"] = "api",
+            ["listen"] = $"127.0.0.1:{apiPort}",
+            ["services"] = new JsonArray("StatsService", "RoutingService")
+        };
+        document["stats"] = new JsonObject();
+        var level = new JsonObject
+        {
+            ["statsUserUplink"] = true,
+            ["statsUserDownlink"] = true,
+            ["statsUserOnline"] = true
+        };
+        var levels = new JsonObject { ["0"] = level };
+        document["policy"] = new JsonObject { ["levels"] = levels };
+        return document.ToJsonString();
+    }
+}

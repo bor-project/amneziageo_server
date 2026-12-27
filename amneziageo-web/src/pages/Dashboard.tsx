@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react"
 import { AdminDetails } from "@/components/AdminDetails"
 import { updateBlocker, updateCheck } from "@/components/updateAdvice"
 import { complaint } from "@/api/auth"
-import { useInstalled } from "@/api/components"
+import { useInstallation } from "@/api/components"
 import { AwgControl } from "@/components/ComponentPower"
 import { useBackup, useRestore } from "@/api/backup"
 import { useFailure } from "@/api/failure"
@@ -12,6 +12,7 @@ import { useOverview } from "@/api/overview"
 import type { Overview } from "@/api/overview"
 import { scopes } from "@/api/scopes"
 import { busy, useApplyUpdate, useCheckUpdate, useSeeUpdate, useUpdate } from "@/api/update"
+import { useXrayStatus } from "@/api/xray"
 import { Sparkline } from "@/components/Chart"
 import type { Trace } from "@/components/Chart"
 import { Dialog } from "@/components/Dialog"
@@ -318,7 +319,7 @@ function Backup() {
 
 function Head({ data, version }: { data: Overview; version?: string }) {
   const t = useText()
-  const installed = useInstalled()
+  const { installed, xrayInterfaces } = useInstallation()
   const seen = useRef<string | undefined>(undefined)
   const watchingRollback = useAppSelector((s) => s.ui.updateWatch?.rollback === true)
 
@@ -355,7 +356,31 @@ function Head({ data, version }: { data: Overview; version?: string }) {
         </div>
       </div>
 
+      {installed("amnezia") && xrayInterfaces && <XrayOverview />}
       <Failed />
+    </div>
+  )
+}
+
+function XrayOverview() {
+  const t = useText()
+  const status = useXrayStatus()
+  const core = status.isSuccess ? status.data : undefined
+  const tone = core?.coreState === "running" ? "bg-good"
+    : core?.coreState === "missing" || core?.coreState === "error" ? "bg-alarm" : "bg-muted"
+
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3 text-sm text-muted">
+      <span className="flex items-center gap-3 font-medium text-ink">
+        <span className={`size-2 rounded-full ${tone}`} />
+        Xray-core
+      </span>
+      {status.isPending && <span role="status">{t("page.loading")}</span>}
+      {status.error && <div role="alert"><RequestProblem error={status.error} /></div>}
+      {core && <>
+        <span>{t(`xray.${core.coreState}`)} {core.coreVersion}</span>
+        {Number.isInteger(core.runningInbounds) && <span>{t("overview.xrayInbounds", { count: core.runningInbounds })}</span>}
+      </>}
     </div>
   )
 }

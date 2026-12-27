@@ -18,8 +18,7 @@ internal static partial class XrayEndpoints
             }
             catch (XrayFailure ex)
             {
-                var code = ex.Code == "xray-forbidden" ? "xray-routing-admin" : ex.Code;
-                return Problem(code);
+                return Problem(ex.Code);
             }
         });
         var size = new RequestSizeLimitAttribute(8192);

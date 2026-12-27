@@ -56,6 +56,7 @@ public static class SubscriptionAnswer
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     private const int MaxDevice = 128;
+    private const string DeviceVary = "Accept, " + DeviceHeader;
 
     private const int PlainPort = 80;
 
@@ -229,6 +230,7 @@ public static class SubscriptionAnswer
         var request = context.Request;
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers["Referrer-Policy"] = "no-referrer";
+        context.Response.Headers.Vary = DeviceVary;
         if (id is null || !Named(context, settings.Domains)
             || !(HttpMethods.IsHead(request.Method) || HttpMethods.IsGet(request.Method)))
         {
@@ -239,6 +241,7 @@ public static class SubscriptionAnswer
         var format = request.Query["format"].ToString();
         var host = request.Host.Host;
         var path = request.PathBase.Add(request.Path).ToUriComponent();
+        var query = XrayQuery(request);
         if (format == MixedFormat && HttpMethods.IsHead(request.Method) && request.Headers.IfNoneMatch.Count > 0)
         {
             var changes = FindChanges(scopes);
@@ -252,7 +255,7 @@ public static class SubscriptionAnswer
             return;
         }
 
-        var view = await ReadSetAsync(scopes, format, id, host, path, context.RequestAborted).ConfigureAwait(false);
+        var view = await ReadSetAsync(scopes, format, id, host, path, query, context.RequestAborted).ConfigureAwait(false);
         if (view.Body is not { } body)
         {
             context.Response.StatusCode = view.Available ? StatusCodes.Status404NotFound : StatusCodes.Status503ServiceUnavailable;
@@ -263,7 +266,7 @@ public static class SubscriptionAnswer
 
         async Task<string?> RevisionAsync(CancellationToken ct)
         {
-            var current = await ReadSetAsync(scopes, format, id, host, path, ct).ConfigureAwait(false);
+            var current = await ReadSetAsync(scopes, format, id, host, path, query, ct).ConfigureAwait(false);
             if (!current.Available)
             {
                 context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
@@ -279,13 +282,14 @@ public static class SubscriptionAnswer
         string id,
         string host,
         string path,
+        XraySubscriptionQuery query,
         CancellationToken ct)
     {
         using var scope = scopes.CreateScope();
         if (format == MixedFormat)
         {
             var source = scope.ServiceProvider.GetService<ISubscriptionSetSource>();
-            var feed = source is null ? null : await source.ReadSetAsync(id, host, ct).ConfigureAwait(false);
+            var feed = source is null ? null : await source.ReadSetAsync(id, host, query, ct).ConfigureAwait(false);
             if (feed is null || feed.Xray is { Available: false })
             {
                 return (null, feed?.Xray?.Available != false);
@@ -295,7 +299,7 @@ public static class SubscriptionAnswer
         }
 
         var xray = scope.ServiceProvider.GetService<IXraySubscriptionSource>();
-        var subscription = xray is null ? null : await xray.ReadXrayAsync(id, ct).ConfigureAwait(false);
+        var subscription = xray is null ? null : await xray.ReadXrayAsync(id, query, ct).ConfigureAwait(false);
         return subscription is { Available: true, Members.Count: > 0 }
             ? (subscription.Body(format == XrayFormat), true)
             : (null, subscription?.Available != false);
@@ -383,7 +387,10 @@ public static class SubscriptionAnswer
         var headers = context.Response.Headers;
         headers.ETag = "\"" + revision + "\"";
         headers[MarkHeader] = MarkFormat;
-        headers.Vary = "Accept";
+        if (headers.Vary.Count == 0)
+        {
+            headers.Vary = "Accept";
+        }
     }
 
     /// <summary>
@@ -431,6 +438,17 @@ public static class SubscriptionAnswer
         return WriteConfigAsync(context, settings, scopes, item.Subscription, item.Config, includeRevision: true);
     }
 
+    private static XraySubscriptionQuery XrayQuery(HttpRequest request, string? memberId = null)
+    {
+        var values = request.Headers[DeviceHeader];
+        var device = values.Count == 1 ? values[0]?.Trim() : null;
+        if (device is not { Length: > 0 and <= MaxDevice } || device.Contains(',') || device.Any(char.IsControl))
+        {
+            device = null;
+        }
+        return new XraySubscriptionQuery(device, memberId);
+    }
+
     private static async Task WriteXrayConfigAsync(
         HttpContext context,
         SubscriptionSettings settings,
@@ -440,6 +458,7 @@ public static class SubscriptionAnswer
     {
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers["Referrer-Policy"] = "no-referrer";
+        context.Response.Headers.Vary = DeviceVary;
         var request = context.Request;
         if (!(HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)) || !Named(context, settings.Domains))
         {
@@ -449,7 +468,8 @@ public static class SubscriptionAnswer
 
         using var scope = scopes.CreateScope();
         var source = scope.ServiceProvider.GetService<IXraySubscriptionSource>();
-        var feed = source is null ? null : await source.ReadXrayAsync(id, context.RequestAborted).ConfigureAwait(false);
+        var query = XrayQuery(request, config);
+        var feed = source is null ? null : await source.ReadXrayAsync(id, query, context.RequestAborted).ConfigureAwait(false);
         var member = feed?.Members.FirstOrDefault(one => one.MemberId == config);
         if (feed?.Available != true || member is null)
         {
@@ -501,7 +521,10 @@ public static class SubscriptionAnswer
 
         var headers = context.Response.Headers;
         headers.CacheControl = "no-store";
-        headers.Vary = "Accept";
+        if (headers.Vary.Count == 0)
+        {
+            headers.Vary = "Accept";
+        }
         headers[MarkHeader] = MarkFormat;
         if (includeRevision)
         {

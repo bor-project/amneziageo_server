@@ -60,7 +60,12 @@ public static class OutboundRules
             ?? CheckMark(outbound.Mark)
             ?? CheckTable(outbound)
             ?? CheckProbe(outbound)
-            ?? (OutboundKind.HasLink(outbound.Kind) ? CheckTunnel(outbound) : CheckPlain(outbound));
+            ?? (outbound.Kind switch
+            {
+                OutboundKind.Xray => CheckXray(outbound),
+                OutboundKind.Local => CheckPlain(outbound),
+                _ => CheckTunnel(outbound),
+            });
     }
 
     /// <summary>
@@ -146,6 +151,20 @@ public static class OutboundRules
         outbound.Host.Length > 0 || outbound.Port > 0 || outbound.PrivateKey.Length > 0 || outbound.Proxy.Length > 0 || outbound.ProxyId is not null
             ? Fault("bad-kind", "an outbound that leaves through the host itself carries no server")
             : CheckServers(outbound.Dns);
+
+    private static OutboundFault? CheckXray(OutboundConfig outbound)
+    {
+        if (outbound.XrayCredential.Length == 0 || !outbound.XrayAllowed
+            || outbound.XrayPeer.HasValue != (outbound.XrayPeerLink.Length > 0)
+            || outbound.PrivateKey.Length > 0 || outbound.PeerKey.Length > 0
+            || outbound.UsesProxy || outbound.ProxyId is not null || outbound.Proxy.Length > 0 || outbound.Probe.Length == 0)
+        {
+            return Fault("xray-outbound-config", "the Xray connection or its linked server is unavailable");
+        }
+
+        return CheckHost(outbound.Host) ?? CheckPort(outbound.Port) ?? CheckRanges(outbound.Address)
+            ?? CheckServers(outbound.Dns) ?? CheckMtu(outbound.Mtu, outbound.Address);
+    }
 
     private static OutboundFault? CheckTunnel(OutboundConfig outbound) =>
         (outbound.ProxyId is null

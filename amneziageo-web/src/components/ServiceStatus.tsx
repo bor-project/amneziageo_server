@@ -270,12 +270,13 @@ function serviceFacts(one: ServiceHealth, t: Text, language: string): string {
   }
 
   const ports = one.ports.map((port) => `${port.protocol} ${port.port}`)
-  const place = ports.length > 0 ? ports.join(", ") : one.kind === "subscription" ? t("services.onEndpoints") : ""
+  const place = one.kind === "subscription" && one.shared ? t("services.onPanel")
+    : one.kind === "subscription" && !ports.length ? t("services.onEndpoints") : ""
   const parts = one.kind === "dns" && one.faults.length === 0 ? [t("dns.running")] : one.parts.map((part) => {
     return Object.hasOwn(serviceParts, part) ? t(serviceParts[part]) : ""
   })
 
-  return [place, parts.filter(Boolean).join(", ")].filter((piece) => piece !== "").join(" · ")
+  return [ports.join(", "), place, parts.filter(Boolean).join(", ")].filter((piece) => piece !== "").join(" · ")
 }
 
 function day(value: string, language: string): string {

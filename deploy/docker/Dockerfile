@@ -16,6 +16,14 @@ COPY TERMS.md TERMS.ru.md PRIVACY.md PRIVACY.ru.md THIRD-PARTY.md THIRD-PARTY.ru
 RUN mkdir -p amneziageo-server/AmneziaGeo.Server.Api \
  && npm --prefix amneziageo-web run build
 
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS xray
+ARG TARGETARCH
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+ && rm -rf /var/lib/apt/lists/*
+COPY deploy/package-xray.sh /src/package-xray.sh
+RUN bash /src/package-xray.sh "$TARGETARCH" /out
+
 FROM --platform=$BUILDPLATFORM rust:1.99-bookworm AS proxy-build
 ARG CARGO_BUILD_JOBS=2
 RUN apt-get update \
@@ -90,6 +98,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s /usr/libexec/docker/cli-plugins/docker-compose /usr/local/bin/docker-compose \
  && ln -s /usr/local/share/amneziageo-server/amneziageo-server /usr/local/bin/amneziageo-server
+COPY --from=xray /out/ /opt/amneziageo-server/
+COPY THIRD-PARTY.md THIRD-PARTY.ru.md /opt/amneziageo-server/
 COPY --from=tunnel /wstunnel /opt/amneziageo-server/wstunnel
 COPY --from=tunnel /wstunnel /opt/amneziageo-server/wstunnel-get
 COPY --from=quic /wstunnel-quic /opt/amneziageo-server/wstunnel-quic
@@ -101,6 +111,8 @@ COPY --from=web /src/amneziageo-server/AmneziaGeo.Server.Api/wwwroot/ /opt/amnez
 COPY --chmod=755 deploy/amneziageo-server /usr/local/share/amneziageo-server/amneziageo-server
 COPY --chmod=755 deploy/database-handover.sh /usr/local/share/amneziageo-server/database-handover.sh
 RUN ln -s /opt/amneziageo-server/wstunnel /usr/local/bin/wstunnel \
+ && ln -s /opt/amneziageo-server/xray /usr/local/bin/xray \
+ && /usr/local/bin/xray version \
  && /usr/local/bin/wstunnel --version \
  && /opt/amneziageo-server/wstunnel-get get-server --help > /dev/null \
  && /opt/amneziageo-server/wstunnel-quic server --help | grep -q -- --enable-webtransport \

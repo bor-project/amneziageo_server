@@ -67,8 +67,18 @@ internal static class XrayInterfaceBuilder
 
         var host = Host(request.Host);
         var publishedHost = Host(request.PublishedHost);
-        return new XrayInterfaceFields(name, listen, request.Port, host, path, request.Mode, target,
-            names, ids, string.IsNullOrEmpty(key) ? null : key, publishedHost, request.PublishedPort);
+        return request with
+        {
+            Name = name,
+            Listen = listen,
+            Host = host,
+            Path = path,
+            Target = target,
+            ServerNames = names,
+            ShortIds = ids,
+            PrivateKey = string.IsNullOrEmpty(key) ? null : key,
+            PublishedHost = publishedHost
+        };
     }
 
     internal static XrayInterfaceFields WithGeneratedKey(XrayInterfaceFields fields)
@@ -86,8 +96,11 @@ internal static class XrayInterfaceBuilder
 
     internal static XrayInboundCreate Create(Guid id, XrayInterfaceFields fields)
     {
-        var settings = JsonSerializer.SerializeToElement(new { decryption = "none", encryption = "none", clients = Array.Empty<object>() });
-        var sniffing = JsonSerializer.SerializeToElement(new { enabled = false });
+        var clients = Array.Empty<object>();
+        var defaults = new { decryption = "none", encryption = "none", clients };
+        var disabled = new { enabled = false };
+        var settings = JsonSerializer.SerializeToElement(defaults);
+        var sniffing = fields.Sniffing ?? JsonSerializer.SerializeToElement(disabled);
         var stream = Stream(default, fields);
         var json = JsonSerializer.SerializeToElement(stream);
         return new XrayInboundCreate(id, fields.Name, "vless", fields.Listen, fields.Port, false, settings, json, sniffing);
@@ -116,8 +129,12 @@ internal static class XrayInterfaceBuilder
             stream["security"] = "reality";
         }
 
-        var xhttp = stream["xhttpSettings"]?.AsObject() ?? new JsonObject();
-        var reality = stream["realitySettings"]?.AsObject() ?? new JsonObject();
+        var xhttp = stream["xhttpSettings"]?.AsObject() ?? Object(fields.XhttpSettings ?? default);
+        var reality = stream["realitySettings"]?.AsObject() ?? Object(fields.RealitySettings ?? default);
+        if (fields.Sockopt is { } sockopt)
+        {
+            stream["sockopt"] = Object(sockopt);
+        }
         if (previous?.Host != fields.Host)
         {
             xhttp["host"] = fields.Host;
@@ -161,13 +178,22 @@ internal static class XrayInterfaceBuilder
 
     internal static string[] Changes(XrayInterfaceFields current, XrayInterfaceFields desired)
     {
+        var rename = current.Name != desired.Name;
+        var listen = current.Listen != desired.Listen || current.Port != desired.Port;
+        var transport = current.Host != desired.Host || current.Path != desired.Path || current.Mode != desired.Mode
+            || !Same(current.XhttpSettings, desired.XhttpSettings) || !Same(current.Sniffing, desired.Sniffing)
+            || !Same(current.Sockopt, desired.Sockopt);
+        var reality = current.Target != desired.Target || desired.PrivateKey is not null || !current.ServerNames.SequenceEqual(desired.ServerNames)
+            || !current.ShortIds.SequenceEqual(desired.ShortIds) || !Same(current.RealitySettings, desired.RealitySettings);
+        var publication = current.PublishedHost != desired.PublishedHost || current.PublishedPort != desired.PublishedPort
+            || current.SubSortIndex != desired.SubSortIndex || current.ExcludeFromSubscription != desired.ExcludeFromSubscription
+            || !SameVariants(current.PublishedVariants, desired.PublishedVariants);
         var changes = new List<string>();
-        Add(current.Name != desired.Name, "name");
-        Add(current.Listen != desired.Listen || current.Port != desired.Port, "listen");
-        Add(current.Host != desired.Host || current.Path != desired.Path || current.Mode != desired.Mode, "transport");
-        Add(current.Target != desired.Target || desired.PrivateKey is not null || !current.ServerNames.SequenceEqual(desired.ServerNames)
-            || !current.ShortIds.SequenceEqual(desired.ShortIds), "reality");
-        Add(current.PublishedHost != desired.PublishedHost || current.PublishedPort != desired.PublishedPort, "publication");
+        Add(rename, "name");
+        Add(listen, "listen");
+        Add(transport, "transport");
+        Add(reality, "reality");
+        Add(publication, "publication");
         return [.. changes];
 
         void Add(bool changed, string name)
@@ -179,10 +205,24 @@ internal static class XrayInterfaceBuilder
         }
     }
 
+    private static bool Same(JsonElement? first, JsonElement? second) =>
+        first is { } left && second is { } right ? JsonElement.DeepEquals(left, right) : first is null && second is null;
+
+    private static bool SameVariants(XrayHostGroup[]? first, XrayHostGroup[]? second)
+    {
+        if (ReferenceEquals(first, second))
+        {
+            return true;
+        }
+        var left = JsonSerializer.SerializeToElement(first);
+        var right = JsonSerializer.SerializeToElement(second);
+        return JsonElement.DeepEquals(left, right);
+    }
+
     internal static bool Matches(XrayInterfaceSnapshot row, XrayInterfaceFields fields)
     {
         var actual = row.Fields;
-        var reality = XuiJson.Field(row.Stream, "realitySettings");
+        var reality = XrayJson.Field(row.Stream, "realitySettings");
         var keyMatches = MatchesKey(reality, fields.PrivateKey);
         var expected = fields with { PrivateKey = null, PublishedHost = actual.PublishedHost, PublishedPort = actual.PublishedPort };
         return keyMatches && Changes(actual, expected).Length == 0;
@@ -198,8 +238,50 @@ internal static class XrayInterfaceBuilder
         var key = WebEncoders.Base64UrlDecode(privateKey);
         var publicKey = Curve25519.PublicOf(key);
         var encoded = WebEncoders.Base64UrlEncode(publicKey);
-        var link = XuiJson.Field(reality, "settings");
-        return privateKey == XuiJson.String(reality, "privateKey") && encoded == XuiJson.String(link, "publicKey");
+        var link = XrayJson.Field(reality, "settings");
+        return privateKey == XrayJson.String(reality, "privateKey") && encoded == XrayJson.String(link, "publicKey");
+    }
+
+    internal static bool ChecksDependencies(string action, bool? enabled, bool addressChanged) =>
+        action == "delete" || action == "switch" && enabled == false || action == "edit" && addressChanged;
+
+    internal static string? DependencyBlock(string action, XrayInterfaceSnapshot inbound, XrayDependencies dependencies)
+    {
+        if (dependencies.FallBacks)
+        {
+            return "xray-fallbacks";
+        }
+        if (action == "delete" && (inbound.Inbound.Enabled || inbound.ClientCount > 0 || dependencies.Hosts || dependencies.Rules))
+        {
+            return "xray-in-use";
+        }
+        return null;
+    }
+
+    internal static bool PreservesTag(XrayInterfaceSnapshot current, XrayInterfaceFields fields) =>
+        current.Inbound.Port == fields.Port
+        || !current.Inbound.Tag.StartsWith("inbound-", StringComparison.Ordinal);
+
+    internal static void CheckPort(XrayInterfaceInventory inventory, string listen, int port, int? id)
+    {
+        if (inventory.Inbounds.Any(row => PortOverlap(row.Inbound, row.Stream, listen, port, id)))
+        {
+            throw new XrayFailure("xray-port-conflict");
+        }
+    }
+
+    internal static bool PortOverlap(
+        XrayInbound row,
+        JsonElement stream,
+        string listen,
+        int port,
+        int? id)
+    {
+        var network = XrayJson.String(stream, "network");
+        return row.Local && row.Enabled && row.Id != id && row.Port == port
+            && row.Protocol is not ("wireguard" or "amneziawg" or "hysteria" or "tuic" or "tun")
+            && network is not ("kcp" or "mkcp" or "hysteria")
+            && Overlaps(row.Listen, listen);
     }
 
     internal static bool Overlaps(string first, string second)

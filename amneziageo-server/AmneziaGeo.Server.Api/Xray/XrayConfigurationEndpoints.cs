@@ -33,8 +33,9 @@ internal static partial class XrayEndpoints
         CancellationToken ct)
     {
         var rows = await service.ListAsync(id, ct).ConfigureAwait(false);
+        var exported = await XrayHelloLinks.ExportAsync(rows, context, ct).ConfigureAwait(false);
         var request = context.Request;
-        var answer = rows.Select(row =>
+        var answer = exported.Select(row =>
         {
             var address = SubscriptionAnswer.XrayAddress(state.Current, panel, request.IsHttps, request.Host.Host, row.SubscriptionId, certificates);
             return new { row.Id, row.ClientId, row.Name, row.SubscriptionId, row.Ready, row.Links, Subscription = address };
@@ -87,6 +88,11 @@ internal static partial class XrayEndpoints
             }
             catch (XrayFailure ex)
             {
+                if (ex.Code == "xray-revision" && context.HttpContext.Request.Headers.ContainsKey("If-Match"))
+                {
+                    var error = new Failure(ex.Code, "The client policy changed. Review the current settings and try again.");
+                    return Results.Json(error, statusCode: StatusCodes.Status412PreconditionFailed);
+                }
                 return Problem(ex.Code);
             }
         });
@@ -132,14 +138,16 @@ internal static partial class XrayEndpoints
         CancellationToken ct)
     {
         var row = await service.ReadClientAsync(id, ct).ConfigureAwait(false);
+        var exported = await XrayHelloLinks.ExportAsync(row.Configurations, context, ct).ConfigureAwait(false);
         var request = context.Request;
         var host = request.Host.Host;
         var subscription = SubscriptionAnswer.XrayAddress(state.Current, panel, request.IsHttps, host, row.SubscriptionId, certificates);
         var mixed = SubscriptionAnswer.XrayAddress(state.Current, panel, request.IsHttps, host, row.SubscriptionId, certificates, mixed: true);
+        var revision = row.Policy is null ? null : XrayClientState.Revision(row.Policy);
         return Results.Ok(new
         {
-            row.Id, row.Name, row.SubscriptionId, row.Status, row.Problem, row.Policy, row.Traffic, row.Configurations,
-            Subscription = subscription, MixedSubscription = mixed
+            row.Id, row.Name, row.SubscriptionId, row.Status, row.Problem, row.Policy, row.Traffic, row.AvailableHosts, Configurations = exported,
+            Subscription = subscription, MixedSubscription = mixed, PolicyRevision = revision
         });
     }
 
@@ -163,11 +171,27 @@ internal static partial class XrayEndpoints
     private static async Task<IResult> SetXrayClientPolicyAsync(
         Guid id,
         XrayClientPolicy policy,
+        HttpContext context,
         XrayConfigurationService service,
         CancellationToken ct)
     {
-        await service.SetPolicyAsync(id, policy, ct).ConfigureAwait(false);
+        var revision = PolicyRevision(context.Request);
+        await service.SetPolicyAsync(id, policy, revision, ct).ConfigureAwait(false);
         return Results.NoContent();
+    }
+
+    internal static string? PolicyRevision(HttpRequest request)
+    {
+        if (!request.Headers.TryGetValue("If-Match", out var tags) || tags == "*")
+        {
+            return null;
+        }
+        if (tags.Count != 1 || tags[0] is not { Length: 66 } tag || tag[0] != '"' || tag[^1] != '"'
+            || !tag[1..^1].All(char.IsAsciiHexDigitLower))
+        {
+            throw new XrayFailure("xray-revision");
+        }
+        return tag[1..^1];
     }
 
     private static async Task<IResult> SetXrayClientSubscriptionAsync(

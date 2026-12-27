@@ -14,9 +14,17 @@ internal sealed record XrayImportRequest(Guid InterfaceId, string Email);
 internal sealed record XrayConfigurationView(
     Guid Id, Guid ClientId, Guid InterfaceId, string InterfaceName, string Name, string SubscriptionId, bool Ready, string[] Links);
 internal sealed record XrayClientSummary(Guid Id, string Name);
+internal sealed record XrayClientHost(string Id, string Name);
 internal sealed record XrayClientView(
-    Guid Id, string Name, string SubscriptionId, string Status, string? Problem,
-    XrayClientPolicy? Policy, XrayClientTraffic? Traffic, IReadOnlyList<XrayConfigurationView> Configurations);
+    Guid Id,
+    string Name,
+    string SubscriptionId,
+    string Status,
+    string? Problem,
+    XrayClientPolicy? Policy,
+    XrayClientTraffic? Traffic,
+    IReadOnlyList<XrayConfigurationView> Configurations,
+    IReadOnlyList<XrayClientHost> AvailableHosts);
 
 internal sealed class XrayConfigurationService : IXraySubscriptionSource
 {
@@ -77,14 +85,15 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         var rows = await _db.XrayConfigurations.AsNoTracking().Include(one => one.Client)
             .Where(one => one.InterfaceId == interfaceId).OrderBy(one => one.Client.Name).ThenBy(one => one.Id)
             .ToListAsync(ct).ConfigureAwait(false);
+        var current = await _interfaces.IsCurrentAsync(binding.PanelId, ct).ConfigureAwait(false);
         IReadOnlyList<XraySubscriptionMember> links = [];
-        if (rows.Any(one => one.Ready))
+        if (current && rows.Any(one => one.Ready))
         {
             var inventory = await _interfaces.ReadInterfacesAsync(false, ct).ConfigureAwait(false);
             links = await LinksAsync(inventory, [binding], rows, subscription: false, ct).ConfigureAwait(false);
         }
         var byId = links.ToDictionary(item => item.Id, item => item.Links.ToArray());
-        return [.. rows.Select(row => Configuration(row, binding.Name, byId))];
+        return [.. rows.Select(row => Configuration(row, binding.Name, byId, current))];
     }
 
     public async Task<XrayClientView> ReadClientAsync(Guid id, CancellationToken ct)
@@ -95,17 +104,18 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         var bindings = await BindingsAsync(configurations, ct).ConfigureAwait(false);
         var parents = bindings.ToDictionary(one => one.Id);
 
-        if (configurations.Count == 0)
-        {
-            return View("detached");
-        }
-        if (!configurations.Any(one => one.Ready))
-        {
-            return View("pending");
-        }
-
         try
         {
+            await CheckClientAsync(client, ct).ConfigureAwait(false);
+            if (configurations.Count == 0)
+            {
+                return View("detached");
+            }
+            if (!configurations.Any(one => one.Ready))
+            {
+                return View("pending");
+            }
+
             var inventory = await _interfaces.ReadInterfacesAsync(false, ct).ConfigureAwait(false);
             CheckPanel(client.PanelId, inventory);
             var secret = ReadCredential(client);
@@ -123,7 +133,8 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             var state = XrayClientState.Status(policy, traffic, now);
             var profiles = await LinksAsync(inventory, bindings, configurations, subscription: false, ct).ConfigureAwait(false);
             var links = profiles.ToDictionary(item => item.Id, item => item.Links.ToArray());
-            return View(state, policy, traffic, links);
+            var hosts = AvailableHosts(inventory, bindings);
+            return View(state, policy, traffic, links, hosts);
         }
         catch (XrayFailure ex)
         {
@@ -136,11 +147,39 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             XrayClientPolicy? policy = null,
             XrayClientTraffic? traffic = null,
             Dictionary<Guid, string[]>? links = null,
+            IReadOnlyList<XrayClientHost>? hosts = null,
             string? problem = null)
         {
-            var variants = configurations.Select(row => Configuration(row, parents[row.InterfaceId].Name, links)).ToArray();
-            return new XrayClientView(id, client.Name, client.SubscriptionId, status, problem, policy, traffic, variants);
+            var current = problem is null;
+            var subscription = current ? client.SubscriptionId : string.Empty;
+            var variants = configurations.Select(row => Configuration(row, parents[row.InterfaceId].Name, links, current)).ToArray();
+            var available = hosts ?? [];
+            return new XrayClientView(id, client.Name, subscription, status, problem, policy, traffic, variants, available);
         }
+    }
+
+    private static IReadOnlyList<XrayClientHost> AvailableHosts(
+        XrayInterfaceInventory inventory,
+        IReadOnlyList<XrayInterfaceEntity> bindings)
+    {
+        var choices = new List<XrayClientHost>();
+        foreach (var row in inventory.Inbounds)
+        {
+            var binding = bindings.FirstOrDefault(item => item.PanelId == inventory.PanelId
+                && item.InboundId == row.Inbound.Id && item.Tag == row.Inbound.Tag);
+            if (binding is null)
+            {
+                continue;
+            }
+            foreach (var variant in row.Fields.PublishedVariants ?? [])
+            {
+                var name = binding.Name + " · " + (variant.Remark.Length > 0 ? variant.Remark : variant.Id);
+                var choice = new XrayClientHost(variant.Id, name);
+                choices.Add(choice);
+            }
+        }
+        return [.. choices.GroupBy(choice => choice.Id, StringComparer.Ordinal)
+            .Where(group => group.Count() == 1).Select(group => group.Single())];
     }
 
     public async Task<bool> CreateAsync(Guid interfaceId, XrayConfigurationRequest request, CancellationToken ct)
@@ -219,14 +258,14 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         var binding = await ManagedInterfaceAsync(interfaceId, ct).ConfigureAwait(false);
         var inventory = await _interfaces.ReadInterfacesAsync(false, ct).ConfigureAwait(false);
         var row = EnsureCurrent(binding, inventory);
-        var entries = XuiJson.Field(row.Settings, "clients");
+        var entries = XrayJson.Field(row.Settings, "clients");
         if (entries.ValueKind != JsonValueKind.Array)
         {
             return [];
         }
 
         return [.. entries.EnumerateArray().Where(member => ReadVlessId(member) != Guid.Empty)
-            .Select(member => XuiJson.String(member, "email")).Where(ValidProviderEmail)
+            .Select(member => XrayJson.String(member, "email")).Where(ValidProviderEmail)
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
     }
 
@@ -251,7 +290,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
                 throw new XrayFailure("xray-client-missing");
             }
 
-            var actualEmail = XuiJson.String(member, "email");
+            var actualEmail = XrayJson.String(member, "email");
             var account = await _db.XrayClients.SingleOrDefaultAsync(one => one.PanelId == binding.PanelId
                 && one.ProviderEmail == actualEmail, ct).ConfigureAwait(false);
             if (account is null)
@@ -282,9 +321,14 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         }
     }
 
-    public async Task SetPolicyAsync(Guid id, XrayClientPolicy policy, CancellationToken ct)
+    public async Task SetPolicyAsync(
+        Guid id,
+        XrayClientPolicy policy,
+        string? expectedRevision,
+        CancellationToken ct)
     {
         if (policy.ExpiryTime is < -3155760000000 or > 253402300799999 || policy.TrafficLimit < 0 || policy.IpLimit < 0
+            || policy.LimitHwid < 0
             || policy.Group is null || policy.Group.Length > ClientRules.MaxNameLength || policy.Group.Any(char.IsControl))
         {
             throw new XrayFailure("xray-client-policy");
@@ -295,13 +339,14 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         try
         {
             var client = await _db.XrayClients.FindAsync([id], ct).ConfigureAwait(false) ?? throw new XrayFailure("xray-client-missing");
+            await CheckClientAsync(client, ct).ConfigureAwait(false);
             var configurations = await ClientConfigurationsAsync(id, ct).ConfigureAwait(false);
             var bindings = await BindingsAsync(configurations, ct).ConfigureAwait(false);
             var targets = bindings.Where(one => one.Managed && one.PendingOperation is null && one.InboundId.HasValue)
                 .ToDictionary(one => one.InboundId!.Value, one => one.Tag);
             var secret = ReadCredential(client);
             var identity = new XrayClientIdentity(client.PanelId, client.ProviderEmail, secret);
-            var result = await _policies.SetPolicyAsync(identity, policy, targets, ct).ConfigureAwait(false);
+            var result = await _policies.SetPolicyAsync(identity, policy, targets, expectedRevision, ct).ConfigureAwait(false);
             EnsureRecorded(result);
         }
         finally
@@ -322,10 +367,18 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
                 return;
             }
 
-            var binding = await ManagedInterfaceAsync(configuration.InterfaceId, ct).ConfigureAwait(false);
-            var operation = ClientOperation(configuration, binding, binding.InboundId!.Value, attachExisting: false);
-            var result = await _clients.DetachVlessClientAsync(operation, ct).ConfigureAwait(false);
-            EnsureRecorded(result);
+            var binding = await _db.XrayInterfaces.FindAsync([configuration.InterfaceId], ct).ConfigureAwait(false);
+            if (binding is null || binding.PanelId != configuration.Client.PanelId)
+            {
+                throw new XrayFailure("xray-identity-conflict");
+            }
+            if (await _interfaces.IsCurrentAsync(binding.PanelId, ct).ConfigureAwait(false))
+            {
+                RequireManaged(binding);
+                var operation = ClientOperation(configuration, binding, binding.InboundId!.Value, attachExisting: false);
+                var result = await _clients.DetachVlessClientAsync(operation, ct).ConfigureAwait(false);
+                EnsureRecorded(result);
+            }
             _db.XrayConfigurations.Remove(configuration);
             await _db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
         }
@@ -344,6 +397,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
                 .Select(one => one.ClientId).SingleOrDefaultAsync(ct).ConfigureAwait(false);
             var account = await _db.XrayClients.FindAsync([owner], ct).ConfigureAwait(false)
                 ?? throw new XrayFailure("xray-client-missing");
+            await CheckClientAsync(account, ct).ConfigureAwait(false);
             account.SubscriptionId = SubscriptionId(request.SubscriptionId, create: false);
             await _db.SaveChangesAsync(ct).ConfigureAwait(false);
         }
@@ -353,7 +407,12 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         }
     }
 
-    public async Task<XraySubscription?> ReadXrayAsync(string id, CancellationToken ct)
+    public Task<XraySubscription?> ReadXrayAsync(string id, CancellationToken ct) => ReadXrayAsync(id, null, ct);
+
+    public async Task<XraySubscription?> ReadXrayAsync(
+        string id,
+        XraySubscriptionQuery? query,
+        CancellationToken ct)
     {
         var rows = await _db.XrayConfigurations.AsNoTracking().Include(one => one.Client)
             .Where(one => one.Ready && one.Client.SubscriptionId == id)
@@ -367,7 +426,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         try
         {
             var inventory = await _interfaces.ReadInterfacesAsync(false, ct).ConfigureAwait(false);
-            var profiles = await LinksAsync(inventory, bindings, rows, subscription: true, ct).ConfigureAwait(false);
+            var profiles = await LinksAsync(inventory, bindings, rows, subscription: true, ct, query).ConfigureAwait(false);
             var members = profiles.Select(profile => profile.Id).ToArray();
             var stillSubscribed = await _db.XrayConfigurations.AsNoTracking().CountAsync(
                 one => members.Contains(one.Id) && one.Ready && one.Client.SubscriptionId == id, ct).ConfigureAwait(false);
@@ -385,26 +444,35 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         IReadOnlyList<XrayInterfaceEntity> bindings,
         IReadOnlyList<XrayConfigurationEntity> configs,
         bool subscription,
-        CancellationToken ct)
+        CancellationToken ct,
+        XraySubscriptionQuery? query = null)
     {
-        if (bindings.Any(binding => binding.PanelId != inventory.PanelId))
+        if (!_interfaces.OwnsInbounds && bindings.Any(binding => binding.PanelId != inventory.PanelId))
         {
             throw new XrayFailure("xray-panel-changed");
         }
 
+        var parents = bindings.Where(binding => binding.PanelId == inventory.PanelId).ToDictionary(one => one.Id);
+        var ready = configs.Where(config => config.Ready && config.Client.PanelId == inventory.PanelId
+            && parents.ContainsKey(config.InterfaceId)
+            && (query?.MemberId is null || query.MemberId == "xray-" + config.Id.ToString("D"))).ToArray();
+        if (ready.Length == 0)
+        {
+            return [];
+        }
         var rows = inventory.Inbounds.ToDictionary(row => row.Inbound.Id);
-        var parents = bindings.ToDictionary(one => one.Id);
-        var sites = await _inventory.ListHostsAsync(ct, inventory.PanelId).ConfigureAwait(false);
-        var panelHost = new Uri(inventory.Address).Host;
-        var ready = configs.Where(config => config.Ready);
+        var externalSites = _interfaces.OwnsInbounds
+            ? null
+            : await _inventory.ListHostsAsync(ct, inventory.PanelId).ConfigureAwait(false);
+        var panelHost = Uri.TryCreate(inventory.Address, UriKind.Absolute, out var panel) ? panel.Host : string.Empty;
         var ordered = ready.OrderBy(config =>
         {
             var binding = parents[config.InterfaceId];
             var sort = binding.InboundId is { } id && rows.TryGetValue(id, out var row)
-                ? XuiJson.Number(row.Data, "subSortIndex") : 0;
-            return sort == 0 ? 1 : sort;
+                ? XrayJson.Number(row.Data, "subSortIndex") : 0;
+            return !_interfaces.OwnsInbounds && sort == 0 ? 1 : sort;
         }).ThenBy(config => config.Client.Name, StringComparer.Ordinal).ThenBy(config => config.Id);
-        var traffic = configs.Select(config => config.Client.ProviderEmail).Distinct(StringComparer.OrdinalIgnoreCase)
+        var traffic = ready.Select(config => config.Client.ProviderEmail).Distinct(StringComparer.OrdinalIgnoreCase)
             .ToDictionary(email => email, email => XrayClientState.Traffic(inventory.Inbounds, email), StringComparer.OrdinalIgnoreCase);
         var now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
         var result = new List<XraySubscriptionMember>();
@@ -414,7 +482,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             var binding = parents[config.InterfaceId];
             if (binding.InboundId is not { } id || !rows.TryGetValue(id, out var row)
                 || row.Inbound.Tag != binding.Tag || !row.Inbound.Enabled
-                || subscription && (XuiJson.Flag(row.Data, "excludeFromSub") || XuiJson.Flag(row.Data, "excludeFromSubscription")))
+                || subscription && (XrayJson.Flag(row.Data, "excludeFromSub") || XrayJson.Flag(row.Data, "excludeFromSubscription")))
             {
                 continue;
             }
@@ -433,11 +501,14 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
                 continue;
             }
 
+            var sites = externalSites ?? row.Fields.PublishedVariants ?? [];
             var hosts = sites;
             var allowDirect = true;
             if (subscription)
             {
-                if (XuiJson.Number(member, "limitHwid") > 0)
+                if (policy.LimitHwid > 0 && query?.Device is null
+                    || policy.HostIds is { Length: > 0 } selected && !sites.Any(site =>
+                        !site.Hidden && !site.Disabled && selected.Contains(site.Id, StringComparer.Ordinal)))
                 {
                     continue;
                 }
@@ -445,7 +516,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
                 if (!permissions.TryGetValue(config.ClientId, out var access))
                 {
                     var identity = new XrayClientIdentity(inventory.PanelId, email, secret);
-                    access = await _subscriptions.ReadAccessAsync(identity, ct).ConfigureAwait(false);
+                    access = await _subscriptions.ReadAccessAsync(identity, query?.Device, ct).ConfigureAwait(false);
                     permissions.Add(config.ClientId, access);
                 }
 
@@ -481,11 +552,24 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
     private async Task<XrayInterfaceEntity> ManagedInterfaceAsync(Guid id, CancellationToken ct)
     {
         var binding = await _db.XrayInterfaces.FindAsync([id], ct).ConfigureAwait(false);
+        return RequireManaged(binding);
+    }
+
+    private static XrayInterfaceEntity RequireManaged(XrayInterfaceEntity? binding)
+    {
         if (binding is not { Managed: true, InboundId: not null, PendingOperation: null })
         {
             throw new XrayFailure("xray-read-only");
         }
         return binding;
+    }
+
+    private async Task CheckClientAsync(XrayClientEntity client, CancellationToken ct)
+    {
+        if (!await _interfaces.IsCurrentAsync(client.PanelId, ct).ConfigureAwait(false))
+        {
+            throw new XrayFailure("xray-panel-changed");
+        }
     }
 
     private static XrayInterfaceSnapshot EnsureCurrent(XrayInterfaceEntity binding, XrayInterfaceInventory inventory)
@@ -580,11 +664,13 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
     private static XrayConfigurationView Configuration(
         XrayConfigurationEntity row,
         string interfaceName,
-        Dictionary<Guid, string[]>? links)
+        Dictionary<Guid, string[]>? links,
+        bool current)
     {
         var offered = links?.GetValueOrDefault(row.Id) ?? [];
+        var subscription = current ? row.Client.SubscriptionId : string.Empty;
         return new XrayConfigurationView(row.Id, row.ClientId, row.InterfaceId, interfaceName,
-            row.Client.Name, row.Client.SubscriptionId, row.Ready, offered);
+            row.Client.Name, subscription, row.Ready, offered);
     }
 
     private static bool ValidName(string name) =>
@@ -596,7 +682,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
 
     private static Guid ReadVlessId(JsonElement member)
     {
-        var identifier = XuiJson.String(member, "id");
+        var identifier = XrayJson.String(member, "id");
         return Guid.TryParse(identifier, out var held) ? held : Guid.Empty;
     }
 

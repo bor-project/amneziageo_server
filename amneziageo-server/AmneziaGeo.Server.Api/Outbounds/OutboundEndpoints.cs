@@ -16,7 +16,7 @@ namespace AmneziaGeo.Server.Api.Outbounds;
 /// <summary>
 /// The routes the ways out of the host are managed through.
 /// </summary>
-public static class OutboundEndpoints
+public static partial class OutboundEndpoints
 {
     /// <summary>
     /// Maps the outbound management routes.
@@ -47,6 +47,7 @@ public static class OutboundEndpoints
         writing.MapPost("/{id:long}/probe", ProbeAsync).Recheck(ServiceChanges.Routing);
         writing.MapPost("/apply", SyncAsync).Recheck(ServiceChanges.Routing);
         writing.MapDelete("/{id:long}", RemoveAsync).Recheck(ServiceChanges.Routing);
+        MapXrayOutbounds(writing);
 
         return routes;
     }

@@ -179,10 +179,11 @@ public sealed class MenuRebootTests
         Skip.IfNot(OperatingSystem.IsLinux());
         using var folder = new MenuDockerTests.Folder();
         folder.Write("answers", $"role={role}\nkind={kind}\nstage=upgraded\ncomponents=vpn proxy updates\nrouting_defaults=yes\n");
-        var (code, told, error) = await MenuQuestionsTests.RunAsync(Layout(folder) +
+        var script = Layout(folder) +
             "resume_requested=1; role() { echo already-installed; }; " +
             "install_panel() { printf 'panel:%s:%s\\n' \"${given[kind]}\" \"${given[routing_defaults]}\"; }; " +
-            "install_updates() { printf 'updates:%s:%s\\n' \"${given[kind]}\" \"${given[routing_defaults]}\"; }; install_host", "n\n").ConfigureAwait(false);
+            "install_updates() { printf 'updates:%s:%s\\n' \"${given[kind]}\" \"${given[routing_defaults]}\"; }; install_host";
+        var (code, told, error) = await MenuQuestionsTests.RunAsync(script, string.Empty).ConfigureAwait(false);
 
         Assert.Equal(0, code);
         Assert.Empty(error);

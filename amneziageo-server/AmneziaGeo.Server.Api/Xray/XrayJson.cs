@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace AmneziaGeo.Server.Api.Xray;
 
-internal static class XuiJson
+internal static class XrayJson
 {
     public static JsonElement Field(JsonElement value, string name) =>
         value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var item) ? item : default;

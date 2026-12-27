@@ -390,6 +390,12 @@ public sealed class OutboundEntity
 
     public long? ParentId { get; set; }
 
+    public Guid? XrayPeer { get; set; }
+
+    public string XrayPeerLink { get; set; } = string.Empty;
+
+    public string XrayCredential { get; set; } = string.Empty;
+
     public long? ProxyId { get; set; }
 
     public string ProxyToken { get; set; } = string.Empty;

@@ -1,0 +1,31 @@
+syntax = "proto3";
+package xray.app.stats.command;
+option csharp_namespace = "AmneziaGeo.Server.Api.Xray.Rpc";
+
+service StatsService {
+  rpc GetSysStats(Empty) returns (Empty);
+  rpc QueryStats(CounterQuery) returns (Counters);
+  rpc GetUsersStats(Empty) returns (OnlineUsers);
+}
+message Empty {}
+message CounterQuery {
+  string name = 1;
+}
+message Counters {
+  message Counter {
+    string name = 1;
+    int64 value = 2;
+  }
+  repeated Counter items = 1;
+}
+message OnlineUsers {
+  message Address {
+    string ip = 1;
+    int64 last_seen = 2;
+  }
+  message User {
+    string email = 1;
+    repeated Address addresses = 2;
+  }
+  repeated User users = 1;
+}
