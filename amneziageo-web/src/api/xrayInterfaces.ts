@@ -30,6 +30,10 @@ export interface XrayHostGroup {
 
 export interface XrayFields {
   name: string
+  protocol: string
+  transport: string
+  security: string
+  flow: string
   listen: string
   port: number
   host: string

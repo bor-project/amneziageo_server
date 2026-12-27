@@ -41,6 +41,16 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
 
     public DbSet<XrayCoreEntity> XrayCore => Set<XrayCoreEntity>();
 
+    public DbSet<XrayInboundSettingsEntity> XrayInboundSettings => Set<XrayInboundSettingsEntity>();
+
+    public DbSet<XrayVariantEntity> XrayVariants => Set<XrayVariantEntity>();
+
+    public DbSet<XrayClientPolicyEntity> XrayClientPolicies => Set<XrayClientPolicyEntity>();
+
+    public DbSet<XrayDeviceEntity> XrayDevices => Set<XrayDeviceEntity>();
+
+    public DbSet<XrayHostGrantEntity> XrayHostGrants => Set<XrayHostGrantEntity>();
+
     public DbSet<XrayConfigurationEntity> XrayConfigurations => Set<XrayConfigurationEntity>();
 
     public DbSet<XrayClientEntity> XrayClients => Set<XrayClientEntity>();
@@ -153,7 +163,48 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
             entity.HasIndex(config => config.Name).IsUnique();
         });
 
-        builder.Entity<XrayCoreEntity>().Property(row => row.Configuration).IsConcurrencyToken();
+        builder.Entity<XrayCoreEntity>(entity =>
+        {
+            entity.Property(row => row.Revision).IsConcurrencyToken().HasDefaultValue(0L);
+            entity.Property(row => row.PanelId).HasDefaultValue(string.Empty);
+            entity.Property(row => row.NextId).HasDefaultValue(1);
+            entity.Property(row => row.RoutingEnabled).HasDefaultValue(true);
+            entity.Property(row => row.RoutingTemplate).HasDefaultValue(string.Empty);
+        });
+
+        builder.Entity<XrayInboundSettingsEntity>(entity =>
+        {
+            entity.HasKey(row => row.InterfaceId);
+            entity.HasOne<XrayInterfaceEntity>().WithOne()
+                .HasForeignKey<XrayInboundSettingsEntity>(row => row.InterfaceId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<XrayVariantEntity>(entity =>
+        {
+            entity.HasOne<XrayInboundSettingsEntity>().WithMany()
+                .HasForeignKey(row => row.InterfaceId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<XrayClientPolicyEntity>(entity =>
+        {
+            entity.HasKey(row => row.ClientId);
+            entity.HasOne<XrayClientEntity>().WithOne()
+                .HasForeignKey<XrayClientPolicyEntity>(row => row.ClientId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<XrayDeviceEntity>(entity =>
+        {
+            entity.HasKey(row => new { row.ClientId, row.DeviceHash });
+            entity.HasOne<XrayClientPolicyEntity>().WithMany()
+                .HasForeignKey(row => row.ClientId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<XrayHostGrantEntity>(entity =>
+        {
+            entity.HasKey(row => new { row.ClientId, row.HostId });
+            entity.HasOne<XrayClientPolicyEntity>().WithMany()
+                .HasForeignKey(row => row.ClientId).OnDelete(DeleteBehavior.Cascade);
+        });
 
         builder.Entity<XrayClientEntity>(entity =>
         {

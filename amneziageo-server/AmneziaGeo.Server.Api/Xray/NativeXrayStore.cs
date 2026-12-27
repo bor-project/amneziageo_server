@@ -11,7 +11,8 @@ internal sealed class NativeXrayStore
     private readonly IServiceScopeFactory _scopes;
     private readonly IDataProtector _protection;
     private readonly ILogger<NativeXrayStore> _logger;
-    private string? _revision;
+    private readonly XraySettingsRecords _records;
+    private long? _revision;
 
     /// <summary>
     /// ctor
@@ -23,6 +24,7 @@ internal sealed class NativeXrayStore
     {
         _scopes = scopes;
         _protection = protection.CreateProtector("AmneziaGeo.Xray.Core.v1");
+        _records = new XraySettingsRecords(protection);
         _logger = logger;
     }
 
@@ -32,47 +34,130 @@ internal sealed class NativeXrayStore
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         try
         {
-            var row = await db.XrayCore.AsNoTracking().SingleOrDefaultAsync(ct).ConfigureAwait(false);
-            _revision = row?.Configuration;
-            if (_revision is null)
+            var transaction = await db.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using (transaction.ConfigureAwait(false))
             {
-                return new NativeXrayState();
+                var core = await db.XrayCore.SingleOrDefaultAsync(ct).ConfigureAwait(false);
+                var state = core is null || core.Revision == 0
+                    ? await InitializeAsync(db, core, ct).ConfigureAwait(false)
+                    : await _records.ReadAsync(db, core, ct).ConfigureAwait(false);
+                await transaction.CommitAsync(ct).ConfigureAwait(false);
+                _revision = core?.Revision ?? 1;
+                return state;
             }
-            var json = _protection.Unprotect(_revision);
-            return JsonSerializer.Deserialize<NativeXrayState>(json) ?? throw new XrayFailure("xray-settings");
         }
-        catch (Exception ex) when (ex is CryptographicException or JsonException or System.Data.Common.DbException)
+        catch (Exception ex) when (StorageFailure(ex))
         {
             _logger.LogError(ex, "Could not read the Xray configuration");
             throw new XrayFailure("xray-settings");
         }
     }
 
-    public async Task SaveAsync(NativeXrayState state, CancellationToken ct)
+    private async Task<NativeXrayState> InitializeAsync(
+        AppDbContext db,
+        XrayCoreEntity? existing,
+        CancellationToken ct)
+    {
+        var core = existing ?? new XrayCoreEntity { Id = 1 };
+        if (existing is null)
+        {
+            db.XrayCore.Add(core);
+        }
+        var state = existing is null ? new NativeXrayState() : ReadPrevious(core.Configuration);
+        await _records.StageAsync(db, core, state, ct).ConfigureAwait(false);
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        return state;
+    }
+
+    private NativeXrayState ReadPrevious(string value)
+    {
+        var json = _protection.Unprotect(value);
+        return JsonSerializer.Deserialize<NativeXrayState>(json) ?? throw new XrayFailure("xray-settings");
+    }
+
+    public Task SaveAsync(
+        NativeXrayState state,
+        CancellationToken ct,
+        Action<AppDbContext>? stage = null) =>
+        PersistAsync(state, stage, false, ct);
+
+    public Task SaveUsageAsync(NativeXrayState state, CancellationToken ct) =>
+        PersistAsync(state, null, true, ct);
+
+    private async Task PersistAsync(
+        NativeXrayState state,
+        Action<AppDbContext>? stage,
+        bool usageOnly,
+        CancellationToken ct)
     {
         using var scope = _scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         try
         {
-            var json = JsonSerializer.Serialize(state);
-            var secured = _protection.Protect(json);
-            var row = new XrayCoreEntity { Id = 1, Configuration = _revision ?? string.Empty };
-            if (_revision is null)
+            var row = await db.XrayCore.SingleOrDefaultAsync(ct).ConfigureAwait(false);
+            if (row?.Revision != _revision || row is null && usageOnly)
             {
+                throw new XrayFailure("xray-revision");
+            }
+            if (row is null)
+            {
+                row = new XrayCoreEntity { Id = 1 };
                 db.XrayCore.Add(row);
+            }
+            if (usageOnly)
+            {
+                await StageUsageAsync(db, row, state, ct).ConfigureAwait(false);
             }
             else
             {
-                db.XrayCore.Attach(row);
+                stage?.Invoke(db);
+                await _records.StageAsync(db, row, state, ct).ConfigureAwait(false);
             }
-            row.Configuration = secured;
             await db.SaveChangesAsync(ct).ConfigureAwait(false);
-            _revision = secured;
+            _revision = row.Revision;
         }
-        catch (Exception ex) when (ex is DbUpdateException or CryptographicException or System.Data.Common.DbException)
+        catch (DbUpdateConcurrencyException ex)
+        {
+            _logger.LogWarning(ex, "The stored Xray revision changed");
+            throw new XrayFailure("xray-revision");
+        }
+        catch (DbUpdateException ex) when (_revision is null &&
+            ex.InnerException is Microsoft.Data.Sqlite.SqliteException { SqliteExtendedErrorCode: 1555 })
+        {
+            _logger.LogWarning(ex, "Could not create the initial Xray revision");
+            throw new XrayFailure("xray-revision");
+        }
+        catch (Exception ex) when (StorageFailure(ex))
         {
             _logger.LogError(ex, "Could not save the Xray configuration");
             throw new XrayFailure("xray-settings");
         }
     }
+
+    private static async Task StageUsageAsync(
+        AppDbContext db,
+        XrayCoreEntity core,
+        NativeXrayState state,
+        CancellationToken ct)
+    {
+        var rows = await db.XrayClientPolicies.Join(db.XrayClients, p => p.ClientId, c => c.Id,
+            (policy, client) => new { Policy = policy, client.PanelId, client.ProviderEmail })
+            .Where(item => item.PanelId == state.PanelId)
+            .ToDictionaryAsync(item => item.ProviderEmail, item => item.Policy, ct).ConfigureAwait(false);
+        foreach (var client in state.Clients)
+        {
+            if (!rows.TryGetValue(client.Email, out var policy))
+            {
+                throw new XrayFailure("xray-revision");
+            }
+            policy.Upload = client.Upload;
+            policy.Download = client.Download;
+            policy.BlockedUntil = client.BlockedUntil;
+            policy.ExpiryTime = client.Policy.ExpiryTime;
+        }
+        core.Revision = checked(core.Revision + 1);
+    }
+
+    private static bool StorageFailure(Exception error) => error is DbUpdateException or CryptographicException
+        or JsonException or System.Data.Common.DbException or InvalidOperationException or ArgumentException or OverflowException;
 }

@@ -76,6 +76,7 @@ var chain = new X509Certificate2Collection(certificates.OfType<X509Certificate2>
 
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.None);
 builder.Services.AddSingleton<ISubscriptionSource>(publications);
+builder.Services.AddSingleton<IXraySubscriptionSource>(publications);
 builder.AddStandaloneFederation(directory, "subscriptions", settings, publications);
 builder.WebHost.ConfigureKestrel(kestrel =>
 {

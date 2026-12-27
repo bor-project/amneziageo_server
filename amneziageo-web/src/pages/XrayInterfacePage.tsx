@@ -15,6 +15,7 @@ import { useTail } from "@/components/crumbs"
 import { card, danger, field, label, primary, secondary, tool } from "@/components/styles"
 import { XrayConfigurations } from "@/components/XrayConfigurations"
 import { XrayInterfaceForm } from "@/components/XrayInterfaceFields"
+import { xrayProfile } from "@/components/xrayLinks"
 import { useText } from "@/i18n"
 import type { TextKey } from "@/i18n"
 import { holds } from "@/store/authSlice"
@@ -34,7 +35,7 @@ const changed: Record<XrayInterfacePreview["changes"][number], TextKey> = {
   binding: "xrayInterface.binding",
   name: "configs.name",
   listen: "xrayInterface.listener",
-  transport: "xrayInterface.transport",
+  transport: "xrayInterface.connection",
   reality: "xrayInterface.reality",
   publication: "xrayInterface.publication",
   management: "xrayInterface.managed",
@@ -69,14 +70,14 @@ export function XrayInterfaceRows({ find }: { find: string }) {
 
   return <section className={"mt-4 " + card}>
     <h2 className="px-4 pt-3 pb-2 text-sm font-semibold text-ink">Xray</h2>
-    <Rows name="xray-interface" items={all.filter((one) => [one.name, one.listen, one.port, one.publishedHost, one.protocol]
+    <Rows name="xray-interface" items={all.filter((one) => [one.name, one.listen, one.port, one.publishedHost, transport(one)]
       .some((value) => String(value ?? "").toLowerCase().includes(filter)))} keyOf={(one) => one.id}
       columns={[
         {
           key: "name", lead: true, caption: t("configs.name"), sort: (one) => one.name,
           cell: (one) => <Link className="font-semibold text-brand-ink hover:text-brand-lit" to={"/interfaces/xray/" + one.id}>{one.name}</Link>,
         },
-        { key: "mode", caption: t("xrayInterface.transport"), cell: (one) => transport(one) },
+        { key: "mode", caption: t("xrayInterface.connection"), cell: (one) => transport(one) },
         { key: "listen", caption: t("xrayInterface.listener"), cell: (one) => endpoint(one.listen, one.port) },
         { key: "public", caption: t("xrayInterface.publication"), cell: (one) => endpoint(one.publishedHost, one.publishedPort) },
         { key: "state", caption: t("xrayInterface.changeState"), cell: (one) => one.pendingAction ? t("xrayInterface.pending") : stateCaption(t, one.enabled) },
@@ -194,7 +195,7 @@ function InterfaceEditor({ inboundId }: { inboundId?: string }) {
     ) : <RequestProblem word={list.coreState === "missing" ? "xray.error.missing" : "xrayInterface.error.readOnly"} />)}
     {held && <>
       <Part title={t("xrayInterface.summary")}>
-        <Shown id="xray-transport" caption={t("xrayInterface.transport")} value={transport(held)} />
+        <Shown id="xray-view-transport" caption={t("xrayInterface.connection")} value={transport(held)} />
         <Shown id="xray-tag" caption={t("xrayInterface.tag")} value={held.tag} />
         <Shown id="xray-state" caption={t("xrayInterface.changeState")} value={stateCaption(t, held.enabled)} />
         <Shown id="xray-runtime" caption={t("xrayInterface.runtime")} value={t(`xray.${list.coreState ?? "unknown"}`)} />
@@ -258,7 +259,8 @@ function Profile({ one }: { one: XrayInterface }) {
     <Shown id="xray-view-public" caption={t("xrayInterface.publication")} value={endpoint(one.publishedHost, one.publishedPort)} />
     <Shown id="xray-view-clients" caption={t("configs.clients")} value={one.clients?.toString() ?? "—"} />
     {one.fields?.target && <>
-      <Shown id="xray-view-path" caption={t("xrayInterface.path")} value={one.fields.path} />
+      {(one.fields.transport || one.transport) === "xhttp" &&
+        <Shown id="xray-view-path" caption={t("xrayInterface.path")} value={one.fields.path} />}
       <Shown id="xray-view-target" caption={t("xrayInterface.target")} value={one.fields.target} />
     </>}
   </Part>
@@ -278,6 +280,7 @@ function Review({ proposal, locked, cancel, confirm }: { proposal: Proposal; loc
   }>
     <div className="space-y-2 break-words">
       <p className="font-semibold">{impact.name}</p>
+      {request.fields && <p>{xrayProfile(request.fields.protocol, request.fields.transport, request.fields.security, request.fields.flow)}</p>}
       {request.action !== "detach" && <p>{t("xrayInterface.clients", { total: impact.clients, active: impact.activeClients })}</p>}
       {impact.changes.length > 0 && <p>{impact.changes.map((item) => t(changed[item])).join(", ")}</p>}
       {impact.dependencies.fallBacks && <p>{t("xrayInterface.fallbacks")}</p>}
@@ -299,13 +302,15 @@ function stateCaption(t: ReturnType<typeof useText>, enabled: boolean | null) {
 }
 
 function transport(one: XrayInterface) {
-  return [one.protocol, one.transport, one.security].filter(Boolean).join(" + ").toUpperCase() || "—"
+  return xrayProfile(one.fields?.protocol || one.protocol, one.fields?.transport || one.transport,
+    one.fields?.security || one.security, one.fields?.flow)
 }
 
 function newFields(): XrayFields {
   const bytes = crypto.getRandomValues(new Uint8Array(8))
   const random = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
   return {
+    protocol: "vless", transport: "xhttp", security: "reality", flow: "",
     name: "", listen: "", port: 8443, host: "", path: "/", mode: "auto", target: "", serverNames: [],
     shortIds: [random], privateKey: null, publishedHost: "", publishedPort: null,
   }

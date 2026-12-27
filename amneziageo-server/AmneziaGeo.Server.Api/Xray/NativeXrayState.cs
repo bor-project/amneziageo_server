@@ -46,19 +46,18 @@ internal sealed class NativeXrayState
             }
 
             var fields = inbound.Fields;
-            var config = XrayInterfaceBuilder.Create(Guid.Empty, fields);
             var active = Clients.Where(client => client.InboundIds.Contains(inbound.Id) && NativeXrayClients.IsActive(client, now));
-            var users = active.Select(client => new { id = client.Credential, email = client.Email });
-            var settings = new { decryption = "none", clients = users };
+            var users = active.Select(client => (client.Credential, client.Email));
+            var config = XrayInterfaceBuilder.Create(Guid.Empty, fields, users);
             var stream = JsonSerializer.SerializeToNode(config.StreamSettings)!;
             var reality = stream["realitySettings"]!.AsObject();
             reality.Remove("settings");
             var item = new JsonObject
             {
                 ["tag"] = inbound.Tag,
-                ["protocol"] = "vless",
+                ["protocol"] = config.Protocol,
                 ["port"] = fields.Port,
-                ["settings"] = JsonSerializer.SerializeToNode(settings),
+                ["settings"] = JsonSerializer.SerializeToNode(config.Settings),
                 ["streamSettings"] = stream,
                 ["sniffing"] = JsonSerializer.SerializeToNode(config.Sniffing)
             };

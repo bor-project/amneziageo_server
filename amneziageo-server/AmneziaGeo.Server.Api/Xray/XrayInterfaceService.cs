@@ -99,6 +99,8 @@ internal sealed class XrayInterfaceService
             var binding = review.Binding;
             switch (operation.Action)
             {
+                case "create" when binding is not null:
+                    return new XrayInterfaceResult("recorded", null, binding.Id);
                 case "attach":
                     var adopted = Observe(operation, review.Inbound!.Inbound);
                     _db.XrayInterfaces.Add(adopted);
@@ -159,10 +161,18 @@ internal sealed class XrayInterfaceService
                 Id = operation.Id, PanelId = operation.PanelId, Tag = operation.Tag,
                 Name = fields.Name, Managed = true, CreatedHere = true
             };
-            _db.XrayInterfaces.Add(binding);
         }
 
         var handle = binding!;
+        if (_writer is IXrayInterfaceCommitter)
+        {
+            return await FinishAsync(handle, operation, false, ct).ConfigureAwait(false);
+        }
+
+        if (operation.Action == "create")
+        {
+            _db.XrayInterfaces.Add(handle);
+        }
         var payload = JsonSerializer.Serialize(operation);
         handle.PendingOperation = _protector.Protect(payload);
         handle.OperationError = null;
@@ -176,7 +186,21 @@ internal sealed class XrayInterfaceService
         bool resuming,
         CancellationToken ct)
     {
-        var result = await _writer.ApplyInterfaceAsync(operation, ct).ConfigureAwait(false);
+        var result = _writer is IXrayInterfaceCommitter local
+            ? await local.CommitInterfaceAsync(operation, Stage, ct).ConfigureAwait(false)
+            : await _writer.ApplyInterfaceAsync(operation, ct).ConfigureAwait(false);
+        if (_writer is IXrayInterfaceCommitter)
+        {
+            if (result.State == XrayChangeState.Recorded)
+            {
+                _db.Entry(binding).State = EntityState.Detached;
+                return new XrayInterfaceResult("recorded", null, binding.Id);
+            }
+            if (!resuming)
+            {
+                throw new XrayFailure(result.Code ?? "xray-rejected");
+            }
+        }
         if (result.State == XrayChangeState.Unknown || resuming && result.State == XrayChangeState.Rejected
             && result.Code is not ("xray-rejected" or "xray-port-conflict" or "xray-fallbacks" or "xray-in-use"))
         {
@@ -197,24 +221,50 @@ internal sealed class XrayInterfaceService
             throw new XrayFailure(result.Code ?? "xray-rejected");
         }
 
-        if (operation.Action == "delete")
-        {
-            _db.XrayInterfaces.Remove(binding);
-        }
-        else
-        {
-            var inbound = result.Value!;
-            binding.InboundId = inbound.Id;
-            binding.Tag = inbound.Tag;
-            binding.Name = inbound.Remark;
-            if (operation.Fields is { } fields)
-            {
-                Publication(binding, fields);
-            }
-        }
-
+        Complete(_db, binding, operation, result.Value);
         await _db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
         return new XrayInterfaceResult("recorded", null, binding.Id);
+
+        void Stage(AppDbContext db, XrayInbound? inbound)
+        {
+            var copy = (XrayInterfaceEntity)_db.Entry(binding).CurrentValues.ToObject();
+            if (operation.Action == "create" && !resuming)
+            {
+                db.XrayInterfaces.Add(copy);
+            }
+            else
+            {
+                db.XrayInterfaces.Attach(copy);
+            }
+            Complete(db, copy, operation, inbound);
+        }
+    }
+
+    private static void Complete(
+        AppDbContext db,
+        XrayInterfaceEntity binding,
+        XrayOperation operation,
+        XrayInbound? inbound)
+    {
+        if (operation.Action == "delete")
+        {
+            db.XrayInterfaces.Remove(binding);
+            return;
+        }
+        if (inbound is null)
+        {
+            throw new XrayFailure("xray-inbound-missing");
+        }
+
+        binding.PendingOperation = null;
+        binding.OperationError = null;
+        binding.InboundId = inbound.Id;
+        binding.Tag = inbound.Tag;
+        binding.Name = inbound.Remark;
+        if (operation.Fields is { } fields)
+        {
+            Publication(binding, fields);
+        }
     }
 
     private async Task<Review> ReviewAsync(XrayInterfaceRequest request, CancellationToken ct)
@@ -237,7 +287,9 @@ internal sealed class XrayInterfaceService
 
         if (request.Action is "create" or "attach")
         {
-            if (binding is not null || string.IsNullOrWhiteSpace(request.PanelId))
+            var replay = _writer is IXrayInterfaceCommitter && request.Action == "create" && request.Revision is not null
+                && binding is { Managed: true, CreatedHere: true, InboundId: not null } && binding.PanelId == request.PanelId;
+            if (binding is not null && !replay || string.IsNullOrWhiteSpace(request.PanelId))
             {
                 throw new XrayFailure("xray-identity-conflict");
             }
@@ -294,7 +346,21 @@ internal sealed class XrayInterfaceService
             {
                 fields = NativeXrayInboundOptions.Validate(fields, null);
             }
-            XrayInterfaceBuilder.CheckPort(inventory, fields.Listen, fields.Port, null);
+            if (binding is not null)
+            {
+                var existing = inventory.Inbounds.SingleOrDefault(item =>
+                    item.Inbound.Id == binding.InboundId && item.Inbound.Tag == tag && binding.Tag == tag);
+                if (existing is null)
+                {
+                    throw new XrayFailure("xray-identity-conflict");
+                }
+                var expected = NativeXrayInbounds.ForInbound(fields, existing.Inbound.Id);
+                if (!NativeXrayInbounds.Matches(existing, expected))
+                {
+                    throw new XrayFailure("xray-identity-conflict");
+                }
+            }
+            XrayInterfaceBuilder.CheckPort(inventory, fields.Listen, fields.Port, binding?.InboundId);
             changes = ["binding", "listen", "transport", "reality", "publication"];
         }
         else
@@ -363,12 +429,12 @@ internal sealed class XrayInterfaceService
         if (request.Action == "edit")
         {
             var input = request.Fields ?? throw new XrayFailure("xray-fields");
-            fields = XrayInterfaceBuilder.Validate(input, false, inbound.HasPrivateKey);
+            fields = XrayInterfaceBuilder.Validate(input, false, inbound.HasPrivateKey, inbound.Fields);
             if (_reader.OwnsInbounds)
             {
                 fields = NativeXrayInboundOptions.Validate(fields, inbound);
             }
-            var baseline = WithPublication(inbound.Fields, binding);
+            var baseline = _reader.OwnsInbounds ? inbound.Fields : WithPublication(inbound.Fields, binding);
             changes = XrayInterfaceBuilder.Changes(baseline, fields);
             addressChanged = changes.Contains("listen");
             if (!XrayInterfaceBuilder.PreservesTag(inbound, fields))
@@ -406,7 +472,8 @@ internal sealed class XrayInterfaceService
         XrayDependencies dependencies,
         string? blocked)
     {
-        var local = binding is null ? null : new { binding.Managed, binding.CreatedHere, binding.PublishedHost, binding.PublishedPort };
+        var local = binding is null || operation.Action == "create"
+            ? null : new { binding.Managed, binding.CreatedHere, binding.PublishedHost, binding.PublishedPort };
         var payload = JsonSerializer.Serialize(new { operation, local, dependencies });
         var revision = ConfigDraftStore.PayloadRevision(payload);
         var name = operation.Fields?.Name ?? inbound?.Inbound.Remark ?? binding?.Name ?? string.Empty;
@@ -417,7 +484,10 @@ internal sealed class XrayInterfaceService
     private XrayInterfaceView View(XrayInterfaceEntity? binding, XrayInterfaceSnapshot? snapshot, bool manager, bool admin)
     {
         var inbound = snapshot?.Inbound;
-        var fields = binding is not null && snapshot is not null ? WithPublication(snapshot.Fields, binding) : snapshot?.Fields;
+        var fields = !_reader.OwnsInbounds && binding is not null && snapshot is not null
+            ? WithPublication(snapshot.Fields, binding) : snapshot?.Fields;
+        var publishedHost = fields?.PublishedHost ?? binding?.PublishedHost ?? string.Empty;
+        var publishedPort = fields is null ? binding?.PublishedPort : fields.PublishedPort;
         var enabled = inbound?.Enabled;
         var name = inbound?.Remark ?? binding?.Name ?? string.Empty;
         var tag = binding?.Tag ?? inbound!.Tag;
@@ -425,11 +495,12 @@ internal sealed class XrayInterfaceService
         var editable = manager && admin && snapshot?.Editable == true;
         var pending = binding?.PendingOperation is { } value && manager ? PendingAction(value) : null;
         var stream = snapshot?.Stream ?? default;
+        var network = _reader.OwnsInbounds && fields is not null ? fields.Transport : XrayJson.String(stream, "network");
         return new XrayInterfaceView(binding?.Id ?? Guid.Empty, binding?.PanelId ?? string.Empty, binding?.InboundId ?? inbound?.Id,
-            tag, string.IsNullOrWhiteSpace(name) ? tag : name, mode, inbound?.Protocol, XrayJson.String(stream, "network"),
+            tag, string.IsNullOrWhiteSpace(name) ? tag : name, mode, inbound?.Protocol, network,
             XrayJson.String(stream, "security"), inbound?.Listen, inbound?.Port, enabled, editable && binding?.Managed == true,
-            editable, editable && binding is { Managed: true, CreatedHere: true }, binding?.PublishedHost ?? string.Empty,
-            binding?.PublishedPort, manager ? snapshot?.Revision : null, manager ? fields : null, manager && snapshot?.HasPrivateKey == true,
+            editable, editable && binding is { Managed: true, CreatedHere: true }, publishedHost,
+            publishedPort, manager ? snapshot?.Revision : null, manager ? fields : null, manager && snapshot?.HasPrivateKey == true,
             snapshot?.ClientCount, pending, manager ? binding?.OperationError : null);
     }
 

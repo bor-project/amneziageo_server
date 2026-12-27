@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AmneziaGeo.Server.Subscriptions;
 
 namespace AmneziaGeo.Server.Api.Xray;
 
@@ -6,6 +7,7 @@ internal static class NativeXrayInboundOptions
 {
     internal static XrayInterfaceFields Validate(XrayInterfaceFields fields, XrayInterfaceSnapshot? current)
     {
+        XrayInterfaceBuilder.ValidateProtocol(fields);
         if (fields.PublishedHost.Length == 0)
         {
             throw new XrayFailure("xray-host");

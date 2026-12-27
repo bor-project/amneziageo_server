@@ -1,11 +1,11 @@
 using System.Buffers.Text;
 using System.Text.Json;
 
-namespace AmneziaGeo.Server.Api.Xray;
+namespace AmneziaGeo.Server.Subscriptions;
 
-internal static class XrayHttpOptions
+public static class XrayHttpOptions
 {
-    internal static bool Valid(JsonElement options, string mode, bool server = false)
+    public static bool Valid(JsonElement options, string mode, bool server = false)
     {
         if (!Object(options, (name, value) => server && name is ("serverMaxHeaderBytes" or "scMaxBufferedPosts")
                 ? Integer(value)
@@ -24,7 +24,7 @@ internal static class XrayHttpOptions
         return mode == "packet-up" || !packetOnly;
     }
 
-    internal static bool Public(string name, JsonElement value) => name switch
+    public static bool Public(string name, JsonElement value) => name switch
     {
         "noGRPCHeader" or "noSSEHeader" or "xPaddingObfsMode" => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
         "xPaddingBytes" or "sessionIDLength" or "uplinkChunkSize" or "scMaxEachPostBytes"
@@ -120,7 +120,7 @@ internal static class XrayHttpOptions
         _ => false
     };
 
-    internal static bool Object(JsonElement value, Func<string, JsonElement, bool> allowed)
+    public static bool Object(JsonElement value, Func<string, JsonElement, bool> allowed)
     {
         if (value.ValueKind != JsonValueKind.Object)
         {

@@ -51,12 +51,17 @@ public sealed class FederationSubscriptionDeliveryTests
         var xray = version == FederationReplicaSync.XrayVersion;
         var memberId = Guid.NewGuid();
         var credential = Guid.NewGuid();
-        var link = $"vless://{credential:D}@vpn.example:443?type=xhttp&security=reality&path=%2Fprivate&sid=abc123";
+        var publicKey = new string('A', 43);
+        var link = $"vless://{credential:D}@vpn.example:443?type=xhttp&security=reality&path=%2Fprivate&sid=abc123&sni=front.example&pbk={publicKey}";
+        var additional = SubscriptionPublicationsTests.AllProtocols();
+        var profiles = new XraySubscriptionMember(memberId, "Xray", [link, .. additional.Links]);
+        var expectedLinks = string.Join('\n', profiles.Links);
+        var expires = now.AddMinutes(1);
         var original = new SubscriptionPublication
         {
             Id = "Family_f1", Version = 1, Configs = group ? [first, second] : [first],
             Format = xray ? SubscriptionPublication.CurrentFormat : SubscriptionPublication.LegacyFormat,
-            Xray = xray ? [new XraySubscriptionMember(memberId, "Xray", [link], now.AddMinutes(1))] : null,
+            Xray = xray ? [profiles with { ExpiresAt = expires }] : null,
             Order = xray ? [$"xray-{memberId:D}", "81", "22"] : null,
         };
         var view = StandaloneFederationSource.Document(Hash, original, publicOnly)!;
@@ -121,7 +126,13 @@ public sealed class FederationSubscriptionDeliveryTests
                 Assert.Equal(original.Order, projection.Order);
                 var xrayProfile = Assert.Single(projection.Xray!);
                 Assert.Equal(memberId, xrayProfile.Id);
-                Assert.Equal(new FederationXrayAddress("vpn.example", 443, "xhttp", "reality"), Assert.Single(xrayProfile.Addresses));
+                var endpointAddress = new FederationXrayAddress("vpn.example", 443, "xhttp", "reality");
+                Assert.Contains(endpointAddress, xrayProfile.Addresses);
+                var hosts = xrayProfile.Addresses.Select(item => item.Host).Order().ToArray();
+                Assert.Equal(["first.example", "second.example", "third.example", "vpn.example"], hosts);
+                Assert.DoesNotContain("vmess://", answer.Body);
+                Assert.DoesNotContain("trojan://", answer.Body);
+                Assert.DoesNotContain(publicKey, answer.Body);
                 Assert.DoesNotContain(credential.ToString("D"), answer.Body, StringComparison.OrdinalIgnoreCase);
                 Assert.DoesNotContain("private", answer.Body, StringComparison.OrdinalIgnoreCase);
                 Assert.DoesNotContain("abc123", answer.Body, StringComparison.Ordinal);
@@ -132,9 +143,11 @@ public sealed class FederationSubscriptionDeliveryTests
             else
             {
                 Assert.Equal(200, native.Status);
-                Assert.Equal(link, Encoding.UTF8.GetString(Convert.FromBase64String(native.Body)));
+                var data = Convert.FromBase64String(native.Body);
+                var decoded = Encoding.UTF8.GetString(data);
+                Assert.Equal(expectedLinks, decoded);
                 var plain = await ReadAsync(false, format: "xray-plain").ConfigureAwait(false);
-                Assert.Equal(link, plain.Body);
+                Assert.Equal(expectedLinks, plain.Body);
                 var mixed = await ReadAsync(false, format: "mixed").ConfigureAwait(false);
                 using var manifest = JsonDocument.Parse(mixed.Body);
                 var items = manifest.RootElement.GetProperty("items").EnumerateArray().ToArray();
@@ -143,7 +156,31 @@ public sealed class FederationSubscriptionDeliveryTests
                 Assert.DoesNotContain(credential.ToString("D"), mixed.Body, StringComparison.OrdinalIgnoreCase);
             }
 
+            foreach (var format in new[] { "xray-json", "mihomo", "clash" })
+            {
+                var collection = await ReadAsync(false, format: format).ConfigureAwait(false);
+                var direct = await ReadAsync(false, format: format, xrayId: memberId).ConfigureAwait(false);
+                var status = publicOnly ? 404 : 200;
+                Assert.Equal(status, collection.Status);
+                Assert.Equal(status, direct.Status);
+                Assert.Equal(collection.Body, direct.Body);
+                if (!publicOnly)
+                {
+                    Assert.Contains("vpn.example", collection.Body);
+                    Assert.Contains("second.example", collection.Body);
+                    Assert.Contains("third.example", collection.Body);
+                    var conditional = await ReadAsync(false, format: format, cached: collection.Revision).ConfigureAwait(false);
+                    Assert.Equal(304, conditional.Status);
+                    Assert.Empty(conditional.Body);
+                    var cachedMember = await ReadAsync(false, format: format, xrayId: memberId, cached: direct.Revision)
+                        .ConfigureAwait(false);
+                    Assert.Equal(304, cachedMember.Status);
+                    Assert.Empty(cachedMember.Body);
+                }
+            }
             clock.Now = now.AddMinutes(1);
+            var stale = await ReadAsync(false, format: "xray-json", cached: "*").ConfigureAwait(false);
+            Assert.Equal(404, stale.Status);
             Assert.Equal(404, (await ReadAsync(false, format: "xray").ConfigureAwait(false)).Status);
             if (publicOnly)
             {
@@ -253,12 +290,17 @@ public sealed class FederationSubscriptionDeliveryTests
             bool partial,
             long? id = null,
             string? format = null,
-            Guid? xrayId = null)
+            Guid? xrayId = null,
+            string? cached = null)
         {
             using var output = new MemoryStream();
             var http = new DefaultHttpContext { RequestServices = services };
             http.Request.Scheme = "https";
-            http.Request.Method = "GET";
+            http.Request.Method = cached is null ? "GET" : "HEAD";
+            if (cached is not null)
+            {
+                http.Request.Headers.IfNoneMatch = cached;
+            }
             http.Request.Path = "/api/federation/subscriptions/" + Token;
             if (format is not null)
             {
@@ -269,6 +311,17 @@ public sealed class FederationSubscriptionDeliveryTests
             {
                 await FederationReplicaDelivery.WritePublicAsync(http, Token, store, protection, settings,
                     clock, "subscriptions", ct, id, xrayId).ConfigureAwait(false);
+            }
+            else if (xrayId is not null)
+            {
+                await FederationReplicaDelivery.WriteXrayConfigAsync(http, Token, xrayId, store, protection, settings,
+                    clock, "subscriptions", ct).ConfigureAwait(false);
+            }
+            else if (cached is not null)
+            {
+                var scopeFactory = services.GetRequiredService<IServiceScopeFactory>();
+                await FederationReplicaDelivery.WatchSubscriptionAsync(http, Token, scopeFactory, changes, () => settings)
+                    .ConfigureAwait(false);
             }
             else if (id is null)
             {

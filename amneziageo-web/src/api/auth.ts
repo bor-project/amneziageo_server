@@ -49,6 +49,7 @@ const complaints: Record<string, TextKey> = {
   "xray-port": "xrayInterface.error.port",
   "xray-path": "xrayInterface.error.path",
   "xray-mode": "xrayInterface.error.mode",
+  "xray-protocol": "xrayInterface.error.protocol",
   "xray-target": "xrayInterface.error.target",
   "xray-server-names": "xrayInterface.error.serverNames",
   "xray-short-ids": "xrayInterface.error.shortIds",

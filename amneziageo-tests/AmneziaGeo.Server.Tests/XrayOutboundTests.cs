@@ -8,6 +8,7 @@ using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Host;
 using AmneziaGeo.Server.Routing.Outbound;
 using AmneziaGeo.Server.Routing.Probe;
+using AmneziaGeo.Server.Subscriptions;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AmneziaGeo.Server.Tests;
@@ -99,6 +100,133 @@ public sealed class XrayOutboundTests
         Assert.False(Assert.Single(outbounds, item => item.Id == added.Id).XrayAllowed);
         var serialized = JsonSerializer.Serialize(OutboundAnswers.Outbound(loaded, null, true));
         Assert.DoesNotContain("rotated-protected-link", serialized, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ATrojanTicketCoversTheOriginalEscapesWithoutEnteringTheCoreConfig()
+    {
+        var id = Guid.NewGuid();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var privateKey = key.ExportPkcs8PrivateKey();
+        var publicKey = key.ExportSubjectPublicKeyInfo();
+        var identity = new FederationSigningIdentity(id, privateKey);
+        var peer = new FederationCredentials("fixture", publicKey);
+        var signer = new FederationSignatures(NullLogger<FederationSignatures>.Instance);
+        var raw = Trojan("case+A%2b%40%26ag-hello%3Ddemo") + "#test";
+        var fingerprint = XrayHelloLinks.Fingerprint(raw);
+        var signingKey = FederationSignatures.PublicKey(identity);
+        var node = Guid.NewGuid();
+        var profile = Guid.NewGuid();
+        var ticket = new XrayHelloTicket(XrayHelloLinks.Purpose, "https://issuer.example.test/api/xray/hello",
+            signingKey, node, profile, fingerprint, "subscription", "credential");
+        var signed = XrayHelloLinks.Append(raw, identity, ticket);
+        var verified = OutboundEndpoints.VerifyExport(signed, id, peer, signer);
+        Assert.True(verified);
+        var edited = signed.Replace("case+", "case%2B", StringComparison.Ordinal);
+        var invalid = OutboundEndpoints.VerifyExport(edited, id, peer, signer);
+        Assert.False(invalid);
+        var (original, metadata) = XrayHelloLinks.Split(signed);
+        Assert.Equal(raw, original);
+        Assert.NotEmpty(metadata);
+        var imported = XrayOutboundProfile.Read(signed);
+        Assert.NotNull(imported);
+        var connection = Connection();
+        var document = XrayOutboundProfile.Build(connection, imported);
+        Assert.DoesNotContain(metadata, document);
+        var password = imported.Outbound["settings"]!["password"]!.GetValue<string>();
+        Assert.Equal("case+A+@&ag-hello=demo", password);
+        var duplicate = signed.Replace("&ag-hello=", "&ag-hello=AAAA&ag-hello=", StringComparison.Ordinal);
+        var rejected = XrayOutboundProfile.Read(duplicate);
+        Assert.Null(rejected);
+        var malformed = signed.Replace("&ag-hello=", "&ag-hello=%", StringComparison.Ordinal);
+        var refused = XrayOutboundProfile.Read(malformed);
+        Assert.Null(refused);
+    }
+
+    [Theory]
+    [InlineData("nonUuid+Pass:Pa55", "nonUuid+Pass:Pa55")]
+    [InlineData("ABCD0123-4567-89AB-CDEF-1234567890AB", "ABCD0123-4567-89AB-CDEF-1234567890AB")]
+    [InlineData("P%40%23%2B%2F%3D%3F%3A%26%25%2540", "P@#+/=?:&%%40")]
+    [InlineData("%D0%9F%D0%B0%D1%80%D0%BE%D0%BB%D1%8C%20%F0%9F%94%91", "Пароль 🔑")]
+    [InlineData("x%22%2C%22port%22%3A1%2C%22a%22%3A%22b", "x\",\"port\":1,\"a\":\"b")]
+    public void ImportsExternalTrojanPasswordsWithoutNormalizingOrExposingThem(string encoded, string expected)
+    {
+        var link = Trojan(encoded);
+        var address = XrayProfileLink.Address(link);
+        Assert.NotNull(address);
+        Assert.Equal(link, address.OriginalString);
+        var shared = XrayProfileExport.Parse(address);
+        Assert.NotNull(shared);
+        var profile = XrayOutboundProfile.Read(link);
+        Assert.NotNull(profile);
+        var summary = profile.ToString();
+        var proxySummary = shared.ToString();
+        Assert.DoesNotContain(expected, summary);
+        Assert.DoesNotContain(encoded, summary);
+        Assert.DoesNotContain(expected, proxySummary);
+        var endpoint = FederationXrayAddress.FromLink(link);
+        var projection = new FederationXrayAddress("vpn.example.test", 443, "tcp", "reality");
+        Assert.Equal(projection, endpoint);
+        var connection = Connection();
+        var body = XrayOutboundProfile.Build(connection, profile);
+        using var document = JsonDocument.Parse(body);
+        var outgoing = document.RootElement.GetProperty("outbounds").EnumerateArray();
+        var outbound = Assert.Single(outgoing);
+        var protocol = outbound.GetProperty("protocol").GetString();
+        var settings = outbound.GetProperty("settings");
+        var password = settings.GetProperty("password").GetString();
+        var port = settings.GetProperty("port").GetInt32();
+        var hasId = settings.TryGetProperty("id", out _);
+        var extra = settings.TryGetProperty("a", out _);
+        Assert.Equal("trojan", protocol);
+        Assert.Equal(expected, password);
+        Assert.Equal(443, port);
+        Assert.False(hasId);
+        Assert.False(extra);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("%20")]
+    [InlineData("x%")]
+    [InlineData("x%F")]
+    [InlineData("x%gg")]
+    [InlineData("x%00")]
+    [InlineData("%0D%0AHost%3Abad")]
+    [InlineData("x%7F")]
+    [InlineData("x%C2%85")]
+    [InlineData("x%E2%80%A8")]
+    [InlineData("x%C3%28")]
+    [InlineData("x%C0%AF")]
+    [InlineData("x@bad.example")]
+    [InlineData("x/bad.example")]
+    [InlineData("x\\bad.example")]
+    public void RejectsMalformedOrAmbiguousTrojanCredentials(string encoded)
+    {
+        var link = Trojan(encoded);
+        var address = XrayProfileLink.Address(link);
+        var profile = XrayOutboundProfile.Read(link);
+        Assert.Null(address);
+        Assert.Null(profile);
+    }
+
+    [Fact]
+    public void NonUuidCredentialsRemainRestrictedToTrojan()
+    {
+        var link = Trojan("not-an-id");
+        var vless = link.Replace("trojan://", "vless://", StringComparison.Ordinal);
+        var profile = XrayOutboundProfile.Read(vless);
+        Assert.Null(profile);
+        var vmess = link.Replace("trojan://", "vmess://", StringComparison.Ordinal);
+        var uri = new Uri(vmess);
+        var decoded = XrayProfileExport.Parse(uri);
+        Assert.Null(decoded);
+    }
+
+    private static string Trojan(string encoded)
+    {
+        var key = new string('A', 43);
+        return $"trojan://{encoded}@vpn.example.test:443?type=tcp&security=reality&sni=front.example.test&pbk={key}&sid=01";
     }
 
     [Fact]

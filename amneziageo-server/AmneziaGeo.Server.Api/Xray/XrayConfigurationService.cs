@@ -119,7 +119,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             var inventory = await _interfaces.ReadInterfacesAsync(false, ct).ConfigureAwait(false);
             CheckPanel(client.PanelId, inventory);
             var secret = ReadCredential(client);
-            var member = inventory.Inbounds.Where(row => row.Inbound.Local && row.Inbound.Protocol == "vless")
+            var member = inventory.Inbounds.Where(row => row.Inbound.Local && XrayInterfaceBuilder.SupportsProtocol(row.Inbound.Protocol))
                 .Select(row => XrayClientState.Member(row, client.ProviderEmail))
                 .FirstOrDefault(candidate => HasCredential(candidate, secret));
             if (member.ValueKind == JsonValueKind.Undefined)
@@ -200,6 +200,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             var inventory = await _interfaces.ReadInterfacesAsync(false, ct).ConfigureAwait(false);
             var row = EnsureCurrent(binding, inventory);
             var account = await _db.XrayClients.FindAsync([owner], ct).ConfigureAwait(false);
+            var newAccount = account is null;
             if (account is not null)
             {
                 if (account.PanelId != binding.PanelId || creatingClient && (account.Name != name
@@ -227,6 +228,57 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
                 var email = "ag-" + id.ToString("N");
                 var subscription = SubscriptionId(request.SubscriptionId, create: true);
                 account = Account(id, binding.PanelId, email, name, subscription, secret);
+            }
+
+            if (_clients is IXrayClientCommitter local)
+            {
+                var existing = await FindBindingAsync(account, interfaceId, id, ct).ConfigureAwait(false);
+                var entry = existing ?? new XrayConfigurationEntity
+                {
+                    Id = id, ClientId = account.Id, Client = account, InterfaceId = interfaceId
+                };
+                var command = ClientOperation(entry, binding, row.Inbound.Id, attachExisting: !creatingClient);
+                if (entry.Ready)
+                {
+                    var member = XrayClientState.Member(row, account.ProviderEmail);
+                    if (HasCredential(member, command.Credential))
+                    {
+                        return true;
+                    }
+                }
+
+                var result = await local.CommitBindingAsync(command, true, Stage, ct).ConfigureAwait(false);
+                EnsureRecorded(result);
+                if (existing is not null)
+                {
+                    _db.Entry(existing).State = EntityState.Detached;
+                }
+                return true;
+
+                void Stage(AppDbContext db)
+                {
+                    if (newAccount)
+                    {
+                        db.XrayClients.Add(account);
+                    }
+                    var copy = new XrayConfigurationEntity
+                    {
+                        Id = entry.Id, ClientId = entry.ClientId, InterfaceId = entry.InterfaceId
+                    };
+                    if (existing is null)
+                    {
+                        db.XrayConfigurations.Add(copy);
+                    }
+                    else
+                    {
+                        db.XrayConfigurations.Attach(copy);
+                    }
+                    copy.Ready = true;
+                }
+            }
+
+            if (newAccount)
+            {
                 _db.XrayClients.Add(account);
             }
 
@@ -376,6 +428,19 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             {
                 RequireManaged(binding);
                 var operation = ClientOperation(configuration, binding, binding.InboundId!.Value, attachExisting: false);
+                if (_clients is IXrayClientCommitter local)
+                {
+                    var removed = await local.CommitBindingAsync(operation, false, Stage, ct).ConfigureAwait(false);
+                    EnsureRecorded(removed);
+                    _db.Entry(configuration).State = EntityState.Detached;
+                    return;
+
+                    void Stage(AppDbContext db)
+                    {
+                        var copy = (XrayConfigurationEntity)_db.Entry(configuration).CurrentValues.ToObject();
+                        db.XrayConfigurations.Remove(copy);
+                    }
+                }
                 var result = await _clients.DetachVlessClientAsync(operation, ct).ConfigureAwait(false);
                 EnsureRecorded(result);
             }
@@ -536,7 +601,8 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
                 }
             }
 
-            var variants = XrayPublication.Build(binding, row, hosts, panelHost, config.Client.Name, secret, subscription, allowDirect);
+            var variants = XrayPublication.Build(binding, row, hosts, panelHost, config.Client.Name, secret,
+                subscription, allowDirect, _interfaces.OwnsInbounds);
             if (variants.Length > 0)
             {
                 var expiresAt = policy.ExpiryTime is > 0 and <= 253402300799999
@@ -583,12 +649,11 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         return row;
     }
 
-    private async Task<XrayConfigurationEntity> FindOrCreateBindingAsync(
+    private async Task<XrayConfigurationEntity?> FindBindingAsync(
         XrayClientEntity client,
         Guid interfaceId,
         Guid id,
-        CancellationToken ct,
-        bool ready = false)
+        CancellationToken ct)
     {
         var requested = await _db.XrayConfigurations.FindAsync([id], ct).ConfigureAwait(false);
         if (requested is not null && (requested.InterfaceId != interfaceId || requested.ClientId != client.Id))
@@ -601,6 +666,20 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         if (existing is not null)
         {
             existing.Client = client;
+        }
+        return existing;
+    }
+
+    private async Task<XrayConfigurationEntity> FindOrCreateBindingAsync(
+        XrayClientEntity client,
+        Guid interfaceId,
+        Guid id,
+        CancellationToken ct,
+        bool ready = false)
+    {
+        var existing = await FindBindingAsync(client, interfaceId, id, ct).ConfigureAwait(false);
+        if (existing is not null)
+        {
             return existing;
         }
 

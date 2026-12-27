@@ -98,11 +98,29 @@ internal static class XrayHelloLinks
             throw new XrayFailure("xray-advanced");
         }
 
+        if (link.StartsWith("vmess://", StringComparison.Ordinal))
+        {
+            return XrayProfileLink.WithHello(link, encoded) ?? throw new XrayFailure("xray-advanced");
+        }
         return QueryHelpers.AddQueryString(link, Parameter, encoded);
     }
 
     internal static (string Link, string? Ticket) Split(string link)
     {
+        if (link.StartsWith("vmess://", StringComparison.Ordinal))
+        {
+            var address = XrayProfileLink.Address(link);
+            if (address is not null)
+            {
+                var values = QueryHelpers.ParseQuery(address.Query);
+                if (values.TryGetValue(Parameter, out var ticket) && ticket.Count == 1
+                    && XrayProfileLink.WithHello(link, null) is { } unsigned)
+                {
+                    return (unsigned, ticket.ToString());
+                }
+            }
+            return (link, null);
+        }
         var fragment = link.IndexOf('#', StringComparison.Ordinal);
         var bare = fragment < 0 ? link : link[..fragment];
         var query = bare.IndexOf('?', StringComparison.Ordinal);

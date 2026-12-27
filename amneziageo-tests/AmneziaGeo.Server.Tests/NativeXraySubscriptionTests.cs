@@ -198,6 +198,26 @@ public sealed class NativeXraySubscriptionTests
         }
         var cached = await GetAsync("?format=xray-plain", "phone", "GET", plain.Tag).ConfigureAwait(false);
         Assert.Equal(304, cached.Code);
+        foreach (var format in new[] { "xray-json", "mihomo", "clash" })
+        {
+            var query = "?format=" + format;
+            foreach (var path in new[] { query, member + query })
+            {
+                var approved = await GetAsync(path, "phone").ConfigureAwait(false);
+                Assert.Equal(200, approved.Code);
+                Assert.Contains("zulu.example.org", approved.Body);
+                Assert.DoesNotContain("direct.example.org", approved.Body);
+                var current = await GetAsync(path, "phone", "HEAD", approved.Tag).ConfigureAwait(false);
+                Assert.Equal(304, current.Code);
+                Assert.Empty(current.Body);
+                var absent = await GetAsync(path, null).ConfigureAwait(false);
+                Assert.Equal(404, absent.Code);
+                var other = await GetAsync(path, "tablet", "HEAD", approved.Tag).ConfigureAwait(false);
+                Assert.Equal(404, other.Code);
+                Assert.Empty(other.Tag);
+                Assert.Empty(other.Body);
+            }
+        }
         var replica = await service.ReadXrayAsync(subscription, ct).ConfigureAwait(false);
         Assert.NotNull(replica);
         Assert.Empty(replica.Members);

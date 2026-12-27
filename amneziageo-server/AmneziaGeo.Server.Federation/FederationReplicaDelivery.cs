@@ -26,7 +26,7 @@ internal static class FederationReplicaDelivery
             var settings = subscriptions(http);
             return WriteConfigAsync(http, token, memberId, store, protection, settings, time, ct, "subscriptions");
         });
-        group.MapGet("/subscriptions/{token}/xray-{memberId:guid}", (HttpContext http, string token, Guid memberId,
+        group.MapMethods("/subscriptions/{token}/xray-{memberId:guid}", [HttpMethods.Get, HttpMethods.Head], (HttpContext http, string token, Guid memberId,
             FederationStore store, FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
         {
             var settings = subscriptions(http);
@@ -41,7 +41,7 @@ internal static class FederationReplicaDelivery
 
         if (configs)
         {
-            group.MapGet("/xray/configs/{token}", (HttpContext http, string token,
+            group.MapMethods("/xray/configs/{token}", [HttpMethods.Get, HttpMethods.Head], (HttpContext http, string token,
                 FederationStore store, FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
             {
                 var settings = subscriptions(http) with { IsEnabled = true, Domains = [] };
@@ -54,19 +54,21 @@ internal static class FederationReplicaDelivery
         HttpContext context, string token, FederationStore store, FederationReplicaProtection protection,
         SubscriptionSettings settings, TimeProvider time, CancellationToken ct)
     {
-        var document = await ReadAsync(context, token, store, protection, settings, time, "subscriptions", ct).ConfigureAwait(false);
+        var head = HttpMethods.IsHead(context.Request.Method);
+        var document = await ReadAsync(context, token, store, protection, settings, time, "subscriptions", ct, watch: head)
+            .ConfigureAwait(false);
         var format = context.Request.Query["format"].ToString();
         var now = time.GetUtcNow();
         var path = context.Request.PathBase.Add(context.Request.Path).ToUriComponent();
-        var body = Body(document, format, path, now);
-        if (body is null)
+        var result = Render(document, format, path, now);
+        if (result.Body is not { } body)
         {
-            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            context.Response.StatusCode = result.Status;
             return;
         }
 
         var delivery = settings with { Title = string.Empty };
-        if (format is "mixed" or "xray" or "xray-plain")
+        if (SubscriptionAnswer.IsSetFormat(format))
         {
             await SubscriptionAnswer.WriteSetBodyAsync(context, body, delivery, format).ConfigureAwait(false);
             return;
@@ -75,14 +77,29 @@ internal static class FederationReplicaDelivery
         await SubscriptionAnswer.WriteNativeFeedAsync(context, body, delivery).ConfigureAwait(false);
     }
 
-    internal static Task WatchSubscriptionAsync(
+    internal static async Task WatchSubscriptionAsync(
         HttpContext context,
         string token,
         IServiceScopeFactory scopes,
         LinkedProfileChanges changes,
         Func<SubscriptionSettings> current)
     {
-        return changes.Subscriptions.WatchAsync(context, ReadRevisionAsync);
+        var requested = context.Request.Query["format"].ToString();
+        if (SubscriptionAnswer.IsSetFormat(requested)
+            && (requested != "mixed" || context.Request.Headers.IfNoneMatch.Count == 0))
+        {
+            using var scope = scopes.CreateScope();
+            var services = scope.ServiceProvider;
+            var store = services.GetRequiredService<FederationStore>();
+            var protection = services.GetRequiredService<FederationReplicaProtection>();
+            var time = services.GetRequiredService<TimeProvider>();
+            var settings = current();
+            await WriteSubscriptionAsync(context, token, store, protection, settings, time, context.RequestAborted)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        await changes.Subscriptions.WatchAsync(context, ReadRevisionAsync).ConfigureAwait(false);
 
         async Task<string?> ReadRevisionAsync(CancellationToken ct)
         {
@@ -103,8 +120,9 @@ internal static class FederationReplicaDelivery
 
             var format = context.Request.Query["format"].ToString();
             var path = context.Request.PathBase.Add(context.Request.Path).ToUriComponent();
-            var body = Body(document, format, path, time.GetUtcNow());
-            return body is null ? null : SubscriptionAnswer.Revision(body);
+            var now = time.GetUtcNow();
+            var result = Render(document, format, path, now);
+            return result.Body is null ? null : SubscriptionAnswer.Revision(result.Body);
         }
     }
 
@@ -196,7 +214,8 @@ internal static class FederationReplicaDelivery
         string role,
         CancellationToken ct)
     {
-        var document = await ReadAsync(context, token, store, protection, settings, time, role, ct).ConfigureAwait(false);
+        var head = HttpMethods.IsHead(context.Request.Method);
+        var document = await ReadAsync(context, token, store, protection, settings, time, role, ct, watch: head).ConfigureAwait(false);
         var now = time.GetUtcNow();
         var eligible = document?.Xray?.Where(profile => profile.Active(now) && (memberId is null || profile.Id == memberId))
             .ToArray();
@@ -206,24 +225,27 @@ internal static class FederationReplicaDelivery
             return;
         }
 
-        var body = string.Join('\n', profile.Links);
-        await SubscriptionAnswer.WriteConfigLinkAsync(context, body, includeRevision: true).ConfigureAwait(false);
+        await SubscriptionAnswer.WriteXrayMemberAsync(context, profile.Links).ConfigureAwait(false);
     }
 
-    private static string? Body(FederationReplicaDocument? document, string format, string path, DateTimeOffset now)
+    private static (string? Body, int Status) Render(
+        FederationReplicaDocument? document,
+        string format,
+        string path,
+        DateTimeOffset now)
     {
         if (document is null)
         {
-            return null;
+            return (null, StatusCodes.Status404NotFound);
         }
 
-        if (format is not ("mixed" or "xray" or "xray-plain"))
+        if (!SubscriptionAnswer.IsSetFormat(format))
         {
-            return document.Body;
+            return (document.Body, document.Body is null ? StatusCodes.Status404NotFound : StatusCodes.Status200OK);
         }
 
         var set = FederationXrayReplica.Set(document, now);
-        return SubscriptionAnswer.SetBody(set, format, path);
+        return SubscriptionAnswer.RenderSet(set, format, path);
     }
 
     private static async Task<FederationReplicaDocument?> ReadAsync(

@@ -13,7 +13,8 @@ from the same address.
 | `POST /api/subscription/open` | `access:write` |
 | `GET /<path>/<subscription>` | none, the name of the subscription is the secret |
 | `POST`, `DELETE /<path>/<subscription>/hold` | none, the device names itself in `X-Hwid`, see [devices.md](devices.md) |
-| `GET /<path>/<subscription>/<number>` | none, the name of the subscription is the secret: the file of one configuration of the subscription alone, in plain text, the way the hello names it in `configs`, see [services.md](services.md) |
+| `GET /<path>/<subscription>/<number>` | none, the subscription ID grants access to one AmneziaWG configuration, see [services.md](services.md) |
+| `GET /<path>/<subscription>/xray-<UUID>` | the subscription ID and any required device header grant access to one Xray binding, see [subscription formats](#subscription-formats) |
 
 The subscription of a client is written out only to a caller that holds `clients:write`, the same as its
 private key: whoever reads a subscription takes the private keys of its clients.
@@ -44,6 +45,9 @@ request arrived on. Behind a reverse proxy that host is the inner one until the 
 `Web:Proxies`, see [serving.md](serving.md).
 
 ## What a subscription answers
+
+The URL without a format selects the AmneziaWG view. For Xray links, JSON, YAML and the mixed
+index, use the [subscription formats](#subscription-formats) below.
 
 `GET /<path>/<subscription>` answers 404 when no client carries the subscription. Otherwise the body is base64
 of one `vpn://` link a line: one per client that is on, holds a private key and belongs to an interface that
@@ -157,27 +161,59 @@ reachable by those clients. Use `0.0.0.0` for all IPv4 addresses or `::` for bot
 
 ### Subscription formats
 
-Use the same subscription ID on the AmneziaWG and Xray accounts to form one set. In the Xray account,
-the panel offers both the VLESS subscription URL and the mixed subscription URL.
+Use the same subscription ID on the AmneziaWG and Xray accounts to form one set. Select the format
+in the Xray account or replace the value of `format` in the URL. The examples use the default path.
+Each Xray account can have several [local inbounds](xray-migration.md). Each binding contributes
+the addresses available to that account, in publication order.
 
 | Request | Response |
 |---|---|
 | `GET /sub/<id>` | Existing AmneziaWG feed or browser page |
-| `GET /sub/<id>?format=xray` | Base64-encoded VLESS links for Happ and other Xray clients |
-| `GET /sub/<id>?format=xray-plain` | One VLESS link per line in UTF-8 |
+| `GET /sub/<id>?format=xray` | Base64 of the UTF-8 list of Xray links |
+| `GET /sub/<id>?format=xray-plain` | One `vless://`, `trojan://` or VMess v2 `vmess://` link per line |
+| `GET /sub/<id>?format=xray-json` | JSON array of Xray profiles. Each has `remarks` and an `outbounds` array with one outbound tagged `proxy` |
+| `GET /sub/<id>?format=mihomo` | YAML with `proxies`, an `AmneziaGeo` selection group and a `MATCH` rule for that group |
+| `GET /sub/<id>?format=clash` | The same YAML for Clash Meta / Mihomo |
 | `GET /sub/<id>?format=mixed` | Versioned JSON index with ordered `awg` and `xray` items |
 | `HEAD /sub/<id>?format=mixed` with `If-None-Match` | Waits for an authenticated index revision to change |
 
 Mixed index entries have `id`, `name`, `protocol`, `revision` and a same-origin download `url`.
 Resolve each URL against the subscription origin. AWG keeps its numeric member ID. Xray has one
-`xray-<UUID>` per inbound binding and the file lists its VLESS Host variants in order. Rename and
-reorder operations preserve member IDs. An expired or revoked file is unavailable even if a browser
-or app retained its URL. Restarting a request with an unchanged ETag returns 304.
+`xray-<UUID>` per inbound binding. Rename and reorder operations preserve member IDs. A request to
+`/sub/<id>/xray-<UUID>` returns that binding's links in plain text. Append `?format=xray`,
+`?format=xray-json`, `?format=mihomo` or `?format=clash` to select a different representation.
+An expired or revoked file is unavailable even if an app retained its URL.
 
-AmneziaGeo builds the VLESS links from its [local Xray settings](xray-migration.md).
-Use the standard Xray subscription URL in Happ. The mixed index, raw links and Base64 feed are
-different formats. An application expecting Clash/Mihomo or Xray JSON needs a compatible feed.
-Server-only options such as the REALITY private key, sniffing and socket settings stay on the server.
+The Xray views use the same credentials and [published settings](xray-migration.md#check-the-settings-after-an-edit).
+The REALITY private key, listener settings, sniffing and server socket options stay on the server.
+The JSON and YAML exports convert each distinct link once. Choose a format the receiving application
+can read and check the protocol and transport it implements.
+
+#### Conversion limits
+
+The JSON and YAML exporters accept REALITY over TCP or XHTTP. Vision requires VLESS over TCP.
+The [link requirements](outbounds.md#xray-directions) also apply to these conversions.
+Both exporters reject unknown or repeated link parameters.
+The JSON array supplies outbound profiles. The receiving application supplies its own local listeners.
+
+The YAML exporter has additional limits.
+
+- TCP is available for VLESS, VMess and Trojan. Leave the XHTTP path, mode and host empty on TCP.
+  XHTTP is available for VLESS only.
+- An explicit XHTTP ALPN list must include `h2` and may also contain `http/1.1`. The REALITY
+  spider path must be empty or `/`.
+- For XHTTP, a session ID in the path requires the sequence number in the path. The exporter
+  accepts headers, selected padding and upload settings, and XMUX. It rejects `noSSEHeader`,
+  `scStreamUpServerSecs`, reversed ranges and simultaneous nonzero XMUX limits for
+  `maxConnections` and `maxConcurrency`.
+- A separate download channel can use its own address, port and security. Its XHTTP settings
+  can override the host, path, headers and XMUX. Use the same mode as the upload, `auto` or
+  an empty mode. The `stream-one` mode uses one channel.
+
+If any selected variant cannot be converted, the server returns **HTTP 406** for the whole request.
+Request the affected binding separately to check its settings, or use `?format=xray-plain` to read
+the original links. An Xray view with no eligible members returns HTTP 404. If its source is
+temporarily unavailable, the server returns HTTP 503.
 
 ### Device and address limits
 
@@ -190,7 +226,7 @@ Treat the URL as a secret even when this option is enabled.
 
 A request without a device cannot obtain a restricted profile. This includes new static publications,
 replicas and hello requests without device information. Refresh or revoke older publications separately.
-To invalidate a previously copied VLESS link, disable or revoke access on the inbound.
+To invalidate a previously copied link, remove the binding or disable the account.
 
 When updating a client policy, read `policyRevision` from the client and send its quoted value
 in `If-Match`. HTTP 412 means the policy changed. Reload the policy before resubmitting edits.
@@ -255,7 +291,7 @@ Replace them with a matching `.conf` export, `vpn://` link and client public key
   List a key here if it should retain that permission even while its profile is absent from `configs`.
 - `upload`, `download` and `total` are the published usage snapshot. Supply byte counts, with `total` set to zero
   for unlimited usage. The host serves these values until another version is published.
-- Format 2 adds an optional `xray` array with a stable binding UUID `id`, `name`, ordered VLESS
+- Format 2 adds an optional `xray` array with a stable binding UUID `id`, `name`, ordered Xray
   `links` and optional UTC `expiresAt` per binding. The optional top-level `expiresAt` applies to the
   whole publication, including device holds. The optional `order` array lists each member ID once
   across both protocols. Linked servers exchange format 2 profiles when both support Xray replicas.
@@ -268,8 +304,9 @@ same URL. Previous versions remain private in the local database.
 ### Read a publication
 
 Use `https://subscriptions.example.net:2096/sub/<id>` with the configured host, port and path. The usual feed
-format, browser page and response headers are shared with the panel. `GET /sub/<id>/<memberId>` returns the
-profile's plain-text `vpn://` link. The feed's `ETag` changes when the feed body changes. A device takes or
+format, browser page and response headers are shared with the panel. `GET /sub/<id>/<number>` returns
+the AmneziaWG profile's plain-text `vpn://` link. Xray members use the
+[binding URLs](#subscription-formats). The feed's `ETag` changes when the feed body changes. A device takes or
 releases a hold with `POST` or `DELETE /sub/<id>/hold`, an `X-Hwid` header and the member public key in
 `{"key":"<publicKey>"}`.
 
@@ -306,9 +343,9 @@ subscription ID. Select individual Xray bindings in **Xray profiles** under the 
 A full grant requires **Full** trust on both sides. See
 [the two views and their permissions](outbounds.md#replicate-subscriptions-and-configurations).
 
-A full subscription replica serves AmneziaWG at its unqualified URL. Use `?format=xray` for standard
-Base64 VLESS, `?format=xray-plain` for lines, or `?format=mixed` for the index and its member
-download URLs. The grant's URLs use a separate token. Keep them private.
+A full subscription replica serves AmneziaWG at its unqualified URL. Use the
+[subscription formats](#subscription-formats) to request Xray links, JSON, YAML or the mixed
+index with member download URLs. The grant's URLs use a separate token. Keep them private.
 
 Individual Xray links exported from the HTTPS panel can advertise a subscription
 and its permitted mirrors through [Xray hello](xray-hello.md).

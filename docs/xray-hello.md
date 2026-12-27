@@ -1,12 +1,33 @@
 # Xray hello
 
-The AmneziaGeo panel adds `ag-hello` to an individual VLESS link exported over HTTPS. This identifies the issuer even when subscription delivery is disabled. The parameter goes last in the query, before the display-name fragment. If the signed link exceeds QR capacity, copy the complete link as text. A third-party link or an older export without this parameter is a standalone profile. A separately entered subscription URL remains the user's selected source.
+The AmneziaGeo panel adds `ag-hello` to an individual Xray link exported over HTTPS. The ticket
+identifies the issuer even when subscription delivery is disabled. If the signed link exceeds QR
+capacity, copy the complete link as text. Keep the ticket when creating a
+[direction to a paired server](outbounds.md#xray-directions).
+
+A standard link without a ticket provides a standalone profile. A separately entered subscription
+URL remains the user's selected source. The [subscription formats](subscriptions.md#subscription-formats)
+carry the connection profiles. Obtain a signed individual link from the issuer's HTTPS panel.
 
 ## Profile binding
 
 `ag-hello` is Base64url without padding of a JSON envelope with `senderId`, `payload` and `signature`. This is the existing federation signed-document format. `payload` is Base64url of the UTF-8 JSON bytes. `signature` is ECDSA P-256 with SHA-256 in IEEE P1363 format, encoded as Base64url. Verify those bytes directly with the DER SubjectPublicKeyInfo in `signingKey` from the ticket payload.
 
-The ticket purpose is `xray-hello-ticket-v1`. Its signed fields include the HTTPS `address`, publisher key, inbound `node`, stable binding `profile`, scoped `subscription`, and the `fingerprint` of the exported variant. The fingerprint is lowercase SHA-256 of the UTF-8 link with the `ag-hello` query item and the display-name fragment removed. Keep the original query order and escaping. The ticket also carries a credential version marker so the server can withdraw an old export if its account or subscription changes.
+The ticket purpose is `xray-hello-ticket-v1`. Its signed fields include the HTTPS `address`, publisher key,
+inbound `node`, stable binding `profile`, scoped `subscription` and the `fingerprint` of the exported variant.
+The ticket also carries a credential version marker so the server can withdraw an old export if its
+account or subscription changes. One account may use several protocols. Each inbound binding has a
+separate profile ID, shared by its address variants.
+
+Compute the fingerprint as lowercase SHA-256 of the UTF-8 bytes of the original unsigned link.
+
+| Profile | How to recover the fingerprint input |
+|---|---|
+| VLESS or Trojan | Remove the final `ag-hello` query item and its separator, then remove the display-name fragment beginning with `#`. Keep the original query order and escaping. |
+| VMess v2 | Decode the Base64 payload of `vmess://`. Remove the `ag-hello` string property, keep `ps` and the remaining fields in their original order, and reproduce the compact UTF-8 JSON with the issuer's escaping. Base64-encode it again and include the `vmess://` prefix. |
+
+The panel serializes the VMess payload with the default `System.Text.Json` encoder. Reordering
+fields or changing escaping can change the fingerprint. Preserve the original exported link.
 
 Verify the fingerprint before following the ticket address. The imported link establishes the initial trust in the issuer and public key. Send the original envelope as `ticket` and a fresh 16-byte Base64url `nonce` as JSON in an HTTPS POST to `address`. Apply normal HTTPS certificate validation and disable redirects. Treat the signed ticket and any returned access passes as credentials.
 
@@ -27,8 +48,6 @@ The response uses the same signed envelope. Require the anchored issuer and key,
 The authenticated offer uses the existing `subscription`, `sources`, `updates`, `presets` and `dns` feature shapes. The subscription URL uses the Xray view. `xraySources` lists any permitted mirrors. DNS values and preset defaults are recommendations. `presets.only` and each preset's `readOnly` field carry the existing mandatory routing semantics. Apply them only to the bound profile and retain the user's local choices separately.
 
 An operator can assign an existing template with `XrayHello:Profiles:<binding-guid>:TemplateId` in server configuration. Use the template ID from the panel, or `0` for the configured default template. Xray offers use that template's presets and DNS choices for explicit resolvers or network DNS. With an inherited DNS choice, the server's published DNS settings apply. AWG tunnel-specific resolver addresses stay with their respective AWG offers.
-
-AG-1201 will extend the offer with separate server-owned, recommended and mandatory settings sections and their content revisions. The client can keep the current transport defaults until that extension is available.
 
 ## Mirrors
 

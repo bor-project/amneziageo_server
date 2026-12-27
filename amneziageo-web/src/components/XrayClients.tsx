@@ -15,7 +15,7 @@ import { Dialog } from "@/components/Dialog"
 import { Line } from "@/components/fields"
 import { RequestProblem } from "@/components/RequestProblem"
 import { card, danger, field, label, primary, secondary } from "@/components/styles"
-import { XrayExportQr, XrayLinkQr } from "@/components/XrayConfigurations"
+import { XrayExportQr, XrayLinkQr, XraySubscription } from "@/components/XrayConfigurations"
 import { bytes } from "@/format"
 import { useText } from "@/i18n"
 
@@ -237,7 +237,7 @@ function Subscription({ account, refresh }: { account: XrayAccountDetails; refre
       <button type="submit" className={secondary} disabled={save.isPending || subscription.trim() === account.subscriptionId}>{t("clients.save")}</button>
     </form>
     {save.error && <RequestProblem error={save.error} />}
-    {account.subscription && <XrayExportQr caption={t("clients.qrSubscription")} value={account.subscription} tail="subscription" />}
+    {account.subscription && <XraySubscription source={account.subscription} links={account.configurations.flatMap((one) => one.links)} />}
     {account.mixedSubscription && <XrayExportQr caption={t("xrayClient.mixedSubscription")} value={account.mixedSubscription} tail="mixed-subscription" />}
   </section>
 }

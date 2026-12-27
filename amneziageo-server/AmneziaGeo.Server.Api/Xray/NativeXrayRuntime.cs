@@ -1,5 +1,6 @@
 using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Api.Status;
+using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Subscriptions;
 using Grpc.Core;
 
@@ -14,7 +15,7 @@ internal sealed record XrayActivity(string CoreState, int RunningInbounds);
 
 internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
 {
-    private readonly NativeXrayCore _core;
+    private readonly IXrayCoreProcess _core;
     private readonly NativeXrayStore _store;
     private readonly LocalComponents _local;
     private readonly ILogger<NativeXrayRuntime> _logger;
@@ -35,7 +36,7 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
     /// ctor
     /// </summary>
     public NativeXrayRuntime(
-        NativeXrayCore core,
+        IXrayCoreProcess core,
         NativeXrayStore store,
         LocalComponents local,
         ILogger<NativeXrayRuntime> logger,
@@ -81,7 +82,8 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
     public async Task<XrayChange<T>> ChangeAsync<T>(
         Func<NativeXrayState, XrayChange<T>> change,
         CancellationToken ct,
-        XrayRouteQuestion? probe = null) where T : class
+        XrayRouteQuestion? probe = null,
+        Action<AppDbContext, T?>? stage = null) where T : class
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -108,7 +110,9 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
                 await _core.ValidateAsync(validation, finish.Token).ConfigureAwait(false);
             }
 
+            ct.ThrowIfCancellationRequested();
             var before = _applied;
+            var active = Active(next, now);
             try
             {
                 await ApplyAsync(next, now, finish.Token).ConfigureAwait(false);
@@ -120,15 +124,14 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
                         throw new XrayFailure("xray-routing-unconfirmed");
                     }
                 }
-                await _store.SaveAsync(next, finish.Token).ConfigureAwait(false);
-                _current = next;
-                _active = Active(next, now);
+                await PersistAsync(next, finish.Token, db => stage?.Invoke(db, result.Value)).ConfigureAwait(false);
+                _active = active;
                 return result;
             }
-            catch (Exception ex) when (Recoverable(ex))
+            catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Could not apply the Xray revision");
-                if (_applied != before || before is not null && !_core.Running)
+                if (ReferenceEquals(_current, state) && (_applied != before || before is not null && !_core.Running))
                 {
                     await RestoreAsync(before).ConfigureAwait(false);
                 }
@@ -139,7 +142,8 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
         {
             _logger.LogWarning(ex, "Rejected the Xray change");
             var code = ex is XrayFailure failure ? failure.Code : "xray-core-failed";
-            return new XrayChange<T>(XrayChangeState.Rejected, Code: code);
+            var outcome = code == "xray-revision" ? XrayChangeState.Conflict : XrayChangeState.Rejected;
+            return new XrayChange<T>(outcome, Code: code);
         }
         finally
         {
@@ -174,6 +178,75 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
         return _current;
     }
 
+    private async Task PersistAsync(
+        NativeXrayState state,
+        CancellationToken ct,
+        Action<AppDbContext>? stage = null,
+        bool usageOnly = false)
+    {
+        try
+        {
+            if (usageOnly)
+            {
+                await _store.SaveUsageAsync(state, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await _store.SaveAsync(state, ct, stage).ConfigureAwait(false);
+            }
+            _current = state;
+        }
+        catch (XrayFailure ex) when (ex.Code == "xray-revision")
+        {
+            _logger.LogWarning(ex, "Reloading the committed Xray revision");
+            _current = null;
+            _applied = null;
+            _active = [];
+            _usage = NativeXrayUsage.Empty;
+            await _core.DisposeAsync().ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var stored = await CurrentAsync(timeout.Token).ConfigureAwait(false);
+            if (_local.Roles.Amnezia)
+            {
+                var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                await ApplyAsync(stored, now, timeout.Token).ConfigureAwait(false);
+                _active = Active(stored, now);
+            }
+            throw;
+        }
+    }
+
+    private async Task<NativeXrayState> MeasureAsync(
+        NativeXrayState current,
+        long now,
+        CancellationToken ct,
+        bool stopping = false)
+    {
+        if (!_core.Running || current.Clients.Count == 0)
+        {
+            return current;
+        }
+
+        var addresses = current.Clients.Any(client => client.Policy.IpLimit > 0);
+        var sample = await _core.UsageAsync(addresses, ct).ConfigureAwait(false);
+        var next = current.Copy();
+        if (sample.Update(next, _usage, now))
+        {
+            if (stopping)
+            {
+                await _store.SaveUsageAsync(next, ct).ConfigureAwait(false);
+                _current = next;
+            }
+            else
+            {
+                await PersistAsync(next, ct, usageOnly: true).ConfigureAwait(false);
+            }
+            current = next;
+        }
+        _usage = sample;
+        return current;
+    }
+
     private async Task RefreshAsync(CancellationToken ct, bool reconcile = true)
     {
         var current = await CurrentAsync(ct).ConfigureAwait(false);
@@ -181,9 +254,7 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
         {
             if (_core.Running)
             {
-                await _core.DisposeAsync().ConfigureAwait(false);
-                _applied = null;
-                _usage = NativeXrayUsage.Empty;
+                await StopCoreAsync().ConfigureAwait(false);
             }
             return;
         }
@@ -194,19 +265,7 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
         }
 
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (_core.Running && current.Clients.Count > 0)
-        {
-            var addresses = current.Clients.Any(client => client.Policy.IpLimit > 0);
-            var sample = await _core.UsageAsync(addresses, ct).ConfigureAwait(false);
-            var next = current.Copy();
-            if (sample.Update(next, _usage, now))
-            {
-                await _store.SaveAsync(next, ct).ConfigureAwait(false);
-                _current = next;
-                current = next;
-            }
-            _usage = sample;
-        }
+        current = await MeasureAsync(current, now, ct).ConfigureAwait(false);
         if (!reconcile)
         {
             return;
@@ -292,12 +351,40 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
             await _gate.WaitAsync().ConfigureAwait(false);
             try
             {
-                await _core.DisposeAsync().ConfigureAwait(false);
+                await StopCoreAsync().ConfigureAwait(false);
             }
             finally
             {
                 _gate.Release();
             }
+        }
+    }
+
+    private async Task StopCoreAsync()
+    {
+        try
+        {
+            if (_current is { } current && _core.Running)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                await MeasureAsync(current, now, timeout.Token, stopping: true).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (Recoverable(ex))
+        {
+            if (ex is XrayFailure { Code: "xray-revision" })
+            {
+                _current = null;
+                _active = [];
+            }
+            _logger.LogWarning(ex, "Could not save final Xray usage");
+        }
+        finally
+        {
+            await _core.DisposeAsync().ConfigureAwait(false);
+            _applied = null;
+            _usage = NativeXrayUsage.Empty;
         }
     }
 

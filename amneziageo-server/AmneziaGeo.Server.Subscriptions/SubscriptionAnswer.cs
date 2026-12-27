@@ -51,6 +51,9 @@ public static class SubscriptionAnswer
     private const string HoldTail = "/hold";
     private const string XrayFormat = "xray";
     private const string XrayPlainFormat = "xray-plain";
+    private const string JsonFormat = "xray-json";
+    private const string MihomoFormat = "mihomo";
+    private const string ClashFormat = "clash";
     private const string MixedFormat = "mixed";
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
@@ -217,9 +220,21 @@ public static class SubscriptionAnswer
     public static bool UsesPanelFormat(HttpContext context, SubscriptionSettings settings)
     {
         var format = context.Request.Query["format"].ToString();
-        return format is XrayFormat or XrayPlainFormat or MixedFormat
+        return IsSetFormat(format)
             || AskedConfig(context.Request.Path, settings) is { } item && XraySubscriptionMember.IsId(item.Config);
     }
+
+    public static bool IsSetFormat(string format) =>
+        format is XrayFormat or XrayPlainFormat or MixedFormat || IsExport(format);
+
+    private static bool IsExport(string format) => format is JsonFormat or MihomoFormat or ClashFormat;
+
+    private static string ContentType(string format) => format switch
+    {
+        MixedFormat or JsonFormat => "application/json; charset=utf-8",
+        MihomoFormat or ClashFormat => "application/yaml; charset=utf-8",
+        _ => "text/plain; charset=utf-8"
+    };
 
     private static async Task WriteSetAsync(
         HttpContext context,
@@ -258,7 +273,7 @@ public static class SubscriptionAnswer
         var view = await ReadSetAsync(scopes, format, id, host, path, query, context.RequestAborted).ConfigureAwait(false);
         if (view.Body is not { } body)
         {
-            context.Response.StatusCode = view.Available ? StatusCodes.Status404NotFound : StatusCodes.Status503ServiceUnavailable;
+            context.Response.StatusCode = view.Status;
             return;
         }
 
@@ -267,16 +282,16 @@ public static class SubscriptionAnswer
         async Task<string?> RevisionAsync(CancellationToken ct)
         {
             var current = await ReadSetAsync(scopes, format, id, host, path, query, ct).ConfigureAwait(false);
-            if (!current.Available)
+            if (current.Body is null)
             {
-                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                context.Response.StatusCode = current.Status;
             }
 
             return current.Body is { } value ? Revision(value) : null;
         }
     }
 
-    private static async Task<(string? Body, bool Available)> ReadSetAsync(
+    private static async Task<(string? Body, int Status)> ReadSetAsync(
         IServiceScopeFactory scopes,
         string format,
         string id,
@@ -290,19 +305,13 @@ public static class SubscriptionAnswer
         {
             var source = scope.ServiceProvider.GetService<ISubscriptionSetSource>();
             var feed = source is null ? null : await source.ReadSetAsync(id, host, query, ct).ConfigureAwait(false);
-            if (feed is null || feed.Xray is { Available: false })
-            {
-                return (null, feed?.Xray?.Available != false);
-            }
-
-            return (SetBody(feed, format, path), true);
+            return RenderSet(feed, format, path);
         }
 
         var xray = scope.ServiceProvider.GetService<IXraySubscriptionSource>();
         var subscription = xray is null ? null : await xray.ReadXrayAsync(id, query, ct).ConfigureAwait(false);
-        return subscription is { Available: true, Members.Count: > 0 }
-            ? (subscription.Body(format == XrayFormat), true)
-            : (null, subscription?.Available != false);
+        var set = new SubscriptionSet(null, subscription);
+        return RenderSet(set, format, path);
     }
 
     private sealed record MixedFeed(int Format, IReadOnlyList<ConfigItem> Items);
@@ -310,22 +319,51 @@ public static class SubscriptionAnswer
     /// <summary>
     /// Builds the selected protocol view of a subscription.
     /// </summary>
-    public static string? SetBody(SubscriptionSet set, string format, string path)
+    public static string? SetBody(SubscriptionSet set, string format, string path) => RenderSet(set, format, path).Body;
+
+    public static (string? Body, int Status) RenderSet(SubscriptionSet? set, string format, string path)
     {
+        if (set is null)
+        {
+            return (null, StatusCodes.Status404NotFound);
+        }
+        if (set.Xray is { Available: false })
+        {
+            return (null, StatusCodes.Status503ServiceUnavailable);
+        }
         if (format == MixedFormat)
         {
             var items = ConfigItems.Of(set, path);
-            return items.Count == 0 ? null : JsonSerializer.Serialize(new MixedFeed(1, items), Web);
+            var manifest = new MixedFeed(1, items);
+            return items.Count == 0
+                ? (null, StatusCodes.Status404NotFound)
+                : (JsonSerializer.Serialize(manifest, Web), StatusCodes.Status200OK);
         }
 
-        if (format is not (XrayFormat or XrayPlainFormat) || set.Xray is not { Available: true, Members.Count: > 0 } xray)
+        if (!IsSetFormat(format) || set.Xray is not { Members.Count: > 0 } xray)
         {
-            return null;
+            return (null, StatusCodes.Status404NotFound);
         }
 
         var members = SubscriptionSet.Ordered(xray.Members, set.Order, item => item.MemberId);
-        var ordered = xray with { Members = members };
-        return ordered.Body(format == XrayFormat);
+        if (members.Count == 0)
+        {
+            return (null, StatusCodes.Status404NotFound);
+        }
+        var links = members.SelectMany(member => member.Links).Distinct(StringComparer.Ordinal);
+        var body = RenderLinks(links, format);
+        return (body, body is null ? StatusCodes.Status406NotAcceptable : StatusCodes.Status200OK);
+    }
+
+    private static string? RenderLinks(IEnumerable<string> links, string format)
+    {
+        if (IsExport(format))
+        {
+            var target = format == ClashFormat ? MihomoFormat : format;
+            return XrayProfileExport.Render(links, target);
+        }
+        var encoded = format == XrayFormat;
+        return XraySubscriptionMember.Body(links, encoded);
     }
 
     /// <summary>
@@ -341,7 +379,7 @@ public static class SubscriptionAnswer
             return Task.CompletedTask;
         }
 
-        var contentType = format == MixedFormat ? "application/json; charset=utf-8" : "text/plain; charset=utf-8";
+        var contentType = ContentType(format);
         return WriteFeedAsync(context, body, settings, null, contentType);
     }
 
@@ -429,13 +467,15 @@ public static class SubscriptionAnswer
     /// </summary>
     public static Task WritePublishedConfigAsync(HttpContext context, SubscriptionSettings settings, IServiceScopeFactory scopes)
     {
-        if (AskedConfig(context.Request.Path, settings) is not { } item || XraySubscriptionMember.IsId(item.Config))
+        if (AskedConfig(context.Request.Path, settings) is not { } item)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return Task.CompletedTask;
         }
 
-        return WriteConfigAsync(context, settings, scopes, item.Subscription, item.Config, includeRevision: true);
+        return XraySubscriptionMember.IsId(item.Config)
+            ? WriteXrayConfigAsync(context, settings, scopes, item.Subscription, item.Config)
+            : WriteConfigAsync(context, settings, scopes, item.Subscription, item.Config, includeRevision: true);
     }
 
     private static XraySubscriptionQuery XrayQuery(HttpRequest request, string? memberId = null)
@@ -477,8 +517,20 @@ public static class SubscriptionAnswer
             return;
         }
 
-        var body = member.Body();
-        await WriteConfigLinkAsync(context, body, includeRevision: true).ConfigureAwait(false);
+        await WriteXrayMemberAsync(context, member.Links).ConfigureAwait(false);
+    }
+
+    public static Task WriteXrayMemberAsync(HttpContext context, IReadOnlyList<string> links)
+    {
+        var format = context.Request.Query["format"].ToString();
+        var body = RenderLinks(links, format);
+        if (body is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status406NotAcceptable;
+            return Task.CompletedTask;
+        }
+        var contentType = IsExport(format) ? ContentType(format) : "text/plain; charset=utf-8";
+        return WriteConfigBodyAsync(context, body, true, contentType);
     }
 
     private static async Task WriteConfigAsync(
@@ -514,7 +566,14 @@ public static class SubscriptionAnswer
     /// <summary>
     /// Writes a published configuration link.
     /// </summary>
-    public static Task WriteConfigLinkAsync(HttpContext context, string link, bool includeRevision)
+    public static Task WriteConfigLinkAsync(HttpContext context, string link, bool includeRevision) =>
+        WriteConfigBodyAsync(context, link, includeRevision, "text/plain; charset=utf-8");
+
+    private static Task WriteConfigBodyAsync(
+        HttpContext context,
+        string link,
+        bool includeRevision,
+        string contentType)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(link);
@@ -537,7 +596,7 @@ public static class SubscriptionAnswer
             }
         }
 
-        context.Response.ContentType = "text/plain; charset=utf-8";
+        context.Response.ContentType = contentType;
         return HttpMethods.IsHead(context.Request.Method) ? Task.CompletedTask
             : context.Response.WriteAsync(link, context.RequestAborted);
     }

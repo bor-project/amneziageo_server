@@ -47,7 +47,7 @@ public static partial class OutboundEndpoints
         var profile = text.Length == 0 ? null : XrayOutboundProfile.Read(text);
         if (profile is null && (held is null || text.Length != 0))
         {
-            return Refuse(400, "xray-outbound-config", "enter a VLESS link with a supported REALITY transport");
+            return Refuse(400, "xray-outbound-config", "enter a VLESS, VMess or Trojan link with a supported REALITY transport");
         }
 
         if (held is not null && held.XrayPeer != request.Peer)

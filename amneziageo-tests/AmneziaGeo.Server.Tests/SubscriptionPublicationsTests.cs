@@ -476,6 +476,127 @@ public sealed class SubscriptionPublicationsTests
     }
 
     [Fact]
+    public async Task PublishesAllXrayProtocolsAsLinksOrCompleteClientDocuments()
+    {
+        using var directory = new PublicationDirectory();
+        var store = directory.Open();
+        var profile = AllProtocols();
+        var publication = new SubscriptionPublication
+        {
+            Id = Id, Version = 1, Format = SubscriptionPublication.CurrentFormat, Xray = [profile]
+        };
+        var saved = await store.PublishAsync(publication, Ct).ConfigureAwait(false);
+        Assert.True(saved);
+        using var services = Services(directory.Open());
+        var settings = SubscriptionDefaults.Settings with { IsEnabled = true, Domains = [Host] };
+        var route = settings.Prefix + Id;
+        var mixedPath = route + "?format=mixed";
+        var mixed = await RequestAsync(services, settings, mixedPath).ConfigureAwait(false);
+        var items = Items(mixed.Body);
+        var member = Assert.Single(items);
+        Assert.Equal("xray", member.Protocol);
+        var plainPath = route + "?format=xray-plain";
+        var encodedPath = route + "?format=xray";
+        var raw = await RequestAsync(services, settings, member.Url).ConfigureAwait(false);
+        var plain = await RequestAsync(services, settings, plainPath).ConfigureAwait(false);
+        var encoded = await RequestAsync(services, settings, encodedPath).ConfigureAwait(false);
+        var lines = string.Join('\n', profile.Links);
+        var decoded = Convert.FromBase64String(encoded.Body);
+        var native = Encoding.UTF8.GetString(decoded);
+        Assert.Equal(lines, raw.Body);
+        Assert.Equal(lines, plain.Body);
+        Assert.Equal(lines, native);
+        foreach (var link in profile.Links)
+        {
+            Assert.DoesNotContain(link, mixed.Body);
+        }
+
+        var configStore = SubscriptionPublications.ForConfigs(directory.Path);
+        var stored = await configStore.PublishAsync(publication, Ct).ConfigureAwait(false);
+        Assert.True(stored);
+        using var standalone = Services(configStore);
+        var yaml = default(string);
+        foreach (var format in new[] { "xray-json", "mihomo", "clash" })
+        {
+            var path = route + "?format=" + format;
+            var direct = member.Url + "?format=" + format;
+            var view = await RequestAsync(services, settings, path).ConfigureAwait(false);
+            Assert.Equal(200, view.Response.StatusCode);
+            var tag = view.Response.Headers.ETag.ToString();
+            Assert.NotEmpty(tag);
+            var cache = view.Response.Headers.CacheControl.ToString();
+            Assert.Equal("no-store", cache);
+            var type = format == "xray-json" ? "application/json; charset=utf-8" : "application/yaml; charset=utf-8";
+            Assert.Equal(type, view.Response.ContentType);
+            var head = await RequestAsync(services, settings, path, "HEAD").ConfigureAwait(false);
+            Assert.Equal(200, head.Response.StatusCode);
+            Assert.Equal(type, head.Response.ContentType);
+            Assert.Empty(head.Body);
+            var cached = await RequestAsync(services, settings, path, "HEAD", tag).ConfigureAwait(false);
+            Assert.Equal(304, cached.Response.StatusCode);
+            Assert.Empty(cached.Body);
+            var file = await RequestAsync(standalone, settings, direct, configs: true).ConfigureAwait(false);
+            Assert.Equal(200, file.Response.StatusCode);
+            Assert.Equal(type, file.Response.ContentType);
+            Assert.Equal(view.Body, file.Body);
+            var memberTag = file.Response.Headers.ETag.ToString();
+            var unchanged = await RequestAsync(standalone, settings, direct, "GET", memberTag, configs: true)
+                .ConfigureAwait(false);
+            Assert.Equal(304, unchanged.Response.StatusCode);
+            if (format == "xray-json")
+            {
+                using var json = JsonDocument.Parse(view.Body);
+                var protocols = json.RootElement.EnumerateArray().Select(profile =>
+                    profile.GetProperty("outbounds")[0].GetProperty("protocol").GetString()).ToArray();
+                Assert.Equal(["vless", "vmess", "trojan"], protocols);
+            }
+            else
+            {
+                Assert.Contains("proxies:", view.Body);
+                Assert.Contains("first.example", view.Body);
+                Assert.Contains("second.example", view.Body);
+                Assert.Contains("third.example", view.Body);
+                yaml ??= view.Body;
+                Assert.Equal(yaml, view.Body);
+            }
+        }
+
+        var unsupported = profile.Links[0].Replace("type=tcp", "type=unsupported", StringComparison.Ordinal);
+        var invalid = profile with { Links = [profile.Links[0], unsupported] };
+        var changed = publication with { Version = 2, Xray = [invalid] };
+        var replaced = await store.PublishAsync(changed, Ct).ConfigureAwait(false);
+        Assert.True(replaced);
+        foreach (var format in new[] { "xray-json", "mihomo", "clash" })
+        {
+            foreach (var target in new[] { route, member.Url })
+            {
+                var path = target + "?format=" + format;
+                var response = await RequestAsync(services, settings, path, tag: "*").ConfigureAwait(false);
+                Assert.Equal(406, response.Response.StatusCode);
+                Assert.Empty(response.Body);
+            }
+        }
+    }
+
+    internal static XraySubscriptionMember AllProtocols()
+    {
+        var id = Guid.NewGuid();
+        var credential = Guid.NewGuid();
+        var key = new string('A', 43);
+        var options = $"type=tcp&security=reality&sni=front.example&pbk={key}&fp=chrome&sid=aa";
+        var vless = $"vless://{credential:D}@first.example:443?{options}&encryption=none#VLESS";
+        var trojan = $"trojan://{credential:D}@third.example:8443?{options}#Trojan";
+        var fields = new
+        {
+            v = "2", add = "second.example", port = "443", id = credential, aid = "0", scy = "auto",
+            net = "tcp", tls = "reality", sni = "front.example", pbk = key, fp = "chrome", sid = "aa", ps = "VMess"
+        };
+        var json = JsonSerializer.SerializeToUtf8Bytes(fields);
+        var vmess = "vmess://" + Convert.ToBase64String(json);
+        return new XraySubscriptionMember(id, "Xray", [vless, vmess, trojan]);
+    }
+
+    [Fact]
     public async Task MixedPublicationsCheckExpiryAndRejectRollbacks()
     {
         using var directory = new PublicationDirectory();
@@ -558,7 +679,8 @@ public sealed class SubscriptionPublicationsTests
         SubscriptionSettings settings,
         string url,
         string method = "GET",
-        string? tag = null)
+        string? tag = null,
+        bool configs = false)
     {
         var parts = url.Split('?', 2);
         var context = new DefaultHttpContext { RequestServices = services, RequestAborted = Ct };
@@ -578,7 +700,14 @@ public sealed class SubscriptionPublicationsTests
         using var body = new MemoryStream();
         context.Response.Body = body;
         var scopes = services.GetRequiredService<IServiceScopeFactory>();
-        await SubscriptionAnswer.WriteAsync(context, settings, scopes).ConfigureAwait(false);
+        if (configs)
+        {
+            await SubscriptionAnswer.WritePublishedConfigAsync(context, settings, scopes).ConfigureAwait(false);
+        }
+        else
+        {
+            await SubscriptionAnswer.WriteAsync(context, settings, scopes).ConfigureAwait(false);
+        }
         return (context.Response, Encoding.UTF8.GetString(body.ToArray()));
     }
 

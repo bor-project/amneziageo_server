@@ -17,7 +17,6 @@ export interface XrayRoutingPreview {
   revision: string
   enabled: boolean
   canApply: boolean
-  local: boolean
   inbounds: XrayRoutingChoice[]
   issues: { rule: number | null; code: string; detail: string; blocking: boolean }[]
   added: string[]
