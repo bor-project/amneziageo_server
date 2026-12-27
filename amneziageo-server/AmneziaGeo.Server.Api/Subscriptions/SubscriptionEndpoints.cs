@@ -2,10 +2,13 @@ using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Api.Firewall;
 using AmneziaGeo.Server.Api.Web;
+using AmneziaGeo.Server.Awg.Client;
+using AmneziaGeo.Server.Subscriptions;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Dal;
+using Microsoft.AspNetCore.Mvc;
 
 namespace AmneziaGeo.Server.Api.Subscriptions;
 
@@ -28,8 +31,67 @@ public static class SubscriptionEndpoints
         group.MapPut("/enabled/{enabled:bool}", (bool enabled, [AsParameters] SaveContext context) =>
             SaveAsync(context, null, enabled)).NotifyPeers("subscriptions");
         group.MapPost("/open", OpenAsync);
+        group.MapPost("/publication", ExportAsync).RequireScope(Scopes.ManageClients);
 
         return routes;
+    }
+
+    private sealed record PublicationRequest(string? Id, long Version, DateTimeOffset? ExpiresAt);
+
+    private static async Task<IResult> ExportAsync(
+        PublicationRequest request,
+        HttpContext context,
+        SubscriptionState state,
+        [FromServices] ISubscriptionSetSource source,
+        [FromServices] ClientStore clients,
+        [FromServices] TimeProvider clock,
+        CancellationToken ct)
+    {
+        var headers = context.Response.Headers;
+        headers.CacheControl = "no-store";
+        headers["Referrer-Policy"] = "no-referrer";
+        var id = request.Id;
+        if (id is null || !ClientRules.IsSubscription(id) || request.Version <= 0
+            || request.ExpiresAt is { } deadline && deadline <= clock.GetUtcNow())
+        {
+            return Refuse("bad-publication", "Provide a subscription ID, a positive version and a future expiry if one is set.");
+        }
+
+        var host = state.Current.Domains.FirstOrDefault() ?? context.Request.Host.Host;
+        var set = await source.ReadSetAsync(id, host, ct).ConfigureAwait(false);
+        if (set?.Xray is { Available: false })
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+
+        var awg = set?.Awg;
+        var xray = set?.Xray?.Members;
+        if (awg is not { Sheets.Count: > 0 } && xray is not { Count: > 0 })
+        {
+            return Results.NotFound();
+        }
+
+        var sheets = awg?.Sheets ?? [];
+        var memberIds = sheets.Select(sheet => sheet.MemberId).ToHashSet();
+        var subscribed = await clients.SubscribedAsync(id, ct).ConfigureAwait(false);
+        var publicKeys = subscribed.Where(client => client.IsEnabled && memberIds.Contains(client.Id))
+            .Select(client => client.PublicKey).Distinct(StringComparer.Ordinal).ToArray();
+        var publication = new SubscriptionPublication
+        {
+            Format = xray is { Count: > 0 } || request.ExpiresAt is not null
+                ? SubscriptionPublication.CurrentFormat : SubscriptionPublication.LegacyFormat,
+            Version = request.Version,
+            Id = id,
+            ExpiresAt = request.ExpiresAt,
+            Configs = sheets,
+            Xray = xray is { Count: > 0 } ? xray : null,
+            PublicKeys = publicKeys,
+            Upload = awg?.Upload ?? 0,
+            Download = awg?.Download ?? 0,
+            Total = awg?.Total ?? 0,
+        };
+
+        return Results.Ok(publication);
     }
 
     private static async Task<IResult> ReadAsync(

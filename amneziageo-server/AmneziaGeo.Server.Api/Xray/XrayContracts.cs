@@ -31,6 +31,13 @@ internal interface IXrayClientPolicyWriter
         CancellationToken ct);
 }
 
+internal interface IXraySubscriptionPolicy
+{
+    Task<XraySubscriptionAccess> ReadAccessAsync(XrayClientIdentity identity, CancellationToken ct);
+}
+
+internal sealed record XraySubscriptionAccess(bool Allowed, IReadOnlySet<string>? HostIds);
+
 internal interface IXrayRuntime
 {
     Task<XrayStatus> ReadStatusAsync(CancellationToken ct);

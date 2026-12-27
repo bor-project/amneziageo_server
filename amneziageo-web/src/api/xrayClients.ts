@@ -27,6 +27,7 @@ export interface XrayPolicy {
 export interface XrayAccountDetails extends XrayAccount {
   subscriptionId: string
   subscription: string
+  mixedSubscription: string
   status: "active" | "disabled" | "expired" | "spent" | "detached" | "pending" | "missing" | "unavailable"
   problem: string | null
   policy: XrayPolicy | null

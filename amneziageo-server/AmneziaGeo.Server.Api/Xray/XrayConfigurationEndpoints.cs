@@ -14,6 +14,7 @@ internal static partial class XrayEndpoints
     private static void MapXrayConfigurations(IEndpointRouteBuilder group)
     {
         var clients = group.MapGroup("").RequireScope(Scopes.ManageClients);
+        clients.AddEndpointFilter(PublishSubscriptionChangeAsync);
         var size = new RequestSizeLimitAttribute(8192);
         clients.MapGet("/{id:guid}/configurations", ConfigurationsAsync);
         clients.MapPost("/{id:guid}/configurations", CreateConfigurationAsync).WithMetadata(size);
@@ -89,12 +90,28 @@ internal static partial class XrayEndpoints
             }
         });
         var size = new RequestSizeLimitAttribute(8192);
+        clients.AddEndpointFilter(PublishSubscriptionChangeAsync);
         clients.MapGet("/", ListXrayClientsAsync);
         clients.MapGet("/{id:guid}", ReadXrayClientAsync);
         clients.MapGet("/candidate/{id:guid}", ImportCandidatesAsync);
         clients.MapPost("/import", ImportXrayClientAsync).WithMetadata(size);
         clients.MapPut("/{id:guid}/policy", SetXrayClientPolicyAsync).WithMetadata(size);
         clients.MapPut("/{id:guid}/subscription", SetXrayClientSubscriptionAsync).WithMetadata(size);
+    }
+
+    private static async ValueTask<object?> PublishSubscriptionChangeAsync(
+        EndpointFilterInvocationContext context,
+        EndpointFilterDelegate next)
+    {
+        var result = await next(context).ConfigureAwait(false);
+        var http = context.HttpContext;
+        if (!HttpMethods.IsGet(http.Request.Method)
+            && result is IStatusCodeHttpResult { StatusCode: >= 200 and < 300 })
+        {
+            http.RequestServices.GetRequiredService<SubscriptionChanges>().Published();
+        }
+
+        return result;
     }
 
     private static async Task<IResult> ListXrayClientsAsync(XrayConfigurationService service, CancellationToken ct)
@@ -114,8 +131,14 @@ internal static partial class XrayEndpoints
     {
         var row = await service.ReadClientAsync(id, ct).ConfigureAwait(false);
         var request = context.Request;
-        var subscription = SubscriptionAnswer.XrayAddress(state.Current, panel, request.IsHttps, request.Host.Host, row.SubscriptionId, certificates);
-        return Results.Ok(new { row.Id, row.Name, row.SubscriptionId, row.Status, row.Problem, row.Policy, row.Traffic, row.Configurations, Subscription = subscription });
+        var host = request.Host.Host;
+        var subscription = SubscriptionAnswer.XrayAddress(state.Current, panel, request.IsHttps, host, row.SubscriptionId, certificates);
+        var mixed = SubscriptionAnswer.XrayAddress(state.Current, panel, request.IsHttps, host, row.SubscriptionId, certificates, mixed: true);
+        return Results.Ok(new
+        {
+            row.Id, row.Name, row.SubscriptionId, row.Status, row.Problem, row.Policy, row.Traffic, row.Configurations,
+            Subscription = subscription, MixedSubscription = mixed
+        });
     }
 
     private static async Task<IResult> ImportCandidatesAsync(Guid id, XrayConfigurationService service, CancellationToken ct)

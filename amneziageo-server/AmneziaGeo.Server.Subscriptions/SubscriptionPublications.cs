@@ -9,7 +9,7 @@ namespace AmneziaGeo.Server.Subscriptions;
 /// <summary>
 /// Stores published subscription versions.
 /// </summary>
-public sealed class SubscriptionPublications : ISubscriptionSource
+public sealed class SubscriptionPublications : ISubscriptionSource, IXraySubscriptionSource, ISubscriptionSetSource
 {
     private const string Schema = """
         CREATE TABLE IF NOT EXISTS SubscriptionVersions (
@@ -28,26 +28,28 @@ public sealed class SubscriptionPublications : ISubscriptionSource
 
     private readonly string _directory;
     private readonly string _file;
+    private readonly TimeProvider _clock;
 
     /// <summary>
     /// ctor
     /// </summary>
-    public SubscriptionPublications(string directory)
-        : this(directory, "subscriptions.db")
+    public SubscriptionPublications(string directory, TimeProvider? clock = null)
+        : this(directory, "subscriptions.db", clock ?? TimeProvider.System)
     {
     }
 
     /// <summary>
     /// Opens the configuration publication store.
     /// </summary>
-    public static SubscriptionPublications ForConfigs(string directory) => new(directory, "configs.db");
+    public static SubscriptionPublications ForConfigs(string directory) => new(directory, "configs.db", TimeProvider.System);
 
-    private SubscriptionPublications(string directory, string fileName)
+    private SubscriptionPublications(string directory, string fileName, TimeProvider clock)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
 
         _directory = Path.GetFullPath(directory);
         _file = Path.Combine(_directory, fileName);
+        _clock = clock;
     }
 
     /// <summary>
@@ -133,23 +135,72 @@ public sealed class SubscriptionPublications : ISubscriptionSource
     /// <inheritdoc />
     public async Task<ClientFeed?> ReadAsync(string id, string host, CancellationToken ct)
     {
-        var publication = await ReadPublicationAsync(id, ct).ConfigureAwait(false);
+        var publication = await ActiveAsync(id, ct).ConfigureAwait(false);
+        return publication is null ? null : Awg(publication);
+    }
 
-        return publication is not { IsEnabled: true }
-            ? null
-            : new ClientFeed(publication.Configs.Select(config => config.Link).ToArray(),
-                publication.Upload, publication.Download, publication.Total)
-            {
-                Sheets = publication.Configs,
-            };
+    /// <inheritdoc />
+    public async Task<XraySubscription?> ReadXrayAsync(string id, CancellationToken ct)
+    {
+        var publication = await ActiveAsync(id, ct).ConfigureAwait(false);
+        var now = _clock.GetUtcNow();
+        return publication is null ? null : Xray(publication, now);
+    }
+
+    /// <inheritdoc />
+    public async Task<SubscriptionSet?> ReadSetAsync(string id, string host, CancellationToken ct)
+    {
+        var publication = await ActiveAsync(id, ct).ConfigureAwait(false);
+        if (publication is null)
+        {
+            return null;
+        }
+
+        var now = _clock.GetUtcNow();
+        var awg = Awg(publication);
+        var xray = Xray(publication, now);
+        return new SubscriptionSet(awg, xray, publication.Order);
+    }
+
+    private static ClientFeed? Awg(SubscriptionPublication publication)
+    {
+        if (publication is { Format: SubscriptionPublication.CurrentFormat, Configs.Count: 0 })
+        {
+            return null;
+        }
+
+        var sheets = SubscriptionSet.Ordered(publication.Configs, publication.Order, config => ConfigItems.Id(config.MemberId));
+        var links = sheets.Select(config => config.Link).ToArray();
+        return new ClientFeed(links, publication.Upload, publication.Download, publication.Total)
+        {
+            Sheets = sheets,
+        };
+    }
+
+    private static XraySubscription? Xray(SubscriptionPublication publication, DateTimeOffset now)
+    {
+        var members = publication.Xray?.Where(member => member.ExpiresAt is null || member.ExpiresAt > now).ToArray();
+        if (members is not { Length: > 0 })
+        {
+            return null;
+        }
+
+        var ordered = SubscriptionSet.Ordered(members, publication.Order, member => member.MemberId);
+        return new XraySubscription(ordered);
+    }
+
+    private async Task<SubscriptionPublication?> ActiveAsync(string id, CancellationToken ct)
+    {
+        var publication = await ReadPublicationAsync(id, ct).ConfigureAwait(false);
+        var now = _clock.GetUtcNow();
+        return publication?.IsActive(now) == true ? publication : null;
     }
 
     /// <inheritdoc />
     public async Task<bool> HasKeyAsync(string id, string publicKey, CancellationToken ct)
     {
-        var publication = await ReadPublicationAsync(id, ct).ConfigureAwait(false);
-
-        return publication is { IsEnabled: true } && publication.PublicKeys.Contains(publicKey, StringComparer.Ordinal);
+        var publication = await ActiveAsync(id, ct).ConfigureAwait(false);
+        return publication is not null && publication.PublicKeys.Contains(publicKey, StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -267,7 +318,9 @@ public sealed class SubscriptionPublications : ISubscriptionSource
 
     private static void Validate(SubscriptionPublication publication)
     {
-        if (publication.Format != SubscriptionPublication.CurrentFormat
+        if (publication.Format is not (SubscriptionPublication.LegacyFormat or SubscriptionPublication.CurrentFormat)
+            || publication.Format == SubscriptionPublication.LegacyFormat
+            && (publication.Xray is not null || publication.Order is not null || publication.ExpiresAt is not null)
             || !ClientRules.IsSubscription(publication.Id) || publication.Version <= 0)
         {
             throw new InvalidDataException("The publication needs a supported format, subscription ID and positive version.");
@@ -288,5 +341,35 @@ public sealed class SubscriptionPublications : ISubscriptionSource
         {
             throw new InvalidDataException("The publication contains an invalid configuration or duplicate member ID.");
         }
+
+        var memberIds = ids.Select(ConfigItems.Id).ToHashSet(StringComparer.Ordinal);
+        if (publication.Xray is { } xray)
+        {
+            foreach (var member in xray)
+            {
+                if (member is null || member.Id == Guid.Empty || !memberIds.Add(member.MemberId)
+                    || string.IsNullOrWhiteSpace(member.Name) || member.Name.Any(char.IsControl)
+                    || member.Links is not { Count: > 0 } links || links.Any(link => !IsVless(link))
+                    || links.Count != links.Distinct(StringComparer.Ordinal).Count())
+                {
+                    throw new InvalidDataException("The publication contains an invalid Xray profile or duplicate member ID.");
+                }
+            }
+        }
+
+        if (publication.Order is { } order
+            && (order.Count != memberIds.Count || !memberIds.SetEquals(order)))
+        {
+            throw new InvalidDataException("The publication order must contain each member ID once.");
+        }
+    }
+
+    private static bool IsVless(string? link)
+    {
+        return link is { Length: > 8 and <= 8192 } && link.StartsWith("vless://", StringComparison.Ordinal)
+            && !link.Any(char.IsWhiteSpace) && !link.Any(char.IsControl)
+            && Uri.TryCreate(link, UriKind.Absolute, out var address)
+            && address.HostNameType != UriHostNameType.Unknown && address.Port is > 0 and <= 65535
+            && Guid.TryParseExact(address.UserInfo, "D", out var credential) && credential != Guid.Empty;
     }
 }

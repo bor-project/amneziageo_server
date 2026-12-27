@@ -25,6 +25,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
     private readonly IXrayClients _clients;
     private readonly IXrayClientPolicyWriter _policies;
     private readonly IXrayInventory _inventory;
+    private readonly IXraySubscriptionPolicy _subscriptions;
     private readonly IDataProtector _credentials;
     private readonly TimeProvider _clock;
     private readonly SemaphoreSlim _writes;
@@ -39,6 +40,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         IXrayClients clients,
         IXrayClientPolicyWriter policies,
         IXrayInventory inventory,
+        IXraySubscriptionPolicy subscriptions,
         IDataProtectionProvider protection,
         TimeProvider clock,
         XrayInterfaceGate gate,
@@ -49,6 +51,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         _clients = clients;
         _policies = policies;
         _inventory = inventory;
+        _subscriptions = subscriptions;
         _credentials = protection.CreateProtector("AmneziaGeo.Xray.ClientCredential.v1");
         _clock = clock;
         _writes = gate.Writes;
@@ -74,13 +77,14 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         var rows = await _db.XrayConfigurations.AsNoTracking().Include(one => one.Client)
             .Where(one => one.InterfaceId == interfaceId).OrderBy(one => one.Client.Name).ThenBy(one => one.Id)
             .ToListAsync(ct).ConfigureAwait(false);
-        var links = new Dictionary<Guid, string[]>();
+        IReadOnlyList<XraySubscriptionMember> links = [];
         if (rows.Any(one => one.Ready))
         {
             var inventory = await _interfaces.ReadInterfacesAsync(false, ct).ConfigureAwait(false);
             links = await LinksAsync(inventory, [binding], rows, subscription: false, ct).ConfigureAwait(false);
         }
-        return [.. rows.Select(row => Configuration(row, binding.Name, links))];
+        var byId = links.ToDictionary(item => item.Id, item => item.Links.ToArray());
+        return [.. rows.Select(row => Configuration(row, binding.Name, byId))];
     }
 
     public async Task<XrayClientView> ReadClientAsync(Guid id, CancellationToken ct)
@@ -117,7 +121,8 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             var traffic = XrayClientState.Traffic(inventory.Inbounds, client.ProviderEmail);
             var now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
             var state = XrayClientState.Status(policy, traffic, now);
-            var links = await LinksAsync(inventory, bindings, configurations, subscription: false, ct).ConfigureAwait(false);
+            var profiles = await LinksAsync(inventory, bindings, configurations, subscription: false, ct).ConfigureAwait(false);
+            var links = profiles.ToDictionary(item => item.Id, item => item.Links.ToArray());
             return View(state, policy, traffic, links);
         }
         catch (XrayFailure ex)
@@ -362,9 +367,11 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         try
         {
             var inventory = await _interfaces.ReadInterfacesAsync(false, ct).ConfigureAwait(false);
-            var links = await LinksAsync(inventory, bindings, rows, subscription: true, ct).ConfigureAwait(false);
-            var offered = links.Values.SelectMany(one => one).Distinct(StringComparer.Ordinal).ToArray();
-            return new XraySubscription(offered);
+            var profiles = await LinksAsync(inventory, bindings, rows, subscription: true, ct).ConfigureAwait(false);
+            var members = profiles.Select(profile => profile.Id).ToArray();
+            var stillSubscribed = await _db.XrayConfigurations.AsNoTracking().CountAsync(
+                one => members.Contains(one.Id) && one.Ready && one.Client.SubscriptionId == id, ct).ConfigureAwait(false);
+            return stillSubscribed == members.Length ? new XraySubscription(profiles) : new XraySubscription([], false);
         }
         catch (XrayFailure ex)
         {
@@ -373,7 +380,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         }
     }
 
-    private async Task<Dictionary<Guid, string[]>> LinksAsync(
+    private async Task<IReadOnlyList<XraySubscriptionMember>> LinksAsync(
         XrayInterfaceInventory inventory,
         IReadOnlyList<XrayInterfaceEntity> bindings,
         IReadOnlyList<XrayConfigurationEntity> configs,
@@ -400,7 +407,8 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         var traffic = configs.Select(config => config.Client.ProviderEmail).Distinct(StringComparer.OrdinalIgnoreCase)
             .ToDictionary(email => email, email => XrayClientState.Traffic(inventory.Inbounds, email), StringComparer.OrdinalIgnoreCase);
         var now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
-        var result = new Dictionary<Guid, string[]>();
+        var result = new List<XraySubscriptionMember>();
+        var permissions = new Dictionary<Guid, XraySubscriptionAccess>();
         foreach (var config in ordered)
         {
             var binding = parents[config.InterfaceId];
@@ -425,8 +433,46 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
                 continue;
             }
 
-            var variants = XrayPublication.Build(binding, row, sites, panelHost, config.Client.Name, secret, subscription);
-            result.Add(config.Id, variants);
+            var hosts = sites;
+            var allowDirect = true;
+            if (subscription)
+            {
+                if (XuiJson.Number(member, "limitHwid") > 0)
+                {
+                    continue;
+                }
+
+                if (!permissions.TryGetValue(config.ClientId, out var access))
+                {
+                    var identity = new XrayClientIdentity(inventory.PanelId, email, secret);
+                    access = await _subscriptions.ReadAccessAsync(identity, ct).ConfigureAwait(false);
+                    permissions.Add(config.ClientId, access);
+                }
+
+                if (!access.Allowed)
+                {
+                    continue;
+                }
+
+                if (access.HostIds is { } hostIds)
+                {
+                    allowDirect = false;
+                    hosts = [.. sites.Where(site => hostIds.Contains(site.Id))];
+                    if (!hosts.Any(site => site.InboundIds.Contains(row.Inbound.Id)))
+                    {
+                        continue;
+                    }
+                }
+            }
+
+            var variants = XrayPublication.Build(binding, row, hosts, panelHost, config.Client.Name, secret, subscription, allowDirect);
+            if (variants.Length > 0)
+            {
+                var expiresAt = policy.ExpiryTime is > 0 and <= 253402300799999
+                    ? DateTimeOffset.FromUnixTimeMilliseconds(policy.ExpiryTime)
+                    : default(DateTimeOffset?);
+                result.Add(new XraySubscriptionMember(config.Id, config.Client.Name, variants, expiresAt));
+            }
         }
 
         return result;

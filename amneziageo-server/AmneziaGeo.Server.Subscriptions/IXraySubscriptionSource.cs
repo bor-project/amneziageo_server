@@ -12,6 +12,10 @@ public interface IXraySubscriptionSource
 }
 
 /// <summary>
-/// The available links and availability of the Xray origin.
+/// The ordered profiles and availability of the Xray origin.
 /// </summary>
-public sealed record XraySubscription(IReadOnlyList<string> Links, bool Available = true);
+public sealed record XraySubscription(IReadOnlyList<XraySubscriptionMember> Members, bool Available = true)
+{
+    internal string Body(bool encode) => XraySubscriptionMember.Body(
+        Members.SelectMany(member => member.Links).Distinct(StringComparer.Ordinal), encode);
+}

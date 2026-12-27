@@ -27,6 +27,7 @@ public static class SubscriptionServices
         services.AddScoped<SubscriptionFeed>();
         services.AddScoped<IFederationReplicaSource, FederationReplicaFeeds>();
         services.AddScoped<ISubscriptionSource>(provider => provider.GetRequiredService<SubscriptionFeed>());
+        services.AddScoped<ISubscriptionSetSource>(provider => provider.GetRequiredService<SubscriptionFeed>());
         services.AddSingleton(provider => SubscriptionPage.Of(provider.GetRequiredService<IWebHostEnvironment>()));
 
         return services;
@@ -49,7 +50,7 @@ public static class SubscriptionServices
             var path = context.Request.Path;
             if (settings.IsEnabled
                 && (settings.Separate && settings.Port == panel.Port
-                    || !settings.Separate && SubscriptionAnswer.RequestsXray(context))
+                    || !settings.Separate && SubscriptionAnswer.UsesPanelFormat(context, settings))
                 && (SubscriptionAnswer.Asked(path, settings)
                     ?? SubscriptionAnswer.AskedHold(path, settings)
                     ?? SubscriptionAnswer.AskedConfig(path, settings)?.Subscription) is not null)

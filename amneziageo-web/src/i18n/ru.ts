@@ -2512,6 +2512,7 @@ export const ru: Dictionary = {
   "xrayRouting.errorCore": "Запустите Xray в 3X-UI и примените маршрутизацию снова.",
   "xrayRouting.errorUnconfirmed": "3X-UI не подтвердила изменение. Проверьте состояние Xray и обновите предпросмотр.",
   "xrayRouting.errorRecovery": "Проверить последнюю конфигурацию не удалось. Проверьте шаблон Xray в 3X-UI.",
+  "xrayClient.mixedSubscription": "Смешанная подписка",
   "xrayClient.tab": "Xray",
   "xrayClient.qr": "QR VLESS · {address}",
   "xrayClient.create": "Добавить клиента Xray",

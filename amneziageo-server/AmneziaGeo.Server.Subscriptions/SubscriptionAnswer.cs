@@ -50,6 +50,10 @@ public static class SubscriptionAnswer
 
     private const string HoldTail = "/hold";
     private const string XrayFormat = "xray";
+    private const string XrayPlainFormat = "xray-plain";
+    private const string MixedFormat = "mixed";
+
+    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     private const int MaxDevice = 128;
 
@@ -97,8 +101,8 @@ public static class SubscriptionAnswer
 
         return parts.Length == 2
             && ClientRules.IsSubscription(parts[0])
-            && long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var config)
-            && config > 0
+            && (long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var config) && config > 0
+                || XraySubscriptionMember.IsId(parts[1]))
                 ? (parts[0], parts[1])
                 : null;
     }
@@ -126,6 +130,12 @@ public static class SubscriptionAnswer
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(scopes);
 
+        if (!settings.IsEnabled)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
         if (AskedHold(context.Request.Path, settings) is { } holding)
         {
             await HoldAsync(context, settings, scopes, holding).ConfigureAwait(false);
@@ -135,15 +145,24 @@ public static class SubscriptionAnswer
 
         if (AskedConfig(context.Request.Path, settings) is { } one)
         {
-            await WriteConfigAsync(context, settings, scopes, one.Subscription, one.Config).ConfigureAwait(false);
+            if (XraySubscriptionMember.IsId(one.Config))
+            {
+                await WriteXrayConfigAsync(context, settings, scopes, one.Subscription, one.Config).ConfigureAwait(false);
+            }
+            else
+            {
+                var mixed = context.Request.Query["format"] == MixedFormat;
+                await WriteConfigAsync(context, settings, scopes, one.Subscription, one.Config, includeRevision: mixed)
+                    .ConfigureAwait(false);
+            }
 
             return;
         }
 
         var id = Asked(context.Request.Path, settings);
-        if (RequestsXray(context))
+        if (UsesPanelFormat(context, settings))
         {
-            await WriteXrayAsync(context, id, settings, scopes).ConfigureAwait(false);
+            await WriteSetAsync(context, id, settings, scopes).ConfigureAwait(false);
             return;
         }
 
@@ -192,11 +211,16 @@ public static class SubscriptionAnswer
     }
 
     /// <summary>
-    /// Checks the requested subscription representation.
+    /// Recognizes subscription resources served by the panel.
     /// </summary>
-    public static bool RequestsXray(HttpContext context) => context.Request.Query["format"] == XrayFormat;
+    public static bool UsesPanelFormat(HttpContext context, SubscriptionSettings settings)
+    {
+        var format = context.Request.Query["format"].ToString();
+        return format is XrayFormat or XrayPlainFormat or MixedFormat
+            || AskedConfig(context.Request.Path, settings) is { } item && XraySubscriptionMember.IsId(item.Config);
+    }
 
-    private static async Task WriteXrayAsync(
+    private static async Task WriteSetAsync(
         HttpContext context,
         string? id,
         SubscriptionSettings settings,
@@ -204,41 +228,96 @@ public static class SubscriptionAnswer
     {
         var request = context.Request;
         context.Response.Headers.CacheControl = "no-store";
-        if (id is null || !settings.IsEnabled || !Named(context, settings.Domains)
+        context.Response.Headers["Referrer-Policy"] = "no-referrer";
+        if (id is null || !Named(context, settings.Domains)
             || !(HttpMethods.IsHead(request.Method) || HttpMethods.IsGet(request.Method)))
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return;
         }
 
-        using var scope = scopes.CreateScope();
-        var source = scope.ServiceProvider.GetService<IXraySubscriptionSource>();
-        var ct = context.RequestAborted;
-        var feed = source is null ? null : await source.ReadXrayAsync(id, ct).ConfigureAwait(false);
-        if (feed is null)
+        var format = request.Query["format"].ToString();
+        var host = request.Host.Host;
+        var path = request.PathBase.Add(request.Path).ToUriComponent();
+        if (format == MixedFormat && HttpMethods.IsHead(request.Method) && request.Headers.IfNoneMatch.Count > 0)
         {
-            context.Response.StatusCode = StatusCodes.Status404NotFound;
-            return;
-        }
-        if (!feed.Available)
-        {
-            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            var changes = FindChanges(scopes);
+            if (changes is null)
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+
+            await changes.WatchAsync(context, RevisionAsync).ConfigureAwait(false);
             return;
         }
 
-        var lines = string.Join('\n', feed.Links);
-        var bytes = Encoding.UTF8.GetBytes(lines);
-        var body = Convert.ToBase64String(bytes);
+        var view = await ReadSetAsync(scopes, format, id, host, path, context.RequestAborted).ConfigureAwait(false);
+        if (view.Body is not { } body)
+        {
+            context.Response.StatusCode = view.Available ? StatusCodes.Status404NotFound : StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
+
         var revision = Revision(body);
-        var etag = "\"" + revision + "\"";
-        if (request.Headers.IfNoneMatch.Any(one => one == etag || one == "*"))
+        if (Matches(request, revision))
         {
             WriteRevision(context, revision);
             context.Response.StatusCode = StatusCodes.Status304NotModified;
             return;
         }
 
-        await WriteNativeFeedAsync(context, body, settings).ConfigureAwait(false);
+        var contentType = format == MixedFormat ? "application/json; charset=utf-8" : "text/plain; charset=utf-8";
+        await WriteFeedAsync(context, body, settings, null, contentType).ConfigureAwait(false);
+
+        async Task<string?> RevisionAsync(CancellationToken ct)
+        {
+            var current = await ReadSetAsync(scopes, format, id, host, path, ct).ConfigureAwait(false);
+            if (!current.Available)
+            {
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            }
+
+            return current.Body is { } value ? Revision(value) : null;
+        }
+    }
+
+    private static async Task<(string? Body, bool Available)> ReadSetAsync(
+        IServiceScopeFactory scopes,
+        string format,
+        string id,
+        string host,
+        string path,
+        CancellationToken ct)
+    {
+        using var scope = scopes.CreateScope();
+        if (format == MixedFormat)
+        {
+            var source = scope.ServiceProvider.GetService<ISubscriptionSetSource>();
+            var feed = source is null ? null : await source.ReadSetAsync(id, host, ct).ConfigureAwait(false);
+            if (feed is null || feed.Xray is { Available: false })
+            {
+                return (null, feed?.Xray?.Available != false);
+            }
+
+            var items = ConfigItems.Of(feed, path);
+            return items.Count == 0 ? (null, true) : (JsonSerializer.Serialize(new MixedFeed(1, items), Web), true);
+        }
+
+        var xray = scope.ServiceProvider.GetService<IXraySubscriptionSource>();
+        var subscription = xray is null ? null : await xray.ReadXrayAsync(id, ct).ConfigureAwait(false);
+        return subscription is { Available: true, Members.Count: > 0 }
+            ? (subscription.Body(format == XrayFormat), true)
+            : (null, subscription?.Available != false);
+    }
+
+    private sealed record MixedFeed(int Format, IReadOnlyList<ConfigItem> Items);
+
+    private static bool Matches(HttpRequest request, string revision)
+    {
+        var expected = new EntityTagHeaderValue("\"" + revision + "\"");
+        var supplied = request.GetTypedHeaders().IfNoneMatch;
+        return supplied.Any(tag => tag == EntityTagHeaderValue.Any || expected.Compare(tag, useStrongComparison: false));
     }
 
     private static async Task WatchAsync(
@@ -282,7 +361,10 @@ public static class SubscriptionAnswer
     /// <summary>
     /// Writes a native subscription feed.
     /// </summary>
-    public static Task WriteNativeFeedAsync(HttpContext context, string body, SubscriptionSettings settings, string? usage = null)
+    public static Task WriteNativeFeedAsync(HttpContext context, string body, SubscriptionSettings settings, string? usage = null) =>
+        WriteFeedAsync(context, body, settings, usage, "text/plain; charset=utf-8");
+
+    private static Task WriteFeedAsync(HttpContext context, string body, SubscriptionSettings settings, string? usage, string contentType)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(settings);
@@ -302,8 +384,9 @@ public static class SubscriptionAnswer
             headers["Profile-Title"] = ClientFeed.Title(settings.Title);
         }
 
-        context.Response.ContentType = "text/plain; charset=utf-8";
-        return context.Response.WriteAsync(body, context.RequestAborted);
+        context.Response.ContentType = contentType;
+        return HttpMethods.IsHead(context.Request.Method) ? Task.CompletedTask
+            : context.Response.WriteAsync(body, context.RequestAborted);
     }
 
     /// <summary>
@@ -311,13 +394,43 @@ public static class SubscriptionAnswer
     /// </summary>
     public static Task WritePublishedConfigAsync(HttpContext context, SubscriptionSettings settings, IServiceScopeFactory scopes)
     {
-        if (AskedConfig(context.Request.Path, settings) is not { } item)
+        if (AskedConfig(context.Request.Path, settings) is not { } item || XraySubscriptionMember.IsId(item.Config))
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return Task.CompletedTask;
         }
 
         return WriteConfigAsync(context, settings, scopes, item.Subscription, item.Config, includeRevision: true);
+    }
+
+    private static async Task WriteXrayConfigAsync(
+        HttpContext context,
+        SubscriptionSettings settings,
+        IServiceScopeFactory scopes,
+        string id,
+        string config)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers["Referrer-Policy"] = "no-referrer";
+        var request = context.Request;
+        if (!(HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)) || !Named(context, settings.Domains))
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        using var scope = scopes.CreateScope();
+        var source = scope.ServiceProvider.GetService<IXraySubscriptionSource>();
+        var feed = source is null ? null : await source.ReadXrayAsync(id, context.RequestAborted).ConfigureAwait(false);
+        var member = feed?.Members.FirstOrDefault(one => one.MemberId == config);
+        if (feed?.Available != true || member is null)
+        {
+            context.Response.StatusCode = feed?.Available == false ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status404NotFound;
+            return;
+        }
+
+        var body = member.Body();
+        await WriteConfigLinkAsync(context, body, includeRevision: true).ConfigureAwait(false);
     }
 
     private static async Task WriteConfigAsync(
@@ -364,11 +477,18 @@ public static class SubscriptionAnswer
         headers[MarkHeader] = MarkFormat;
         if (includeRevision)
         {
-            headers.ETag = "\"" + ConfigRevision(link) + "\"";
+            var revision = ConfigRevision(link);
+            headers.ETag = "\"" + revision + "\"";
+            if (Matches(context.Request, revision))
+            {
+                context.Response.StatusCode = StatusCodes.Status304NotModified;
+                return Task.CompletedTask;
+            }
         }
 
         context.Response.ContentType = "text/plain; charset=utf-8";
-        return context.Response.WriteAsync(link, context.RequestAborted);
+        return HttpMethods.IsHead(context.Request.Method) ? Task.CompletedTask
+            : context.Response.WriteAsync(link, context.RequestAborted);
     }
 
     /// <summary>
@@ -452,7 +572,8 @@ public static class SubscriptionAnswer
         bool panelSecure,
         string host,
         string id,
-        CertificateSelection? selection = null)
+        CertificateSelection? selection = null,
+        bool mixed = false)
     {
         if (!settings.IsEnabled || !ClientRules.IsSubscription(id))
         {
@@ -466,7 +587,7 @@ public static class SubscriptionAnswer
         var scheme = secure ? "https://" : "http://";
         var address = Bracketed(Name(settings, panel, host));
         var portPart = Port(port, secure ? SecurePort : PlainPort);
-        return scheme + address + portPart + settings.Prefix + id + "?format=" + XrayFormat;
+        return scheme + address + portPart + settings.Prefix + id + "?format=" + (mixed ? MixedFormat : XrayFormat);
     }
 
     /// <summary>

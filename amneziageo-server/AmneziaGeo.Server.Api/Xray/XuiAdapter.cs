@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 
 namespace AmneziaGeo.Server.Api.Xray;
 
-internal sealed partial class XuiAdapter : IXrayInventory, IXrayInbounds, IXrayClients, IXrayClientPolicyWriter
+internal sealed partial class XuiAdapter : IXrayInventory, IXrayInbounds, IXrayClients, IXrayClientPolicyWriter, IXraySubscriptionPolicy
 {
     private readonly XuiConnection _connection;
 
@@ -42,6 +42,29 @@ internal sealed partial class XuiAdapter : IXrayInventory, IXrayInbounds, IXrayC
         var rows = await ReadInboundsAsync(session, ct).ConfigureAwait(false);
         var row = rows.SingleOrDefault(item => item.Inbound.Id == inboundId) ?? throw new XrayFailure("xray-inbound-missing");
         return [.. Clients(row).Select(Client)];
+    }
+
+    public async Task<XraySubscriptionAccess> ReadAccessAsync(XrayClientIdentity identity, CancellationToken ct)
+    {
+        var session = await _connection.OpenAsync(ct).ConfigureAwait(false);
+        CheckPanel(session, identity.PanelId);
+        var route = "clients/get/" + Uri.EscapeDataString(identity.Email);
+        var record = await session.Api.GetAsync(route, ct).ConfigureAwait(false);
+        var client = XuiJson.Field(record, "client");
+        var uuid = XuiJson.String(client, "uuid");
+        if (!Guid.TryParse(uuid, out var saved) || saved != identity.Credential || !XrayClientState.IsEmail(client, identity.Email))
+        {
+            throw new XrayFailure("xray-identity-conflict");
+        }
+
+        var limit = XuiJson.Number(client, "limitHwid");
+        var outerLimit = XuiJson.Number(record, "limitHwid");
+        var hosts = XuiJson.Field(record, "hostIds");
+        hosts = hosts.ValueKind == JsonValueKind.Undefined ? XuiJson.Field(client, "hostIds") : hosts;
+        var ids = hosts.ValueKind == JsonValueKind.Array
+            ? hosts.EnumerateArray().Select(id => id.ToString()).ToHashSet(StringComparer.Ordinal)
+            : null;
+        return new XraySubscriptionAccess(limit <= 0 && outerLimit <= 0, ids is { Count: > 0 } ? ids : null);
     }
 
     public Task<XrayChange<XrayInbound>> EnsureInboundAsync(XrayInboundCreate request, CancellationToken ct) =>
