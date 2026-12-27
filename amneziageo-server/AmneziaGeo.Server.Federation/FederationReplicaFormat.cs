@@ -36,8 +36,11 @@ internal static class FederationReplicaFormat
 
     internal static string? Link(string? body) => Links(body, null) is [var link] ? link : null;
 
-    internal static string[]? Links(string? body, long[]? memberIds)
+    internal static string[]? Links(string? body, long[]? memberIds) => Links(body, memberIds, includeNames: false, out _);
+
+    internal static string[]? Links(string? body, long[]? memberIds, bool includeNames, out string?[]? names)
     {
+        names = null;
         if (Decode(body) is not { } links || (memberIds is null && links.Length != 1)
             || (memberIds is not null && (memberIds.Length != links.Length
                 || memberIds.Any(id => id <= 0) || memberIds.Distinct().Count() != links.Length)))
@@ -46,11 +49,17 @@ internal static class FederationReplicaFormat
         }
 
         var budget = MaxLinkDocumentLength;
-        foreach (var link in links)
+        names = includeNames ? new string?[links.Length] : null;
+        for (var index = 0; index < links.Length; index++)
         {
-            if (!ReadLink(link, ref budget, null, out _))
+            if (!ReadLink(links[index], ref budget, null, out _, out var name))
             {
                 return null;
+            }
+
+            if (names is not null)
+            {
+                names[index] = name;
             }
         }
 
@@ -66,12 +75,18 @@ internal static class FederationReplicaFormat
         }
 
         var budget = MaxLinkDocumentLength;
-        return ReadLink(link, ref budget, memberId, out var profile) ? profile : null;
+        return ReadLink(link, ref budget, memberId, out var profile, out _) ? profile : null;
     }
 
-    private static bool ReadLink(string link, ref int budget, long? memberId, out FederationPublicProfile? profile)
+    private static bool ReadLink(
+        string link,
+        ref int budget,
+        long? memberId,
+        out FederationPublicProfile? profile,
+        out string? name)
     {
         profile = null;
+        name = null;
         try
         {
             var packed = Base64Url.DecodeFromChars(link.AsSpan(LinkScheme.Length));
@@ -99,6 +114,7 @@ internal static class FederationReplicaFormat
                 }
 
                 using var document = JsonDocument.Parse(text, DocumentOptions);
+                name = Text(document.RootElement, "description");
                 return ReadDocument(document.RootElement, memberId, out profile);
             }
             finally

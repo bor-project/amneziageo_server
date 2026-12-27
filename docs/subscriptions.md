@@ -241,8 +241,7 @@ Replace them with a matching `.conf` export, `vpn://` link and client public key
 - Format 2 adds an optional `xray` array with a stable binding UUID `id`, `name`, ordered VLESS
   `links` and optional UTC `expiresAt` per binding. The optional top-level `expiresAt` applies to the
   whole publication, including device holds. The optional `order` array lists each member ID once
-  across both protocols. Format 2 is for owner-operated subscription hosts. Linked-server grants
-  continue to use format 1.
+  across both protocols. Linked servers exchange format 2 profiles when both support Xray replicas.
 
 Publication replaces the served version in one transaction. An enabled subscription with no profiles has an
 empty feed. To revoke access, publish a higher version with `"isEnabled": false` and empty `configs` and
@@ -284,7 +283,24 @@ a matching local profile and keys to apply public updates. Initial setup require
 from an authorized owner.
 
 In the panel, open the recipient under **Subscriptions** and enable **From us**. Use **Subscriptions
-to share** to grant **Without keys** or **With keys** access. A full grant requires **Full** trust on
-both sides. An entire-subscription grant includes future members and follows the source order.
-Individual grants apply to the selected profiles. Enable **Publish to clients** with a public grant
-to advertise its backup address to the app. See [the two views and their permissions](outbounds.md#replicate-subscriptions-and-configurations).
+to share** to select AmneziaWG profiles, or **Xray and mixed subscriptions** to select an Xray
+account's complete subscription. A complete subscription includes future members sharing that
+subscription ID. Select individual Xray bindings in **Xray profiles** under the **Amnezia** role.
+A full grant requires **Full** trust on both sides. See
+[the two views and their permissions](outbounds.md#replicate-subscriptions-and-configurations).
+
+A full subscription replica serves AmneziaWG at its unqualified URL. Use `?format=xray` for standard
+Base64 VLESS, `?format=xray-plain` for lines, or `?format=mixed` for the index and its member
+download URLs. The grant's URLs use a separate token. Keep them private.
+
+The public JSON includes an optional `xray` array with stable binding IDs, address variants and
+expiry. If present, `order` lists the available entries across both protocols. Each Xray variant
+contains the host, port, transport and security type. A client applies these
+values to the matching local profile using its existing credential and private settings. Append
+`/xray-<binding-id>` to a public subscription URL to read one Xray projection. Mirrors serve
+received copies under the original grant. Grants created at the mirror select local profiles.
+
+The peers negotiate Xray snapshot support during the existing HTTPS exchange. Older peers continue
+to receive eligible AmneziaWG copies. The last accepted snapshot can be served during an outage up
+to the exchange cache lifetime or its published expiry, whichever comes first. The next accepted
+snapshot applies changes and revocations. Regular VPN destination selection follows the VPN catalog.

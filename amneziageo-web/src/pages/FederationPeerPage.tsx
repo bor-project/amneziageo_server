@@ -17,6 +17,7 @@ import { usePeerEditor } from "@/components/usePeerEditor"
 import { FederationPolicyCard } from "@/components/FederationPolicyCard"
 import { FederationRecoveryCard } from "@/components/FederationRecoveryCard"
 import { FederationReplicationCard, ReplicaLinks } from "@/components/FederationReplicationCard"
+import { FederationXrayReplication } from "@/components/FederationXrayReplication"
 import { federationDirections, federationLinkState, federationRoles } from "@/components/federationWords"
 import { PeerFields, PeerRow } from "@/components/FederationServiceResult"
 import { copyText } from "@/qr"
@@ -164,6 +165,9 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
       own={!!editor.edit?.roles.find((one) => one.role === section.role)?.own}
       companion={section.role === "subscriptions" ? subscriptions[1] : undefined}
       pending={pending || editor.stale} setDraft={editor.update} />)}
+    {editor.sections.filter((section) => section.sending).map((section) => <FederationXrayReplication
+      key={section.role + section.view} serverId={serverId} role={section.role} view={section.view}
+      locked={pending || editor.dirty} />)}
     <FormFooter removeLabel="federation.remove" busy={pending || editor.dirty}
       removal={({ cancel }) => <ConfirmRemoval title={t("federation.confirmRemove")}
         mutation={{ ...change, error: change.variables === "remove" ? change.error : null }}

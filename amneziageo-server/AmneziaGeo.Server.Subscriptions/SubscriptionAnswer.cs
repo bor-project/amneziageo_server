@@ -259,16 +259,7 @@ public static class SubscriptionAnswer
             return;
         }
 
-        var revision = Revision(body);
-        if (Matches(request, revision))
-        {
-            WriteRevision(context, revision);
-            context.Response.StatusCode = StatusCodes.Status304NotModified;
-            return;
-        }
-
-        var contentType = format == MixedFormat ? "application/json; charset=utf-8" : "text/plain; charset=utf-8";
-        await WriteFeedAsync(context, body, settings, null, contentType).ConfigureAwait(false);
+        await WriteSetBodyAsync(context, body, settings, format).ConfigureAwait(false);
 
         async Task<string?> RevisionAsync(CancellationToken ct)
         {
@@ -300,8 +291,7 @@ public static class SubscriptionAnswer
                 return (null, feed?.Xray?.Available != false);
             }
 
-            var items = ConfigItems.Of(feed, path);
-            return items.Count == 0 ? (null, true) : (JsonSerializer.Serialize(new MixedFeed(1, items), Web), true);
+            return (SetBody(feed, format, path), true);
         }
 
         var xray = scope.ServiceProvider.GetService<IXraySubscriptionSource>();
@@ -312,6 +302,44 @@ public static class SubscriptionAnswer
     }
 
     private sealed record MixedFeed(int Format, IReadOnlyList<ConfigItem> Items);
+
+    /// <summary>
+    /// Builds the selected protocol view of a subscription.
+    /// </summary>
+    public static string? SetBody(SubscriptionSet set, string format, string path)
+    {
+        if (format == MixedFormat)
+        {
+            var items = ConfigItems.Of(set, path);
+            return items.Count == 0 ? null : JsonSerializer.Serialize(new MixedFeed(1, items), Web);
+        }
+
+        if (format is not (XrayFormat or XrayPlainFormat) || set.Xray is not { Available: true, Members.Count: > 0 } xray)
+        {
+            return null;
+        }
+
+        var members = SubscriptionSet.Ordered(xray.Members, set.Order, item => item.MemberId);
+        var ordered = xray with { Members = members };
+        return ordered.Body(format == XrayFormat);
+    }
+
+    /// <summary>
+    /// Writes a subscription view with its revision.
+    /// </summary>
+    public static Task WriteSetBodyAsync(HttpContext context, string body, SubscriptionSettings settings, string format)
+    {
+        var revision = Revision(body);
+        if (Matches(context.Request, revision))
+        {
+            WriteRevision(context, revision);
+            context.Response.StatusCode = StatusCodes.Status304NotModified;
+            return Task.CompletedTask;
+        }
+
+        var contentType = format == MixedFormat ? "application/json; charset=utf-8" : "text/plain; charset=utf-8";
+        return WriteFeedAsync(context, body, settings, null, contentType);
+    }
 
     private static bool Matches(HttpRequest request, string revision)
     {

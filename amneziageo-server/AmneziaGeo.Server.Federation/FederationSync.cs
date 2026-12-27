@@ -59,7 +59,7 @@ internal sealed class FederationSync(
         }
 
         var started = time.GetUtcNow();
-        var (error, consent, bound) = await ExchangeAsync(state, link, ct).ConfigureAwait(false);
+        var (error, consent, bound, xray) = await ExchangeAsync(state, link, ct).ConfigureAwait(false);
         await store.RecordExchangeAttemptAsync(state.Peer.Id, link.LinkId, started, error, ct, state.Policy.Revision)
             .ConfigureAwait(false);
         if (error == "unauthorized" && replicas is not null)
@@ -73,7 +73,7 @@ internal sealed class FederationSync(
             var manualSend = !scheduled && state.Policy.Roles.Any(role =>
                 role.SendCatalog && FederationPeerPolicy.SupportsProfiles(state.Peer.RolesJson, role.Role));
             if ((incoming.Length > 0 || manualSend)
-                && !await RefreshCopiesAsync(state, consent, bound, ct).ConfigureAwait(false) && incoming.Length > 0)
+                && !await RefreshCopiesAsync(state, consent, bound, xray, ct).ConfigureAwait(false) && incoming.Length > 0)
             {
                 await store.RecordServicesAsync(state.Peer.Id, link.LinkId, state.Policy.Revision, null,
                     [.. incoming.Select(role => new FederationServiceResult(role.Role, Error: "replica-failed"))], ct, replicaAttempt)
@@ -88,11 +88,12 @@ internal sealed class FederationSync(
         FederationExchangeState state,
         string[]? consent,
         bool bound,
+        bool xray,
         CancellationToken ct)
     {
         try
         {
-            return replicas is not null && await replicas.RefreshAsync(state, ct, consent, bound).ConfigureAwait(false);
+            return replicas is not null && await replicas.RefreshAsync(state, ct, consent, bound, xray).ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -139,14 +140,14 @@ internal sealed class FederationSync(
                 replyTo: message.Nonce, acceptOriginals: consent));
     }
 
-    private async Task<(string? Error, string[]? Consent, bool Bound)> ExchangeAsync(
+    private async Task<(string? Error, string[]? Consent, bool Bound, bool Xray)> ExchangeAsync(
         FederationExchangeState state,
         FederationCredentials link,
         CancellationToken ct)
     {
         if (FederationProtocol.Address(state.Peer.HttpsAddress) is not { } address)
         {
-            return ("invalid", null, false);
+            return ("invalid", null, false, false);
         }
 
         var roles = Roles(state);
@@ -156,7 +157,7 @@ internal sealed class FederationSync(
             .ConfigureAwait(false);
         if (revision == 0)
         {
-            return ("invalid", null, false);
+            return ("invalid", null, false, false);
         }
 
         var nonce = FederationSignatures.NewNonce();
@@ -171,23 +172,23 @@ internal sealed class FederationSync(
                 HttpStatusCode.Conflict or HttpStatusCode.BadRequest => "invalid",
                 HttpStatusCode.NotFound or HttpStatusCode.ServiceUnavailable => "unavailable",
                 _ => "unreachable",
-            }, null, false);
+            }, null, false, false);
         }
 
         var now = time.GetUtcNow();
         var received = signatures.Verify(response.Data, state, identity.ServerId, now);
         if (received is null || received.ReplyTo != nonce || !MatchesRoles(received.Catalogs, Incoming(roles)))
         {
-            return ("invalid", null, false);
+            return ("invalid", null, false, false);
         }
 
         if (!await SaveAsync(state, link, received, now, ct).ConfigureAwait(false))
         {
-            return ("invalid", null, false);
+            return ("invalid", null, false, false);
         }
 
         await RecordCatalogsAsync(state, link, received, sent, now, ct).ConfigureAwait(false);
-        return (null, received.AcceptOriginals, response.TransportProofs);
+        return (null, received.AcceptOriginals, response.TransportProofs, response.XrayReplicas);
     }
 
     private async Task RecordCatalogsAsync(FederationExchangeState state, FederationCredentials link,

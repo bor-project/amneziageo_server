@@ -218,6 +218,43 @@ function replicationPath(serverId: string) {
   return `/federation/peers/${encodeURIComponent(serverId)}/replication`
 }
 
+export interface FederationXrayChoice {
+  id: string
+  name: string
+  interfaceName: string
+}
+
+export interface FederationXrayReplication {
+  ids: string[]
+  choices: FederationXrayChoice[]
+  limit: number
+  linkVersion: string
+}
+
+export interface FederationXrayLink {
+  id: string
+  url: string
+  xrayUrl?: string | null
+}
+
+export function xrayReplicationQuery(serverId: string, role: FederationReplicationRole, view: FederationReplicationView) {
+  return {
+    queryKey: [...replicationKey(serverId, role, view), "xray"],
+    queryFn: async ({ signal }: { signal: AbortSignal }) =>
+      (await client.get<FederationXrayReplication>(replicationPath(serverId) + "/xray", {
+        signal, params: { role, view },
+      })).data,
+  }
+}
+
+export async function saveXrayReplication(
+  serverId: string, role: FederationReplicationRole, view: FederationReplicationView,
+  ids: string[], expectedIds: string[], expectedLinkVersion: string,
+) {
+  return (await client.put<{ ids: string[]; links: FederationXrayLink[] }>(replicationPath(serverId) + "/xray",
+    { ids, expectedIds, expectedLinkVersion }, { params: { role, view } })).data
+}
+
 export interface FederationRecoveryOption {
   replicaId: string
   revision: string

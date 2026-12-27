@@ -436,6 +436,17 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
             entity.HasIndex(row => row.TokenHash).IsUnique();
         });
 
+        builder.Entity<FederationXrayGrantEntity>(entity =>
+        {
+            entity.ToTable("FederationXrayGrants");
+            entity.Property(row => row.Id).ValueGeneratedNever();
+            entity.HasOne<FederationPeerEntity>().WithMany().HasForeignKey(row => row.PeerId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<XrayClientEntity>().WithMany().HasForeignKey(row => row.ClientId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<XrayConfigurationEntity>().WithMany().HasForeignKey(row => row.MemberId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(row => new { row.PeerId, row.LinkId, row.Role, row.PublicOnly });
+            entity.HasIndex(row => row.TokenHash).IsUnique();
+        });
+
         builder.Entity<FederationPublicReplicaEntity>(entity =>
         {
             entity.ToTable("FederationPublicReplicas");

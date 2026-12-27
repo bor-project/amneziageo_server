@@ -161,6 +161,10 @@ internal static class StandaloneFederation
         app.MapFederationExchange(requireSigning: true);
         app.MapFederationReplicas();
         app.MapFederationRecovery(_ => options.Role);
+        if (options.Role == "subscriptions")
+        {
+            FederationReplicaDelivery.MapXrayFeeds(app, _ => settings, configs: false);
+        }
         app.MapGet($"/api/federation/public/{options.Role}/{{token}}", (HttpContext http, string token, FederationStore store,
             FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
             FederationReplicaDelivery.WritePublicAsync(http, token, store, protection, settings, time, options.Role, ct));

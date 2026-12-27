@@ -16,6 +16,8 @@ internal static class FederationReplicaFeedEndpoints
         group.MapGet("/public/subscriptions/{token}/{memberId:long}", WritePublicSubscriptionMemberAsync);
         group.MapGet("/public/configs/{token}", WritePublicConfigAsync);
         group.MapGet("/public/configs/{token}/{memberId:long}", WritePublicMemberAsync);
+        FederationReplicaDelivery.MapXrayFeeds(routes,
+            http => http.RequestServices.GetRequiredService<SubscriptionState>().Current with { Domains = [] }, configs: true);
 
         return routes;
     }

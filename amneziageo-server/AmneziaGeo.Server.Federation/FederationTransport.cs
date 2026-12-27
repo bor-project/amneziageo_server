@@ -7,7 +7,7 @@ using System.Text.Json;
 
 namespace AmneziaGeo.Server.Api.Federation;
 
-internal sealed record FederationReply<T>(HttpStatusCode Status, T? Data, bool TransportProofs = false);
+internal sealed record FederationReply<T>(HttpStatusCode Status, T? Data, bool TransportProofs = false, bool XrayReplicas = false);
 
 internal interface IFederationTransport
 {
@@ -44,6 +44,7 @@ internal sealed class FederationTransport(IConfiguration configuration, ILogger<
             if (action == "sync")
             {
                 request.Headers.Add(FederationReplicaSync.VersionHeader, "4");
+                request.Headers.Add(FederationReplicaSync.XrayVersionHeader, "5");
             }
 
             if (token is not null)
@@ -60,7 +61,9 @@ internal sealed class FederationTransport(IConfiguration configuration, ILogger<
             var data = await reply.Content.ReadFromJsonAsync<T>(FederationProtocol.Json, ct).ConfigureAwait(false);
             var bound = action == "sync" && reply.Headers.TryGetValues(FederationReplicaSync.VersionHeader, out var versions)
                 && versions.SequenceEqual(["4"]);
-            return new FederationReply<T>(reply.StatusCode, data, bound);
+            var xray = action == "sync" && reply.Headers.TryGetValues(FederationReplicaSync.XrayVersionHeader, out var xrayVersions)
+                && xrayVersions.SequenceEqual(["5"]);
+            return new FederationReply<T>(reply.StatusCode, data, bound, xray);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested
             && ex is HttpRequestException or SocketException or JsonException or OperationCanceledException or NotSupportedException)

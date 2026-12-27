@@ -123,7 +123,7 @@ export function ReplicaLinks({ created, onClose }: { created: CreatedLinks[]; on
   </Dialog>
 }
 
-function ReplicaLink({ url, name }: { url: string; name: string }) {
+export function ReplicaLink({ url, name }: { url: string; name: string }) {
   const t = useText()
   const id = useId()
   const input = useRef<HTMLInputElement>(null)

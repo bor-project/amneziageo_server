@@ -119,7 +119,8 @@ internal sealed class FederationRecovery(
     private RecoveryLinks? ReadLinks(FederationRecoverySource source)
     {
         var replica = new FederationReplica(source.TokenHash, source.Body, source.Role, source.Extended);
-        var document = FederationReplicaDelivery.ReadCached(replica, protection, logger);
+        var now = time.GetUtcNow();
+        var document = FederationReplicaDelivery.ReadCached(replica, protection, logger, now);
         if (document is null || document.IsPublic || FederationReplicaFormat.Links(document.Body, document.MemberIds) is not { } links)
         {
             return null;

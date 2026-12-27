@@ -94,6 +94,10 @@ public sealed partial class FederationStore
                 && (item.Role == "amnezia" || item.Role == "subscriptions") && !own.Contains(item.Role))
             .ExecuteDeleteAsync(ct).ConfigureAwait(false);
 
+        await _db.Set<FederationXrayGrantEntity>()
+            .Where(item => item.PeerId == peerId && item.LinkId == linkId && !item.PublicOnly && !own.Contains(item.Role))
+            .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+
         if (!own.Contains("subscriptions", StringComparer.Ordinal) && original.Roles.Any(role => role.Role == "subscriptions" && role.Own)
             && await _db.Database.SqlQueryRaw<int>(
                 "SELECT 1 AS Value FROM sqlite_master WHERE type = 'table' AND name = 'FederationPublicationGrants'")

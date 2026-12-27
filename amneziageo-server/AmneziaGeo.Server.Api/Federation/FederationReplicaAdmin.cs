@@ -29,7 +29,7 @@ internal sealed record FederationReplicaLink(long ClientId, string Url, Guid? Gr
 internal sealed record FederationReplicaGrantSaved(
     long[] ClientIds, FederationReplicaLink[] Links, FederationReplicaGroupChoice[] Groups);
 
-internal static class FederationReplicaAdmin
+internal static partial class FederationReplicaAdmin
 {
     internal static void MapFederationReplicaAdmin(this IEndpointRouteBuilder routes)
     {
@@ -39,6 +39,8 @@ internal static class FederationReplicaAdmin
             .RequireScope(Scopes.ManageClients);
         admin.MapGet("", ReadAsync);
         admin.MapPut("", SaveAsync).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
+        admin.MapGet("/xray", ReadXrayAsync);
+        admin.MapPut("/xray", SaveXrayAsync).WithMetadata(new RequestSizeLimitAttribute(FederationProtocol.MaxBodyBytes));
     }
 
     internal static async Task<IResult> ReadAsync(
@@ -65,7 +67,8 @@ internal static class FederationReplicaAdmin
         var otherViewGroups = kind == "subscriptions"
             ? await store.GetReplicaGroupGrantsAsync(serverId, link.LinkId, ct, !publicOnly).ConfigureAwait(false)
             : [];
-        var limit = Math.Max(0, FederationStore.MaxReplicaGrants - otherViewGrants.Length - otherViewGroups.Length);
+        var xray = await store.CountXrayGrantsAsync(serverId, link.LinkId, kind, ct).ConfigureAwait(false);
+        var limit = Math.Max(0, FederationStore.MaxReplicaGrants - otherViewGrants.Length - otherViewGroups.Length - xray);
         return Results.Ok(new FederationReplicaGrantAnswer(
             ids, [.. choices.Select(row => row.Choice).Where(one => one.Available || ids.Contains(one.ClientId))],
             limit, LinkVersion(link.LinkId, state.Policy.Revision, kind, publicOnly), groups));
