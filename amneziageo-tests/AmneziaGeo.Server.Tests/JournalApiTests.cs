@@ -40,7 +40,9 @@ public sealed class JournalApiTests : IDisposable
         var auth = new AuthOptions();
         using var issuer = new TokenIssuer(signing, auth);
         var builder = Builder();
-        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        builder.Configuration["HTTP_PORTS"] = string.Empty;
+        builder.Configuration["HTTPS_PORTS"] = string.Empty;
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddSingleton<ITokenIssuer>(issuer);
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddServerDatabase(Path.Combine(_folder.FullName, "server.db"), auth);

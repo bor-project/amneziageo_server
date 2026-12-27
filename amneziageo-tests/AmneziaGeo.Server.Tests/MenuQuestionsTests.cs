@@ -152,6 +152,9 @@ public class MenuQuestionsTests
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
+        var root = Path.GetTempPath();
+        var directory = $"menu-state-{Guid.NewGuid():N}";
+        start.Environment["AMNEZIAGEO_DATA"] = Path.Combine(root, directory);
         start.ArgumentList.Add("-c");
         start.ArgumentList.Add("source <(head -n -1 \"$0\"); " + words);
         start.ArgumentList.Add(Menu);

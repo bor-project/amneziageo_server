@@ -13,7 +13,28 @@ internal static class GeoDelivery
 
     private const string Project = "https://raw.githubusercontent.com/bor-project/amneziageo-geo/release/";
 
-    internal static bool IsPath(PathString path) => path == $"{Path}/geoip.dat" || path == $"{Path}/geosite.dat";
+    private const string IpPath = $"{Path}/{GeoKind.Ip}.dat";
+    private const string SitePath = $"{Path}/{GeoKind.Site}.dat";
+
+    internal static bool IsPath(PathString path) => path == IpPath || path == SitePath;
+
+    internal static void Map(IEndpointRouteBuilder routes)
+    {
+        string[] methods = [HttpMethods.Get, HttpMethods.Head];
+        routes.MapMethods(IpPath, methods, PanelAsync);
+        routes.MapMethods(SitePath, methods, PanelAsync);
+    }
+
+    private static Task PanelAsync(HttpContext context)
+    {
+        if (!context.Request.IsHttps || !IsPath(context.Request.Path))
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return Task.CompletedTask;
+        }
+
+        return WriteAsync(context, context.RequestServices);
+    }
 
     internal static string? Address(HttpRequest request, GeoSource source, bool inside = false) =>
         (request.IsHttps || inside && source.Sha256.Length == 64) && request.Host.HasValue && ProjectSource(source, source.Kind)
@@ -22,8 +43,7 @@ internal static class GeoDelivery
 
     internal static async Task WriteAsync(HttpContext context, IServiceProvider services)
     {
-        var path = context.Request.Path.Value;
-        var kind = path == $"{Path}/{GeoKind.Ip}.dat" ? GeoKind.Ip : GeoKind.Site;
+        var kind = context.Request.Path == IpPath ? GeoKind.Ip : GeoKind.Site;
         var ct = context.RequestAborted;
         var store = services.GetRequiredService<GeoStore>();
         var all = await store.ListAsync(ct).ConfigureAwait(false);

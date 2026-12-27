@@ -10,6 +10,11 @@ using Microsoft.AspNetCore.Http;
 
 namespace AmneziaGeo.Server.Tests;
 
+[CollectionDefinition(PanelCommandTests.Utility, DisableParallelization = true)]
+public sealed class ConsoleUtilityCollection
+{
+}
+
 [Collection(Utility)]
 public sealed class PanelCommandTests : IDisposable
 {

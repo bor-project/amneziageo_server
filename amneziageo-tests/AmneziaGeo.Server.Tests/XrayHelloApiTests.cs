@@ -15,6 +15,8 @@ using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Core.Tls;
 using AmneziaGeo.Server.Dal;
+using AmneziaGeo.Server.Geo;
+using AmneziaGeo.Server.Geo.Files;
 using AmneziaGeo.Server.Routing.Template;
 using AmneziaGeo.Server.Subscriptions;
 using Microsoft.AspNetCore.Builder;
@@ -32,6 +34,52 @@ namespace AmneziaGeo.Server.Tests;
 
 public sealed class XrayHelloApiTests
 {
+    [Theory]
+    [InlineData(GeoKind.Ip, "amneziageo")]
+    [InlineData(GeoKind.Site, "amneziageo-geosite")]
+    public async Task PanelServesAdvertisedGeoFilesWithItsPrefixAndEntityTag(string kind, string name)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench();
+        var sources = await bench.Geo.ListAsync(ct).ConfigureAwait(false);
+        var source = sources.Single(item => item.Name == name);
+        var data = "example data"u8.ToArray();
+        var hash = SHA256.HashData(data);
+        var digest = Convert.ToHexStringLower(hash);
+        var download = new GeoDownload(true, bench.Clock.Now, digest, 1, data.Length, string.Empty, string.Empty);
+        await bench.GeoFiles.WriteAsync(name, data, ct).ConfigureAwait(false);
+        await bench.Geo.StampAsync(source.Id, download, ct).ConfigureAwait(false);
+
+        using var certificate = Certificate(bench.Clock.Now);
+        var builder = Application(certificate);
+        var signer = new FederationSignatures(NullLogger<FederationSignatures>.Instance);
+        var state = new SubscriptionState();
+        var feed = new Feed();
+        await using var app = Panel(builder, bench, state, signer, feed, []);
+        await app.StartAsync(ct).ConfigureAwait(false);
+        using var client = Client(app, certificate);
+        var path = $"/panel/api/geo-data/{kind}.dat";
+        using var head = new HttpRequestMessage(HttpMethod.Head, path);
+        using var headers = await client.SendAsync(head, ct).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.OK, headers.StatusCode);
+        Assert.Equal(data.Length, headers.Content.Headers.ContentLength);
+        var expectedTag = $"\"{digest}\"";
+        Assert.Equal(expectedTag, headers.Headers.ETag?.Tag);
+        var actual = await client.GetByteArrayAsync(path, ct).ConfigureAwait(false);
+        Assert.Equal(data, actual);
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.IfNoneMatch.Add(headers.Headers.ETag!);
+        using var cached = await client.SendAsync(request, ct).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.NotModified, cached.StatusCode);
+
+        using var unrelated = await client.GetAsync("/panel/api/geo-data/custom.dat", ct).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.NotFound, unrelated.StatusCode);
+        var disabled = source with { IsEnabled = false };
+        await bench.Geo.ChangeAsync(source.Id, disabled, ct).ConfigureAwait(false);
+        using var missing = await client.GetAsync(path, ct).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
     [Fact]
     public async Task HttpsOfferBindsTheExportAndKeepsAbsenceAndRevocationSeparate()
     {
@@ -499,6 +547,7 @@ public sealed class XrayHelloApiTests
             .AddSingleton<IXraySubscriptionSource>(feed).AddSingleton<ClientUpdateState>()
             .AddSingleton<SourcesOffer>().AddSingleton<UpdatesOffer>().AddScoped<XrayHelloOffer>()
             .AddScoped<XrayHelloFeatures>().AddScoped<FederationXrayHelloSources>();
+        builder.Services.AddSingleton<IGeoFileStore>(bench.GeoFiles);
         var app = builder.Build();
         if (sharedPort)
         {
@@ -517,6 +566,7 @@ public sealed class XrayHelloApiTests
             var result = await XrayHelloLinks.ExportAsync(rows, http, http.RequestAborted).ConfigureAwait(false);
             return Results.Ok(result);
         });
+        GeoDelivery.Map(app);
         HelloEndpoint.Map(app);
         return app;
     }
