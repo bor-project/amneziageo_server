@@ -21,6 +21,8 @@ internal sealed class XuiApi
         _token = token;
     }
 
+    internal string Address => _address.AbsoluteUri;
+
     public Task<JsonElement> GetAsync(string route, CancellationToken ct) =>
         SendAsync(HttpMethod.Get, route, null, ct);
 

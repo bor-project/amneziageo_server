@@ -16,7 +16,7 @@ export interface InstalledComponent {
   autostart: boolean
 }
 
-export type ComponentCatalog = Record<FederationRole, InstalledComponent> & { embedded?: FederationRole[] }
+export type ComponentCatalog = Record<FederationRole, InstalledComponent> & { embedded?: FederationRole[]; xrayInterfaces?: boolean }
 
 const componentKey = ["components"]
 
@@ -45,7 +45,7 @@ export function useInstallation() {
   const embedded = (role: FederationRole) => roles?.includes(role) ?? (read && catalog.data?.[role]?.kind === "local")
   const installed = (role: FederationRole) => read ? catalog.data?.[role]?.installed === true : embedded(role)
   return {
-    installed, embedded,
+    installed, embedded, xrayInterfaces: read && catalog.data?.xrayInterfaces === true,
     pending: (read || manage) && source.isPending,
     error: source.error,
   }

@@ -38,7 +38,8 @@ import { ClientsRemove } from "@/pages/ClientsRemove"
 import { Clients } from "@/pages/Clients"
 import { ComponentPage } from "@/pages/ComponentPage"
 import { ConfigPage } from "@/pages/ConfigPage"
-import { Configs } from "@/pages/Configs"
+import { Configs, NewInterface } from "@/pages/Configs"
+import { XrayInterfacePage } from "@/pages/XrayInterfacePage"
 import { Dashboard } from "@/pages/Dashboard"
 import { DefaultTemplate } from "@/pages/DefaultTemplate"
 import { Diagnostics } from "@/pages/Diagnostics"
@@ -103,9 +104,11 @@ const router = createBrowserRouter(
             <Route index element={<Dashboard />} />
             <Route path="interfaces" element={<Sectioned title="nav.interfaces" to="/interfaces" items={interfaces} />}>
               <Route index element={<Configs />} />
+              <Route path="xray/:inboundId" element={<XrayInterfacePage />} />
               <Route path=":configId" element={<Navigate to="edit" replace />} />
               <Route element={<RequireScope scope={scopes.manageInterfaces} />}>
-                <Route path="new" element={<ConfigPage />} />
+                <Route path="new" element={<NewInterface />} />
+                <Route path="xray/new" element={<XrayInterfacePage />} />
                 <Route path=":configId/edit" element={<ConfigPage />} />
                 <Route path=":configId/delete" element={<RemovalRedirect />} />
               </Route>

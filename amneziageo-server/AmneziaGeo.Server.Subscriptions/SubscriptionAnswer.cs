@@ -49,6 +49,7 @@ public static class SubscriptionAnswer
     private const string MarkFormat = "1";
 
     private const string HoldTail = "/hold";
+    private const string XrayFormat = "xray";
 
     private const int MaxDevice = 128;
 
@@ -140,6 +141,12 @@ public static class SubscriptionAnswer
         }
 
         var id = Asked(context.Request.Path, settings);
+        if (RequestsXray(context))
+        {
+            await WriteXrayAsync(context, id, settings, scopes).ConfigureAwait(false);
+            return;
+        }
+
         if (id is not null && settings.IsEnabled && HttpMethods.IsHead(context.Request.Method) && Named(context, settings.Domains))
         {
             await WatchAsync(context, id, settings, scopes).ConfigureAwait(false);
@@ -182,6 +189,56 @@ public static class SubscriptionAnswer
         }
 
         await WriteNativeFeedAsync(context, feed.Body, settings, feed.Usage).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Checks the requested subscription representation.
+    /// </summary>
+    public static bool RequestsXray(HttpContext context) => context.Request.Query["format"] == XrayFormat;
+
+    private static async Task WriteXrayAsync(
+        HttpContext context,
+        string? id,
+        SubscriptionSettings settings,
+        IServiceScopeFactory scopes)
+    {
+        var request = context.Request;
+        context.Response.Headers.CacheControl = "no-store";
+        if (id is null || !settings.IsEnabled || !Named(context, settings.Domains)
+            || !(HttpMethods.IsHead(request.Method) || HttpMethods.IsGet(request.Method)))
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        using var scope = scopes.CreateScope();
+        var source = scope.ServiceProvider.GetService<IXraySubscriptionSource>();
+        var ct = context.RequestAborted;
+        var feed = source is null ? null : await source.ReadXrayAsync(id, ct).ConfigureAwait(false);
+        if (feed is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+        if (!feed.Available)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
+
+        var lines = string.Join('\n', feed.Links);
+        var bytes = Encoding.UTF8.GetBytes(lines);
+        var body = Convert.ToBase64String(bytes);
+        var revision = Revision(body);
+        var etag = "\"" + revision + "\"";
+        if (request.Headers.IfNoneMatch.Any(one => one == etag || one == "*"))
+        {
+            WriteRevision(context, revision);
+            context.Response.StatusCode = StatusCodes.Status304NotModified;
+            return;
+        }
+
+        await WriteNativeFeedAsync(context, body, settings).ConfigureAwait(false);
     }
 
     private static async Task WatchAsync(
@@ -384,6 +441,32 @@ public static class SubscriptionAnswer
             + Port(settings.Port, secure ? SecurePort : PlainPort)
             + settings.Prefix
             + id;
+    }
+
+    /// <summary>
+    /// Returns a subscription address for Xray clients.
+    /// </summary>
+    public static string XrayAddress(
+        SubscriptionSettings settings,
+        PanelSettings panel,
+        bool panelSecure,
+        string host,
+        string id,
+        CertificateSelection? selection = null)
+    {
+        if (!settings.IsEnabled || !ClientRules.IsSubscription(id))
+        {
+            return string.Empty;
+        }
+
+        var port = settings.Separate ? settings.Port : panel.Port;
+        var point = new IPEndPoint(IPAddress.Any, port);
+        var secure = panelSecure || (port != panel.Port && settings.Certificate.Length > 0)
+            || selection?.Has(TlsTransport.Tcp, point) == true;
+        var scheme = secure ? "https://" : "http://";
+        var address = Bracketed(Name(settings, panel, host));
+        var portPart = Port(port, secure ? SecurePort : PlainPort);
+        return scheme + address + portPart + settings.Prefix + id + "?format=" + XrayFormat;
     }
 
     /// <summary>

@@ -4,6 +4,9 @@ using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Api.Proxies;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Routing.Host;
+using AmneziaGeo.Server.Api.Xray;
+using AmneziaGeo.Server.Dal;
+using Microsoft.EntityFrameworkCore;
 
 namespace AmneziaGeo.Server.Api.Components;
 
@@ -49,13 +52,20 @@ internal static class ComponentEndpoints
     ];
 
     private static async Task<IResult> ReadAsync(
-        ComponentRuntime runtime, LocalComponents local, ILogger<ComponentRuntime> logger, CancellationToken ct)
+        ComponentRuntime runtime,
+        LocalComponents local,
+        XuiSettings xui,
+        AppDbContext db,
+        ILogger<ComponentRuntime> logger,
+        CancellationToken ct)
     {
         try
         {
             var catalog = await runtime.ReadAsync(ct).ConfigureAwait(false);
+            var xray = xui.HasSavedConnection || await db.XrayInterfaces.AnyAsync(ct).ConfigureAwait(false);
             return Results.Ok(new
             {
+                XrayInterfaces = xray,
                 catalog.Amnezia,
                 catalog.Proxy,
                 catalog.Subscriptions,

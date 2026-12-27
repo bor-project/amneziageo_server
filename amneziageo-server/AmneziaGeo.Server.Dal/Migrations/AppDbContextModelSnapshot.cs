@@ -544,6 +544,74 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.ToTable("ClientUpdates");
                 });
 
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayConfigurationEntity", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("TEXT");
+                    b.Property<string>("Credential").IsRequired().HasColumnType("TEXT");
+                    b.Property<Guid>("InterfaceId").HasColumnType("TEXT");
+                    b.Property<string>("Name").IsRequired().HasMaxLength(64).HasColumnType("TEXT");
+                    b.Property<bool>("Ready").HasColumnType("INTEGER");
+                    b.Property<string>("SubscriptionId").IsRequired().HasMaxLength(64).HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+                    b.HasIndex("InterfaceId");
+                    b.HasIndex("SubscriptionId");
+                    b.ToTable("XrayConfigurations");
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayInterfaceEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("CreatedHere")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("InboundId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Managed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OperationError")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PanelId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PendingOperation")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PublishedHost")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("PublishedPort")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Tag")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PanelId", "InboundId")
+                        .IsUnique();
+
+                    b.HasIndex("PanelId", "Tag")
+                        .IsUnique();
+
+                    b.ToTable("XrayInterfaces");
+                });
+
             modelBuilder.Entity("AmneziaGeo.Server.Dal.ConfigDraftEntity", b =>
                 {
                     b.Property<long>("ConfigId")
@@ -2355,6 +2423,15 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.HasOne("AmneziaGeo.Server.Dal.CertificateCatalogEntity", null)
                         .WithMany()
                         .HasForeignKey("CertificateId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayConfigurationEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.XrayInterfaceEntity", null)
+                        .WithMany()
+                        .HasForeignKey("InterfaceId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

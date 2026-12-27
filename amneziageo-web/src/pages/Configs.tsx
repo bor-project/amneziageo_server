@@ -1,8 +1,11 @@
 import { RequestProblem } from "@/components/RequestProblem"
 import { CheckSpinner } from "@/components/CheckSpinner"
 import { useState } from "react"
-import { Link, useNavigate, useSearchParams } from "react-router-dom"
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom"
 import { useClients } from "@/api/clients"
+import { useInstallation } from "@/api/components"
+import { ConfigPage } from "@/pages/ConfigPage"
+import { InterfaceType, XrayInterfaceRows } from "@/pages/XrayInterfacePage"
 import { failure, useConfigs, useSwitchConfig } from "@/api/configs"
 import { findingsOf, useDnsConflicts } from "@/api/dns"
 import type { Config } from "@/api/configs"
@@ -21,7 +24,28 @@ import { useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
 import { useAppSelector } from "@/store/hooks"
 
+export function NewInterface() {
+  const installation = useInstallation()
+
+  if (installation.pending) return null
+  return installation.installed("amnezia") ? <><InterfaceType xray={false} /><ConfigPage /></> : <Navigate to="/interfaces/xray/new" replace />
+}
+
 export function Configs() {
+  const installation = useInstallation()
+  if (installation.pending) return null
+  return <>
+    {installation.installed("amnezia") && <AwgInterfaces />}
+    <XrayRows />
+  </>
+}
+
+function XrayRows() {
+  const [params] = useSearchParams()
+  return <XrayInterfaceRows find={params.get("find") ?? ""} />
+}
+
+function AwgInterfaces() {
   const t = useText()
   const navigate = useNavigate()
   const user = useAppSelector((s) => s.auth.user)

@@ -37,6 +37,10 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
 
     public DbSet<ConfigDraftEntity> ConfigDrafts => Set<ConfigDraftEntity>();
 
+    public DbSet<XrayInterfaceEntity> XrayInterfaces => Set<XrayInterfaceEntity>();
+
+    public DbSet<XrayConfigurationEntity> XrayConfigurations => Set<XrayConfigurationEntity>();
+
     public DbSet<ClientEntity> Clients => Set<ClientEntity>();
 
     public DbSet<TrafficEntity> Traffic => Set<TrafficEntity>();
@@ -144,6 +148,22 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
             entity.Property(config => config.Ipv6AutoAddress).HasDefaultValue(string.Empty);
             entity.Property(config => config.WebSocketPath).HasMaxLength(ConfigRules.MaxWebSocketPathLength);
             entity.HasIndex(config => config.Name).IsUnique();
+        });
+
+        builder.Entity<XrayConfigurationEntity>(entity =>
+        {
+            entity.Property(one => one.Name).HasMaxLength(64);
+            entity.Property(one => one.SubscriptionId).HasMaxLength(64);
+            entity.HasIndex(one => one.SubscriptionId);
+            entity.HasOne<XrayInterfaceEntity>().WithMany().HasForeignKey(one => one.InterfaceId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<XrayInterfaceEntity>(entity =>
+        {
+            entity.Property(one => one.PanelId).HasMaxLength(128);
+            entity.Property(one => one.Tag).HasMaxLength(256);
+            entity.HasIndex(one => new { one.PanelId, one.InboundId }).IsUnique();
+            entity.HasIndex(one => new { one.PanelId, one.Tag }).IsUnique();
         });
 
         builder.Entity<ConfigDraftEntity>(entity =>
