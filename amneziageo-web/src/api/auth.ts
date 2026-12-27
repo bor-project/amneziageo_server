@@ -22,6 +22,20 @@ export interface Session {
 }
 
 const complaints: Record<string, TextKey> = {
+  "xray-address": "xray.error.address",
+  "xray-token-required": "xray.error.token-required",
+  "xray-not-configured": "xray.error.not-configured",
+  "xray-token-unreadable": "xray.error.token-unreadable",
+  "xray-panel-changed": "xray.error.panel-changed",
+  "xray-unauthorized": "xray.error.unauthorized",
+  "xray-forbidden": "xray.error.forbidden",
+  "xray-route": "xray.error.route",
+  "xray-tls": "xray.error.tls",
+  "xray-timeout": "xray.error.timeout",
+  "xray-settings": "xray.error.settings",
+  "xray-unavailable": "xray.error.unavailable",
+  "xray-redirect": "xray.error.route",
+  "xray-response": "xray.error.route",
   "bad-grouping": "error.badGrouping",
   "bad-log-level": "error.badLogLevel",
   "terms-version": "error.termsVersion",

@@ -63,6 +63,7 @@ import { ProxyTokenPage, ProxyTokenRemove } from "@/pages/ProxyTokenPage"
 import { PanelCertificates, PanelNames, PanelServer } from "@/pages/Settings"
 import { Servers } from "@/pages/Servers"
 import { SettingsCatalog } from "@/pages/SettingsCatalog"
+import { XraySettings } from "@/pages/XraySettings"
 import { Subscriptions } from "@/pages/Subscriptions"
 import { TemplatePage } from "@/pages/TemplatePage"
 import { Templates } from "@/pages/Templates"
@@ -242,6 +243,7 @@ const router = createBrowserRouter(
             </Route>
             <Route element={<RequireScope scope={scopes.manageAccess} />}>
               <Route path="server" element={<PanelServer />} />
+              <Route path="xray" element={<XraySettings />} />
               <Route path="names" element={<PanelNames />} />
               <Route path="certificates" element={<PanelCertificates />} />
               <Route path="users" element={<Accounts />} />

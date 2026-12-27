@@ -108,6 +108,7 @@ export const settingsBlocks: { label: TextKey; items: Item[] }[][] = [
       label: "settings.serverServices",
       items: [
         { to: "/settings/server", label: "tab.server", icon: "server", scope: panelAdmin },
+        { to: "/settings/xray", label: "xray.title", icon: "server", scope: scopes.manageAccess },
         { to: "/settings/servers", label: "servers.title", icon: "server", scope: scopes.readState },
         { to: "/settings/certificates", label: "tab.certificates", icon: "lock", scope: panelAdmin },
         { to: "/settings/diagnostics", label: "tab.diagnostics", icon: "pulse", scope: scopes.manageAccess, or: scopes.readState },

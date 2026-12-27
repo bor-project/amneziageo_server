@@ -20,6 +20,7 @@ using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Api.Updates;
 using AmneziaGeo.Server.Api.Web;
+using AmneziaGeo.Server.Api.Xray;
 
 if (args is [HandoverCommand.Name, ..])
 {
@@ -61,6 +62,7 @@ builder.Services.AddScoped<IFederationCatalogSource, FederationCatalogs>();
 builder.Services.AddScoped<FederationSync>();
 builder.Services.AddScoped<FederationLinkCheck>();
 builder.AddFederationReplicas();
+builder.AddXray();
 builder.Services.AddScoped<FederationRecovery>();
 builder.Services.AddFederationChanges();
 builder.Services.AddHostedService<FederationWorker>();
@@ -124,6 +126,7 @@ app.MapRules();
 app.MapRoutingExchange();
 app.MapResolver();
 app.MapPanel();
+app.MapXray();
 app.MapTerms();
 app.MapSubscriptions();
 app.MapClientUpdates();
