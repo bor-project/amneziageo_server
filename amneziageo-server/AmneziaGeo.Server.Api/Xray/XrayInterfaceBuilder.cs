@@ -9,8 +9,38 @@ namespace AmneziaGeo.Server.Api.Xray;
 
 internal static class XrayInterfaceBuilder
 {
-    internal static XrayInterfaceFields Validate(XrayInterfaceFields request, bool create, bool hasKey)
+    internal static bool SupportsProtocol(string protocol) => protocol is "vless" or "vmess" or "trojan";
+
+    internal static void ValidateProtocol(XrayInterfaceFields fields)
     {
+        if (!SupportsProtocol(fields.Protocol) || fields.Transport is not ("tcp" or "xhttp")
+            || fields.Security != "reality"
+            || fields.Flow != "" && (fields.Flow != "xtls-rprx-vision" || fields.Protocol != "vless" || fields.Transport != "tcp"))
+        {
+            throw new XrayFailure("xray-protocol");
+        }
+    }
+
+    internal static XrayInterfaceFields Validate(
+        XrayInterfaceFields request,
+        bool create,
+        bool hasKey,
+        XrayInterfaceFields? previous = null)
+    {
+        if (!create && previous is not null)
+        {
+            request = request.InheritProtocol(previous);
+        }
+        ValidateProtocol(request);
+        if (request.Transport == "tcp")
+        {
+            request = request with
+            {
+                Host = request.Host ?? previous?.Host ?? string.Empty,
+                Path = string.IsNullOrEmpty(request.Path) ? previous?.Path ?? "/" : request.Path,
+                Mode = string.IsNullOrEmpty(request.Mode) ? previous?.Mode ?? "auto" : request.Mode
+            };
+        }
         var name = Required(request.Name, 128);
         var listen = request.Listen?.Trim() ?? string.Empty;
         if (listen.Length != 0 && !IPAddress.TryParse(listen, out _))
@@ -94,72 +124,63 @@ internal static class XrayInterfaceBuilder
         return fields with { PrivateKey = key };
     }
 
-    internal static XrayInboundCreate Create(Guid id, XrayInterfaceFields fields)
+    internal static XrayInboundCreate Create(
+        Guid id,
+        XrayInterfaceFields fields,
+        IEnumerable<(Guid Credential, string Email)>? members = null)
     {
-        var clients = Array.Empty<object>();
-        var defaults = new { decryption = "none", encryption = "none", clients };
+        ValidateProtocol(fields);
+        var clients = new JsonArray();
+        foreach (var member in members ?? [])
+        {
+            var user = new JsonObject { ["email"] = member.Email };
+            var key = fields.Protocol == "trojan" ? "password" : "id";
+            user[key] = member.Credential.ToString("D");
+            if (fields.Flow.Length > 0)
+            {
+                user["flow"] = fields.Flow;
+            }
+            clients.Add(user);
+        }
+        var defaults = new JsonObject { ["clients"] = clients };
+        if (fields.Protocol == "vless")
+        {
+            defaults["decryption"] = "none";
+        }
         var disabled = new { enabled = false };
         var settings = JsonSerializer.SerializeToElement(defaults);
         var sniffing = fields.Sniffing ?? JsonSerializer.SerializeToElement(disabled);
-        var stream = Stream(default, fields);
+        var stream = Stream(fields);
         var json = JsonSerializer.SerializeToElement(stream);
-        return new XrayInboundCreate(id, fields.Name, "vless", fields.Listen, fields.Port, false, settings, json, sniffing);
+        return new XrayInboundCreate(id, fields.Name, fields.Protocol, fields.Listen, fields.Port, false, settings, json, sniffing);
     }
 
-    internal static JsonObject Patch(XrayInterfaceSnapshot current, XrayInterfaceFields fields)
+    private static JsonObject Stream(XrayInterfaceFields fields)
     {
-        var patch = Object(current.Data);
-        patch.Remove("clientStats");
-        patch["remark"] = fields.Name;
-        patch["listen"] = fields.Listen;
-        patch["port"] = fields.Port;
-        patch["settings"] = current.Settings.GetRawText();
-        patch["sniffing"] = current.Sniffing.GetRawText();
-        var stream = Stream(current.Stream, fields, current.Fields);
-        patch["streamSettings"] = stream.ToJsonString();
-        return patch;
-    }
-
-    private static JsonObject Stream(JsonElement original, XrayInterfaceFields fields, XrayInterfaceFields? previous = null)
-    {
-        var stream = Object(original);
-        if (previous is null)
+        var stream = new JsonObject
         {
-            stream["network"] = "xhttp";
-            stream["security"] = "reality";
-        }
-
-        var xhttp = stream["xhttpSettings"]?.AsObject() ?? Object(fields.XhttpSettings ?? default);
-        var reality = stream["realitySettings"]?.AsObject() ?? Object(fields.RealitySettings ?? default);
+            ["network"] = fields.Transport == "tcp" ? "raw" : fields.Transport,
+            ["security"] = fields.Security
+        };
         if (fields.Sockopt is { } sockopt)
         {
             stream["sockopt"] = Object(sockopt);
         }
-        if (previous?.Host != fields.Host)
+        if (fields.Transport == "xhttp")
         {
+            var options = fields.XhttpSettings ?? default;
+            var xhttp = Object(options);
             xhttp["host"] = fields.Host;
-        }
-        if (previous?.Path != fields.Path)
-        {
             xhttp["path"] = fields.Path;
-        }
-        if (previous?.Mode != fields.Mode)
-        {
             xhttp["mode"] = fields.Mode;
+            stream["xhttpSettings"] = xhttp;
         }
-        if (previous?.Target != fields.Target)
-        {
-            var targetField = reality.ContainsKey("dest") && !reality.ContainsKey("target") ? "dest" : "target";
-            reality[targetField] = fields.Target;
-        }
-        if (previous is null || !fields.ServerNames.SequenceEqual(previous.ServerNames))
-        {
-            reality["serverNames"] = JsonSerializer.SerializeToNode(fields.ServerNames);
-        }
-        if (previous is null || !fields.ShortIds.SequenceEqual(previous.ShortIds))
-        {
-            reality["shortIds"] = JsonSerializer.SerializeToNode(fields.ShortIds);
-        }
+
+        var security = fields.RealitySettings ?? default;
+        var reality = Object(security);
+        reality["target"] = fields.Target;
+        reality["serverNames"] = JsonSerializer.SerializeToNode(fields.ServerNames);
+        reality["shortIds"] = JsonSerializer.SerializeToNode(fields.ShortIds);
         if (fields.PrivateKey is not null)
         {
             var key = WebEncoders.Base64UrlDecode(fields.PrivateKey);
@@ -171,7 +192,6 @@ internal static class XrayInterfaceBuilder
             reality["privateKey"] = fields.PrivateKey;
         }
 
-        stream["xhttpSettings"] = xhttp;
         stream["realitySettings"] = reality;
         return stream;
     }
@@ -180,7 +200,9 @@ internal static class XrayInterfaceBuilder
     {
         var rename = current.Name != desired.Name;
         var listen = current.Listen != desired.Listen || current.Port != desired.Port;
-        var transport = current.Host != desired.Host || current.Path != desired.Path || current.Mode != desired.Mode
+        var transport = current.Protocol != desired.Protocol || current.Transport != desired.Transport
+            || current.Security != desired.Security || current.Flow != desired.Flow
+            || current.Host != desired.Host || current.Path != desired.Path || current.Mode != desired.Mode
             || !Same(current.XhttpSettings, desired.XhttpSettings) || !Same(current.Sniffing, desired.Sniffing)
             || !Same(current.Sockopt, desired.Sockopt);
         var reality = current.Target != desired.Target || desired.PrivateKey is not null || !current.ServerNames.SequenceEqual(desired.ServerNames)
@@ -304,10 +326,6 @@ internal static class XrayInterfaceBuilder
         }
         return address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
     }
-
-    internal static string[] Strings(JsonElement element) => element.ValueKind == JsonValueKind.Array
-        ? [.. element.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString()!)]
-        : [];
 
     private static JsonObject Object(JsonElement element)
     {

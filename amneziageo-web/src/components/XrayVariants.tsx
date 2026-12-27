@@ -14,12 +14,13 @@ function newVariant(): XrayHostGroup {
   return { id: v4(), addresses: [""], port: 0, disabled: false, hidden: false, sortOrder: 0, remark: "", options: null }
 }
 
-export function XrayVariants({ groups, onChange, busy, host, port }: {
+export function XrayVariants({ groups, onChange, busy, host, port, xhttp }: {
   groups: XrayHostGroup[]
   onChange: (value: XrayHostGroup[]) => void
   busy: boolean
   host: string
   port: string
+  xhttp: boolean
 }) {
   const t = useText()
   return <section className={`space-y-3 p-4.5 ${card}`}>
@@ -28,19 +29,20 @@ export function XrayVariants({ groups, onChange, busy, host, port }: {
       <button type="button" className={secondary} disabled={busy || groups.length >= 64}
         onClick={() => onChange([...groups, newVariant()])}>{t("action.add")}</button>
     </div>
-    {groups.map((group) => <Variant key={group.id} group={group} busy={busy} host={host} port={port}
+    {groups.map((group) => <Variant key={group.id} group={group} busy={busy} host={host} port={port} xhttp={xhttp}
       change={(value) => onChange(groups.map((one) => one.id === group.id ? value : one))}
       remove={() => onChange(groups.filter((one) => one.id !== group.id))} />)}
   </section>
 }
 
-function Variant({ group, change, remove, busy, host, port }: {
+function Variant({ group, change, remove, busy, host, port, xhttp }: {
   group: XrayHostGroup
   change: (value: XrayHostGroup) => void
   remove: () => void
   busy: boolean
   host: string
   port: string
+  xhttp: boolean
 }) {
   const t = useText()
   const id = "xray-variant-" + group.id
@@ -101,8 +103,10 @@ function Variant({ group, change, remove, busy, host, port }: {
         </div>
         <Line id={id + "-sni"} caption={t("xrayInterface.serverName")} value={options.sni} disabled={sniMode !== "name"}
           placeholder={t("configs.default")} onChange={(sni) => setOptions({ sni })} />
-        <Line id={id + "-host"} caption="Host" value={options.host} onChange={(host) => setOptions({ host })} />
-        <Line id={id + "-path"} caption={t("xrayInterface.path")} value={options.path} onChange={(path) => setOptions({ path })} />
+        {xhttp && <>
+          <Line id={id + "-host"} caption="Host" value={options.host} onChange={(host) => setOptions({ host })} />
+          <Line id={id + "-path"} caption={t("xrayInterface.path")} value={options.path} onChange={(path) => setOptions({ path })} />
+        </>}
         <Line id={id + "-alpn"} caption="ALPN" value={options.alpn} onChange={(alpn) => setOptions({ alpn })} />
       </div>
     </details>

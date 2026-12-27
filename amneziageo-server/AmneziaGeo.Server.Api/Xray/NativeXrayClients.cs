@@ -1,8 +1,18 @@
 using System.Text.Json;
+using AmneziaGeo.Server.Dal;
 
 namespace AmneziaGeo.Server.Api.Xray;
 
-internal sealed class NativeXrayClients : IXrayClients, IXrayClientPolicyWriter, IXraySubscriptionPolicy
+internal interface IXrayClientCommitter
+{
+    Task<XrayChange<XrayClient>> CommitBindingAsync(
+        XrayClientCreate request,
+        bool attach,
+        Action<AppDbContext> stage,
+        CancellationToken ct);
+}
+
+internal sealed class NativeXrayClients : IXrayClients, IXrayClientPolicyWriter, IXraySubscriptionPolicy, IXrayClientCommitter
 {
     private readonly NativeXrayRuntime _runtime;
 
@@ -30,6 +40,13 @@ internal sealed class NativeXrayClients : IXrayClients, IXrayClientPolicyWriter,
 
     public Task<XrayChange<XrayClient>> DetachVlessClientAsync(XrayClientCreate request, CancellationToken ct) =>
         _runtime.ChangeAsync(state => Bind(state, request, attach: false), ct);
+
+    public Task<XrayChange<XrayClient>> CommitBindingAsync(
+        XrayClientCreate request,
+        bool attach,
+        Action<AppDbContext> stage,
+        CancellationToken ct) =>
+        _runtime.ChangeAsync(state => Bind(state, request, attach), ct, stage: (db, _) => stage(db));
 
     public Task<XrayChange<XrayClient>> SetPolicyAsync(
         XrayClientIdentity identity,

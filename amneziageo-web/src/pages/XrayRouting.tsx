@@ -45,7 +45,7 @@ export function XrayRouting() {
       {preview.error !== null && <div role="alert" className="text-alarm"><RequestProblem error={preview.error} /></div>}
       {data && <>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-          <span>{t(data.local ? "xrayRouting.local" : "xrayRouting.remote")}</span>
+          <span>{t("xrayRouting.local")}</span>
           <span className="text-muted">{data.inbounds.map((inbound) => inbound.name).join(", ")}</span>
         </div>
         <Diff data={data} />

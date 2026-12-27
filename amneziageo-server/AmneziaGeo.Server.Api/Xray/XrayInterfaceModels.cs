@@ -55,7 +55,30 @@ internal sealed record XrayInterfaceFields(
     JsonElement? Sockopt = null,
     XrayHostGroup[]? PublishedVariants = null,
     int? SubSortIndex = null,
-    bool? ExcludeFromSubscription = null);
+    bool? ExcludeFromSubscription = null,
+    string? Protocol = null,
+    string? Transport = null,
+    string? Security = null,
+    string? Flow = null)
+{
+    private readonly string? _protocol = Protocol;
+    private readonly string? _transport = Transport;
+    private readonly string? _security = Security;
+    private readonly string? _flow = Flow;
+
+    public string Protocol { get => _protocol ?? "vless"; init => _protocol = value; }
+    public string Transport { get => _transport ?? "xhttp"; init => _transport = value; }
+    public string Security { get => _security ?? "reality"; init => _security = value; }
+    public string Flow { get => _flow ?? ""; init => _flow = value; }
+
+    internal XrayInterfaceFields InheritProtocol(XrayInterfaceFields previous) => this with
+    {
+        Protocol = _protocol ?? previous.Protocol,
+        Transport = _transport ?? previous.Transport,
+        Security = _security ?? previous.Security,
+        Flow = _flow ?? previous.Flow
+    };
+}
 
 internal sealed record XrayInterfaceRequest(
     Guid Id,

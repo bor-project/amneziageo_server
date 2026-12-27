@@ -13,13 +13,15 @@ internal static class XrayPublication
         string name,
         Guid credential,
         bool subscription,
-        bool allowDirect = true)
+        bool allowDirect = true,
+        bool local = false)
     {
         var links = new List<string>();
-        var port = binding.PublishedPort ?? row.Inbound.Port;
-        var address = binding.PublishedHost.Length > 0 ? binding.PublishedHost : panelHost;
+        var host = local ? row.Fields.PublishedHost : binding.PublishedHost;
+        var port = (local ? row.Fields.PublishedPort : binding.PublishedPort) ?? row.Inbound.Port;
+        var address = host.Length > 0 ? host : panelHost;
         var sites = hosts.Where(host => host.InboundIds.Contains(row.Inbound.Id)).ToArray();
-        if (allowDirect && (binding.PublishedHost.Length > 0 || sites.Length == 0))
+        if (allowDirect && (host.Length > 0 || sites.Length == 0))
         {
             var link = XrayConfigLink.Build(row, credential, address, port, name);
             Add(link);

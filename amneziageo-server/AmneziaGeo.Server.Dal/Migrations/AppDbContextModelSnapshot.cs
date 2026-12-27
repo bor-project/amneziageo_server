@@ -547,10 +547,83 @@ namespace AmneziaGeo.Server.Dal.Migrations
             modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayCoreEntity", b =>
                 {
                     b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("INTEGER");
-                    b.Property<string>("Configuration").IsRequired().IsConcurrencyToken().HasColumnType("TEXT");
+                    b.Property<string>("Configuration").IsRequired().HasColumnType("TEXT");
+                    b.Property<int>("NextId").ValueGeneratedOnAdd().HasColumnType("INTEGER").HasDefaultValue(1);
+                    b.Property<string>("PanelId").IsRequired().ValueGeneratedOnAdd().HasColumnType("TEXT").HasDefaultValue("");
+                    b.Property<long>("Revision").IsConcurrencyToken().ValueGeneratedOnAdd().HasColumnType("INTEGER").HasDefaultValue(0L);
+                    b.Property<bool>("RoutingEnabled").ValueGeneratedOnAdd().HasColumnType("INTEGER").HasDefaultValue(true);
+                    b.Property<string>("RoutingTemplate").IsRequired().ValueGeneratedOnAdd().HasColumnType("TEXT").HasDefaultValue("");
 
                     b.HasKey("Id");
                     b.ToTable("XrayCore");
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayInboundSettingsEntity", b =>
+                {
+                    b.Property<Guid>("InterfaceId").HasColumnType("TEXT");
+                    b.Property<bool>("Enabled").HasColumnType("INTEGER");
+                    b.Property<bool>("HasVariants").HasColumnType("INTEGER");
+                    b.Property<string>("Listen").IsRequired().HasColumnType("TEXT");
+                    b.Property<string>("Options").IsRequired().HasColumnType("TEXT");
+                    b.Property<int>("Port").HasColumnType("INTEGER");
+                    b.Property<int>("Position").HasColumnType("INTEGER");
+                    b.Property<string>("Protocol").IsRequired().HasColumnType("TEXT");
+                    b.Property<string>("Security").IsRequired().HasColumnType("TEXT");
+                    b.Property<string>("Transport").IsRequired().HasColumnType("TEXT");
+
+                    b.HasKey("InterfaceId");
+                    b.ToTable("XrayInboundSettings");
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayVariantEntity", b =>
+                {
+                    b.Property<string>("Id").HasColumnType("TEXT");
+                    b.Property<Guid>("InterfaceId").HasColumnType("TEXT");
+                    b.Property<string>("Options").IsRequired().HasColumnType("TEXT");
+                    b.Property<int>("Position").HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+                    b.HasIndex("InterfaceId");
+                    b.ToTable("XrayVariants");
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayClientPolicyEntity", b =>
+                {
+                    b.Property<Guid>("ClientId").HasColumnType("TEXT");
+                    b.Property<long>("BlockedUntil").HasColumnType("INTEGER");
+                    b.Property<long>("Download").HasColumnType("INTEGER");
+                    b.Property<bool>("Enabled").HasColumnType("INTEGER");
+                    b.Property<long>("ExpiryTime").HasColumnType("INTEGER");
+                    b.Property<string>("Group").IsRequired().HasColumnType("TEXT");
+                    b.Property<int>("IpLimit").HasColumnType("INTEGER");
+                    b.Property<int?>("LimitHwid").HasColumnType("INTEGER");
+                    b.Property<int>("Position").HasColumnType("INTEGER");
+                    b.Property<long>("TrafficLimit").HasColumnType("INTEGER");
+                    b.Property<long>("Upload").HasColumnType("INTEGER");
+
+                    b.HasKey("ClientId");
+                    b.ToTable("XrayClientPolicies");
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayDeviceEntity", b =>
+                {
+                    b.Property<Guid>("ClientId").HasColumnType("TEXT");
+                    b.Property<string>("DeviceHash").HasColumnType("TEXT");
+                    b.Property<int>("Position").HasColumnType("INTEGER");
+
+                    b.HasKey("ClientId", "DeviceHash");
+                    b.ToTable("XrayDevices");
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayHostGrantEntity", b =>
+                {
+                    b.Property<Guid>("ClientId").HasColumnType("TEXT");
+                    b.Property<string>("HostId").HasColumnType("TEXT");
+                    b.Property<int?>("InboundId").HasColumnType("INTEGER");
+                    b.Property<int>("Position").HasColumnType("INTEGER");
+
+                    b.HasKey("ClientId", "HostId");
+                    b.ToTable("XrayHostGrants");
                 });
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayClientEntity", b =>
@@ -2476,6 +2549,51 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .WithMany()
                         .HasForeignKey("CertificateId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayInboundSettingsEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.XrayInterfaceEntity", null)
+                        .WithOne()
+                        .HasForeignKey("AmneziaGeo.Server.Dal.XrayInboundSettingsEntity", "InterfaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayVariantEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.XrayInboundSettingsEntity", null)
+                        .WithMany()
+                        .HasForeignKey("InterfaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayClientPolicyEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.XrayClientEntity", null)
+                        .WithOne()
+                        .HasForeignKey("AmneziaGeo.Server.Dal.XrayClientPolicyEntity", "ClientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayDeviceEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.XrayClientPolicyEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ClientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayHostGrantEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.XrayClientPolicyEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ClientId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

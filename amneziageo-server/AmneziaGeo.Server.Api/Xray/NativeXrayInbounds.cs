@@ -3,7 +3,15 @@ using AmneziaGeo.Server.Dal;
 
 namespace AmneziaGeo.Server.Api.Xray;
 
-internal sealed class NativeXrayInbounds : IXrayInterfaceReader, IXrayInterfaceWriter, IXrayInventory
+internal interface IXrayInterfaceCommitter
+{
+    Task<XrayChange<XrayInbound>> CommitInterfaceAsync(
+        XrayOperation operation,
+        Action<AppDbContext, XrayInbound?> stage,
+        CancellationToken ct);
+}
+
+internal sealed class NativeXrayInbounds : IXrayInterfaceReader, IXrayInterfaceWriter, IXrayInventory, IXrayInterfaceCommitter
 {
     private static readonly XrayDependencies NoExternalDependencies = new(false, false, false);
     private readonly NativeXrayRuntime _runtime;
@@ -59,6 +67,12 @@ internal sealed class NativeXrayInbounds : IXrayInterfaceReader, IXrayInterfaceW
 
     public Task<XrayChange<XrayInbound>> ApplyInterfaceAsync(XrayOperation operation, CancellationToken ct) =>
         _runtime.ChangeAsync(state => Apply(state, operation), ct);
+
+    public Task<XrayChange<XrayInbound>> CommitInterfaceAsync(
+        XrayOperation operation,
+        Action<AppDbContext, XrayInbound?> stage,
+        CancellationToken ct) =>
+        _runtime.ChangeAsync(state => Apply(state, operation), ct, stage: stage);
 
     internal static XrayChange<XrayInbound> Apply(NativeXrayState state, XrayOperation operation)
     {
@@ -138,8 +152,7 @@ internal sealed class NativeXrayInbounds : IXrayInterfaceReader, IXrayInterfaceW
         var fields = operation.Fields ?? throw new XrayFailure("xray-fields");
         var existing = state.Inbounds.SingleOrDefault(item => item.Tag == operation.Tag);
         var id = existing?.Id ?? state.NextId;
-        var variants = fields.PublishedVariants?.Select(item => item with { InboundIds = [id] }).ToArray();
-        fields = fields with { PublishedVariants = variants };
+        fields = ForInbound(fields, id);
         if (existing is not null)
         {
             var current = Snapshot(state, existing);
@@ -161,7 +174,13 @@ internal sealed class NativeXrayInbounds : IXrayInterfaceReader, IXrayInterfaceW
         return new XrayChange<XrayInbound>(XrayChangeState.Recorded, created);
     }
 
-    private static bool Matches(XrayInterfaceSnapshot current, XrayInterfaceFields fields) =>
+    internal static XrayInterfaceFields ForInbound(XrayInterfaceFields fields, int id)
+    {
+        var variants = fields.PublishedVariants?.Select(item => item with { InboundIds = [id] }).ToArray();
+        return fields with { PublishedVariants = variants };
+    }
+
+    internal static bool Matches(XrayInterfaceSnapshot current, XrayInterfaceFields fields) =>
         current.Fields.PublishedHost == fields.PublishedHost
         && current.Fields.PublishedPort == fields.PublishedPort
         && XrayInterfaceBuilder.Matches(current, fields);
@@ -188,7 +207,7 @@ internal sealed class NativeXrayInbounds : IXrayInterfaceReader, IXrayInterfaceW
     }
 
     private static XrayInbound Inbound(NativeXrayInbound row) =>
-        new(row.Id, row.Tag, row.Fields.Name, "vless", row.Fields.Listen, row.Fields.Port, row.Enabled, true);
+        new(row.Id, row.Tag, row.Fields.Name, row.Fields.Protocol, row.Fields.Listen, row.Fields.Port, row.Enabled, true);
 
     internal static XrayInterfaceSnapshot Snapshot(NativeXrayState state, NativeXrayInbound row)
     {

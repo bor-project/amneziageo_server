@@ -36,7 +36,7 @@ internal static class XrayConfigLink
         void Check(string address, int targetPort, string title, XrayHostOptions? options)
         {
             var link = Compose(profile, credential, address, targetPort, title, options);
-            if (XraySubscriptionMember.VlessAddress(link) is null)
+            if (XrayProfileLink.Address(link) is null)
             {
                 throw new XrayFailure("xray-advanced");
             }
@@ -119,9 +119,21 @@ internal static class XrayConfigLink
         var selectedFingerprint = options is { Fingerprint.Length: > 0 } ? options.Fingerprint : defaultFingerprint;
         var items = new Dictionary<string, string?>
         {
-            ["type"] = "xhttp", ["security"] = security, ["encryption"] = "none",
-            ["path"] = path, ["mode"] = fields.Mode
+            ["type"] = fields.Transport, ["security"] = security
         };
+        if (fields.Protocol == "vless")
+        {
+            items["encryption"] = "none";
+            if (fields.Flow.Length > 0)
+            {
+                items["flow"] = fields.Flow;
+            }
+        }
+        if (fields.Transport == "xhttp")
+        {
+            items["path"] = path;
+            items["mode"] = fields.Mode;
+        }
         if (security is "reality" or "tls")
         {
             items["sni"] = sni;
@@ -137,19 +149,37 @@ internal static class XrayConfigLink
             items["sid"] = shortId;
             items["spx"] = profile.Spider;
         }
-        if (httpHost.Length > 0)
+        if (fields.Transport == "xhttp" && httpHost.Length > 0)
         {
             items["host"] = httpHost;
         }
-        if (profile.Extra is not null)
+        if (fields.Transport == "xhttp" && profile.Extra is not null)
         {
             items["extra"] = profile.Extra;
         }
 
         var portText = port.ToString(CultureInfo.InvariantCulture);
         var server = address.Trim('[', ']');
+        if (fields.Protocol == "vmess")
+        {
+            var values = new Dictionary<string, string>
+            {
+                ["v"] = "2", ["ps"] = title, ["add"] = server, ["port"] = portText,
+                ["id"] = credential.ToString("D"), ["aid"] = "0", ["scy"] = "auto",
+                ["net"] = fields.Transport, ["type"] = "none", ["tls"] = security
+            };
+            foreach (var (key, value) in items)
+            {
+                if (key is not ("type" or "security") && value is not null)
+                {
+                    values[key] = value;
+                }
+            }
+            var json = JsonSerializer.SerializeToUtf8Bytes(values);
+            return "vmess://" + Convert.ToBase64String(json);
+        }
         var host = server.Contains(':') ? "[" + server + "]" : server;
-        var endpoint = $"vless://{credential:D}@{host}:{portText}";
+        var endpoint = $"{fields.Protocol}://{credential:D}@{host}:{portText}";
         var uri = QueryHelpers.AddQueryString(endpoint, items);
         return uri + "#" + Uri.EscapeDataString(title);
     }

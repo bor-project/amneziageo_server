@@ -19,7 +19,39 @@ The API returns the `I1` description for `POST /api/outbounds/cps/{profile}`. Us
 
 ## Xray directions
 
-Use **Add Xray connection** in **Routing → Linked servers** for an external VLESS server. For your own server, pair the panels by invitation, enable receiving the AmneziaGeo role and open the peer's Xray section. Paste the individual VLESS link exported from the peer's HTTPS panel. This binds the direction to the existing peer identity and leaves its service grants on the same link. To rotate the connection, edit the existing direction and paste the replacement link. The initial transports are XHTTP and RAW with REALITY.
+An Xray direction connects this server to one remote inbound. Each end manages its own Xray-core.
+Use one individual connection link for each direction you want to configure.
+
+| Direction | What to do |
+|---|---|
+| From this server to an external server | Open **Routing → Linked servers → Add Xray connection** and paste the link issued for the remote inbound. |
+| From an external server to this server | Create a [local inbound](xray-migration.md#set-up-the-first-inbound) and attach an account. Copy an individual connection link into the other server's outbound settings. Choose a protocol and transport that the receiving server implements. |
+| From this server to a paired AmneziaGeo server | Pair the servers by invitation, enable receiving VPN configurations under the AmneziaGeo role and open the peer's Xray section. Paste the full link exported from the peer's HTTPS panel. The panel verifies the [signed ticket](xray-hello.md) against that peer's key. |
+
+To rotate an existing direction, edit it and paste the replacement link. This keeps the direction's
+ID, rule references and balancer memberships. A subscription URL supplies a list of profiles.
+For a direction, choose the individual profile for the required next hop.
+
+The importer accepts REALITY over TCP (`tcp` or `raw`) or XHTTP.
+
+| Link | Requirements |
+|---|---|
+| `vless://` | Nonempty UUID, encryption omitted or `none`. Use `xtls-rprx-vision` only with TCP. |
+| `trojan://` | Nonempty password. Percent-encode spaces and reserved characters in UTF-8. A literal `+` stays a plus sign. AmneziaGeo uses the account UUID as the password for profiles it issues. |
+| `vmess://` | Base64-encoded VMess v2 JSON with a nonempty UUID, `aid` omitted or zero, and `scy` omitted, `auto`, `aes-128-gcm` or `chacha20-poly1305`. |
+
+The importer rejects unknown or repeated parameters. Use `encryption` and `flow` only with VLESS,
+and `aid` and `scy` only with VMess. Include the REALITY public key and server name.
+An explicitly empty SNI is accepted only with an IP
+destination. Leave ALPN empty for TCP. For XHTTP, an explicit ALPN list must include `h2`.
+Use an even number of hexadecimal digits for the short ID, up to 16. The importer accepts an empty
+short ID. Omit the header type or use `none`.
+
+For XHTTP, use a path beginning with `/` and mode `auto`, `packet-up`, `stream-up` or `stream-one`.
+The defaults are `/` and `auto`. The `extra` object accepts supported headers, padding, upload
+settings, XMUX and a separate download channel. GET and uploads in cookies or headers require
+`packet-up`. A separate download channel requires a mode other than `stream-one`. Check the
+selected destination with a live request after saving.
 
 The Linux packages and Docker image include Xray-core 26.12.22. AmneziaGeo runs it locally as a TUN client for each Xray direction. To select a different executable for outbound connections, set `Xray__OutboundExecutable` to its absolute path. The server configures the direction's routing table and uses the existing outbound marks and balancers. Local Xray inbounds can use those same marks. [Xray TUN configuration](https://xtls.github.io/en/config/inbounds/tun.html)
 
@@ -430,6 +462,8 @@ without brackets in the panel, with the port in its own field. In a client confi
 | `POST /api/outbounds/keys` | `routing:write` |
 | `POST /api/outbounds/cps/{profile}` | `routing:write` |
 | `POST /api/outbounds/import` | `routing:write` |
+| `POST /api/outbounds/xray` | `routing:write` |
+| `PUT /api/outbounds/xray/{id}` | `routing:write` |
 | `POST /api/outbounds` | `routing:write` |
 | `PUT /api/outbounds/{id}` | `routing:write` |
 | `POST /api/outbounds/{id}/switch` | `routing:write` |
@@ -449,6 +483,7 @@ caller without a fresh login is refused. Keys are answered only to a caller that
 | `local` | the uplink of the host, no interface of its own |
 | `wg` | an AmneziaWG interface the host raises as a client of another server |
 | `ws` | the same interface, with its UDP carried inside a websocket to a wstunnel proxy |
+| `xray` | a local TUN interface for a [remote Xray inbound](#xray-directions) |
 
 Direct access is selected in a routing rule rather than created as a linked server. Existing `local` paths remain
 internally available for old balancer memberships and marks. They are not listed or offered as new linked servers;

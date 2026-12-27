@@ -11,7 +11,7 @@ internal static partial class XrayEndpoints
     internal static void AddXray(this WebApplicationBuilder builder)
     {
         builder.Services.AddSingleton<XrayInterfaceGate>();
-        builder.Services.AddSingleton<NativeXrayCore>();
+        builder.Services.AddSingleton<IXrayCoreProcess, NativeXrayCore>();
         builder.Services.AddSingleton<NativeXrayStore>();
         builder.Services.AddSingleton<NativeXrayRuntime>();
         builder.Services.AddSingleton<IXrayActivity>(services => services.GetRequiredService<NativeXrayRuntime>());
@@ -48,7 +48,7 @@ internal static partial class XrayEndpoints
 
     private static async Task<IResult> StatusAsync(
         HttpContext context,
-        NativeXrayCore core,
+        IXrayCoreProcess core,
         IXrayActivity activity,
         CancellationToken ct)
     {
@@ -71,6 +71,7 @@ internal static partial class XrayEndpoints
             "xray-core-missing" => (503, "Xray-core is missing. Ask the administrator to install the server package with Xray-core."),
             "xray-core-failed" => (422, "Xray could not apply the configuration. Check the listen address, port and transport settings."),
             "xray-advanced" or "xray-variants" => (400, "Check the advanced settings and publication addresses."),
+            "xray-protocol" => (400, "Choose VLESS, VMess or Trojan with REALITY over TCP or XHTTP. Vision requires VLESS over TCP."),
             "xray-panel-changed" or "xray-not-configured" => (409, "This configuration belongs to another Xray instance. Check the local interfaces."),
             "xray-read-only" or "xray-version" => (409, "This operation is unavailable for this Xray interface."),
             "xray-fallbacks" => (409, "Remove the fallback using this inbound first."),

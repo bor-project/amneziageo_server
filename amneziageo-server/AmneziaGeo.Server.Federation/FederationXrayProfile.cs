@@ -43,7 +43,7 @@ internal sealed record FederationXrayAddress(string Host, int Port, string Trans
 {
     internal static FederationXrayAddress? FromLink(string link)
     {
-        var address = XraySubscriptionMember.VlessAddress(link);
+        var address = XrayProfileLink.Address(link);
         if (address is null)
         {
             return null;
@@ -62,7 +62,7 @@ internal sealed record FederationXrayAddress(string Host, int Port, string Trans
         return result.Valid() ? result : null;
     }
 
-    internal static bool ValidLink(string link) => XraySubscriptionMember.VlessAddress(link) is not null;
+    internal static bool ValidLink(string link) => XrayProfileLink.Address(link) is not null;
 
     internal bool Valid() => FederationCatalogContract.Host(Host) is { } host && host == Host
         && FederationCatalogContract.Port(Port)

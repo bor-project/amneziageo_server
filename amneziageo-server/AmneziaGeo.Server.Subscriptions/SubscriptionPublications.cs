@@ -349,7 +349,7 @@ public sealed class SubscriptionPublications : ISubscriptionSource, IXraySubscri
             {
                 if (member is null || member.Id == Guid.Empty || !memberIds.Add(member.MemberId)
                     || string.IsNullOrWhiteSpace(member.Name) || member.Name.Any(char.IsControl)
-                    || member.Links is not { Count: > 0 } links || links.Any(link => XraySubscriptionMember.VlessAddress(link) is null)
+                    || member.Links is not { Count: > 0 } links || links.Any(link => XrayProfileLink.Address(link) is null)
                     || links.Count != links.Distinct(StringComparer.Ordinal).Count())
                 {
                     throw new InvalidDataException("The publication contains an invalid Xray profile or duplicate member ID.");

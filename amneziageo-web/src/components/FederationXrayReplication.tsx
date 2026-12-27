@@ -4,6 +4,7 @@ import { saveXrayReplication, xrayReplicationQuery } from "@/api/federation"
 import type { FederationXrayLink } from "@/api/federation"
 import { Dialog } from "@/components/Dialog"
 import { ReplicaLink } from "@/components/FederationReplicationCard"
+import { xraySubscriptions } from "@/components/xrayLinks"
 import type { ReplicaSection } from "@/components/peerDraft"
 import { RequestProblem } from "@/components/RequestProblem"
 import { card, field, primary, secondary } from "@/components/styles"
@@ -93,7 +94,7 @@ export function FederationXrayReplication({ serverId, role, view, locked }: Repl
         onClick={() => setConfirm(true)}>{t("outbounds.save")}</button>
     </div>}
     {confirm && <Dialog title={t(view === "public" ? "federation.confirmPublicReplicas" : "federation.confirmReplicas")}
-      onClose={() => setConfirm(false)} actions={<div className="grid w-full grid-cols-1 items-stretch gap-2 min-[450px]:grid-cols-2">
+      onClose={() => setConfirm(false)} actions={<div className="grid w-full auto-rows-fr gap-2 min-[450px]:grid-cols-2">
         <button type="button" className={secondary} onClick={() => setConfirm(false)}>{t("apiTokens.cancel")}</button>
         <button type="button" className={primary} disabled={disabled} onClick={save}>{t("outbounds.save")}</button>
       </div>}>
@@ -107,7 +108,8 @@ export function FederationXrayReplication({ serverId, role, view, locked }: Repl
           const name = saved.choices.find((choice) => choice.id === link.id)?.name ?? link.id
           return <div key={link.id} className="space-y-2">
             <ReplicaLink url={link.url} name={link.xrayUrl ? `${name} · ${t("xrayClient.mixedSubscription")}` : name} />
-            {link.xrayUrl && <ReplicaLink url={link.xrayUrl} name={`${name} · Xray`} />}
+            {link.xrayUrl && xraySubscriptions(link.xrayUrl).map((format) =>
+              <ReplicaLink key={format.format} url={format.url} name={`${name} · ${format.name}`} />)}
           </div>
         })}
       </div>

@@ -10,7 +10,19 @@ using RouteContext = AmneziaGeo.Server.Api.Xray.Rpc.RouteContext;
 
 namespace AmneziaGeo.Server.Api.Xray;
 
-internal sealed class NativeXrayCore : IAsyncDisposable
+internal interface IXrayCoreProcess : IAsyncDisposable
+{
+    string State { get; }
+    bool Running { get; }
+    int Port { get; }
+    Task<string> VersionAsync(CancellationToken ct);
+    Task ValidateAsync(string config, CancellationToken ct);
+    Task RestartAsync(string? config, CancellationToken ct);
+    Task<XrayRouteResult> TestAsync(XrayRouteQuestion question, CancellationToken ct);
+    Task<NativeXrayUsage> UsageAsync(bool withAddresses, CancellationToken ct);
+}
+
+internal sealed class NativeXrayCore : IXrayCoreProcess
 {
     private readonly string _binary;
     private readonly ILogger<NativeXrayCore> _logger;
@@ -40,8 +52,8 @@ internal sealed class NativeXrayCore : IAsyncDisposable
         return File.Exists(local) ? local : "xray";
     }
 
-    internal string State => _state == "running" && !Running ? "error" : _state;
-    internal bool Running
+    public string State => _state == "running" && !Running ? "error" : _state;
+    public bool Running
     {
         get
         {
@@ -61,7 +73,7 @@ internal sealed class NativeXrayCore : IAsyncDisposable
             }
         }
     }
-    internal int Port
+    public int Port
     {
         get
         {
@@ -172,7 +184,7 @@ internal sealed class NativeXrayCore : IAsyncDisposable
         }
     }
 
-    internal async Task<XrayRouteResult> TestAsync(XrayRouteQuestion question, CancellationToken ct)
+    public async Task<XrayRouteResult> TestAsync(XrayRouteQuestion question, CancellationToken ct)
     {
         var channel = _channel ?? throw new XrayFailure("xray-routing-core");
         var client = new RoutingService.RoutingServiceClient(channel);
@@ -215,7 +227,7 @@ internal sealed class NativeXrayCore : IAsyncDisposable
         }
     }
 
-    internal async Task<NativeXrayUsage> UsageAsync(bool withAddresses, CancellationToken ct)
+    public async Task<NativeXrayUsage> UsageAsync(bool withAddresses, CancellationToken ct)
     {
         var channel = _channel ?? throw new XrayFailure("xray-routing-core");
         var client = new StatsService.StatsServiceClient(channel);
