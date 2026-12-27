@@ -112,6 +112,7 @@ app.MapClients();
 app.MapTemplates();
 app.MapPresets();
 app.MapGeo();
+GeoDelivery.Map(app);
 app.MapGeoEntries();
 app.MapOutbounds();
 app.MapFederation();

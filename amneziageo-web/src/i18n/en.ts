@@ -2753,6 +2753,7 @@ export const en = {
   "error.proxyName": "Enter 1 to 64 characters without control characters",
   "error.proxyPin": "Enter a SHA-256 fingerprint: 64 hexadecimal characters",
   "error.proxyQuicCertificate": "QUIC proxies on one UDP port require the same certificate and private key",
+  "error.awgCheckFailed": "Could not check the AmneziaWG interfaces. Your changes were not saved. Ask your administrator to check the amneziawg kernel module and service permissions, then try again.",
   "error.udpIdentityTaken": "VPN interfaces on one UDP port require distinct server keys",
   "error.proxyListenerUnavailable": "The proxy failed to start. The previous settings were restored. Check the proxy address and port.",
   "error.proxyRestoreFailed": "The previous settings were restored, but the proxy failed to start. Connections may fail. Ask the administrator to check the log.",

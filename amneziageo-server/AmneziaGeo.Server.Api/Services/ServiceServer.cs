@@ -9,6 +9,7 @@ using AmneziaGeo.Server.Api.ClientUpdates;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Awg.Config;
+using AmneziaGeo.Server.Awg.Netlink;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Core.Proxy;
 using AmneziaGeo.Server.Dal;
@@ -710,8 +711,12 @@ public sealed class ServiceServer : IHostedService, IAsyncDisposable
     /// <summary>
     /// Validates the shared UDP listeners.
     /// </summary>
-    public async Task<AmneziaGeo.Server.Api.Auth.Failure?> CheckUdpAsync(CancellationToken ct, ServerConfig? config = null,
-        long? configId = null, TransportProxyEntity? proxy = null, long? proxyId = null)
+    public async Task<AmneziaGeo.Server.Api.Auth.Failure?> CheckUdpAsync(
+        CancellationToken ct,
+        ServerConfig? config = null,
+        long? configId = null,
+        TransportProxyEntity? proxy = null,
+        long? proxyId = null)
     {
         if (_udp is null || config is not null && ConfigRules.Check(config) is not null)
         {
@@ -736,9 +741,15 @@ public sealed class ServiceServer : IHostedService, IAsyncDisposable
 
         try
         {
-            await _udp.PreflightAsync(configs, proxies.Where(one => _frontOptions.Enabled && one.IsEnabled && one.Hosted && one.Transport == "quic")
-                .Select(one => one.ListenPort == 0 ? one.Port : one.ListenPort).ToHashSet(), ct).ConfigureAwait(false);
+            var quic = proxies.Where(one => _frontOptions.Enabled && one.IsEnabled && one.Hosted && one.Transport == "quic")
+                .Select(one => one.ListenPort == 0 ? one.Port : one.ListenPort).ToHashSet();
+            await _udp.PreflightAsync(configs, quic, ct).ConfigureAwait(false);
             return null;
+        }
+        catch (NetlinkException ex)
+        {
+            _logger.LogWarning(ex, "Could not read AmneziaWG interfaces before applying UDP settings");
+            return new("awg-check-failed", "Could not read AmneziaWG interfaces. Check the kernel module and service permissions.");
         }
         catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
         {

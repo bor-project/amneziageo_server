@@ -131,6 +131,7 @@ const complaints: Record<string, TextKey> = {
   "bad-proxy-pin": "error.proxyPin",
   "quic-port-requires-one-certificate": "error.proxyQuicCertificate",
   "proxy-quic-port-taken": "error.proxyQuicCertificate",
+  "awg-check-failed": "error.awgCheckFailed",
   "udp-identity-taken": "error.udpIdentityTaken",
   "proxy-listener-unavailable": "error.proxyListenerUnavailable",
   "proxy-restore-failed": "error.proxyRestoreFailed",
