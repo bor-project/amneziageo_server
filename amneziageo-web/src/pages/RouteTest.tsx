@@ -7,6 +7,7 @@ import { useClients } from "@/api/clients"
 import { useRouteTest, useRoutingEntries } from "@/api/routingEntries"
 import type { RouteAnswer, RouteMember, RouteStep } from "@/api/routingEntries"
 import { useXrayRoutingChoices, useXrayRoutingTest } from "@/api/xrayRouting"
+import type { XrayTestAnswer } from "@/api/xrayRouting"
 import { scopes } from "@/api/scopes"
 import { Line, Pick } from "@/components/fields"
 import { card, primary } from "@/components/styles"
@@ -39,16 +40,22 @@ export function RouteTest() {
   const [xrayClient, setXrayClient] = useState("")
   const places = new Map((rules.data ?? []).map((one, at) => [one.id, at + 1]))
 
+  const badPort = invalidPort(question.port)
+  const badSourcePort = invalidPort(question.sourcePort)
+
   function put(change: Partial<Question>) {
+    test.reset()
+    live.reset()
     setQuestion({ ...question, ...change })
   }
 
   function ask(event: FormEvent) {
     event.preventDefault()
+    if (badPort || badSourcePort) { return }
     if (inbound !== "") {
       live.mutate({
         target: question.target.trim(), port: number(question.port), protocol: question.protocol,
-        inbound, client: xrayClient || null,
+        inbound, client: xrayClient || null, sourcePort: number(question.sourcePort),
       })
       return
     }
@@ -72,7 +79,7 @@ export function RouteTest() {
           onChange={(target) => put({ target })}
           wide
         />
-        <Line id="test-port" caption={t("test.port")} value={question.port} onChange={(port) => put({ port })} />
+        <Line id="test-port" fault={badPort ? t("error.badPort") : ""} caption={t("test.port")} value={question.port} onChange={(port) => put({ port })} />
         <Pick
           id="test-protocol"
           caption={t("rules.protocol")}
@@ -94,19 +101,20 @@ export function RouteTest() {
               {one.name}
             </option>
           ))}
-        </Pick> : <Pick id="test-xray-client" caption={t("test.client")} value={xrayClient} onChange={setXrayClient}>
+        </Pick> : <Pick id="test-xray-client" caption={t("test.client")} value={xrayClient} onChange={(value) => { setXrayClient(value); live.reset() }}>
           <option value="">{t("rules.pick")}</option>
           {(xray?.clients ?? []).filter((one) => one.inboundIds?.includes(inbound))
             .map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
         </Pick>}
-        {inbound === "" && <Line
+        <Line
           id="test-source-port"
+          fault={badSourcePort ? t("error.badPort") : ""}
           caption={t("test.sourcePort")}
           value={question.sourcePort}
           onChange={(sourcePort) => put({ sourcePort })}
-        />}
+        />
         <div className="flex justify-end sm:col-span-2 lg:col-span-6">
-          <button type="submit" disabled={test.isPending || live.isPending || question.target.trim().length === 0} className={primary}>
+          <button type="submit" disabled={test.isPending || live.isPending || badPort || badSourcePort || question.target.trim().length === 0} className={primary}>
             {test.isPending || live.isPending ? t("test.busy") : t("test.run")}
           </button>
         </div>
@@ -114,34 +122,60 @@ export function RouteTest() {
 
       {inbound === "" && test.error !== null && <div className="text-sm text-alarm"><RequestProblem error={test.error} /></div>}
 
-      {inbound === "" && test.data && <Answer answer={test.data} places={places} may={may} t={t} />}
+      {inbound === "" && test.data && <Answer answer={test.data} client={test.variables?.client} places={places} may={may} t={t} />}
       {inbound !== "" && live.error !== null && <div className="text-sm text-alarm"><RequestProblem error={live.error} /></div>}
-      {inbound !== "" && live.data && <div className={`space-y-2 p-4.5 ${card}`}>
-        <div className="font-semibold">{t("xrayRouting.live")} · {live.data.inbound}</div>
-        <div>{live.data.verdict === "default" ? t("xrayRouting.default")
-          : t(`test.${live.data.verdict}`, { name: live.data.outbound })}</div>
-        {live.data.balancers.length > 0 && <div className="break-all text-sm text-muted">{live.data.balancers.join(", ")}</div>}
-      </div>}
+      {inbound !== "" && live.data && <>
+        <CoreAnswer answer={live.data} t={t} />
+        <Answer answer={live.data.forecast} client={live.data.client} places={places} may={may} t={t} xray />
+      </>}
     </div>
   )
 }
 
+function CoreAnswer({ answer, t }: { answer: XrayTestAnswer; t: Text }) {
+  const state = {
+    applied: "xrayRouting.applied", disabled: "xrayRouting.inactive", removal: "xrayRouting.inactive",
+    pending: "xrayRouting.pending", failed: "xrayRouting.failed", incompatible: "xrayRouting.incompatibleState",
+  } as const
+  const diverged = answer.syncState !== "applied" && answer.syncState !== "disabled"
+  const title = answer.verdict === "default" ? t("xrayRouting.default")
+    : answer.verdict === "held" ? t("test.probeHeld")
+    : answer.verdict === "out" && !answer.selected ? t("test.probeUnknown")
+    : t(`test.${answer.verdict}`, { name: answer.selected })
+  return <div className={`space-y-2 wrap-anywhere p-4.5 ${card}`}>
+    <div className="text-sm text-muted">{t("xrayRouting.live")} · {answer.inbound}{answer.client && ` · ${answer.client}`}</div>
+    <div className="text-lg font-semibold">{title}</div>
+    {answer.balancers.length > 0 && <div>{answer.balancers.join(", ")}</div>}
+    <div className={`text-sm ${diverged ? "text-warn" : "text-muted"}`}>
+      {diverged && <Link to="/routing/xray" className="text-brand-ink">{t("test.revisionDiff")} </Link>}
+      {t(state[answer.syncState])}
+    </div>
+  </div>
+}
+
 function Answer({
   answer,
+  client,
+  xray = false,
   places,
   may,
   t,
 }: {
   answer: RouteAnswer
+  client?: string
+  xray?: boolean
   places: Map<number, number>
   may: boolean
   t: Text
 }) {
+  const selection = answer.exit?.selection
+  const noRule = xray && answer.rule === null && answer.verdict === "host"
   return (
     <>
       <div className={`flex flex-col gap-4 p-4.5 ${card}`}>
+        <div className="text-sm text-muted">{t(xray ? "test.sharedForecast" : "test.awgForecast")}</div>
         <div className="wrap-anywhere">
-          <div className={`text-lg font-semibold ${tone(answer)}`}>{verdict(answer, t)}</div>
+          <div className={`text-lg font-semibold ${tone(answer)}`}>{noRule ? t("test.noRule") : verdict(answer, t)}</div>
           {answer.verdict === "held" && <p className="mt-1 text-sm text-body">{t("test.heldHelp")}</p>}
           {answer.verdict === "guard" && <p className="mt-1 text-sm text-body">{t("test.guardHelp")}</p>}
         </div>
@@ -162,12 +196,13 @@ function Answer({
                     {t(strategy(answer.exit.strategy))}
                   </span>
                 )}
+                {selection && <div className="mt-1 text-sm text-muted">{t(selectionKey(selection))}</div>}
                 {answer.exit.members.length > 0 && (
                   <ul className="mt-1.5 flex flex-col gap-1">
                     {answer.exit.members.map((member) => (
                       <li key={member.name} className="flex gap-2">
                         <span>{member.name}</span>
-                        <span className={member.carries ? "text-good" : "text-muted"}>{t(standing(member))}</span>
+                        <span className={member.carries ? "text-good" : "text-muted"}>{t(standing(member, selection))}</span>
                       </li>
                     ))}
                   </ul>
@@ -176,9 +211,19 @@ function Answer({
             </>
           )}
 
+          {client && <>
+            <dt className="text-muted">{t("test.client")}</dt>
+            <dd className="min-w-0 wrap-anywhere text-body">{client}</dd>
+          </>}
+          {answer.resolver && <>
+            <dt className="text-muted">DNS</dt>
+            <dd className="min-w-0 text-body">
+              {t(answer.resolver === "panel" ? "test.panelDns" : answer.resolver === "system" ? "dns.system" : "test.xrayDns")}
+            </dd>
+          </>}
           <dt className="text-muted">{t("test.addresses")}</dt>
           <dd className="min-w-0 wrap-anywhere text-body">
-            {answer.addresses.length > 0 ? answer.addresses.join(", ") : t("test.unresolved")}
+            {answer.addresses.length > 0 ? answer.addresses.join(", ") : t(xray ? "test.noReportedIp" : "test.unresolved")}
           </dd>
 
           {answer.inbound.length > 0 && (
@@ -261,6 +306,11 @@ function RuleName({
   )
 }
 
+function invalidPort(text: string): boolean {
+  const clean = text.trim()
+  return clean !== "" && (!/^\d+$/.test(clean) || Number(clean) < 1 || Number(clean) > 65535)
+}
+
 function number(text: string): number | null {
   const value = Number(text.trim())
 
@@ -300,7 +350,23 @@ function strategy(name: string): TextKey {
   return name === "random" ? "balancers.random" : name === "best" ? "balancers.best" : "balancers.priority"
 }
 
-function standing(member: RouteMember): TextKey {
+function selectionKey(value: string): TextKey {
+  switch (value) {
+    case "only": return "test.only"
+    case "fallback": return "test.fallback"
+    case "incomparable": return "test.incomparable"
+    case "best": return "test.fastest"
+    case "priority": return "test.first"
+    case "random": return "test.random"
+    default: return reason(value)
+  }
+}
+
+function standing(member: RouteMember, selection?: string): TextKey {
+  if (member.excluded) { return "test.memberExcluded" }
+  if (member.isPicked && selection === "random") { return "test.candidate" }
+  if (member.isPicked && !member.carries) { return "test.unconfirmed" }
+
   if (!member.isEnabled) {
     return "test.memberOff"
   }
@@ -336,6 +402,8 @@ function why(step: RouteStep, t: Text): string {
       return t("test.missInbound")
     case "source":
       return t("test.missSource")
+    case "sniffed-protocol":
+      return t("test.noPayload")
     case "protocol":
       return t("test.missProtocol")
     case "port":

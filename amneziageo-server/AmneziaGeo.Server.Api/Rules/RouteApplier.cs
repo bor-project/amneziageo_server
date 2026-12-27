@@ -155,12 +155,18 @@ public sealed class RouteApplier
         var balancers = await _balancers.ListAsync(ct).ConfigureAwait(false);
         var configs = await _configs.ListAsync(ct).ConfigureAwait(false);
         var sources = await _geo.ListAsync(ct).ConfigureAwait(false);
-        var resolver = _resolver.Settings ?? (await _dns.ReadAsync(ct).ConfigureAwait(false)) with { IsEnabled = false };
+        var resolver = routeInbounds is null
+            ? _resolver.Settings ?? (await _dns.ReadAsync(ct).ConfigureAwait(false)) with { IsEnabled = false }
+            : _resolver.Chosen ?? await _dns.ReadAsync(ct).ConfigureAwait(false);
         var clients = await _clients.ListAsync(ct).ConfigureAwait(false);
         var basic = await _rules.ReadBasicAsync(ct).ConfigureAwait(false);
         var standIns = await StandInsAsync(resolver, ct).ConfigureAwait(false);
         var states = _host.States(outbounds);
-        _live.Keep(states.Where(one => one.Carries).Select(one => one.Name));
+        if (routeInbounds is null)
+        {
+            var carrying = states.Where(one => one.Carries).Select(one => one.Name);
+            _live.Keep(carrying);
+        }
         var latencies = Latencies(states);
         var interfaces = routeInbounds ?? [.. configs.Select(config => config.Name)];
         var index = GeoIndex.Load(sources, _files);

@@ -13,7 +13,7 @@ import { useEntryDefaults, useMoveEntry, usePlaceEntry, useRoutingEntries, useSw
 import type { RoutingEntry } from "@/api/routingEntries"
 import { scopes } from "@/api/scopes"
 import { useTrafficRules } from "@/api/trafficRules"
-import { useXrayRoutingChoices } from "@/api/xrayRouting"
+import { routingNotice, useXrayRoutingChoices, useXrayRoutingPreview } from "@/api/xrayRouting"
 import { Dialog } from "@/components/Dialog"
 import { DnsChoiceLabel, EffectiveDns } from "@/components/EffectiveDns"
 import { DnsMark } from "@/components/DnsMark"
@@ -52,6 +52,8 @@ export function RoutingTable() {
   const xray = useXrayRoutingChoices(may).data
   const xrayClients = xray?.clients ?? []
   const xrayInbounds = xray?.inbounds ?? []
+  const preview = useXrayRoutingPreview(true, may && xrayInbounds.length > 0)
+  const notice = may && xrayInbounds.length > 0 ? routingNotice(preview.data) : null
   const clientName = (value: string) => xrayClients.find((item) => item.value === value)?.name ?? value
   const inboundName = (value: string) => xrayInbounds.find((item) => item.value === value)?.name ?? value
   const find = params.get("find") ?? ""
@@ -103,6 +105,9 @@ export function RoutingTable() {
       </Pick>
       <Find value={find} onChange={(value) => filter("find", value)} className="min-w-0 flex-[1_1_12rem] sm:max-w-64" />
     </RoutingToolbar>
+    {notice && <Link to="/routing/xray" role="status" className={notice === "xrayRouting.pending" ? "block p-3 text-sm text-muted" : alarmLine}>
+      {t(notice)}
+    </Link>}
     <div className={card}>
       {failed !== null && <div className={alarmLine}><RequestProblem error={failed} /></div>}
       {entries.isPending && <div className="p-4 text-sm text-muted">{t("rules.loading")}</div>}

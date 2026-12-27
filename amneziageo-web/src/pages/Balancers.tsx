@@ -1,13 +1,15 @@
 import { RequestProblem } from "@/components/RequestProblem"
+import { useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
-import { useBalancers, useMoveBalancer } from "@/api/balancers"
+import { useBalanceSettings, useBalancers, useMoveBalancer, useSaveBalanceSettings } from "@/api/balancers"
 import { useFailure } from "@/api/failure"
 import { scopes } from "@/api/scopes"
-import { Find } from "@/components/fields"
+import { Find, Line } from "@/components/fields"
+import { parseMemberLimit } from "@/components/balancerLimit"
 import { Move } from "@/components/Move"
 import { RoutingSettings, RoutingToolbar } from "@/components/RoutingEditor"
 import { Rows } from "@/components/Rows"
-import { alarmLine, card } from "@/components/styles"
+import { alarmLine, card, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { GroupState, Members } from "@/components/RouteStates"
 import { holds } from "@/store/authSlice"
@@ -40,6 +42,7 @@ export function Balancers() {
     <>
       <RoutingToolbar onAdd={may && groups.isSuccess ? () => navigate("/routing/balancers/new") : undefined}>
         <Find value={find} onChange={filter} className="min-w-0 flex-[1_1_12rem] sm:max-w-72" />
+        {may && <MemberLimit largest={all.reduce((count, group) => Math.max(count, group.members.length), 0)} />}
       </RoutingToolbar>
       <div className={card}>
         {failed !== null && <div className={alarmLine}><RequestProblem error={failed} /></div>}
@@ -73,4 +76,32 @@ export function Balancers() {
       {move.error && <div className="mt-2 text-sm text-alarm"><RequestProblem error={move.error} /></div>}
     </>
   )
+}
+
+function MemberLimit({ largest }: { largest: number }) {
+  const t = useText()
+  const settings = useBalanceSettings()
+  const save = useSaveBalanceSettings()
+  const [draft, setDraft] = useState<string>()
+  const current = settings.data?.maxMembers
+  const text = draft ?? current?.toString() ?? ""
+  const value = parseMemberLimit(text)
+  const fault = draft === undefined ? "" : value === null ? t("error.badBalanceLimit")
+    : value < largest ? t("error.balanceLimitInUse") : ""
+  const disabled = current === undefined || value === current || fault !== "" || save.isPending
+
+  return <form className="min-w-0 flex-[1_1_15rem] sm:max-w-72" onSubmit={(event) => {
+    event.preventDefault()
+    if (disabled || value === null) { return }
+    save.mutate(value, { onSuccess: () => setDraft(undefined) })
+  }}>
+    <Line id="balancer-limit" caption={t("balancers.maxMembers")} disabled={current === undefined || save.isPending}
+      value={text} onChange={(next) => { save.reset(); setDraft(next) }} fault={fault}
+      after={<button type="submit" className={secondary} disabled={disabled}>
+        {t(save.isPending ? "balancers.busy" : "balancers.save")}
+      </button>} />
+    {(save.error || settings.error) && <div role="alert" className="mt-1 text-xs text-alarm">
+      <RequestProblem error={save.error ?? settings.error} />
+    </div>}
+  </form>
 }

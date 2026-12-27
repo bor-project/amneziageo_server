@@ -6,7 +6,7 @@ namespace AmneziaGeo.Server.Routing.Probe;
 public enum ProbeOutcome
 {
     /// <summary>
-    /// The name server answered through the outbound.
+    /// The target answered through the outbound.
     /// </summary>
     Reached,
 

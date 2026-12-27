@@ -1,71 +1,148 @@
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
 using AmneziaGeo.Server.Routing.Outbound;
+using Microsoft.Extensions.Logging;
 
 namespace AmneziaGeo.Server.Routing.Probe;
 
-/// <summary>
-/// Asks a name server through one way out of the host.
-/// </summary>
 public interface IProbeLink
 {
-    /// <summary>
-    /// Returns how the question sent under a mark ended.
-    /// </summary>
-    Task<ProbeOutcome> ReachAsync(IPEndPoint server, uint mark, string name, TimeSpan wait, CancellationToken ct);
+    Task<ProbeOutcome> ReachAsync(
+        ProbeTarget target,
+        uint mark,
+        TimeSpan wait,
+        CancellationToken ct);
 }
 
-/// <summary>
-/// Asks a name server over UDP, marking the packet so it leaves through the outbound.
-/// </summary>
 public sealed class ProbeLink : IProbeLink
 {
     private const int MaxAnswer = 1500;
-
-    /// <inheritdoc/>
-    public async Task<ProbeOutcome> ReachAsync(
-        IPEndPoint server, uint mark, string name, TimeSpan wait, CancellationToken ct)
+    private readonly ILogger<ProbeLink> _logger;
+    private readonly Func<Socket, uint, bool> _mark = ApplyMark;
+    private readonly X509ChainPolicy _policy = new()
     {
-        ArgumentNullException.ThrowIfNull(server);
+        DisableCertificateDownloads = true,
+        RevocationMode = X509RevocationMode.NoCheck,
+    };
 
-        using var socket = new Socket(server.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
-        if (!OutboundMark.Put(socket, mark))
+    /// <summary>
+    /// ctor
+    /// </summary>
+    public ProbeLink(ILogger<ProbeLink> logger)
+    {
+        _logger = logger;
+    }
+
+    /// <summary>
+    /// ctor
+    /// </summary>
+    internal ProbeLink(
+        ILogger<ProbeLink> logger,
+        Func<Socket, uint, bool> mark,
+        X509ChainPolicy policy)
+        : this(logger)
+    {
+        _mark = mark;
+        _policy = policy;
+    }
+
+    public async Task<ProbeOutcome> ReachAsync(
+        ProbeTarget target,
+        uint mark,
+        TimeSpan wait,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ct.ThrowIfCancellationRequested();
+        if (wait <= TimeSpan.Zero)
         {
-            return ProbeOutcome.Skipped;
+            return ProbeOutcome.Missed;
         }
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(wait);
-        var id = ProbeQuestion.Id();
+        var token = deadline.Token;
         try
         {
-            await socket.SendToAsync(ProbeQuestion.Packet(name, id), server, deadline.Token).ConfigureAwait(false);
+            var family = target.Server.AddressFamily;
+            var dns = target.Method == ProbeMethod.Dns;
+            var kind = dns ? SocketType.Dgram : SocketType.Stream;
+            var protocol = dns ? ProtocolType.Udp : ProtocolType.Tcp;
+            using var socket = new Socket(family, kind, protocol);
+            if (!_mark(socket, mark))
+            {
+                return ProbeOutcome.Missed;
+            }
 
-            return await AnswerAsync(socket, server, id, deadline.Token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            await socket.ConnectAsync(target.Server, token).ConfigureAwait(false);
+            if (dns)
+            {
+                return await AskAsync(socket, token).ConfigureAwait(false);
+            }
+
+            if (target.Method == ProbeMethod.Tcp)
+            {
+                return ProbeOutcome.Reached;
+            }
+
+            return await RequestAsync(socket, target.Url!, token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (ex is SocketException or IOException or HttpRequestException
+            || ex is OperationCanceledException && !ct.IsCancellationRequested)
         {
-            return ProbeOutcome.Missed;
-        }
-        catch (SocketException)
-        {
+            _logger.LogDebug(ex, "Probe failed for {Method}", target.Method);
+            ct.ThrowIfCancellationRequested();
             return ProbeOutcome.Missed;
         }
     }
 
-    private static async Task<ProbeOutcome> AnswerAsync(
-        Socket socket, IPEndPoint server, ushort id, CancellationToken ct)
+    private static bool ApplyMark(Socket socket, uint mark) =>
+        OperatingSystem.IsLinux() && mark is >= OutboundRules.FirstMark and <= OutboundRules.LastMark
+        && OutboundMark.Put(socket, mark);
+
+    private static async Task<ProbeOutcome> AskAsync(Socket socket, CancellationToken ct)
     {
+        var id = ProbeQuestion.Id();
+        var packet = ProbeQuestion.Packet(ProbeDefaults.Name, id);
+        await socket.SendAsync(packet, SocketFlags.None, ct).ConfigureAwait(false);
         var answer = new byte[MaxAnswer];
-        while (!ct.IsCancellationRequested)
+        while (true)
         {
-            var read = await socket.ReceiveFromAsync(answer, server, ct).ConfigureAwait(false);
-            if (ProbeQuestion.Answers(answer.AsSpan(0, read.ReceivedBytes), id))
+            var read = await socket.ReceiveAsync(answer, SocketFlags.None, ct).ConfigureAwait(false);
+            var body = answer.AsSpan(0, read);
+            if (ProbeQuestion.Answers(body, id))
             {
                 return ProbeOutcome.Reached;
             }
         }
+    }
 
-        return ProbeOutcome.Missed;
+    private async Task<ProbeOutcome> RequestAsync(Socket socket, Uri address, CancellationToken ct)
+    {
+        var policy = _policy.Clone();
+        var tls = new SslClientAuthenticationOptions { CertificateChainPolicy = policy };
+        using var handler = new SocketsHttpHandler
+        {
+            ConnectCallback = (_, _) =>
+            {
+                var stream = new NetworkStream(socket, ownsSocket: true);
+                return ValueTask.FromResult<Stream>(stream);
+            },
+            UseProxy = false,
+            UseCookies = false,
+            AllowAutoRedirect = false,
+            ActivityHeadersPropagator = null,
+            MaxResponseHeadersLength = 16,
+            MaxResponseDrainSize = 0,
+            SslOptions = tls,
+        };
+        using var client = new HttpMessageInvoker(handler, disposeHandler: false);
+        using var request = new HttpRequestMessage(HttpMethod.Head, address);
+        request.Headers.ConnectionClose = true;
+        using var response = await client.SendAsync(request, ct).ConfigureAwait(false);
+        return response.IsSuccessStatusCode ? ProbeOutcome.Reached : ProbeOutcome.Missed;
     }
 }

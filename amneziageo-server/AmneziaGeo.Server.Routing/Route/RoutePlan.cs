@@ -138,7 +138,7 @@ public sealed record RouteWays(
         var answering = ready.Where(member => Paths[member.Name].IsAlive).ToArray();
         var choices = answering.Length > 0 ? answering : ready;
         var first = choices[0];
-        if (choices.Any(member => !string.Equals(member.Probe, first.Probe, StringComparison.OrdinalIgnoreCase)
+        if (choices.Any(member => !ProbeTarget.Same(member.Probe, first.Probe)
             || Paths[member.Name].Probe is not { Attempts: >= ProbeDefaults.MinAttempts }))
         {
             return first;
@@ -157,14 +157,17 @@ public sealed record RouteWays(
         return (double)reading.Missed / reading.Attempts;
     }
 
+    public bool CanCompare(IReadOnlyList<OutboundConfig> live) =>
+        live.Count >= 2 && live[0].Probe.Length > 0
+        && live.All(one => ProbeTarget.Same(one.Probe, live[0].Probe)
+            && Latencies.ContainsKey(one.Name));
+
     /// <summary>
     /// Picks a live member by latency or priority.
     /// </summary>
     public OutboundConfig Preferred(Balancer balancer, IReadOnlyList<OutboundConfig> live)
     {
-        if (balancer.Strategy != BalanceStrategy.Best || live.Count < 2 || live[0].Probe.Length == 0
-            || live.Any(one => !string.Equals(one.Probe, live[0].Probe, StringComparison.OrdinalIgnoreCase)
-                || !Latencies.ContainsKey(one.Name)))
+        if (balancer.Strategy != BalanceStrategy.Best || !CanCompare(live))
         {
             return live[0];
         }

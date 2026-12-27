@@ -13,6 +13,7 @@ message RouteContext {
   enum Network { UNKNOWN = 0; TCP = 2; UDP = 3; }
   Network network = 2;
   repeated bytes addresses = 4;
+  uint32 source_port = 5;
   uint32 port = 6;
   string domain = 7;
   string user = 9;

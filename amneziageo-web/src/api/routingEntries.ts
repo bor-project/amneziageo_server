@@ -84,6 +84,7 @@ export interface RouteMember {
   isEnabled: boolean
   carries: boolean
   isPicked: boolean
+  excluded?: boolean
 }
 
 export type RouteVerdict = "out" | "host" | "block" | "held" | "guard" | "dns"
@@ -93,10 +94,11 @@ export interface RouteAnswer {
   guard: string
   name: string
   addresses: string[]
+  resolver?: string
   inbound: string
   sources: string[]
   rule: { id: number; name: string; place: number; action: RuleAction; outbound: string } | null
-  exit: { name: string; isGroup: boolean; strategy: string; members: RouteMember[] } | null
+  exit: { name: string; isGroup: boolean; strategy: string; selection?: string; members: RouteMember[] } | null
   steps: RouteStep[]
 }
 
@@ -174,6 +176,7 @@ function useRefreshing<T, TResult>(call: (args: T) => Promise<TResult>) {
   return useMutation({ mutationFn: call, onSuccess: async () => {
     recheckDns(queries)
     await queries.invalidateQueries({ queryKey: ["routing-entries"] })
+    await queries.invalidateQueries({ queryKey: ["xray", "routing", "preview"] })
     await queries.invalidateQueries({ queryKey: ["outbounds"] })
     await queries.invalidateQueries({ queryKey: ["traffic-rules"] })
   } })

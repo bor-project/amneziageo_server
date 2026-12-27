@@ -1,3 +1,4 @@
+import { requestMessage } from "@/api/requestMessage"
 import { ValidationMessage } from "@/components/FormValidation"
 import axios from "axios"
 import { complaint, complaintCode, reason } from "@/api/auth"
@@ -51,5 +52,5 @@ export function RequestDetails({ error, word, code }: Failure) {
 export function RequestProblem({ error, word }: { error: unknown; word?: never } | { error?: never; word: TextKey }) {
   const t = useText()
   const key = word ?? complaint(error)
-  return <><ValidationMessage>{t(key)}</ValidationMessage><RequestDetails error={error} word={key} /></>
+  return <><ValidationMessage>{requestMessage(t, key, error)}</ValidationMessage><RequestDetails error={error} word={key} /></>
 }

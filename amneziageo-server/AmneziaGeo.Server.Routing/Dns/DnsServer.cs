@@ -11,7 +11,7 @@ public sealed class DnsServer : IAsyncDisposable
 {
     private const int PacketLimit = 4096;
 
-    private readonly DnsResolver _resolver;
+    private readonly Func<ReadOnlyMemory<byte>, bool, IPAddress?, CancellationToken, Task<byte[]?>> _answer;
 
     private readonly List<Socket> _sockets = [];
 
@@ -22,13 +22,27 @@ public sealed class DnsServer : IAsyncDisposable
     /// </summary>
     public DnsServer(DnsResolver resolver)
     {
-        _resolver = resolver;
+        _answer = resolver.AnswerAsync;
+    }
+
+    /// <summary>
+    /// ctor
+    /// </summary>
+    public DnsServer(Func<ReadOnlyMemory<byte>, bool, IPAddress?, CancellationToken, Task<byte[]?>> answer)
+    {
+        ArgumentNullException.ThrowIfNull(answer);
+        _answer = answer;
     }
 
     /// <summary>
     /// Tells whether the resolver holds its sockets.
     /// </summary>
     public bool IsRunning => _life is not null;
+
+    /// <summary>
+    /// Returns the port shared by UDP and TCP.
+    /// </summary>
+    public int Port { get; private set; }
 
     /// <summary>
     /// Takes the addresses that are on the host and starts answering on them.
@@ -43,15 +57,24 @@ public sealed class DnsServer : IAsyncDisposable
         var refused = default(SocketException);
         foreach (var address in addresses)
         {
-            try
+            for (var attempt = 1; ; attempt++)
             {
-                Packets(new IPEndPoint(address, port), life.Token);
-                Streams(new IPEndPoint(address, port), life.Token);
-                taken.Add(address);
-            }
-            catch (SocketException ex)
-            {
-                refused = ex;
+                var first = _sockets.Count;
+                try
+                {
+                    port = Open(address, port, life.Token);
+                    taken.Add(address);
+                    break;
+                }
+                catch (SocketException ex)
+                {
+                    refused = ex;
+                    Close(first);
+                    if (port != 0 || ex.SocketErrorCode != SocketError.AddressAlreadyInUse || attempt >= 3)
+                    {
+                        break;
+                    }
+                }
             }
         }
 
@@ -64,6 +87,7 @@ public sealed class DnsServer : IAsyncDisposable
             throw refused ?? new SocketException((int)SocketError.AddressNotAvailable);
         }
 
+        Port = port;
         _life = life;
 
         return taken;
@@ -76,6 +100,7 @@ public sealed class DnsServer : IAsyncDisposable
     {
         var life = _life;
         _life = null;
+        Port = 0;
         if (life is not null)
         {
             life.Cancel();
@@ -93,30 +118,29 @@ public sealed class DnsServer : IAsyncDisposable
         return ValueTask.CompletedTask;
     }
 
-    private void Packets(IPEndPoint point, CancellationToken ct)
+    private int Open(IPAddress address, int port, CancellationToken token)
     {
-        var socket = new Socket(point.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
-        Bind(socket, point);
-        _ = Task.Run(() => PacketLoopAsync(socket, ct), CancellationToken.None);
-    }
-
-    private void Streams(IPEndPoint point, CancellationToken ct)
-    {
-        var socket = new Socket(point.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
-        Bind(socket, point);
-        socket.Listen(64);
-        _ = Task.Run(() => StreamLoopAsync(socket, ct), CancellationToken.None);
+        var point = new IPEndPoint(address, port);
+        var packets = new Socket(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+        Bind(packets, point);
+        var bound = (IPEndPoint)packets.LocalEndPoint!;
+        var streams = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        Bind(streams, bound);
+        streams.Listen(64);
+        _ = Task.Run(() => PacketLoopAsync(packets, token), CancellationToken.None);
+        _ = Task.Run(() => StreamLoopAsync(streams, token), CancellationToken.None);
+        return bound.Port;
     }
 
     private void Bind(Socket socket, IPEndPoint point)
     {
+        _sockets.Add(socket);
         if (point.AddressFamily == AddressFamily.InterNetworkV6)
         {
             socket.DualMode = false;
         }
 
         socket.Bind(point);
-        _sockets.Add(socket);
     }
 
     private async Task PacketLoopAsync(Socket socket, CancellationToken ct)
@@ -149,8 +173,8 @@ public sealed class DnsServer : IAsyncDisposable
     {
         try
         {
-            var answer = await _resolver.AnswerAsync(question, false, (client as IPEndPoint)?.Address, ct)
-                .ConfigureAwait(false);
+            var from = (client as IPEndPoint)?.Address;
+            var answer = await _answer(question, false, from, ct).ConfigureAwait(false);
             if (answer is not null)
             {
                 await socket.SendToAsync(answer, SocketFlags.None, client, ct).ConfigureAwait(false);
@@ -199,7 +223,7 @@ public sealed class DnsServer : IAsyncDisposable
                     return;
                 }
 
-                var answer = await _resolver.AnswerAsync(question, true, from, ct).ConfigureAwait(false);
+                var answer = await _answer(question, true, from, ct).ConfigureAwait(false);
                 if (answer is null)
                 {
                     return;
@@ -232,10 +256,12 @@ public sealed class DnsServer : IAsyncDisposable
         return true;
     }
 
-    private void Close()
+    private void Close(int first = 0)
     {
-        foreach (var socket in _sockets)
+        for (var index = _sockets.Count - 1; index >= first; index--)
         {
+            var socket = _sockets[index];
+            _sockets.RemoveAt(index);
             try
             {
                 socket.Dispose();
@@ -244,7 +270,5 @@ public sealed class DnsServer : IAsyncDisposable
             {
             }
         }
-
-        _sockets.Clear();
     }
 }

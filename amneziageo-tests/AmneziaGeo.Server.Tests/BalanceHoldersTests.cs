@@ -62,7 +62,7 @@ public class BalanceHoldersTests
     public async Task AFullBalancerTakesNoMoreChannels()
     {
         using var bench = new Bench();
-        var full = await GroupAsync(bench, "full", [.. Enumerable.Range(1, BalanceRules.MaxMembers).Select(at => $"k{at}")]);
+        var full = await GroupAsync(bench, "full", [.. Enumerable.Range(1, BalanceSettings.Default.MaxMembers).Select(at => $"k{at}")]);
 
         var refused = await bench.Balancers.RefuseHoldersAsync("k99", [full], CancellationToken.None);
 

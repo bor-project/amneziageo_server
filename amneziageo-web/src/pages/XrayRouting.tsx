@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { useApplyXrayRouting, useXrayRoutingPreview } from "@/api/xrayRouting"
+import { routingNotice, useApplyXrayRouting, useXrayRoutingPreview } from "@/api/xrayRouting"
 import type { XrayRoutingPreview } from "@/api/xrayRouting"
 import { RequestProblem } from "@/components/RequestProblem"
 import { card, primary, secondary } from "@/components/styles"
@@ -14,6 +14,7 @@ const issueKeys: Record<string, TextKey> = {
   "client-unavailable": "xrayRouting.clientUnavailable",
   "proxy-choice": "xrayRouting.proxyChoice",
   "resolver-unavailable": "xrayRouting.resolverUnavailable",
+  "resolver-conflict": "xrayRouting.resolverConflict",
   "resolver-scope": "xrayRouting.resolverScope",
   "domain-strategy": "xrayRouting.domainStrategy",
   "remote-outbound": "xrayRouting.remoteOutbound",
@@ -28,6 +29,7 @@ export function XrayRouting() {
   const preview = useXrayRoutingPreview(enabled)
   const apply = useApplyXrayRouting()
   const data = preview.data
+  const notice = routingNotice(data)
 
   function choose(value: boolean) {
     apply.reset()
@@ -48,6 +50,7 @@ export function XrayRouting() {
           <span>{t("xrayRouting.local")}</span>
           <span className="text-muted">{data.inbounds.map((inbound) => inbound.name).join(", ")}</span>
         </div>
+        {notice && <div role="status" className={notice === "xrayRouting.pending" ? "text-sm text-muted" : "text-sm text-alarm"}>{t(notice)}</div>}
         <Diff data={data} />
         {data.issues.length > 0 && <ul className="space-y-1 text-sm">
           {data.issues.map((issue) => <li key={JSON.stringify(issue)} className={issue.blocking ? "text-alarm" : "text-muted"}>
@@ -64,7 +67,7 @@ export function XrayRouting() {
           </button>
         </div>
       </>}
-      {apply.isSuccess && <div role="status">{t(enabled ? "xrayRouting.applied" : "xrayRouting.removed")}</div>}
+      {apply.isSuccess && !notice && <div role="status">{t(enabled ? "xrayRouting.applied" : "xrayRouting.removed")}</div>}
       {apply.error !== null && <div role="alert" className="text-alarm"><RequestProblem error={apply.error} /></div>}
     </div>
   </div>

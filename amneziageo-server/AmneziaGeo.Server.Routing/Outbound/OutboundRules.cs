@@ -92,14 +92,14 @@ public static class OutboundRules
             return null;
         }
 
-        if (!DnsRules.Upstream(outbound.Probe, out _))
+        if (ProbeTarget.Parse(outbound.Probe) is null)
         {
-            return Fault("bad-probe", $"'{outbound.Probe}' is not an address of a name server");
+            return Fault("bad-probe", "enter a DNS address or a TCP, HTTP or HTTPS probe with an IP address");
         }
 
         return outbound.ProbeEvery is >= ProbeDefaults.MinEvery and <= ProbeDefaults.MaxEvery
             ? null
-            : Fault("bad-probe", "the probe goes out no oftener than every " + ProbeDefaults.MinEvery + " seconds");
+            : Fault("bad-probe", "the probe interval must be between 5 and 3600 seconds");
     }
 
     /// <summary>

@@ -1,5 +1,7 @@
 import { FieldError } from "@/components/FormValidation"
-import { useBalancers } from "@/api/balancers"
+import { useBalanceSettings, useBalancers } from "@/api/balancers"
+import { canJoinBalancer } from "@/components/balancerLimit"
+import { RequestProblem } from "@/components/RequestProblem"
 import type { Balancer } from "@/api/balancers"
 import { useOutbounds } from "@/api/outbounds"
 import type { Outbound } from "@/api/outbounds"
@@ -46,6 +48,9 @@ export function WayUse({ name, balancers, onBalancers, ruleLinks = [], onRuleLin
   const changes = new Map(ruleLinks.map((one) => [one.id, one]))
   const selected = all.filter((one) => linked(changes.get(one.id) ?? one)).map((one) => String(one.id))
   const holding = groups.filter((one) => one.members.includes(name))
+  const settings = useBalanceSettings(onBalancers !== undefined)
+  const allowed = new Set(groups.filter((one) => canJoinBalancer(one.members, settings.data?.maxMembers, name))
+    .map((one) => String(one.id)))
 
   function put(links: RouteLink[]) {
     onRuleLinks(links.length === 0 ? undefined : links)
@@ -92,8 +97,10 @@ export function WayUse({ name, balancers, onBalancers, ruleLinks = [], onRuleLin
     {onBalancers && <div className="sm:col-span-2">
       <span className={label}>{t("rules.balancers")}</span>
       <div className="mt-1"><Links id="way-balancers" value={(balancers ?? holding.map((one) => one.id)).map(String)}
-        items={balancerItems(groups)} placeholder={t("outbounds.addBalancer")}
+        items={balancerItems(groups).map((item) => ({ ...item, disabled: !allowed.has(item.key) }))}
+        placeholder={t("outbounds.addBalancer")}
         fixed={holding.filter((one) => one.members.length === 1).map((one) => String(one.id))} onChange={(keys) => onBalancers(keys.map(Number))} /></div>
+      {settings.error && <div role="alert" className="mt-1 text-xs text-alarm"><RequestProblem error={settings.error} /></div>}
     </div>}
   </Part>
 }

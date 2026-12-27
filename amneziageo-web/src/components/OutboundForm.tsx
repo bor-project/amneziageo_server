@@ -1,3 +1,4 @@
+import { ProbeFields } from "@/components/ProbeFields"
 import { FieldError, ValidationMessage } from "@/components/FormValidation"
 import { FormFooter } from "@/components/FormFooter"
 import type { Removal } from "@/components/FormFooter"
@@ -233,18 +234,8 @@ export function OutboundForm({
       )}
 
       <Part title={t("outbounds.probe")}>
-        <Line
-          id="outbound-probe"
-          caption={t("outbounds.probeServer")}
-          value={draft.probe}
-          onChange={(value) => put({ probe: value })}
-        />
-        <Count
-          id="outbound-probe-every"
-          caption={t("outbounds.probeEvery")}
-          value={draft.probeEvery}
-          onChange={(value) => put({ probeEvery: value })}
-        />
+        <ProbeFields id="outbound-probe" probe={draft.probe} every={draft.probeEvery}
+          onProbe={(probe) => put({ probe })} onEvery={(probeEvery) => put({ probeEvery })} disabled={pending || reading} />
       </Part>
 
       {tunnel && (

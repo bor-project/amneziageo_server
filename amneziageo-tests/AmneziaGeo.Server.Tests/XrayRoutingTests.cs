@@ -95,19 +95,39 @@ public sealed class XrayRoutingTests
         AssertMark(random, 0xa603);
         AssertMark(random, 0xa605);
 
-        var priority = Build(group with { Strategy = BalanceStrategy.Priority }, live);
-        AssertMark(priority, 0xa603);
-        Assert.Empty(priority.Template["routing"]!["balancers"]!.AsArray());
-        var best = Build(group with { Strategy = BalanceStrategy.Best }, live);
-        AssertMark(best, 0xa605);
-        live.Remove("second");
-        var degraded = Build(group, live);
-        AssertMark(degraded, 0xa603);
+        var firstTag = XrayRouteBuilder.MarkTag(first.Mark);
+        var secondTag = XrayRouteBuilder.MarkTag(second.Mark);
+        var priorityGroup = group with { Strategy = BalanceStrategy.Priority };
+        var bestGroup = group with { Strategy = BalanceStrategy.Best };
+        AssertChoice(priorityGroup, firstTag);
+        AssertChoice(bestGroup, secondTag);
+        live.Remove("first");
+        AssertChoice(priorityGroup, secondTag);
+        AssertChoice(group, secondTag);
         live.Clear();
-        var down = Build(group, live);
-        Assert.DoesNotContain(down.Template["outbounds"]!.AsArray(), one =>
-            XrayRouteBuilder.Property(one, "tag").Contains("-mark-", StringComparison.Ordinal));
-        Assert.Equal(XrayRouteBuilder.Held, (string?)down.Template["routing"]!["rules"]![2]!["outboundTag"]);
+        AssertChoice(group, XrayRouteBuilder.Held);
+        AssertChoice(priorityGroup, XrayRouteBuilder.Held);
+        AssertChoice(bestGroup, XrayRouteBuilder.Held);
+        live.Add("first");
+        AssertChoice(bestGroup, firstTag);
+        live.Add("second");
+        var restored = Build(group, live);
+        var same = JsonNode.DeepEquals(random.Template, restored.Template);
+        Assert.True(same);
+
+        void AssertChoice(Balancer balancer, string expected)
+        {
+            var change = Build(balancer, live);
+            var template = change.Template;
+            var samePaths = JsonNode.DeepEquals(random.Template["outbounds"], template["outbounds"]);
+            var sameObserver = JsonNode.DeepEquals(random.Template["observatory"], template["observatory"]);
+            var groups = template["routing"]!["balancers"]!.AsArray();
+            var target = (string?)template["routing"]!["rules"]![2]!["outboundTag"];
+            Assert.True(samePaths);
+            Assert.True(sameObserver);
+            Assert.Empty(groups);
+            Assert.Equal(expected, target);
+        }
 
         XrayRouteChange Build(Balancer balancer, HashSet<string> alive)
         {

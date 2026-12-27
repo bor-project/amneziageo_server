@@ -71,6 +71,8 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
 
     public DbSet<RoutingEntryRuleEntity> RoutingEntryRules => Set<RoutingEntryRuleEntity>();
 
+    public DbSet<BalanceSettingsEntity> BalanceSettings => Set<BalanceSettingsEntity>();
+
     public DbSet<BalancerEntity> Balancers => Set<BalancerEntity>();
 
     public DbSet<DnsSettingsEntity> Resolver => Set<DnsSettingsEntity>();

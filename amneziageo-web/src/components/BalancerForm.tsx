@@ -6,10 +6,14 @@ import { Link } from "react-router-dom"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
 import type { BalanceStrategy, BalancerDraft } from "@/api/balancers"
+import { useBalanceSettings } from "@/api/balancers"
+import { canJoinBalancer } from "@/components/balancerLimit"
+import { RequestProblem } from "@/components/RequestProblem"
 import { useDnsDefaults } from "@/api/trafficRules"
 import { DnsPolicyView } from "@/components/EffectiveDns"
 import { dnsPolicy } from "@/components/dnsPolicy"
 import { useOutbounds, type Outbound } from "@/api/outbounds"
+import { acceptsProxyChoice, selectBalancerPath } from "@/components/balancerPaths"
 import { ChannelState } from "@/components/RouteStates"
 import { connectionRoot, connectionsOf, proxyAddress } from "@/components/outboundConnections"
 import { Line, ListLine, Part, Switch } from "@/components/fields"
@@ -32,6 +36,7 @@ function memberPaths(t: Text, one: Outbound, choice?: string) {
   }
 
   const paths = [path("", t("outbounds.mainConnection"))]
+  if (!acceptsProxyChoice(one.kind)) { return paths }
   if (one.kind === "ws") {
     const endpoint = URL.canParse(one.proxy) ? new URL(one.proxy).host : ""
     paths.push(path("configured", endpoint ? t("proxies.main") + " " + endpoint + " WebSocket" : t("outbounds.configuredProxy")))
@@ -71,6 +76,10 @@ export function BalancerForm({
   const outbounds = useOutbounds()
   const defaults = useDnsDefaults()
   const [draft, setDraft] = useState(start)
+  const settings = useBalanceSettings()
+  const limit = settings.data?.maxMembers
+  const canAdd = canJoinBalancer(draft.members, limit)
+  const tooMany = limit !== undefined && draft.members.length > limit
   const all = outbounds.data ?? []
   const roots = all.filter((one) => one.parentId == null)
   const free = (name: string) => !draft.members.includes(name)
@@ -87,14 +96,8 @@ export function BalancerForm({
 
   function choosePath(key: string, at = draft.members.length) {
     const selected = [...paths.values()].flat().find((item) => item.key === key)
-    if (!selected || selected.disabled) { return }
-    const members = [...draft.members]
-    members[at] = selected.outbound.name
-    const proxyChoices = { ...draft.proxyChoices }
-    if (selected.outbound.kind !== "local") {
-      proxyChoices[selected.outbound.name] = selected.proxy
-    }
-    put({ members, proxyChoices })
+    if (!selected || selected.disabled || (at === draft.members.length && !canAdd)) { return }
+    put(selectBalancerPath(draft, at, selected.outbound, selected.proxy))
   }
 
   const edited = !same(draft, start)
@@ -163,7 +166,11 @@ export function BalancerForm({
         </div>
 
         <div className="sm:col-span-2">
-          <span className={label}>{t("balancers.members")}</span>
+          <div className={label}>
+            {t("balancers.members")}
+            {limit !== undefined && <span className="ml-2 tabular-nums">{draft.members.length} / {limit}</span>}
+          </div>
+          {settings.error && <div role="alert" className="mt-1 text-xs text-alarm"><RequestProblem error={settings.error} /></div>}
           <div className="mt-1 rounded border border-line">
             {draft.members.map((name, at) => {
               const selected = all.find((one) => one.name === name)
@@ -181,7 +188,7 @@ export function BalancerForm({
                   </select>}
                 {selected !== undefined && <span className="text-xs"><ChannelState outbound={selected} t={t} language={language} /></span>}
                 <span className="flex gap-1">
-                  {next !== undefined && <button type="button" className={quiet}
+                  {canAdd && next !== undefined && <button type="button" className={quiet}
                     title={t("outbounds.duplicateConnection")} aria-label={t("outbounds.duplicateConnection")}
                     onClick={() => put({ members: [...draft.members.slice(0, at + 1), next.name, ...draft.members.slice(at + 1)] })}>
                     ⧉
@@ -193,7 +200,7 @@ export function BalancerForm({
               </div>
             })}
 
-            {all.some((one) => free(one.name)) && (
+            {canAdd && all.some((one) => free(one.name)) && (
               <div className="border-t border-line p-2">
                 <label className={label} htmlFor="balancer-member">{t("balancers.addMember")}</label>
                 <select
@@ -217,6 +224,7 @@ export function BalancerForm({
               </div>
             )}
           </div>
+          {tooMany && <FieldError>{t("error.tooManyMembers")}</FieldError>}
           {edited && !draft.members.length && <FieldError>{t("error.noMembers")}</FieldError>}
         </div>
       </Part>
@@ -235,7 +243,7 @@ export function BalancerForm({
         <button
           type="button"
           onClick={() => onSave(draft, leave)}
-          disabled={!edited || pending || draft.name.length === 0 || draft.members.length === 0 || draft.ruleLinks?.some((one) => !one.action)}
+          disabled={!edited || pending || tooMany || draft.name.length === 0 || draft.members.length === 0 || draft.ruleLinks?.some((one) => !one.action)}
           className={primary}
         >
           {pending ? t("balancers.busy") : t("balancers.save")}

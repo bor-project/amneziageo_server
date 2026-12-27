@@ -57,6 +57,46 @@ public sealed class BalanceStore
         _time = time ?? TimeProvider.System;
     }
 
+    public async Task<BalanceSettings> SettingsAsync(CancellationToken ct)
+    {
+        var row = await _db.BalanceSettings.AsNoTracking().SingleOrDefaultAsync(ct).ConfigureAwait(false);
+        return row is null ? BalanceSettings.Default : new BalanceSettings(row.MaxMembers);
+    }
+
+    public Task<BalanceFault?> SaveSettingsAsync(BalanceSettings settings, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return _db.AloneAsync(SaveAsync, ct);
+
+        async Task<BalanceFault?> SaveAsync()
+        {
+            if (settings.MaxMembers < 1)
+            {
+                return new BalanceFault("bad-balance-limit", "the member limit must be positive");
+            }
+
+            var groups = await _db.Balancers.AsNoTracking().Select(group => group.Members).ToListAsync(ct).ConfigureAwait(false);
+            foreach (var group in groups)
+            {
+                var members = Parts(group);
+                if (members.Count > settings.MaxMembers)
+                {
+                    return new BalanceFault("balance-limit-in-use", "an existing group exceeds the new member limit");
+                }
+            }
+
+            var row = await _db.BalanceSettings.SingleOrDefaultAsync(ct).ConfigureAwait(false);
+            if (row is null)
+            {
+                row = new BalanceSettingsEntity { Id = 1 };
+                _db.BalanceSettings.Add(row);
+            }
+            row.MaxMembers = settings.MaxMembers;
+            await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+            return null;
+        }
+    }
+
     /// <summary>
     /// Returns every balancer the panel holds, in the order they are read in.
     /// </summary>
@@ -102,19 +142,22 @@ public sealed class BalanceStore
         }
 
         var full = draft with { Position = await NextPositionAsync(ct).ConfigureAwait(false), Strategy = BalanceStrategy.Current(draft.Strategy) };
-        if (BalanceRules.Check(full) is { } fault)
+        var settings = await SettingsAsync(ct).ConfigureAwait(false);
+        if (BalanceRules.Check(full, settings) is { } fault)
         {
             return BalanceResult.No(BalanceOutcome.Invalid, fault.Code, fault.Message);
         }
 
         var now = _time.GetUtcNow();
-        if (await new LinkedPaths(_db).CheckAsync(full, null, ct).ConfigureAwait(false) is { } path)
+        var paths = new LinkedPaths(_db);
+        var (prepared, path) = await paths.PrepareAsync(full, null, ct).ConfigureAwait(false);
+        if (path is not null)
         {
             return BalanceResult.No(BalanceOutcome.Invalid, path.Code, path.Message);
         }
 
         var entity = new BalancerEntity { CreatedUtc = now, UpdatedUtc = now };
-        Write(entity, full);
+        Write(entity, prepared);
 
         _db.Balancers.Add(entity);
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
@@ -144,19 +187,23 @@ public sealed class BalanceStore
         }
 
         var full = draft with { Position = entity.Position, Strategy = BalanceStrategy.Current(draft.Strategy) };
-        if (BalanceRules.Check(full) is { } fault)
+        var settings = await SettingsAsync(ct).ConfigureAwait(false);
+        if (BalanceRules.Check(full, settings) is { } fault)
         {
             return BalanceResult.No(BalanceOutcome.Invalid, fault.Code, fault.Message);
         }
 
-        if (await new LinkedPaths(_db).CheckAsync(full, Read(entity), ct).ConfigureAwait(false) is { } path)
+        var held = Read(entity);
+        var paths = new LinkedPaths(_db);
+        var (prepared, path) = await paths.PrepareAsync(full, held, ct).ConfigureAwait(false);
+        if (path is not null)
         {
             return BalanceResult.No(BalanceOutcome.Invalid, path.Code, path.Message);
         }
 
         var old = entity.Name;
         var now = _time.GetUtcNow();
-        Write(entity, full);
+        Write(entity, prepared);
         entity.UpdatedUtc = now;
         await NameFollow.WayAsync(_db, old, entity.Name, now, ct).ConfigureAwait(false);
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
@@ -307,6 +354,7 @@ public sealed class BalanceStore
         ArgumentNullException.ThrowIfNull(balancers);
 
         var held = await _db.Balancers.AsNoTracking().ToListAsync(ct).ConfigureAwait(false);
+        var settings = await SettingsAsync(ct).ConfigureAwait(false);
         var known = held.Select(one => one.Id).ToHashSet();
         var stranger = balancers.FirstOrDefault(id => !known.Contains(id));
         if (stranger > 0)
@@ -327,12 +375,12 @@ public sealed class BalanceStore
                     $"'{outbound}' is the last outbound of the balancer '{entity.Name}'");
             }
 
-            if (!holds && takes && members.Count >= BalanceRules.MaxMembers)
+            if (!holds && takes && members.Count >= settings.MaxMembers)
             {
                 return BalanceResult.No(
                     BalanceOutcome.Invalid,
                     "too-many-members",
-                    $"the balancer '{entity.Name}' picks from at most {BalanceRules.MaxMembers} outbounds");
+                    $"the balancer '{entity.Name}' picks from at most {settings.MaxMembers} outbounds");
             }
 
             if (!holds && takes)

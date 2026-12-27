@@ -43,6 +43,33 @@ export interface BalancerDraft {
   ruleLinks?: RouteLink[]
 }
 
+interface BalanceSettings {
+  maxMembers: number
+}
+
+const settingsPath = "/balancers/settings"
+const settingsKey = ["balancers", "settings"] as const
+
+export function useBalanceSettings(enabled = true) {
+  return useQuery({
+    queryKey: settingsKey,
+    queryFn: async ({ signal }) => (await client.get<BalanceSettings>(settingsPath, { signal })).data,
+    enabled,
+  })
+}
+
+export function useSaveBalanceSettings() {
+  const cache = useQueryClient()
+  return useMutation({
+    mutationFn: async (maxMembers: number) => (await client.put<BalanceSettings>(settingsPath, { maxMembers })).data,
+    onSuccess: async (settings) => {
+      await cache.cancelQueries({ queryKey: settingsKey })
+      cache.setQueryData(settingsKey, settings)
+    },
+    onError: () => cache.invalidateQueries({ queryKey: ["balancers"] }),
+  })
+}
+
 export function useBalancers() {
   return useQuery({
     queryKey: ["balancers"],
@@ -102,6 +129,7 @@ function useRefreshing<TArgs, TResult>(call: (args: TArgs) => Promise<TResult>) 
 
   return useMutation({
     mutationFn: call,
+    onError: () => queryClient.invalidateQueries({ queryKey: settingsKey }),
     onSuccess: async () => {
       recheckDns(queryClient)
       await queryClient.invalidateQueries({ queryKey: ["balancers"] })

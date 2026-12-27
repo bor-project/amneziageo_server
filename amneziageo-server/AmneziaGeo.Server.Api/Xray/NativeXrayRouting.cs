@@ -1,10 +1,21 @@
+using System.Net;
 using System.Text.Json.Nodes;
 
 namespace AmneziaGeo.Server.Api.Xray;
 
 internal sealed record XrayRouteTemplate(string PanelId, JsonObject Document, bool RoutingEnabled);
-internal sealed record XrayRouteQuestion(string Tag, string Host, bool IsAddress, int Port, string Network, string Email);
-internal sealed record XrayRouteResult(bool Matched, string Outbound, string[] Balancers);
+internal sealed record XrayRouteQuestion(
+    string Tag,
+    string Host,
+    bool IsAddress,
+    int Port,
+    string Network,
+    string Email,
+    int SourcePort = 0);
+internal sealed record XrayRouteResult(bool Matched, string Outbound, string[] Balancers)
+{
+    internal IReadOnlyList<IPAddress> Addresses { get; init; } = [];
+}
 
 internal interface IXrayRouting
 {

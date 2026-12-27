@@ -11,20 +11,15 @@ public static class BalanceRules
     public const int MaxNameLength = 32;
 
     /// <summary>
-    /// How many outbounds a balancer picks from.
-    /// </summary>
-    public const int MaxMembers = 16;
-
-    /// <summary>
     /// Returns why the settings of a balancer are unusable, or null when they hold.
     /// </summary>
-    public static BalanceFault? Check(Balancer balancer)
+    public static BalanceFault? Check(Balancer balancer, BalanceSettings? settings = null)
     {
         ArgumentNullException.ThrowIfNull(balancer);
 
         return CheckName(balancer.Name)
             ?? CheckStrategy(balancer.Strategy)
-            ?? CheckMembers(balancer.Members)
+            ?? CheckMembers(balancer.Members, settings ?? BalanceSettings.Default)
             ?? (Route.RouteRules.CheckDns(balancer.Dns, new Dictionary<string, IReadOnlyList<string>>()) is { } dns ? new BalanceFault(dns.Code, dns.Message) : null);
     }
 
@@ -50,16 +45,16 @@ public static class BalanceRules
             ? null
             : new BalanceFault("bad-strategy", $"'{strategy}' is not a strategy a balancer takes");
 
-    private static BalanceFault? CheckMembers(IReadOnlyList<string> members)
+    private static BalanceFault? CheckMembers(IReadOnlyList<string> members, BalanceSettings settings)
     {
         if (members.Count == 0)
         {
             return new BalanceFault("no-members", "the balancer names no outbound to pick from");
         }
 
-        if (members.Count > MaxMembers)
+        if (members.Count > settings.MaxMembers)
         {
-            return new BalanceFault("too-many-members", $"a balancer picks from at most {MaxMembers} outbounds");
+            return new BalanceFault("too-many-members", $"a balancer picks from at most {settings.MaxMembers} outbounds");
         }
 
         if (members.Distinct(StringComparer.Ordinal).Count() != members.Count)

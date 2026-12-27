@@ -18,6 +18,8 @@ public sealed record OutboundProbeBody(bool IsReached, int Falls, DateTimeOffset
     public int Missed { get; init; }
 
     public DateTimeOffset? LastSuccess { get; init; }
+
+    public double? LatencyMilliseconds { get; init; }
 }
 
 /// <summary>
@@ -217,6 +219,7 @@ public static class OutboundAnswers
             Attempts = reading.Attempts,
             Missed = reading.Missed,
             LastSuccess = reading.LastSuccess,
+            LatencyMilliseconds = reading.LatencyMilliseconds,
         };
 
     /// <summary>

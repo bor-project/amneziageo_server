@@ -263,6 +263,20 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.ToTable("AuditEntries");
                 });
 
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.BalanceSettingsEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("MaxMembers")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("BalanceSettings");
+                });
+
             modelBuilder.Entity("AmneziaGeo.Server.Dal.BalancerEntity", b =>
                 {
                     b.Property<string>("ProxyChoices")

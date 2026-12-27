@@ -14,7 +14,14 @@ using Microsoft.AspNetCore.Mvc;
 namespace AmneziaGeo.Server.Api.Outbounds;
 
 internal sealed record XrayOutboundRequest(
-    string? Name, string? Link, Guid? Peer, bool IsEnabled = true, string? Probe = null, bool ClosePrivate = true);
+    string? Name,
+    string? Link,
+    Guid? Peer,
+    bool IsEnabled = true,
+    string? Probe = null,
+    bool ClosePrivate = true,
+    int? ProbeEvery = null,
+    IReadOnlyList<string>? Dns = null);
 
 public static partial class OutboundEndpoints
 {
@@ -76,6 +83,9 @@ public static partial class OutboundEndpoints
         var protection = services.GetRequiredService<IDataProtectionProvider>();
         var protector = protection.CreateProtector(XrayOutboundRuntime.CredentialPurpose);
         var credential = profile is null ? held!.XrayCredential : protector.Protect(text);
+        var target = string.IsNullOrWhiteSpace(request.Probe)
+            ? held?.Probe ?? ProbeDefaults.Address
+            : request.Probe.Trim();
         var draft = (held ?? new OutboundConfig { Name = name, Kind = OutboundKind.Xray }) with
         {
             Name = name,
@@ -88,8 +98,9 @@ public static partial class OutboundEndpoints
             IsEnabled = request.IsEnabled,
             ClosePrivate = request.ClosePrivate,
             Mtu = 1400,
-            Probe = string.IsNullOrWhiteSpace(request.Probe) ? ProbeDefaults.Address : request.Probe.Trim(),
-            ProbeEvery = ProbeDefaults.Every,
+            Probe = target,
+            ProbeEvery = request.ProbeEvery ?? held?.ProbeEvery ?? ProbeDefaults.Every,
+            Dns = request.Dns ?? held?.Dns ?? [],
         };
         var saved = id is { } changing
             ? await input.Store.ChangeAsync(changing, draft, ct).ConfigureAwait(false)

@@ -21,6 +21,7 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
     private readonly ILogger<NativeXrayRuntime> _logger;
     private readonly ServiceChanges? _services;
     private readonly SubscriptionChanges? _subscriptions;
+    private readonly XrayDnsAdapter? _resolver;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile NativeXrayState? _current;
     private NativeXrayUsage _usage = NativeXrayUsage.Empty;
@@ -41,7 +42,8 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
         LocalComponents local,
         ILogger<NativeXrayRuntime> logger,
         ServiceChanges? services = null,
-        SubscriptionChanges? subscriptions = null)
+        SubscriptionChanges? subscriptions = null,
+        XrayDnsAdapter? resolver = null)
     {
         _core = core;
         _store = store;
@@ -49,6 +51,7 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
         _logger = logger;
         _services = services;
         _subscriptions = subscriptions;
+        _resolver = resolver;
     }
 
     public string CoreState => _core.State;
@@ -113,16 +116,14 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
             ct.ThrowIfCancellationRequested();
             var before = _applied;
             var active = Active(next, now);
+            var body = next.Build(_core.Port, now);
+            var update = NativeXrayRuleUpdate.Prepare(_core, before, body, probe);
             try
             {
-                await ApplyAsync(next, now, finish.Token).ConfigureAwait(false);
+                await ApplyAsync(body, update, finish.Token).ConfigureAwait(false);
                 if (probe is not null)
                 {
-                    var answer = await _core.TestAsync(probe, finish.Token).ConfigureAwait(false);
-                    if (answer.Outbound != XrayRouteBuilder.Block)
-                    {
-                        throw new XrayFailure("xray-routing-unconfirmed");
-                    }
+                    await ConfirmAsync(probe, finish.Token).ConfigureAwait(false);
                 }
                 await PersistAsync(next, finish.Token, db => stage?.Invoke(db, result.Value)).ConfigureAwait(false);
                 _active = active;
@@ -131,9 +132,10 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Could not apply the Xray revision");
-                if (ReferenceEquals(_current, state) && (_applied != before || before is not null && !_core.Running))
+                if (ReferenceEquals(_current, state)
+                    && (update is not null || _applied != before || before is not null && !_core.Running))
                 {
-                    await RestoreAsync(before).ConfigureAwait(false);
+                    await RestoreAsync(before, update).ConfigureAwait(false);
                 }
                 throw;
             }
@@ -174,7 +176,16 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
 
     private async Task<NativeXrayState> CurrentAsync(CancellationToken ct)
     {
-        _current ??= await _store.LoadAsync(ct).ConfigureAwait(false);
+        if (_current is null)
+        {
+            var state = await _store.LoadAsync(ct).ConfigureAwait(false);
+            if (XrayRouteDns.Owned(state.Template))
+            {
+                var resolver = _resolver?.Endpoint ?? throw new XrayFailure("resolver-unavailable");
+                XrayRouteDns.Bind(state.Template, resolver);
+            }
+            _current = state;
+        }
         return _current;
     }
 
@@ -287,25 +298,70 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
     private static HashSet<Guid> Active(NativeXrayState state, long now) =>
         [.. state.Clients.Where(client => NativeXrayClients.IsActive(client, now)).Select(client => client.Credential)];
 
-    private async Task ApplyAsync(NativeXrayState state, long now, CancellationToken ct)
+    private async Task ConfirmAsync(XrayRouteQuestion probe, CancellationToken ct)
+    {
+        var answer = await _core.TestAsync(probe, ct).ConfigureAwait(false);
+        if (!answer.Matched || answer.Outbound != XrayRouteBuilder.Probe)
+        {
+            throw new XrayFailure("xray-routing-unconfirmed");
+        }
+    }
+
+    private Task ApplyAsync(NativeXrayState state, long now, CancellationToken ct)
     {
         var body = state.Build(_core.Port, now);
+        return ApplyAsync(body, null, ct);
+    }
+
+    private async Task ApplyAsync(
+        string? body,
+        NativeXrayRuleUpdate? update,
+        CancellationToken ct)
+    {
         if (body == _applied && (body is null || _core.Running))
         {
             return;
         }
-        _usage = NativeXrayUsage.Empty;
-        await _core.RestartAsync(body, ct).ConfigureAwait(false);
+        if (update is not null)
+        {
+            await update.Updater.ReplaceRulesAsync(update.Next, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            _usage = NativeXrayUsage.Empty;
+            await _core.RestartAsync(body, ct).ConfigureAwait(false);
+        }
         _applied = body;
     }
 
-    private async Task RestoreAsync(string? before)
+    private async Task RestoreAsync(string? before, NativeXrayRuleUpdate? update)
     {
+        var limit = TimeSpan.FromSeconds(10);
+        if (update is not null && _core.Running)
+        {
+            try
+            {
+                using var rollback = new CancellationTokenSource(limit);
+                await update.Updater.ReplaceRulesAsync(update.Previous, rollback.Token).ConfigureAwait(false);
+                await ConfirmAsync(update.PreviousProbe, rollback.Token).ConfigureAwait(false);
+                _applied = before;
+                return;
+            }
+            catch (Exception ex) when (Recoverable(ex))
+            {
+                _logger.LogWarning(ex, "Could not roll back the Xray rules in place");
+            }
+        }
+
         try
         {
-            using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var recovery = new CancellationTokenSource(limit);
             _usage = NativeXrayUsage.Empty;
             await _core.RestartAsync(before, recovery.Token).ConfigureAwait(false);
+            if (update is not null)
+            {
+                await ConfirmAsync(update.PreviousProbe, recovery.Token).ConfigureAwait(false);
+            }
             _applied = before;
         }
         catch (Exception ex) when (Recoverable(ex))

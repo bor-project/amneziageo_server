@@ -32,6 +32,8 @@ public sealed class DnsResolver
 
     private readonly DnsRoutes? _routes;
 
+    private readonly Func<DnsResolution, bool>? _allow;
+
     private readonly Lock _sync = new();
 
     private RoutePlan? _seen;
@@ -52,8 +54,10 @@ public sealed class DnsResolver
         Action<IPAddress?, DnsMessage>? heard = null,
         DnsStandIns? standIns = null,
         Func<IPAddress, DomainMatcher?>? standing = null,
-        DnsRoutes? routes = null)
+        DnsRoutes? routes = null,
+        Func<DnsResolution, bool>? allow = null)
     {
+        _allow = allow;
         _routes = routes;
         _upstream = upstream;
         _cache = cache;
@@ -86,7 +90,7 @@ public sealed class DnsResolver
 
         _state.Asked();
         var selected = _routes?.Select(asked.Question, client);
-        if (selected?.Way.Fault is not null)
+        if (selected is not null && (selected.Way.Fault is not null || _allow?.Invoke(selected) == false))
         {
             _state.Lost();
 
