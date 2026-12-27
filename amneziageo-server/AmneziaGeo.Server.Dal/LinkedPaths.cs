@@ -42,20 +42,49 @@ internal sealed class LinkedPaths(AppDbContext db)
         return CheckAsync([next], previous is null ? [] : [previous], rule.IsEnabled, held?.Id ?? 0, 0, ct);
     }
 
-    internal Task<RouteFault?> CheckAsync(Balancer balancer, Balancer? held, CancellationToken ct)
+    internal async Task<RouteFault?> CheckAsync(
+        Balancer balancer,
+        Balancer? held,
+        CancellationToken ct)
+    {
+        var result = await PrepareAsync(balancer, held, ct).ConfigureAwait(false);
+        return result.Fault;
+    }
+
+    internal async Task<(Balancer Value, RouteFault? Fault)> PrepareAsync(
+        Balancer balancer,
+        Balancer? held,
+        CancellationToken ct)
     {
         if (balancer.ProxyChoices.Keys.Any(name => !balancer.Members.Contains(name, StringComparer.Ordinal)))
         {
-            return Task.FromResult<RouteFault?>(new RouteFault("outbound-proxy-unavailable", "a proxy must belong to a balancer member"));
+            var invalid = new RouteFault("outbound-proxy-unavailable", "a proxy must belong to a balancer member");
+            return (balancer, invalid);
         }
 
-        var next = balancer.Members.Select(name => new PathUse(name, balancer.ProxyChoices.GetValueOrDefault(name))).ToArray();
-        var previous = held?.Members.Select(name => new PathUse(name, held.ProxyChoices.GetValueOrDefault(name))).ToArray();
-        return CheckAsync(next, previous ?? [], balancer.IsEnabled, 0, held?.Id ?? 0, ct);
+        var choices = new Dictionary<string, string>(balancer.ProxyChoices, StringComparer.Ordinal);
+        var next = Members(balancer);
+        var previous = held is null ? [] : Members(held);
+        var id = held?.Id ?? 0;
+        var fault = await CheckAsync(next, previous, balancer.IsEnabled, 0, id, ct, choices).ConfigureAwait(false);
+        return (balancer with { ProxyChoices = choices }, fault);
     }
 
-    private async Task<RouteFault?> CheckAsync(IReadOnlyList<PathUse> next, IReadOnlyList<PathUse> previous, bool enabled,
-        long rule, long balancer, CancellationToken ct)
+    private static PathUse[] Members(Balancer balancer) =>
+        balancer.Members.Select(name =>
+        {
+            var choice = balancer.ProxyChoices.GetValueOrDefault(name);
+            return new PathUse(name, choice);
+        }).ToArray();
+
+    private async Task<RouteFault?> CheckAsync(
+        IReadOnlyList<PathUse> next,
+        IReadOnlyList<PathUse> previous,
+        bool enabled,
+        long rule,
+        long balancer,
+        CancellationToken ct,
+        Dictionary<string, string>? memberChoices = null)
     {
         var names = next.Select(one => one.Way).Distinct(StringComparer.Ordinal).ToArray();
         var ways = await db.Outbounds.AsNoTracking().Where(one => names.Contains(one.Name))
@@ -68,6 +97,12 @@ internal sealed class LinkedPaths(AppDbContext db)
         {
             if (!ways.TryGetValue(use.Way, out var outbound) || !OutboundKind.HasAwg(outbound.Kind))
             {
+                if (outbound?.Kind == OutboundKind.Xray && use.Choice == string.Empty && memberChoices is not null)
+                {
+                    memberChoices.Remove(use.Way);
+                    continue;
+                }
+
                 if (use.Choice is not null)
                 {
                     return Unavailable(use.Way);

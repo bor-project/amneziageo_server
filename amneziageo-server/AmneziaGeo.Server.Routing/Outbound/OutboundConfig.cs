@@ -131,7 +131,7 @@ public sealed record OutboundConfig
     public bool ClosePrivate { get; init; } = true;
 
     /// <summary>
-    /// The name server the probe asks, empty when the outbound is not probed.
+    /// The health check target, empty when the outbound is not probed.
     /// </summary>
     public string Probe { get; init; } = string.Empty;
 

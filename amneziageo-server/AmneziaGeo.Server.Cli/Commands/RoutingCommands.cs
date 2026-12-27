@@ -40,7 +40,7 @@ public static class RoutingCommands
             return Refuse("usage: amneziageo-server routing export <file>");
         }
 
-        var doc = await RoutingExport.TakeAsync(context.Rules, context.Presets, context.Geo, ct).ConfigureAwait(false);
+        var doc = await RoutingExport.TakeAsync(context.Rules, context.Presets, context.Geo, ct, context.Balancers).ConfigureAwait(false);
         await File.WriteAllTextAsync(file, RoutingExport.Text(doc), ct).ConfigureAwait(false);
 
         Terminal.Say(
@@ -75,7 +75,8 @@ public static class RoutingCommands
             return Refuse($"the file {file} does not read");
         }
 
-        var read = RoutingFile.Read(text);
+        var settings = await context.Balancers.SettingsAsync(ct).ConfigureAwait(false);
+        var read = RoutingFile.Read(text, settings);
         if (!read.IsOk)
         {
             return Refuse(read.Message);
@@ -93,7 +94,7 @@ public static class RoutingCommands
             return 0;
         }
 
-        var answer = await RoutingImport.ApplyAsync(plan, context.Rules, context.Presets, context.Geo, ct).ConfigureAwait(false);
+        var answer = await RoutingImport.ApplyAsync(plan, context.Rules, context.Presets, context.Geo, ct, context.Balancers).ConfigureAwait(false);
         Lines("taken in", answer.Added);
         Lines("replaced", answer.Replaced);
         Lines("refused", answer.Refused);

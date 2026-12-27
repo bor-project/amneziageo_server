@@ -461,6 +461,10 @@ public sealed class NativeXraySubscriptionTests
         var health = new PanelHealth(string.Empty, bench.DatabasePath);
         var subscriptions = new SubscriptionState { Current = settings };
         var core = new RunningCore();
+        var dns = bench.Services.GetRequiredService<DnsState>();
+        var network = new Ledger();
+        var sets = new DnsSets(network, bench.Clock);
+        builder.Services.AddSingleton(dns).AddSingleton(sets);
         builder.Services.AddSingleton(bench.Db).AddSingleton(bench.Geo).AddSingleton(bench.Resolver)
             .AddSingleton<TimeProvider>(bench.Clock).AddSingleton<IDataProtectionProvider>(protection)
             .AddSingleton(store).AddSingleton(health).AddSingleton<LocalComponents>()

@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text;
 using AmneziaGeo.Server.Api.Outbounds;
 using AmneziaGeo.Server.Routing.Outbound;
@@ -211,7 +210,10 @@ public class ProbeTests
         }
 
         public Task<ProbeOutcome> ReachAsync(
-            IPEndPoint server, uint mark, string name, TimeSpan wait, CancellationToken ct) =>
+            ProbeTarget target,
+            uint mark,
+            TimeSpan wait,
+            CancellationToken ct) =>
             Task.FromResult(_outcome);
     }
 }

@@ -150,11 +150,34 @@ public static class RouteProbe
             return new RouteVerdict(Resolver, "intercept", null, []);
         }
 
+        return Trace(plan, query, inSet, matched, null);
+    }
+
+    /// <summary>
+    /// Checks the shared rules for an identified client.
+    /// </summary>
+    public static RouteVerdict TestClient(RoutePlan plan, RouteQuery query, string clientSelector)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(clientSelector);
+        var names = DnsNames.Build(plan);
+        var matched = names.Match(query.Name);
+        return Trace(plan, query, static (_, _) => false, matched, clientSelector);
+    }
+
+    private static RouteVerdict Trace(
+        RoutePlan plan,
+        RouteQuery query,
+        Func<long, IPAddress, bool> inSet,
+        IReadOnlyList<long> matched,
+        string? clientSelector)
+    {
         var named = matched.ToHashSet();
         var steps = new List<RouteStep>();
         foreach (var leg in plan.Legs)
         {
-            var step = Try(leg, query, named, inSet);
+            var step = Try(leg, query, named, inSet, clientSelector);
             steps.Add(step);
             if (step.Outcome == Match)
             {
@@ -218,16 +241,22 @@ public static class RouteProbe
         (leg.Rule.Inbounds.Count == 0 || leg.Rule.Inbounds.Contains(query.Inbound, StringComparer.Ordinal))
         && (!leg.IsBySource || query.Sources.Any(source => Within(leg.Sources4.Concat(leg.Sources6), source)));
 
-    private static RouteStep Try(RouteLeg leg, RouteQuery query, HashSet<long> named, Func<long, IPAddress, bool> inSet)
+    private static RouteStep Try(
+        RouteLeg leg,
+        RouteQuery query,
+        HashSet<long> named,
+        Func<long, IPAddress, bool> inSet,
+        string? clientSelector)
     {
         if (!leg.IsOnHost)
         {
             return Step(leg, Skip, leg.Rule.IsEnabled ? leg.Fault?.Code ?? "off" : "off", string.Empty);
         }
 
-        if (Missed(leg, query) is { } reason)
+        if (Missed(leg, query, clientSelector) is { } reason)
         {
-            return Step(leg, Miss, reason, string.Empty);
+            var outcome = reason == "sniffed-protocol" ? Skip : Miss;
+            return Step(leg, outcome, reason, string.Empty);
         }
 
         if (!leg.Rule.HasTargets)
@@ -253,7 +282,7 @@ public static class RouteProbe
         return laid is null ? Step(leg, Miss, "target", string.Empty) : Step(leg, Match, "resolved", laid.ToString());
     }
 
-    private static string? Missed(RouteLeg leg, RouteQuery query)
+    private static string? Missed(RouteLeg leg, RouteQuery query, string? clientSelector)
     {
         var rule = leg.Rule;
         if (rule.Inbounds.Count > 0 && !rule.Inbounds.Contains(query.Inbound, StringComparer.Ordinal))
@@ -261,9 +290,20 @@ public static class RouteProbe
             return "inbound";
         }
 
-        if (leg.IsBySource && !query.Sources.Any(source => Within(leg.Sources4.Concat(leg.Sources6), source)))
+        if (leg.IsBySource)
         {
-            return "source";
+            var matched = clientSelector is null
+                ? query.Sources.Any(source => Within(leg.Sources4.Concat(leg.Sources6), source))
+                : rule.Clients.Contains(clientSelector, StringComparer.OrdinalIgnoreCase);
+            if (!matched)
+            {
+                return "source";
+            }
+        }
+
+        if (rule.Protocol == RouteProtocol.BitTorrent && query.Protocol != RouteProtocol.BitTorrent)
+        {
+            return "sniffed-protocol";
         }
 
         if (rule.Protocol != RouteProtocol.Any && rule.Protocol != query.Protocol)

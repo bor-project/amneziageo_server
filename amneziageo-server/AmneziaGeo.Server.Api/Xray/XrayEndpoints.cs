@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Api.Rules;
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Auth;
@@ -26,7 +27,9 @@ internal static partial class XrayEndpoints
         builder.Services.AddSingleton<IXraySubscriptionPolicy>(services => services.GetRequiredService<NativeXrayClients>());
         builder.Services.AddSingleton<IXrayRouting, NativeXrayRouting>();
         builder.Services.AddSingleton<XrayRouteSignal>();
+        builder.Services.AddSingleton<XrayDnsAdapter>();
         builder.Services.AddScoped<XrayRouteService>();
+        builder.Services.AddScoped<IRouteWriteGuard>(services => services.GetRequiredService<XrayRouteService>());
         builder.Services.AddHostedService<XrayRouteWatch>();
         builder.Services.AddScoped<XrayInterfaceService>();
         builder.Services.AddScoped<XrayConfigurationService>();
@@ -75,6 +78,7 @@ internal static partial class XrayEndpoints
             "xray-read-only" or "xray-version" => (409, "This operation is unavailable for this Xray interface."),
             "xray-fallbacks" => (409, "Remove the fallback using this inbound first."),
             "xray-auto-tag" => (409, "Set a stable inbound tag before changing its port."),
+            "resolver-unavailable" => (503, "Check the DNS service and retry."),
             "xray-routing-core" => (409, "Check that the Xray interface is enabled and running."),
             "xray-routing-unconfirmed" => (422, "Xray could not confirm the routing change. Review the rules and refresh the preview."),
             "xray-routing-recovery" => (502, "The previous Xray configuration could not be restored. Contact the server administrator."),

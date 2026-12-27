@@ -4,7 +4,8 @@ import { useOutbounds, useProbeOutbound, useSaveXrayOutbound } from "@/api/outbo
 import type { Outbound } from "@/api/outbounds"
 import { useTail } from "@/components/crumbs"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
-import { Line, Part, Switch } from "@/components/fields"
+import { ProbeFields } from "@/components/ProbeFields"
+import { Line, ListLine, Part, Switch } from "@/components/fields"
 import { FormFooter } from "@/components/FormFooter"
 import { RequestProblem } from "@/components/RequestProblem"
 import { ChannelState } from "@/components/RouteStates"
@@ -22,13 +23,16 @@ export function XrayOutboundForm({ held, peer }: { held?: Outbound; peer: string
   const back = "/routing/channels"
   const [name, setName] = useState(held?.name ?? "")
   const [link, setLink] = useState("")
-  const [resolver, setResolver] = useState(held?.probe ?? "")
+  const [target, setTarget] = useState(held?.probe ?? "")
+  const [every, setEvery] = useState(held?.probeEvery ?? 30)
+  const [dns, setDns] = useState(held?.dns ?? [])
   const [enabled, setEnabled] = useState(held?.isEnabled ?? true)
   const [closePrivate, setClosePrivate] = useState(held?.closePrivate ?? true)
   const [saved, setSaved] = useState(held)
   const detail = connections.data?.find((one) => one.id === saved?.id) ?? saved
   const busy = save.isPending || probe.isPending
-  const dirty = name !== (saved?.name ?? "") || link !== "" || resolver !== (saved?.probe ?? "")
+  const dirty = name !== (saved?.name ?? "") || link !== "" || target !== (saved?.probe ?? "")
+    || every !== (saved?.probeEvery ?? 30) || JSON.stringify(dns) !== JSON.stringify(saved?.dns ?? [])
     || enabled !== (saved?.isEnabled ?? true) || closePrivate !== (saved?.closePrivate ?? true)
   const { leave, prompt } = useEditorExit(dirty, busy)
 
@@ -37,11 +41,13 @@ export function XrayOutboundForm({ held, peer }: { held?: Outbound; peer: string
   return <form className="mt-4 flex min-w-0 flex-col gap-4" onSubmit={(event) => {
     event.preventDefault()
     if (busy || name.trim() === "" || saved === undefined && link.trim() === "") { return }
-    save.mutate({ id: saved?.id, draft: { name, link, peer, probe: resolver, isEnabled: enabled, closePrivate } }, {
+    save.mutate({ id: saved?.id, draft: { name, link, peer, probe: target, probeEvery: every, dns, isEnabled: enabled, closePrivate } }, {
       onSuccess: ({ data }) => {
         setLink("")
         setName(data.name)
-        setResolver(data.probe)
+        setTarget(data.probe)
+        setEvery(data.probeEvery)
+        setDns(data.dns ?? [])
         setSaved(data)
         if (held === undefined) {
           leave(() => navigate(`${back}/${data.id}/edit`, { replace: true }))
@@ -58,8 +64,11 @@ export function XrayOutboundForm({ held, peer }: { held?: Outbound; peer: string
         <Switch id="xray-outbound-enabled" caption={t("outbounds.enabled")} value={enabled} onChange={setEnabled} />
         <Switch id="xray-outbound-private" caption={t("outbounds.closePrivate")} value={closePrivate} onChange={setClosePrivate} />
       </Part>
+      <Part title={t("tab.dns")}>
+        <div className="sm:col-span-2"><ListLine id="xray-outbound-dns" caption={t("routing.serverDns")} value={dns} onChange={setDns} /></div>
+      </Part>
       <Part title={t("outbounds.probe")}>
-        <Line id="xray-outbound-probe" caption={t("outbounds.probeServer")} value={resolver} onChange={setResolver} disabled={busy} />
+        <ProbeFields id="xray-outbound-probe" probe={target} every={every} onProbe={setTarget} onEvery={setEvery} disabled={busy} />
         {detail && <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
           <ChannelState outbound={detail} t={t} language={language} />
           <button type="button" className={secondary} disabled={busy || !detail.isEnabled}

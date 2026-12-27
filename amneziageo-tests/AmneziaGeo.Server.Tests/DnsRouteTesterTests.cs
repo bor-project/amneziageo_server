@@ -28,6 +28,7 @@ public sealed class DnsRouteTesterTests
         Assert.NotNull(result.Answer);
         Assert.Equal(["9.9.9.9"], result.Answer.Addresses);
         Assert.Equal("awg1", result.Answer.Inbound);
+        Assert.Equal("panel", result.Answer.Resolver);
         Assert.Equal(["10.8.0.2"], result.Answer.Sources);
         Assert.Equal(2, held.Calls.Count);
         Assert.All(held.Calls, call => Assert.Equal(("9.9.9.9", 0xA601u), call));
@@ -114,8 +115,7 @@ public sealed class DnsRouteTesterTests
             var applier = new RouteApplier(bench.Rules, bench.Outbounds, bench.Balancers, bench.Configs,
                 bench.Geo, bench.Resolver, state, bench.GeoFiles, Plans, live, sets, bench.Clients,
                 null!, null!, null!, bench.Templates, book, new Ledger(), NullLogger<RouteApplier>.Instance);
-            Tester = new RouteTester(applier, bench.Rules, bench.Clients, bench.Configs, bench.Outbounds,
-                bench.Balancers, live, sets, Host);
+            Tester = new RouteTester(applier, bench.Clients, bench.Configs, sets, Host);
         }
 
         public DnsHost Host { get; }

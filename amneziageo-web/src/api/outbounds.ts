@@ -35,6 +35,7 @@ export interface OutboundProbe {
   attempts?: number
   missed?: number
   lastSuccess?: string | null
+  latencyMilliseconds?: number | null
 }
 
 export interface OutboundState {
@@ -170,6 +171,8 @@ export interface XrayOutboundDraft {
   isEnabled: boolean
   closePrivate: boolean
   probe: string
+  probeEvery: number
+  dns: string[]
 }
 
 export function useSaveXrayOutbound() {

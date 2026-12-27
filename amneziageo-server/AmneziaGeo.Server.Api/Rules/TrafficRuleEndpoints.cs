@@ -1,5 +1,6 @@
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Api.Status;
+using Microsoft.AspNetCore.Mvc;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Dns;
@@ -19,6 +20,7 @@ public static class TrafficRuleEndpoints
         reading.MapGet("/dns-defaults", DnsDefaultsAsync);
         reading.MapGet("/{id:long}", FindAsync);
         var writing = routes.MapGroup("/api/traffic-rules").RequireScope(Scopes.ManageRouting).Recheck(ServiceChanges.Routing);
+        writing.AddEndpointFilter(RouteWrites.HandleAsync);
         writing.MapGet("/draft", () => Results.Ok(new TrafficRule { Name = "addresses", DnsMode = TrafficDnsMode.Default }));
         writing.MapPost("/", AddAsync);
         writing.MapPost("/defaults", RestoreAsync);
@@ -65,7 +67,13 @@ public static class TrafficRuleEndpoints
         return Results.Created($"/api/traffic-rules/{result.Record!.Id}", result.Record);
     }
 
-    private static async Task<IResult> ChangeAsync(long id, TrafficRuleRequest request, TrafficRuleStore store, RouteApplier applier, CancellationToken ct)
+    private static async Task<IResult> ChangeAsync(
+        long id,
+        TrafficRuleRequest request,
+        TrafficRuleStore store,
+        RouteApplier applier,
+        CancellationToken ct,
+        [FromServices] IRouteWriteGuard? guard = null)
     {
         var held = await store.FindAsync(id, ct).ConfigureAwait(false);
         if (held is null)
@@ -84,7 +92,9 @@ public static class TrafficRuleEndpoints
             return Results.BadRequest(new Failure("empty-addresses", "specify addresses or domains"));
         }
 
-        var result = await store.ChangeAsync(id, draft, ct).ConfigureAwait(false);
+        var result = await RouteWrites.SaveAsync(guard,
+            () => store.ChangeAsync(id, draft, ct),
+            static result => result.Fault is null, ct).ConfigureAwait(false);
         if (result.Fault is { } fault)
         {
             return Refuse(fault);

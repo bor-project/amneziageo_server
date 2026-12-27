@@ -16,6 +16,7 @@ using AmneziaGeo.Server.Awg.Device;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Host;
 using AmneziaGeo.Server.Routing.Outbound;
+using AmneziaGeo.Server.Routing.Probe;
 using AmneziaGeo.Server.Routing.Route;
 using AmneziaGeo.Server.Routing.Udp;
 using Microsoft.AspNetCore.Builder;
@@ -28,17 +29,8 @@ namespace AmneziaGeo.Server.Tests;
 
 public sealed class RoutingEndpointTests
 {
-    [Fact]
-    public async Task RulesAndEntriesUseSeparateApisAndPreserveReferences()
+    internal static WebApplication CreateApp(Bench bench, int port)
     {
-        using var bench = new Bench();
-        var inbound = new ConfigEntity { Name = "awg0" };
-        bench.Db.Configs.Add(inbound);
-        await bench.Db.SaveChangesAsync().ConfigureAwait(false);
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, port));
         var retained = builder.Services.Where(one => one.ServiceType == typeof(IHostedService)).ToHashSet();
@@ -59,7 +51,7 @@ public sealed class RoutingEndpointTests
             builder.Services.Remove(descriptor);
         }
 
-        await using var app = builder.Build();
+        var app = builder.Build();
         app.Use(async (context, next) =>
         {
             var scopes = context.Request.Headers.ContainsKey("X-Test-Readonly")
@@ -71,6 +63,97 @@ public sealed class RoutingEndpointTests
         app.MapRules();
         app.MapBalancers();
         app.MapOutbounds();
+        return app;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task XrayBalancersPreserveOnlyAwgProxyChoices(bool startWithXray)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench();
+        var xray = new OutboundConfig
+        {
+            Name = "xray0", Kind = OutboundKind.Xray, Host = "vpn.example.test", Port = 443, Mtu = 1400,
+            Probe = ProbeDefaults.Address, ProbeEvery = ProbeDefaults.Every, XrayCredential = "protected-profile",
+            IsEnabled = false,
+        };
+        var peer = OutboundDefaults.Fresh("peer");
+        var awg = OutboundDefaults.Fresh("tunnel") with
+        {
+            Host = "awg.example.test", PeerKey = peer.PublicKey, Address = ["10.8.0.2/32"], IsEnabled = false,
+        };
+        var xrayResult = await bench.Outbounds.AddAsync(xray, ct).ConfigureAwait(false);
+        var awgResult = await bench.Outbounds.AddAsync(awg, ct).ConfigureAwait(false);
+        Assert.True(xrayResult.IsOk, xrayResult.Message);
+        Assert.True(awgResult.IsOk, awgResult.Message);
+
+        await using var app = CreateApp(bench, 0);
+        await app.StartAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var url = app.Urls.Single() + "/api/";
+            var address = new Uri(url);
+            using var api = new HttpClient { BaseAddress = address };
+            var first = startWithXray ? xray.Name : awg.Name;
+            var choices = new Dictionary<string, string> { [first] = "" };
+            var members = new[] { first };
+            var initial = new BalanceRequest("pool", true, "priority", members, ProxyChoices: choices);
+            using var created = await api.PostAsJsonAsync("balancers", initial, ct).ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            var pool = await created.Content.ReadFromJsonAsync<BalanceResponse>(ct).ConfigureAwait(false);
+            Assert.NotNull(pool);
+            var path = $"balancers/{pool.Id}";
+            var saved = await api.GetFromJsonAsync<BalanceResponse>(path, ct).ConfigureAwait(false);
+            Assert.NotNull(saved);
+            Assert.Equal(members, saved.Members);
+            Assert.Equal("priority", saved.Strategy);
+            Assert.DoesNotContain(xray.Name, saved.ProxyChoices.Keys);
+
+            var mixedChoices = new Dictionary<string, string> { [awg.Name] = "" };
+            if (!startWithXray)
+            {
+                mixedChoices.Add(xray.Name, "");
+            }
+
+            var mixed = initial with { Strategy = "best", Members = [awg.Name, xray.Name], ProxyChoices = mixedChoices };
+            using var update = await api.PutAsJsonAsync(path, mixed, ct).ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.OK, update.StatusCode);
+
+            var invalidChoices = new Dictionary<string, string> { [xray.Name] = "configured" };
+            var invalid = mixed with { Strategy = "random", Members = [xray.Name, awg.Name], ProxyChoices = invalidChoices };
+            using var refused = await api.PutAsJsonAsync(path, invalid, ct).ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            var reason = await refused.Content.ReadFromJsonAsync<Failure>(ct).ConfigureAwait(false);
+            Assert.Equal("outbound-proxy-unavailable", reason?.Error);
+
+            var reopened = await api.GetFromJsonAsync<BalanceResponse>(path, ct).ConfigureAwait(false);
+            Assert.NotNull(reopened);
+            Assert.Equal(mixed.Members, reopened.Members);
+            Assert.Equal("best", reopened.Strategy);
+            var retained = Assert.Single(reopened.ProxyChoices);
+            Assert.Equal(awg.Name, retained.Key);
+            Assert.Equal("", retained.Value);
+        }
+        finally
+        {
+            await app.StopAsync().ConfigureAwait(false);
+        }
+    }
+
+    [Fact]
+    public async Task RulesAndEntriesUseSeparateApisAndPreserveReferences()
+    {
+        using var bench = new Bench();
+        var inbound = new ConfigEntity { Name = "awg0" };
+        bench.Db.Configs.Add(inbound);
+        await bench.Db.SaveChangesAsync().ConfigureAwait(false);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        await using var app = CreateApp(bench, port);
         try
         {
             await app.StartAsync().ConfigureAwait(false);

@@ -4,7 +4,6 @@ using System.Text.Json.Nodes;
 using AmneziaGeo.Server.Api.Rules;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Geo;
-using AmneziaGeo.Server.Routing.Dns;
 using AmneziaGeo.Server.Routing.Route;
 using Microsoft.EntityFrameworkCore;
 
@@ -21,21 +20,37 @@ internal sealed record XrayRoutePreview(
     IReadOnlyList<XrayRouteIssue> Issues,
     IReadOnlyList<string> Added,
     IReadOnlyList<string> Removed,
-    IReadOnlyList<string> Changed);
+    IReadOnlyList<string> Changed,
+    string SyncState);
 internal sealed record XrayRouteApply(string? Revision, bool Enabled);
-internal sealed record XrayRouteTest(string? Target, int? Port, string? Protocol, Guid Inbound, Guid? Client);
-internal sealed record XrayRouteTestAnswer(string Inbound, string Verdict, string Outbound, string[] Balancers);
+internal sealed record XrayRouteTest(
+    string? Target,
+    int? Port,
+    string? Protocol,
+    Guid Inbound,
+    Guid? Client,
+    int? SourcePort = null);
+internal sealed record XrayRouteTestAnswer(
+    string Inbound,
+    string Verdict,
+    string Outbound,
+    string[] Balancers,
+    string Client,
+    string Selected,
+    string SyncState,
+    RouteTestResponse Forecast);
 
-internal sealed class XrayRouteService
+internal sealed partial class XrayRouteService : IRouteWriteGuard
 {
     private readonly AppDbContext _db;
     private readonly IXrayRouting _engine;
     private readonly IXrayInterfaceReader _interfaces;
     private readonly XrayConfigurationService _clients;
     private readonly RouteApplier _routes;
-    private readonly DnsState _dns;
+    private readonly XrayDnsAdapter _dns;
     private readonly SemaphoreSlim _writes;
     private readonly ILogger<XrayRouteService> _logger;
+    private readonly XrayRouteSignal _signal;
 
     /// <summary>
     /// ctor
@@ -46,8 +61,9 @@ internal sealed class XrayRouteService
         IXrayInterfaceReader interfaces,
         XrayConfigurationService clients,
         RouteApplier routes,
-        DnsState dns,
+        XrayDnsAdapter dns,
         XrayInterfaceGate gate,
+        XrayRouteSignal signal,
         ILogger<XrayRouteService> logger)
     {
         _db = db;
@@ -57,6 +73,7 @@ internal sealed class XrayRouteService
         _routes = routes;
         _dns = dns;
         _writes = gate.Writes;
+        _signal = signal;
         _logger = logger;
     }
 
@@ -133,6 +150,11 @@ internal sealed class XrayRouteService
             {
                 await WriteAsync(candidate, true, ct).ConfigureAwait(false);
             }
+            else if (candidate.Preview.CanApply)
+            {
+                _dns.Publish(candidate.Resolver, candidate.Plan, candidate.ClientKeys);
+                _signal.FailedRevision = null;
+            }
         }
         finally
         {
@@ -149,38 +171,45 @@ internal sealed class XrayRouteService
             throw new XrayFailure("xray-routing-target");
         }
         var port = RouteTester.Port(request.Port);
+        var sourcePort = RouteTester.Port(request.SourcePort);
         var protocol = request.Protocol ?? RouteProtocol.Tcp;
-        if (port is null || protocol is not (RouteProtocol.Tcp or RouteProtocol.Udp))
+        if (port is null || sourcePort is null || protocol is not (RouteProtocol.Tcp or RouteProtocol.Udp))
         {
             throw new XrayFailure("xray-routing-target");
         }
-        var settings = await _engine.ReadAsync(ct).ConfigureAwait(false);
-        var inventory = await _interfaces.ReadInterfacesAsync(false, ct).ConfigureAwait(false);
-        EnsurePanel(settings, inventory.PanelId);
-        var active = await ActiveAsync(inventory, ct).ConfigureAwait(false);
-        var match = active.SingleOrDefault(item => item.Inbound.Id == request.Inbound)
-            ?? throw new XrayFailure("xray-inbound-missing");
-        var user = string.Empty;
-        if (request.Client is { } clientId)
-        {
-            var clients = await ClientsAsync(inventory.PanelId, [match], ct).ConfigureAwait(false);
-            var client = clients.SingleOrDefault(item => item.Id == clientId && item.Inbounds.Length > 0)
-                ?? throw new XrayFailure("xray-client-missing");
-            user = client.Email;
-        }
 
-        var target = isAddress ? address!.ToString() : host;
-        var query = new XrayRouteQuestion(match.Inbound.Tag, target, isAddress, port.Value, protocol, user);
-        var answer = await _engine.TestAsync(inventory.PanelId, query, ct).ConfigureAwait(false);
-        var verdict = answer.Outbound switch
+        await _writes.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            XrayRouteBuilder.Block => RouteProbe.Block,
-            XrayRouteBuilder.Held => RouteProbe.Held,
-            XrayRouteBuilder.Dns => RouteProbe.Resolver,
-            XrayRouteBuilder.Direct => RouteProbe.Host,
-            _ => answer.Matched ? RouteProbe.Out : "default",
-        };
-        return new XrayRouteTestAnswer(match.Inbound.Name, verdict, answer.Outbound, answer.Balancers);
+            var settings = await _engine.ReadAsync(ct).ConfigureAwait(false);
+            var inventory = await _interfaces.ReadInterfacesAsync(false, ct).ConfigureAwait(false);
+            EnsurePanel(settings, inventory.PanelId);
+            var active = await ActiveAsync(inventory, ct).ConfigureAwait(false);
+            var match = active.SingleOrDefault(item => item.Inbound.Id == request.Inbound)
+                ?? throw new XrayFailure("xray-inbound-missing");
+            var client = default(XrayRouteUser);
+            if (request.Client is { } clientId)
+            {
+                var clients = await ClientsAsync(inventory.PanelId, [match], ct).ConfigureAwait(false);
+                client = clients.SingleOrDefault(item => item.Id == clientId && item.Inbounds.Length > 0)
+                    ?? throw new XrayFailure("xray-client-missing");
+            }
+
+            var target = isAddress ? address!.ToString() : host.ToLowerInvariant();
+            var user = client?.Email ?? string.Empty;
+            var query = new XrayRouteQuestion(match.Inbound.Tag, target, isAddress, port.Value, protocol, user, sourcePort.Value);
+            var candidate = await BuildAsync(settings, active, true, ct).ConfigureAwait(false);
+            var answer = await _engine.TestAsync(inventory.PanelId, query, ct).ConfigureAwait(false);
+            var routing = candidate.Change.Template["routing"];
+            var strategy = XrayRouteBuilder.Property(routing, "domainStrategy");
+            var hasResolver = candidate.Resolver is not null;
+            return XrayRouteForecast.Describe(candidate.Plan, match.Inbound, client, query, answer, strategy,
+                hasResolver, candidate.Preview.SyncState);
+        }
+        finally
+        {
+            _writes.Release();
+        }
     }
 
     private async Task<Candidate> PrepareAsync(bool enabled, CancellationToken ct)
@@ -189,16 +218,38 @@ internal sealed class XrayRouteService
         var inventory = await _interfaces.ReadInterfacesAsync(false, ct).ConfigureAwait(false);
         EnsurePanel(template, inventory.PanelId);
         var active = await ActiveAsync(inventory, ct).ConfigureAwait(false);
+        return await BuildAsync(template, active, enabled, ct).ConfigureAwait(false);
+    }
+
+    private async Task<Candidate> BuildAsync(
+        XrayRouteTemplate template,
+        ActiveInbound[] active,
+        bool enabled,
+        CancellationToken ct)
+    {
         var inbounds = active.Select(item => item.Inbound).ToArray();
-        var clients = await ClientsAsync(inventory.PanelId, active, ct).ConfigureAwait(false);
+        var clients = await ClientsAsync(template.PanelId, active, ct).ConfigureAwait(false);
         var inboundKeys = inbounds.Select(row => XrayRouteBuilder.Selector(row.Id)).ToArray();
         var clientKeys = clients.Where(row => row.Inbounds.Length > 0)
             .Select(row => XrayRouteBuilder.Selector(row.Id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var local = true;
         var plan = await _routes.BuildForXrayAsync(inboundKeys, clientKeys, local, ct).ConfigureAwait(false);
-        var resolver = Resolver();
+        var resolver = enabled && inbounds.Length > 0 && plan.Dns.IsEnabled ? _dns.Endpoint : null;
         var change = XrayRouteBuilder.Build(template.Document, plan, inbounds, clients, local, resolver, enabled);
         var issues = change.Issues.ToList();
+        if (resolver is not null)
+        {
+            foreach (var leg in plan.Legs)
+            {
+                var matchesNames = leg.Domains.Count > 0 || !leg.Rule.HasTargets
+                    && leg.Rule.Protocol == RouteProtocol.Any && leg.Rule.Ports.Count == 0 && leg.Rule.SourcePorts.Count == 0;
+                if (leg.IsOnHost && matchesNames && XrayDnsAdapter.IsAmbiguous(leg.Rule, inboundKeys, clientKeys))
+                {
+                    var issue = new XrayRouteIssue(leg.Rule.Id, "resolver-scope", leg.Rule.Name, Blocking: false);
+                    issues.Add(issue);
+                }
+            }
+        }
         if (enabled && active.Any(item => !XrayJson.Flag(item.Snapshot.Sniffing, "enabled"))
             && plan.Legs.Any(leg => leg.IsOnHost && (leg.Domains.Count > 0 || leg.Rule.Protocol == RouteProtocol.BitTorrent)))
         {
@@ -206,6 +257,7 @@ internal sealed class XrayRouteService
         }
         var entries = inbounds.Select(row => Choice(row.Id, row.Name)).ToArray();
         var canApply = !issues.Any(issue => issue.Blocking);
+        var syncState = SyncState(template, change, canApply, enabled);
         var preview = new XrayRoutePreview(
             change.Revision,
             template.RoutingEnabled,
@@ -215,25 +267,10 @@ internal sealed class XrayRouteService
             issues,
             change.Added,
             change.Removed,
-            change.Changed);
-        return new Candidate(template, change, preview, inbounds.FirstOrDefault()?.Tag);
-    }
-
-    private string? Resolver()
-    {
-        if (!_dns.IsRunning || _dns.Settings is not { IsEnabled: true } settings)
-        {
-            return null;
-        }
-        var local = _dns.Listening.Select(text => IPAddress.TryParse(text, out var address) ? address : null)
-            .OfType<IPAddress>().Where(address => !address.Equals(IPAddress.Any) && !address.Equals(IPAddress.IPv6Any))
-            .OrderByDescending(IPAddress.IsLoopback).FirstOrDefault();
-        if (local is null)
-        {
-            return null;
-        }
-        var endpoint = new IPEndPoint(local, settings.Port);
-        return endpoint.ToString();
+            change.Changed,
+            syncState);
+        var probeInbound = inbounds.FirstOrDefault()?.Tag;
+        return new Candidate(template, change, preview, probeInbound, plan, resolver, clientKeys);
     }
 
     private async Task<ActiveInbound[]> ActiveAsync(XrayInterfaceInventory inventory, CancellationToken ct)
@@ -289,8 +326,50 @@ internal sealed class XrayRouteService
         }
     }
 
-    private Task WriteAsync(Candidate candidate, bool enabled, CancellationToken ct) =>
-        _engine.ReplaceAsync(candidate.Template, candidate.Change, enabled, candidate.ProbeInbound, ct);
+    private string SyncState(
+        XrayRouteTemplate template,
+        XrayRouteChange change,
+        bool canApply,
+        bool enabled)
+    {
+        if (!template.RoutingEnabled)
+        {
+            return "disabled";
+        }
+        if (!enabled)
+        {
+            return "removal";
+        }
+        if (!canApply)
+        {
+            return "incompatible";
+        }
+        if (JsonNode.DeepEquals(template.Document, change.Template))
+        {
+            return "applied";
+        }
+        return _signal.FailedRevision == change.Revision ? "failed" : "pending";
+    }
+
+    private async Task WriteAsync(
+        Candidate candidate,
+        bool enabled,
+        CancellationToken ct)
+    {
+        try
+        {
+            await _engine.ReplaceAsync(candidate.Template, candidate.Change, enabled, candidate.ProbeInbound, ct)
+                .ConfigureAwait(false);
+            _dns.Publish(candidate.Resolver, candidate.Plan, candidate.ClientKeys);
+            _signal.FailedRevision = null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _signal.FailedRevision = candidate.Change.Revision;
+            _logger.LogWarning(ex, "Could not apply Xray revision {Revision}", candidate.Change.Revision);
+            throw;
+        }
+    }
 
     private static void EnsurePanel(XrayRouteTemplate settings, string panelId)
     {
@@ -311,5 +390,8 @@ internal sealed class XrayRouteService
         XrayRouteTemplate Template,
         XrayRouteChange Change,
         XrayRoutePreview Preview,
-        string? ProbeInbound);
+        string? ProbeInbound,
+        RoutePlan Plan,
+        string? Resolver,
+        IReadOnlySet<string> ClientKeys);
 }

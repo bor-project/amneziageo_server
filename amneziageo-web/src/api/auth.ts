@@ -322,6 +322,8 @@ const complaints: Record<string, TextKey> = {
   "bad-strategy": "error.badStrategy",
   "no-members": "error.noMembers",
   "too-many-members": "error.tooManyMembers",
+  "bad-balance-limit": "error.badBalanceLimit",
+  "balance-limit-in-use": "error.balanceLimitInUse",
   "rule-for-everyone": "error.ruleForEveryone",
   "rule-keeps-last": "error.ruleKeepsLast",
   "way-keeps-rules": "error.wayKeepsRules",

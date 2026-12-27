@@ -71,7 +71,7 @@ public static class RoutingExchangeEndpoints
             return Results.Unauthorized();
         }
 
-        var read = await Taken(context, ct).ConfigureAwait(false);
+        var read = await Taken(context, balancers, ct).ConfigureAwait(false);
         if (!read.IsOk)
         {
             return Refuse(read);
@@ -99,7 +99,7 @@ public static class RoutingExchangeEndpoints
             return Results.Unauthorized();
         }
 
-        var read = await Taken(context, ct).ConfigureAwait(false);
+        var read = await Taken(context, balancers, ct).ConfigureAwait(false);
         if (!read.IsOk)
         {
             return Refuse(read);
@@ -123,12 +123,16 @@ public static class RoutingExchangeEndpoints
         return Results.Ok(answer);
     }
 
-    private static async Task<RoutingRead> Taken(HttpContext context, CancellationToken ct)
+    private static async Task<RoutingRead> Taken(
+        HttpContext context,
+        BalanceStore balancers,
+        CancellationToken ct)
     {
         using var reader = new StreamReader(context.Request.Body);
         var text = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
 
-        return RoutingFile.Read(text);
+        var settings = await balancers.SettingsAsync(ct).ConfigureAwait(false);
+        return RoutingFile.Read(text, settings);
     }
 
     private static IResult Refuse(RoutingRead read) =>

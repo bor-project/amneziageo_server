@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Net;
 using System.Text.Json;
 using AmneziaGeo.Server.Api.Outbounds;
 using AmneziaGeo.Server.Routing.Outbound;
@@ -509,7 +508,11 @@ public class ProbeHealthTests
 
         public int MaxActive { get; private set; }
 
-        public async Task<ProbeOutcome> ReachAsync(IPEndPoint server, uint mark, string name, TimeSpan wait, CancellationToken ct)
+        public async Task<ProbeOutcome> ReachAsync(
+            ProbeTarget target,
+            uint mark,
+            TimeSpan wait,
+            CancellationToken ct)
         {
             Interlocked.Increment(ref _calls);
             MaxActive = Math.Max(MaxActive, Interlocked.Increment(ref _active));
@@ -546,7 +549,11 @@ public class ProbeHealthTests
             _outcomes = new Queue<ProbeOutcome>(outcomes);
         }
 
-        public Task<ProbeOutcome> ReachAsync(IPEndPoint server, uint mark, string name, TimeSpan wait, CancellationToken ct) =>
+        public Task<ProbeOutcome> ReachAsync(
+            ProbeTarget target,
+            uint mark,
+            TimeSpan wait,
+            CancellationToken ct) =>
             Task.FromResult(_outcomes.Count > 0 ? _outcomes.Dequeue() : ProbeOutcome.Reached);
     }
 

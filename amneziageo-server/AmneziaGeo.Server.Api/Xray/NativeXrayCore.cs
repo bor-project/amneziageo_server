@@ -22,7 +22,7 @@ internal interface IXrayCoreProcess : IAsyncDisposable
     Task<NativeXrayUsage> UsageAsync(bool withAddresses, CancellationToken ct);
 }
 
-internal sealed class NativeXrayCore : IXrayCoreProcess
+internal sealed class NativeXrayCore : IXrayCoreProcess, IXrayRuleUpdater
 {
     private readonly string _binary;
     private readonly ILogger<NativeXrayCore> _logger;
@@ -144,6 +144,30 @@ internal sealed class NativeXrayCore : IXrayCoreProcess
         }
     }
 
+    public async Task ReplaceRulesAsync(string document, CancellationToken ct)
+    {
+        if (!Running)
+        {
+            throw new XrayFailure("xray-routing-core");
+        }
+
+        var server = $"--server=127.0.0.1:{Port}";
+        using var tool = Launch("api", "adrules", server, "stdin:");
+        try
+        {
+            await FeedAsync(tool, document, ct).ConfigureAwait(false);
+            await tool.WaitForExitAsync(ct).ConfigureAwait(false);
+            if (tool.ExitCode != 0)
+            {
+                throw new XrayFailure("xray-routing-unconfirmed");
+            }
+        }
+        finally
+        {
+            await TerminateAsync(tool).ConfigureAwait(false);
+        }
+    }
+
     public async Task RestartAsync(string? config, CancellationToken ct)
     {
         await DisposeAsync().ConfigureAwait(false);
@@ -192,6 +216,7 @@ internal sealed class NativeXrayCore : IXrayCoreProcess
         {
             Inbound = question.Tag,
             Port = (uint)question.Port,
+            SourcePort = (uint)question.SourcePort,
             User = question.Email,
             Network = question.Network == "tcp" ? RouteContext.Types.Network.Tcp : RouteContext.Types.Network.Udp
         };
@@ -210,10 +235,12 @@ internal sealed class NativeXrayCore : IXrayCoreProcess
         try
         {
             var deadline = DateTime.UtcNow.AddSeconds(4);
-            var call = client.TestRouteAsync(request, deadline: deadline, cancellationToken: ct);
+            using var call = client.TestRouteAsync(request, deadline: deadline, cancellationToken: ct);
             var result = await call.ResponseAsync.ConfigureAwait(false);
             var groups = result.Groups.ToArray();
-            return new XrayRouteResult(true, result.Outbound, groups);
+            var targets = result.Addresses.Where(ip => ip.Length is 4 or 16)
+                .Select(ip => new IPAddress(ip.Span)).Distinct().ToArray();
+            return new XrayRouteResult(true, result.Outbound, groups) { Addresses = targets };
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.Unknown && ex.Status.Detail.Contains("no clue", StringComparison.OrdinalIgnoreCase))
         {
@@ -267,7 +294,7 @@ internal sealed class NativeXrayCore : IXrayCoreProcess
         {
             var process = Process.Start(options) ?? throw new XrayFailure("xray-core-failed");
             process.BeginErrorReadLine();
-            if (args[0] == "run")
+            if (args[0] is "run" or "api")
             {
                 process.BeginOutputReadLine();
             }

@@ -47,6 +47,7 @@ function useRefreshing<T, TAnswer>(call: (args: T) => Promise<TAnswer>) {
     recheckDns(queries)
     await queries.invalidateQueries({ queryKey: ["traffic-rules"] })
     await queries.invalidateQueries({ queryKey: ["routing-entries"] })
+    await queries.invalidateQueries({ queryKey: ["xray", "routing", "preview"] })
   } })
 }
 

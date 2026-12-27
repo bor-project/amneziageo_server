@@ -1,5 +1,6 @@
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Api.Status;
+using Microsoft.AspNetCore.Mvc;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Host;
@@ -26,6 +27,7 @@ public static class RouteEndpoints
         reading.MapPost("/test", TestAsync);
 
         var writing = routes.MapGroup("/api/routing-entries").RequireScope(Scopes.ManageRouting).NotifyPeers("amnezia", "subscriptions").Recheck(ServiceChanges.Routing);
+        writing.AddEndpointFilter(RouteWrites.HandleAsync);
         writing.MapGet("/draft", Draft);
         writing.MapGet("/ruleset", RulesetAsync);
         writing.MapPost("/", AddAsync);
@@ -183,7 +185,8 @@ public static class RouteEndpoints
         RouteRequest request,
         RouteStore store,
         RouteApplier applier,
-        CancellationToken ct)
+        CancellationToken ct,
+        [FromServices] IRouteWriteGuard? guard = null)
     {
         if (request.Criterion is null && request.RuleIds is not { Count: > 0 })
         {
@@ -196,7 +199,10 @@ public static class RouteEndpoints
         }
 
         var draft = RouteAnswers.Draft(request);
-        var result = await store.AddAsync(draft, ct, RouteAnswers.Criterion(request, draft)).ConfigureAwait(false);
+        var criterion = RouteAnswers.Criterion(request, draft);
+        var result = await RouteWrites.SaveAsync(guard,
+            () => store.AddAsync(draft, ct, criterion),
+            static result => result.IsOk, ct).ConfigureAwait(false);
         if (!result.IsOk)
         {
             return Explain(result);
@@ -214,7 +220,8 @@ public static class RouteEndpoints
         RouteRequest request,
         RouteStore store,
         RouteApplier applier,
-        CancellationToken ct)
+        CancellationToken ct,
+        [FromServices] IRouteWriteGuard? guard = null)
     {
         if (request.Criterion is null && request.RuleIds is not { Count: > 0 })
         {
@@ -233,7 +240,10 @@ public static class RouteEndpoints
         }
 
         var draft = RouteAnswers.Draft(request, held);
-        var result = await store.ChangeAsync(id, draft, ct, RouteAnswers.Criterion(request, draft, held)).ConfigureAwait(false);
+        var criterion = RouteAnswers.Criterion(request, draft, held);
+        var result = await RouteWrites.SaveAsync(guard,
+            () => store.ChangeAsync(id, draft, ct, criterion),
+            static result => result.IsOk, ct).ConfigureAwait(false);
 
         return await AnswerAsync(result, applier, ct).ConfigureAwait(false);
     }
@@ -243,14 +253,17 @@ public static class RouteEndpoints
         RouteSwitchRequest request,
         RouteStore store,
         RouteApplier applier,
-        CancellationToken ct)
+        CancellationToken ct,
+        [FromServices] IRouteWriteGuard? guard = null)
     {
         if (request.On is not { } on)
         {
             return Refuse(StatusCodes.Status400BadRequest, "incomplete", "a switch needs the on field");
         }
 
-        var result = await store.SwitchAsync(id, on, ct).ConfigureAwait(false);
+        var result = await RouteWrites.SaveAsync(guard,
+            () => store.SwitchAsync(id, on, ct),
+            static result => result.IsOk, ct).ConfigureAwait(false);
 
         return await AnswerAsync(result, applier, ct).ConfigureAwait(false);
     }

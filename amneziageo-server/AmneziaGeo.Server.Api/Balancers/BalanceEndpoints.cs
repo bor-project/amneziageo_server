@@ -25,10 +25,12 @@ public static class BalanceEndpoints
 
         var reading = routes.MapGroup("/api/balancers").RequireScope(Scopes.ReadState);
         reading.MapGet("/", ListAsync);
+        reading.MapGet("/settings", SettingsAsync);
         reading.MapGet("/{id:long}", FindAsync);
 
         var writing = routes.MapGroup("/api/balancers").RequireScope(Scopes.ManageRouting).Recheck(ServiceChanges.Routing);
         writing.MapGet("/draft", Draft);
+        writing.MapPut("/settings", SaveSettingsAsync);
         writing.MapPost("/", AddAsync);
         writing.MapPut("/{id:long}", ChangeAsync);
         writing.MapPost("/{id:long}/switch", SwitchAsync);
@@ -43,6 +45,28 @@ public static class BalanceEndpoints
             RemoveAsync(id, store, applier, ct, request.RuleLinks));
 
         return routes;
+    }
+
+    private static async Task<IResult> SettingsAsync(BalanceStore store, CancellationToken ct)
+    {
+        var settings = await store.SettingsAsync(ct).ConfigureAwait(false);
+        return Results.Ok(settings);
+    }
+
+    private static async Task<IResult> SaveSettingsAsync(
+        BalanceSettings settings,
+        BalanceStore store,
+        CancellationToken ct)
+    {
+        var fault = await store.SaveSettingsAsync(settings, ct).ConfigureAwait(false);
+        if (fault is null)
+        {
+            return Results.Ok(settings);
+        }
+
+        var status = fault.Code == "balance-limit-in-use"
+            ? StatusCodes.Status409Conflict : StatusCodes.Status400BadRequest;
+        return Refuse(status, fault.Code, fault.Message);
     }
 
     private static async Task<IResult> ListAsync(

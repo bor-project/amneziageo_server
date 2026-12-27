@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using AmneziaGeo.Server.Routing.Dns;
 using AmneziaGeo.Server.Routing.Outbound;
 using AmneziaGeo.Server.Routing.Probe;
 
@@ -38,7 +37,7 @@ public sealed class ProbeRunner
     {
         ArgumentNullException.ThrowIfNull(outbound);
 
-        if (_live.Begin(outbound) is not { } attempt || !DnsRules.Upstream(outbound.Probe, out var server))
+        if (_live.Begin(outbound) is not { } attempt || ProbeTarget.Parse(outbound.Probe) is not { } target)
         {
             return false;
         }
@@ -54,9 +53,14 @@ public sealed class ProbeRunner
 
             var started = _time.GetTimestamp();
             var outcome = await _link
-                .ReachAsync(server, outbound.Mark, ProbeDefaults.Name, ProbeDefaults.Wait, ct)
+                .ReachAsync(target, outbound.Mark, ProbeDefaults.Wait, ct)
                 .ConfigureAwait(false);
-            var result = _live.Complete(attempt, outcome, _time.GetUtcNow(), latencyMilliseconds: _time.GetElapsedTime(started).TotalMilliseconds);
+            var at = _time.GetUtcNow();
+            var latency = _time.GetElapsedTime(started).TotalMilliseconds;
+            var firstAnswer = outbound.Kind == OutboundKind.Xray && outcome == ProbeOutcome.Reached
+                && (_live.Find(outbound.Name)?.LastSuccess is not { } last
+                    || at - last > ProbeDefaults.FreshFor(outbound.ProbeEvery));
+            var result = _live.Complete(attempt, outcome, at, latencyMilliseconds: latency);
             if (result.Warning && result.Reading is { } reading)
             {
                 _logger.LogWarning(
@@ -68,7 +72,7 @@ public sealed class ProbeRunner
                 _logger.LogInformation("the checks of '{Outbound}' recovered", outbound.Name);
             }
 
-            return result.CarriesChanged;
+            return result.CarriesChanged || (result.Accepted && firstAnswer);
         }
         finally
         {

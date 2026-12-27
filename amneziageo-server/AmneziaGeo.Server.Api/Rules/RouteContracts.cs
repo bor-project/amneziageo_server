@@ -98,12 +98,18 @@ public sealed record RouteTestRule(long Id, string Name, int Place, string Actio
 /// <summary>
 /// One outbound the traffic may leave through in the answer of the route tester.
 /// </summary>
-public sealed record RouteTestMember(string Name, bool IsEnabled, bool Carries, bool IsPicked);
+public sealed record RouteTestMember(string Name, bool IsEnabled, bool Carries, bool IsPicked)
+{
+    public bool Excluded { get; init; }
+}
 
 /// <summary>
 /// The way out of the rule that took the traffic.
 /// </summary>
-public sealed record RouteTestExit(string Name, bool IsGroup, string Strategy, IReadOnlyList<RouteTestMember> Members);
+public sealed record RouteTestExit(string Name, bool IsGroup, string Strategy, IReadOnlyList<RouteTestMember> Members)
+{
+    public string Selection { get; init; } = string.Empty;
+}
 
 /// <summary>
 /// Where the rules send the traffic asked about.
@@ -117,7 +123,10 @@ public sealed record RouteTestResponse(
     IReadOnlyList<string> Sources,
     RouteTestRule? Rule,
     RouteTestExit? Exit,
-    IReadOnlyList<RouteStep> Steps);
+    IReadOnlyList<RouteStep> Steps)
+{
+    public string Resolver { get; init; } = string.Empty;
+}
 
 /// <summary>
 /// Whether a rule is on.

@@ -306,6 +306,7 @@ export function Pick({
 
 export function Count({
   id,
+  disabled = false,
   caption,
   value,
   onChange,
@@ -316,6 +317,7 @@ export function Count({
   id: string
   caption: ReactNode
   value: number
+  disabled?: boolean
   onChange: (value: number) => void
   unset?: string
   fault?: string
@@ -331,6 +333,7 @@ export function Count({
         aria-describedby={fault.length > 0 ? `${id}-error` : undefined}
         id={id}
         type="number"
+        disabled={disabled}
         value={unset.length > 0 && value === 0 ? "" : value}
         placeholder={unset}
         onChange={(e) => onChange(Number(e.target.value))}

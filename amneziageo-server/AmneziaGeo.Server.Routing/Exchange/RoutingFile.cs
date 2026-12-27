@@ -19,7 +19,7 @@ public static class RoutingFile
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    public static RoutingRead Read(string text)
+    public static RoutingRead Read(string text, BalanceSettings? settings = null)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -54,7 +54,12 @@ public static class RoutingFile
             }
 
             doc = doc with { Rules = doc.Rules ?? [], Entries = doc.Entries ?? [], Presets = doc.Presets ?? [], Sources = doc.Sources ?? [] };
-            return Valid(doc) ? RoutingRead.Done(doc) : RoutingRead.No("routing-broken", "the routing document has invalid records");
+            var limits = settings ?? BalanceSettings.Default;
+            if (doc.Balancers?.Any(group => group?.Members?.Count > limits.MaxMembers) == true)
+            {
+                return RoutingRead.No("too-many-members", $"a balancer picks from at most {limits.MaxMembers} outbounds");
+            }
+            return Valid(doc, limits) ? RoutingRead.Done(doc) : RoutingRead.No("routing-broken", "the routing document has invalid records");
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException or ArgumentException)
         {
@@ -62,7 +67,7 @@ public static class RoutingFile
         }
     }
 
-    private static bool Valid(RoutingDoc doc) =>
+    private static bool Valid(RoutingDoc doc, BalanceSettings settings) =>
         doc.Rules.All(one => one is not null && RouteRules.CheckName(one.Name) is null
             && one.Targets is not null && one.Targets.All(value => value is not null)
             && one.Dns is not null && one.Dns.All(value => value is not null)
@@ -84,14 +89,19 @@ public static class RoutingFile
         && doc.Presets.All(one => one is not null && one.Name is not null && one.Proxy is not null
             && one.Direct is not null && one.Block is not null)
         && doc.Sources.All(one => one is not null && one.Name is not null && one.Kind is not null && one.Url is not null)
-        && (doc.Balancers is null || doc.Balancers.All(ValidBalancer)
+        && (doc.Balancers is null || doc.Balancers.All(group => ValidBalancer(group, settings))
             && doc.Balancers.Select(one => one.Name).Distinct(StringComparer.Ordinal).Count() == doc.Balancers.Count);
 
-    private static bool ValidBalancer(BalancerBlock one) =>
-        one is { Strategy: not null, Members: not null, Dns: not null }
-        && one.Members.All(name => !string.IsNullOrWhiteSpace(name))
-        && one.Dns.All(server => !string.IsNullOrWhiteSpace(server))
-        && BalanceRules.Check(one.Draft()) is null;
+    private static bool ValidBalancer(BalancerBlock one, BalanceSettings settings)
+    {
+        if (one is not { Strategy: not null, Members: not null, Dns: not null }
+            || one.Members.Any(string.IsNullOrWhiteSpace) || one.Dns.Any(string.IsNullOrWhiteSpace))
+        {
+            return false;
+        }
+        var draft = one.Draft();
+        return BalanceRules.Check(draft, settings) is null;
+    }
 
     private static bool DefaultsAreValid(RoutingDoc doc)
     {

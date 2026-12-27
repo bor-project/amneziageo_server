@@ -1,3 +1,4 @@
+import { requestMessage } from "@/api/requestMessage"
 import { useEffect, useId, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import type { UseMutationResult } from "@tanstack/react-query"
@@ -44,7 +45,7 @@ export function FormFooter({ children, error, word, message, details, removal, l
   }
 
   return <div className={footer}>
-    <ValidationSummary hidden={confirming && !!removal} message={message ?? (key && t(key))} details={details ?? (key && <RequestDetails error={error} word={key} />)} />
+    <ValidationSummary hidden={confirming && !!removal} message={message ?? (key && requestMessage(t, key, error))} details={details ?? (key && <RequestDetails error={error} word={key} />)} />
     {confirming && removal ? (
       <InlineValidation>{removal({ cancel: () => setConfirming(false), removed })}</InlineValidation>
     ) : <>

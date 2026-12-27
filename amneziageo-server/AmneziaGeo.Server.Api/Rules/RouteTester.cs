@@ -4,9 +4,7 @@ using AmneziaGeo.Server.Api.Dns;
 using AmneziaGeo.Server.Awg.Device;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Geo;
-using AmneziaGeo.Server.Routing.Balance;
 using AmneziaGeo.Server.Routing.Dns;
-using AmneziaGeo.Server.Routing.Outbound;
 using AmneziaGeo.Server.Routing.Route;
 
 namespace AmneziaGeo.Server.Api.Rules;
@@ -18,17 +16,9 @@ public sealed class RouteTester
 {
     private readonly RouteApplier _applier;
 
-    private readonly RouteStore _rules;
-
     private readonly ClientStore _clients;
 
     private readonly ConfigStore _configs;
-
-    private readonly OutboundStore _outbounds;
-
-    private readonly BalanceStore _balancers;
-
-    private readonly BalanceLive _live;
 
     private readonly DnsSets _sets;
 
@@ -39,22 +29,14 @@ public sealed class RouteTester
     /// </summary>
     public RouteTester(
         RouteApplier applier,
-        RouteStore rules,
         ClientStore clients,
         ConfigStore configs,
-        OutboundStore outbounds,
-        BalanceStore balancers,
-        BalanceLive live,
         DnsSets sets,
         DnsHost dns)
     {
         _applier = applier;
-        _rules = rules;
         _clients = clients;
         _configs = configs;
-        _outbounds = outbounds;
-        _balancers = balancers;
-        _live = live;
         _sets = sets;
         _dns = dns;
     }
@@ -92,7 +74,10 @@ public sealed class RouteTester
             return (fault, null);
         }
 
-        var addresses = bare is null ? await AskAsync(name, sources.FirstOrDefault(), inbound, ct).ConfigureAwait(false) : new[] { bare };
+        var source = sources.FirstOrDefault();
+        var (addresses, resolver) = bare is null
+            ? await AskAsync(name, source, inbound, ct).ConfigureAwait(false)
+            : (new[] { bare }, string.Empty);
         var plan = await _applier.ReadAsync(ct).ConfigureAwait(false);
         var query = new RouteQuery
         {
@@ -106,21 +91,8 @@ public sealed class RouteTester
         };
 
         var verdict = RouteProbe.Test(plan, query, _sets.Holds);
-        var rule = await RuleAsync(verdict.Leg, ct).ConfigureAwait(false);
-        var exit = verdict.Leg is { } leg && leg.Rule.Action == RouteAction.Out
-            ? await ExitAsync(leg, ct).ConfigureAwait(false)
-            : null;
-
-        return (null, new RouteTestResponse(
-            verdict.Verdict,
-            verdict.Guard,
-            query.Name,
-            [.. addresses.Select(address => address.ToString())],
-            inbound,
-            [.. sources.Select(address => address.ToString())],
-            rule,
-            exit,
-            verdict.Steps));
+        var answer = RouteTestDetails.Describe(plan, query, verdict, inbound, resolver);
+        return (null, answer);
     }
 
     internal static string Host(string? text)
@@ -167,54 +139,26 @@ public sealed class RouteTester
         return (null, sources, configs.FirstOrDefault(config => config.Id == found.ConfigId)?.Name ?? string.Empty);
     }
 
-    private async Task<IReadOnlyList<IPAddress>> AskAsync(string name, IPAddress? client, string inbound, CancellationToken ct)
+    private async Task<(IPAddress[] Addresses, string Resolver)> AskAsync(
+        string name,
+        IPAddress? client,
+        string inbound,
+        CancellationToken ct)
     {
         var answered = await _dns.AskAsync(name, ct, client, inbound).ConfigureAwait(false);
         if (answered is not null)
         {
-            return [.. answered.Distinct()];
+            return ([.. answered.Distinct()], "panel");
         }
 
         try
         {
-            return [.. (await System.Net.Dns.GetHostAddressesAsync(name, ct).ConfigureAwait(false)).Distinct()];
+            var resolved = await System.Net.Dns.GetHostAddressesAsync(name, ct).ConfigureAwait(false);
+            return ([.. resolved.Distinct()], "system");
         }
         catch (SocketException)
         {
-            return [];
+            return ([], "system");
         }
-    }
-
-    private async Task<RouteTestRule?> RuleAsync(RouteLeg? leg, CancellationToken ct)
-    {
-        if (leg is null)
-        {
-            return null;
-        }
-
-        var rules = await _rules.TableAsync(ct).ConfigureAwait(false);
-        var place = rules.Select((rule, at) => (rule.Id, Place: at + 1)).FirstOrDefault(one => one.Id == leg.Rule.Id).Place;
-
-        return new RouteTestRule(leg.Rule.Id, leg.Rule.Name, place, leg.Rule.Action, leg.Rule.Outbound);
-    }
-
-    private async Task<RouteTestExit> ExitAsync(RouteLeg leg, CancellationToken ct)
-    {
-        var outbounds = await _outbounds.ListAsync(ct).ConfigureAwait(false);
-        var balancers = await _balancers.ListAsync(ct).ConfigureAwait(false);
-        var name = leg.Rule.Outbound;
-        var group = balancers.FirstOrDefault(one => string.Equals(one.Name, name, StringComparison.Ordinal));
-        var names = group?.Members ?? [name];
-        var members = names
-            .Select(member => outbounds.FirstOrDefault(one => string.Equals(one.Name, member, StringComparison.Ordinal)))
-            .OfType<OutboundConfig>()
-            .Select(outbound => new RouteTestMember(
-                outbound.Name,
-                outbound.IsEnabled,
-                _live.Alive?.Contains(outbound.Name) ?? true,
-                leg.Exit.Marks.Contains(outbound.Mark)))
-            .ToArray();
-
-        return new RouteTestExit(name, group is not null, group?.Strategy ?? string.Empty, members);
     }
 }
