@@ -425,7 +425,7 @@ internal static class XrayRouteBuilder
         return exit.ForClient(key);
     }
 
-    private static string Pattern(string email) => "regexp:(?i)^" + System.Text.RegularExpressions.Regex.Escape(email) + "$";
+    internal static string Pattern(string email) => "regexp:(?i)^" + System.Text.RegularExpressions.Regex.Escape(email) + "$";
 
     private static bool Selects(IReadOnlyList<string> selectors, Guid id) =>
         selectors.Count == 0 || selectors.Contains(Selector(id), StringComparer.OrdinalIgnoreCase);

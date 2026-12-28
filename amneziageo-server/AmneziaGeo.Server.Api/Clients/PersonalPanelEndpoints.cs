@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Api.Auth;
+using AmneziaGeo.Server.Api.Traffic;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Dal;
@@ -67,6 +68,10 @@ internal static class PersonalPanelEndpoints
         panel.MapGet("/", ReadAsync).RequireScope(Scopes.ReadState);
         var writing = panel.MapGroup(string.Empty).RequireScope(Scopes.ManageClients);
         writing.AddEndpointFilter(CheckAsync);
+        panel.MapGet("/{ownerId:guid}/traffic", TrafficPanel.ReadAsync).RequireScope(Scopes.ReadState)
+            .AddEndpointFilter(CheckAsync);
+        writing.MapPut("/{ownerId:guid}/traffic", TrafficPanel.SaveAsync).NotifyPeers("amnezia");
+        writing.MapPost("/{ownerId:guid}/traffic/reset", TrafficPanel.ResetAsync).NotifyPeers("amnezia");
         writing.MapPost("/preview", PreviewAsync);
         writing.MapPost("/apply", ApplyAsync).NotifyPeers("amnezia", "subscriptions");
         writing.MapPost("/{ownerId:guid}/invitation", InvitationAsync);

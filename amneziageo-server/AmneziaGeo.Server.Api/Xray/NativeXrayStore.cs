@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using AmneziaGeo.Server.Api.Traffic;
 using AmneziaGeo.Server.Dal;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -26,6 +27,24 @@ internal sealed class NativeXrayStore
         _protection = protection.CreateProtector("AmneziaGeo.Xray.Core.v1");
         _records = new XraySettingsRecords(protection);
         _logger = logger;
+    }
+
+    internal async Task<IReadOnlyDictionary<Guid, ProfileRate>> ReadLimitsAsync(
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        using var scope = _scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        try
+        {
+            var snapshot = await TrafficLimitSnapshot.ReadAsync(db, now, ct).ConfigureAwait(false);
+            return snapshot.Xray;
+        }
+        catch (Exception ex) when (StorageFailure(ex) || ex is FormatException or InvalidDataException)
+        {
+            _logger.LogError(ex, "Could not read the Xray traffic limits");
+            throw new XrayFailure("xray-settings");
+        }
     }
 
     public async Task<NativeXrayState> LoadAsync(CancellationToken ct)
@@ -154,6 +173,28 @@ internal sealed class NativeXrayStore
             policy.Download = client.Download;
             policy.BlockedUntil = client.BlockedUntil;
             policy.ExpiryTime = client.Policy.ExpiryTime;
+        }
+        var totals = state.Clients.Where(client => client.Bindings is not null)
+            .SelectMany(client => client.Bindings!.Values).ToDictionary(binding => binding.Id);
+        if (totals.Count > 0)
+        {
+            var links = await db.XrayConfigurations.Where(link => link.Ready && link.Client.PanelId == state.PanelId
+                    && (link.Client.PersonalDeviceId.HasValue || link.Client.DelegatedDeviceId.HasValue))
+                .ToListAsync(ct).ConfigureAwait(false);
+            if (links.Count != totals.Count)
+            {
+                throw new XrayFailure("xray-revision");
+            }
+
+            foreach (var link in links)
+            {
+                if (!totals.TryGetValue(link.Id, out var total))
+                {
+                    throw new XrayFailure("xray-revision");
+                }
+                link.Upload = total.Upload;
+                link.Download = total.Download;
+            }
         }
         core.Revision = checked(core.Revision + 1);
     }

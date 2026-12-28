@@ -10,10 +10,24 @@ internal static class BandwidthClasses
         if (text.TrimStart().StartsWith('['))
         {
             using var document = JsonDocument.Parse(text);
-            return document.RootElement.EnumerateArray()
-                .Where(one => !Internal(one.TryGetProperty("kind", out var kind) ? kind.GetString() ?? string.Empty : string.Empty,
-                    one.TryGetProperty("parent", out var parent) ? parent.GetString() ?? string.Empty : string.Empty, leaves))
-                .Select(one => one.Clone()).ToArray();
+            var parsed = new List<JsonElement>();
+            foreach (var row in document.RootElement.EnumerateArray())
+            {
+                var kind = row.TryGetProperty("kind", out var type) ? type.GetString() : Field(row, "class");
+                var parent = Field(row, "parent");
+                if (Internal(kind, parent, leaves))
+                {
+                    continue;
+                }
+
+                var handle = Field(row, "handle");
+                var options = row.TryGetProperty("options", out var nested) ? nested : row;
+                var entry = new { kind, handle, options };
+                var normalized = JsonSerializer.SerializeToElement(entry);
+                parsed.Add(normalized);
+            }
+
+            return parsed.ToArray();
         }
 
         var classes = new List<JsonElement>();
@@ -51,7 +65,10 @@ internal static class BandwidthClasses
         return classes.ToArray();
     }
 
-    private static bool Internal(string kind, string parent, IReadOnlySet<string> leaves) =>
+    private static string Field(JsonElement row, string name) =>
+        row.TryGetProperty(name, out var value) ? value.GetString() ?? string.Empty : string.Empty;
+
+    private static bool Internal(string? kind, string parent, IReadOnlySet<string> leaves) =>
         kind == "fq_codel" && leaves.Contains(parent);
 
     private static long Rate(string text)

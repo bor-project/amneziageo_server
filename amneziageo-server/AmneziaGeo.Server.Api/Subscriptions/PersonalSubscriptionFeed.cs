@@ -18,6 +18,7 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
     private readonly PersonalPublication _publication;
     private readonly PersonalSubscriptionLinks _links;
     private readonly DelegatedFiles? _remote;
+    private readonly TimeProvider _clock;
 
     /// <summary>
     /// ctor
@@ -30,7 +31,8 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
         PanelStore panels,
         PersonalPublication publication,
         PersonalSubscriptionLinks links,
-        DelegatedFiles? remote = null)
+        DelegatedFiles? remote = null,
+        TimeProvider? clock = null)
     {
         _db = db;
         _devices = devices;
@@ -40,6 +42,7 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
         _publication = publication;
         _links = links;
         _remote = remote;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<PersonalResponse> ReadAsync(
@@ -53,7 +56,7 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
             return Missing;
         }
 
-        var files = _remote is null ? null : await _remote.FetchAsync(request, ct).ConfigureAwait(false);
+        var files = request.Usage || _remote is null ? null : await _remote.FetchAsync(request, ct).ConfigureAwait(false);
         var response = await _db.AloneAsync(() => ReadSnapshotAsync(request, settings, files, ct), ct)
             .ConfigureAwait(false);
         return _links.Current(settings) ? response : Missing;
@@ -71,7 +74,12 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
             request.Installation,
             request.Name,
             ct,
-            request.Subscription).ConfigureAwait(false);
+            request.Subscription,
+            lookupOnly: request.Usage).ConfigureAwait(false);
+        if (request.Usage && access.Status != AdmissionStatus.Allowed)
+        {
+            return Missing;
+        }
         if (access.Status == AdmissionStatus.LimitReached)
         {
             return new PersonalResponse(StatusCodes.Status409Conflict);
@@ -90,6 +98,15 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
         }
 
         var identity = await _servers.GetSigningIdentityAsync(ct).ConfigureAwait(false);
+        if (request.Usage)
+        {
+            var installed = await _db.PersonalDevices.AsNoTracking().SingleAsync(
+                d => d.Id == deviceId && d.OwnerId == ownerId, ct).ConfigureAwait(false);
+            var now = _clock.GetUtcNow();
+            return await PersonalUsage.ReadAsync(_db, identity, owner.SubscriptionId, installed, now, ct)
+                .ConfigureAwait(false);
+        }
+
         var includeMirrors = request.Download is null && access.Status == AdmissionStatus.Allowed;
         var publisher = _links.Publisher(settings, identity.ServerId, owner.SubscriptionId, request.Host, includeMirrors);
         publisher = publisher with { Remote = files };

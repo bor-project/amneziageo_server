@@ -11,6 +11,7 @@ import { Arrow, ProfileTypes, TemplateName, Visit } from "@/components/PersonalP
 import { queuedProfiles } from "@/components/personal"
 import { card, fieldBox, tool } from "@/components/styles"
 import { PersonalEditor, TargetEditor } from "@/components/PersonalEditor"
+import { OwnerTraffic } from "@/components/OwnerTraffic"
 import { OwnerDetails, ProfileQueue } from "@/components/OwnerDetails"
 import { useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
@@ -109,7 +110,7 @@ function People({ data, query }: { data: Directory; query: DirectoryQuery }) {
   </>
 }
 
-type View = "owner" | "subscription" | "devices" | "interfaces" | "new" | "edit" | "queue"
+type View = "owner" | "traffic" | "subscription" | "devices" | "interfaces" | "new" | "edit" | "queue"
 
 export function PersonalPage({ view }: { view: View }) {
   const t = useText()
@@ -127,6 +128,7 @@ export function PersonalPage({ view }: { view: View }) {
   const title = view === "owner" ? owner?.name ?? t("nav.clients")
     : view === "new" ? t("clients.newTitle")
     : view === "edit" ? t("personal.edit")
+    : view === "traffic" ? t("traffic.title")
     : view === "subscription" ? t("clients.subscription")
     : view === "interfaces" ? t("personal.interfaces")
     : view === "devices" ? t("personal.devices") : t("personal.queue")
@@ -141,6 +143,9 @@ export function PersonalPage({ view }: { view: View }) {
 
   function content(directory: Directory) {
     const key = `${view}:${ownerId ?? templateId}:${revision}`
+    if (view === "traffic" && owner) {
+      return <OwnerTraffic key={owner.id} owner={owner} interfaces={directory.interfaces} may={may} />
+    }
     if (view === "queue") return <ProfileQueue data={directory} may={may} />
     if (view === "interfaces" && template) {
       return <TargetEditor key={key} data={directory} template={template} may={may} close={() => navigate(templates)} reload={reload} />
@@ -160,7 +165,7 @@ export function PersonalPage({ view }: { view: View }) {
 
   return <div className="mt-4 space-y-4">
     <LoadState query={query} />
-    {!editing && data && <HeadActions><Refresh query={query} /></HeadActions>}
+    {!editing && view !== "traffic" && data && <HeadActions><Refresh query={query} /></HeadActions>}
     {data && content(data)}
   </div>
 }

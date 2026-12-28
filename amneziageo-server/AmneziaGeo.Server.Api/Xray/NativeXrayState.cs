@@ -14,7 +14,13 @@ internal sealed record NativeXrayClient(
     long Download = 0,
     long BlockedUntil = 0,
     string[]? DeviceHashes = null,
-    Dictionary<string, int>? HostInbounds = null);
+    Dictionary<string, int>? HostInbounds = null)
+{
+    public Dictionary<int, NativeXrayBinding>? Bindings { get; init; }
+
+    internal string RuntimeEmail(int inboundId) =>
+        Bindings is null ? Email : NativeXrayBinding.EmailFor(Bindings[inboundId].Id);
+}
 
 internal sealed class NativeXrayState
 {
@@ -47,7 +53,7 @@ internal sealed class NativeXrayState
 
             var fields = inbound.Fields;
             var active = Clients.Where(client => client.InboundIds.Contains(inbound.Id) && NativeXrayClients.IsActive(client, now));
-            var users = active.Select(client => (client.Credential, client.Email));
+            var users = active.Select(client => (client.Credential, client.RuntimeEmail(inbound.Id)));
             var config = XrayInterfaceBuilder.Create(Guid.Empty, fields, users);
             var stream = JsonSerializer.SerializeToNode(config.StreamSettings)!;
             var reality = stream["realitySettings"]!.AsObject();
@@ -73,6 +79,7 @@ internal sealed class NativeXrayState
             return null;
         }
         var document = Template.DeepClone().AsObject();
+        NativeXrayBinding.ExpandRoutes(document, Clients);
         document["inbounds"] = inbounds;
         document["log"] = new JsonObject { ["loglevel"] = "warning" };
         document["api"] = new JsonObject

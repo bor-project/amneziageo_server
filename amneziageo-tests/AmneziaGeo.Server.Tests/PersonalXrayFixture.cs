@@ -41,13 +41,14 @@ internal static class PersonalXrayFixture
     internal static async Task<Guid> AddInboundAsync(
         Bench bench,
         int port,
-        CancellationToken ct)
+        CancellationToken ct,
+        string protocol = "vless")
     {
         var interfaces = bench.Services.GetRequiredService<XrayInterfaceService>();
         var view = await interfaces.ListAsync(true, ct).ConfigureAwait(false);
         var name = $"inbound-{port}";
         var fields = new XrayInterfaceFields(name, "127.0.0.1", port, "", "/x", "auto", "example.org:443",
-            ["example.org"], ["0123"], null, "server.example.org", port);
+            ["example.org"], ["0123"], null, "server.example.org", port, Protocol: protocol);
         var id = Guid.NewGuid();
         var create = new XrayInterfaceRequest(id, "create", view.PanelId!, null, fields, null, null, null);
         await ApplyAsync(create).ConfigureAwait(false);

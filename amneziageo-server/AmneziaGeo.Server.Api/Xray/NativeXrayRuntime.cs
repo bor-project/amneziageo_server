@@ -3,6 +3,7 @@ using AmneziaGeo.Server.Api.Status;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Subscriptions;
 using Grpc.Core;
+using AmneziaGeo.Server.Api.Traffic;
 
 namespace AmneziaGeo.Server.Api.Xray;
 
@@ -13,7 +14,7 @@ internal interface IXrayActivity
 
 internal sealed record XrayActivity(string CoreState, int RunningInbounds);
 
-internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
+internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity, IXrayTrafficLimits
 {
     private readonly IXrayCoreProcess _core;
     private readonly NativeXrayStore _store;
@@ -25,6 +26,11 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile NativeXrayState? _current;
     private NativeXrayUsage _usage = NativeXrayUsage.Empty;
+    private volatile IReadOnlyDictionary<Guid, XrayCounter> _counters = new Dictionary<Guid, XrayCounter>();
+
+    internal IReadOnlyDictionary<Guid, XrayCounter> Counters => _counters;
+    private XrayRateRoutes? _rates;
+    private bool _initializedRates;
     private string? _applied;
     private HashSet<Guid> _active = [];
     private int _reported;
@@ -55,6 +61,96 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
     }
 
     public string CoreState => _core.State;
+
+    async Task<bool> IXrayTrafficLimits.ApplyAsync(
+        IReadOnlyDictionary<Guid, ProfileRate> limits,
+        CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_rates is null && limits.Count == 0)
+            {
+                return true;
+            }
+            if (!_local.Roles.Amnezia || limits.Any(row => row.Key == Guid.Empty
+                || row.Value.Upload < 0 || row.Value.Download < 0))
+            {
+                return false;
+            }
+            var state = await CurrentAsync(ct).ConfigureAwait(false);
+            if (limits.Count > 0)
+            {
+                var known = state.Clients.Where(row => row.Bindings is not null)
+                    .SelectMany(row => row.Bindings!.Values).Select(row => row.Id).ToHashSet();
+                if (!known.IsSupersetOf(limits.Keys))
+                {
+                    return false;
+                }
+            }
+
+            if (_rates?.Update(limits) == true)
+            {
+                if (!_core.Running)
+                {
+                    await RefreshAsync(ct).ConfigureAwait(false);
+                }
+                return true;
+            }
+
+            await ReplaceLimitsAsync(state, limits, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (Recoverable(ex) && !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Could not update Xray traffic limits");
+            return false;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task ReplaceLimitsAsync(
+        NativeXrayState state,
+        IReadOnlyDictionary<Guid, ProfileRate> limits,
+        CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        state = await MeasureAsync(state, now, ct).ConfigureAwait(false);
+        var next = limits.Count == 0 ? null : new XrayRateRoutes(limits, _logger);
+        try
+        {
+            var document = state.Build(_core.Port, now);
+            var body = next is null ? document : next.Build(document);
+            var before = _applied;
+            if (body != before && body is not null)
+            {
+                await _core.ValidateAsync(body, ct).ConfigureAwait(false);
+            }
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                await ApplyAsync(body, null, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (Recoverable(ex))
+            {
+                _logger.LogWarning(ex, "Could not activate Xray traffic limits");
+                await RestoreAsync(before, null).ConfigureAwait(false);
+                throw;
+            }
+            var previous = _rates;
+            _rates = next;
+            next = null;
+            previous?.Dispose();
+            _active = Active(state, now);
+        }
+        finally
+        {
+            next?.Dispose();
+        }
+    }
 
     public async Task<XrayActivity> ReadActivityAsync(CancellationToken ct)
     {
@@ -107,7 +203,7 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
             ct.ThrowIfCancellationRequested();
             using var finish = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var validation = next.Build(_core.Port, now, includeDisabled: true);
+            var validation = Build(next, now, includeDisabled: true);
             if (validation is not null)
             {
                 await _core.ValidateAsync(validation, finish.Token).ConfigureAwait(false);
@@ -116,7 +212,7 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
             ct.ThrowIfCancellationRequested();
             var before = _applied;
             var active = Active(next, now);
-            var body = next.Build(_core.Port, now);
+            var body = Build(next, now);
             var update = NativeXrayRuleUpdate.Prepare(_core, before, body, probe);
             try
             {
@@ -166,12 +262,21 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
             {
                 throw new XrayFailure("xray-panel-changed");
             }
-            return await _core.TestAsync(question, ct).ConfigureAwait(false);
+            var query = NativeXrayBinding.ResolveProbe(current, question);
+            var result = await _core.TestAsync(query, ct).ConfigureAwait(false);
+            var exit = _rates?.ReturnProbe(query, result);
+            return exit is null ? result : await _core.TestAsync(exit, ct).ConfigureAwait(false);
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    private string? Build(NativeXrayState state, long now, bool includeDisabled = false)
+    {
+        var document = state.Build(_core.Port, now, includeDisabled);
+        return _rates is null ? document : _rates.Build(document);
     }
 
     private async Task<NativeXrayState> CurrentAsync(CancellationToken ct)
@@ -185,6 +290,16 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
                 XrayRouteDns.Bind(state.Template, resolver);
             }
             _current = state;
+        }
+        if (!_initializedRates && _local.Roles.Amnezia)
+        {
+            if (_current.Clients.Any(row => row.Bindings is { Count: > 0 }))
+            {
+                var now = DateTimeOffset.UtcNow;
+                var limits = await _store.ReadLimitsAsync(now, ct).ConfigureAwait(false);
+                _rates = limits.Count == 0 ? null : new XrayRateRoutes(limits, _logger);
+            }
+            _initializedRates = true;
         }
         return _current;
     }
@@ -210,6 +325,7 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
         catch (XrayFailure ex) when (ex.Code == "xray-revision")
         {
             _logger.LogWarning(ex, "Reloading the committed Xray revision");
+            ClearRates();
             _current = null;
             _applied = null;
             _active = [];
@@ -254,7 +370,8 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
             }
             current = next;
         }
-        _usage = sample;
+        _usage = sample.RetainMissing(_usage);
+        _counters = XrayCounter.Capture(current, sample, now);
         return current;
     }
 
@@ -309,7 +426,7 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
 
     private Task ApplyAsync(NativeXrayState state, long now, CancellationToken ct)
     {
-        var body = state.Build(_core.Port, now);
+        var body = Build(state, now);
         return ApplyAsync(body, null, ct);
     }
 
@@ -438,10 +555,24 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity
         }
         finally
         {
+            ClearRates();
             await _core.DisposeAsync().ConfigureAwait(false);
             _applied = null;
             _usage = NativeXrayUsage.Empty;
         }
+    }
+
+    private void ClearRates()
+    {
+        _rates?.Dispose();
+        _rates = null;
+        _initializedRates = false;
+    }
+
+    public override void Dispose()
+    {
+        base.Dispose();
+        ClearRates();
     }
 
     private static bool Recoverable(Exception ex) =>

@@ -4,6 +4,7 @@ using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Routing.Outbound;
 using AmneziaGeo.Server.Subscriptions;
+using AmneziaGeo.Server.Api.Traffic;
 
 namespace AmneziaGeo.Server.Api.Xray;
 
@@ -15,6 +16,7 @@ internal static partial class XrayEndpoints
         builder.Services.AddSingleton<IXrayCoreProcess, NativeXrayCore>();
         builder.Services.AddSingleton<NativeXrayStore>();
         builder.Services.AddSingleton<NativeXrayRuntime>();
+        builder.Services.AddSingleton<IXrayTrafficLimits>(services => services.GetRequiredService<NativeXrayRuntime>());
         builder.Services.AddSingleton<IXrayActivity>(services => services.GetRequiredService<NativeXrayRuntime>());
         builder.Services.AddHostedService(services => services.GetRequiredService<NativeXrayRuntime>());
         builder.Services.AddSingleton<NativeXrayInbounds>();

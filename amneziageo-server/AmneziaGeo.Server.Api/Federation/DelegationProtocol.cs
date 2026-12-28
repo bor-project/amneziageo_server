@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using AmneziaGeo.Server.Api.Traffic;
 
 namespace AmneziaGeo.Server.Api.Federation;
 
@@ -9,7 +10,11 @@ internal sealed record DelegationRequest(
     long Generation = 0,
     string? Protocol = null,
     string? InterfaceId = null,
-    Guid? Grant = null);
+    Guid? Grant = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TrafficPull? Traffic { get; init; }
+}
 
 internal sealed record DelegatedInterface(
     Guid Grant,
@@ -25,6 +30,9 @@ internal sealed record DelegationReply(
     string? Name = null,
     string? Body = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TrafficReport? Traffic { get; init; }
+
     public override string ToString() => Status;
 }
 
