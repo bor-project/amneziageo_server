@@ -26,6 +26,8 @@ public sealed class PersonalDeviceEntity
     public Guid Id { get; set; }
     public Guid OwnerId { get; set; }
     public required string HardwareHash { get; set; }
+    public string? InstallationHash { get; set; }
+    public bool Revoked { get; set; }
     public DateTime? LastSeenUtc { get; set; }
     public required string Name { get; set; }
     public bool Allowed { get; set; }
@@ -65,5 +67,6 @@ public sealed class PersonalProfileEntity
     public AssignmentAction PendingAction { get; set; }
     public bool Allowed { get; set; }
     public bool Provisioned { get; set; }
+    public bool Retiring { get; set; }
     public string? BindingId { get; set; }
 }

@@ -68,7 +68,8 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
 
     public async Task<IReadOnlyList<XrayClientSummary>> ListClientsAsync(CancellationToken ct)
     {
-        return await _db.XrayClients.AsNoTracking().OrderBy(one => one.Name).ThenBy(one => one.Id)
+        return await _db.XrayClients.AsNoTracking().Where(one => one.PersonalDeviceId == null)
+            .OrderBy(one => one.Name).ThenBy(one => one.Id)
             .Select(one => new XrayClientSummary(one.Id, one.Name)).ToListAsync(ct).ConfigureAwait(false);
     }
 
@@ -83,7 +84,8 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         var binding = await _db.XrayInterfaces.AsNoTracking().SingleOrDefaultAsync(one => one.Id == interfaceId, ct)
             .ConfigureAwait(false) ?? throw new XrayFailure("xray-inbound-missing");
         var rows = await _db.XrayConfigurations.AsNoTracking().Include(one => one.Client)
-            .Where(one => one.InterfaceId == interfaceId).OrderBy(one => one.Client.Name).ThenBy(one => one.Id)
+            .Where(one => one.InterfaceId == interfaceId && one.Client.PersonalDeviceId == null)
+            .OrderBy(one => one.Client.Name).ThenBy(one => one.Id)
             .ToListAsync(ct).ConfigureAwait(false);
         var current = await _interfaces.IsCurrentAsync(binding.PanelId, ct).ConfigureAwait(false);
         IReadOnlyList<XraySubscriptionMember> links = [];
@@ -98,7 +100,8 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
 
     public async Task<XrayClientView> ReadClientAsync(Guid id, CancellationToken ct)
     {
-        var client = await _db.XrayClients.AsNoTracking().SingleOrDefaultAsync(one => one.Id == id, ct).ConfigureAwait(false)
+        var client = await _db.XrayClients.AsNoTracking()
+            .SingleOrDefaultAsync(one => one.Id == id && one.PersonalDeviceId == null, ct).ConfigureAwait(false)
             ?? throw new XrayFailure("xray-client-missing");
         var configurations = await ClientConfigurationsAsync(id, ct).ConfigureAwait(false);
         var bindings = await BindingsAsync(configurations, ct).ConfigureAwait(false);
@@ -182,13 +185,35 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             .Where(group => group.Count() == 1).Select(group => group.Single())];
     }
 
-    public async Task<bool> CreateAsync(Guid interfaceId, XrayConfigurationRequest request, CancellationToken ct)
+    public Task<bool> CreateAsync(Guid interfaceId, XrayConfigurationRequest request, CancellationToken ct) =>
+        CreateCoreAsync(interfaceId, request, null, ct);
+
+    internal async Task EnsurePersonalAsync(
+        Guid interfaceId,
+        Guid bindingId,
+        Guid deviceId,
+        string name,
+        CancellationToken ct)
+    {
+        RequireNative(deviceId);
+        var request = new XrayConfigurationRequest(bindingId, name, string.Empty);
+        if (!await CreateCoreAsync(interfaceId, request, deviceId, ct).ConfigureAwait(false))
+        {
+            throw new XrayFailure("xray-not-confirmed");
+        }
+    }
+
+    private async Task<bool> CreateCoreAsync(
+        Guid interfaceId,
+        XrayConfigurationRequest request,
+        Guid? deviceId,
+        CancellationToken ct)
     {
         var name = request.Name?.Trim() ?? string.Empty;
         var id = request.Id;
         var owner = request.ClientId ?? id;
-        var creatingClient = request.ClientId is null;
-        if (id == Guid.Empty || owner == Guid.Empty || creatingClient && !ValidName(name))
+        var mayCreate = request.ClientId is null;
+        if (id == Guid.Empty || owner == Guid.Empty || mayCreate && !ValidName(name))
         {
             throw new XrayFailure("xray-client-request");
         }
@@ -199,11 +224,20 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             var binding = await ManagedInterfaceAsync(interfaceId, ct).ConfigureAwait(false);
             var inventory = await _interfaces.ReadInterfacesAsync(false, ct).ConfigureAwait(false);
             var row = EnsureCurrent(binding, inventory);
-            var account = await _db.XrayClients.FindAsync([owner], ct).ConfigureAwait(false);
+            if (deviceId.HasValue && !row.Inbound.Enabled)
+            {
+                throw new XrayFailure("xray-routing-core");
+            }
+            var account = deviceId.HasValue
+                ? await _db.XrayClients.SingleOrDefaultAsync(one => one.PanelId == binding.PanelId
+                    && one.PersonalDeviceId == deviceId, ct).ConfigureAwait(false)
+                : await _db.XrayClients.FindAsync([owner], ct).ConfigureAwait(false);
             var newAccount = account is null;
+            var creatingClient = mayCreate && (!deviceId.HasValue || newAccount);
             if (account is not null)
             {
-                if (account.PanelId != binding.PanelId || creatingClient && (account.Name != name
+                if (account.PersonalDeviceId != deviceId || account.PanelId != binding.PanelId
+                    || creatingClient && (account.Name != name
                     || request.SubscriptionId is not null && request.SubscriptionId != account.SubscriptionId))
                 {
                     throw new XrayFailure("xray-identity-conflict");
@@ -223,22 +257,31 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
                 {
                     throw new XrayFailure("xray-client-missing");
                 }
+                if (deviceId.HasValue && await _db.XrayClients.AnyAsync(one => one.Id == id, ct).ConfigureAwait(false))
+                {
+                    throw new XrayFailure("xray-identity-conflict");
+                }
 
                 var secret = Guid.NewGuid();
                 var email = "ag-" + id.ToString("N");
                 var subscription = SubscriptionId(request.SubscriptionId, create: true);
                 account = Account(id, binding.PanelId, email, name, subscription, secret);
+                account.PersonalDeviceId = deviceId;
             }
 
             if (_clients is IXrayClientCommitter local)
             {
                 var existing = await FindBindingAsync(account, interfaceId, id, ct).ConfigureAwait(false);
+                if (deviceId.HasValue && existing is not null && existing.Id != id)
+                {
+                    throw new XrayFailure("xray-identity-conflict");
+                }
                 var entry = existing ?? new XrayConfigurationEntity
                 {
                     Id = id, ClientId = account.Id, Client = account, InterfaceId = interfaceId
                 };
                 var command = ClientOperation(entry, binding, row.Inbound.Id, attachExisting: !creatingClient);
-                if (entry.Ready)
+                if (entry.Ready && (!deviceId.HasValue || inventory.CoreState == "running"))
                 {
                     var member = XrayClientState.Member(row, account.ProviderEmail);
                     if (HasCredential(member, command.Credential))
@@ -316,8 +359,13 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             return [];
         }
 
+        var personal = await _db.XrayClients.AsNoTracking()
+            .Where(one => one.PanelId == binding.PanelId && one.PersonalDeviceId != null)
+            .Select(one => one.ProviderEmail).ToListAsync(ct).ConfigureAwait(false);
+        var managed = personal.ToHashSet(StringComparer.OrdinalIgnoreCase);
         return [.. entries.EnumerateArray().Where(member => ReadVlessId(member) != Guid.Empty)
             .Select(member => XrayJson.String(member, "email")).Where(ValidProviderEmail)
+            .Where(email => !managed.Contains(email))
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
     }
 
@@ -353,7 +401,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
                 account = Account(id, binding.PanelId, actualEmail, name, subscription, secret);
                 _db.XrayClients.Add(account);
             }
-            else if (ReadCredential(account) != secret)
+            else if (account.PersonalDeviceId.HasValue || ReadCredential(account) != secret)
             {
                 throw new XrayFailure("xray-identity-conflict");
             }
@@ -390,7 +438,8 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         await _writes.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var client = await _db.XrayClients.FindAsync([id], ct).ConfigureAwait(false) ?? throw new XrayFailure("xray-client-missing");
+            var client = await _db.XrayClients.SingleOrDefaultAsync(one => one.Id == id
+                && one.PersonalDeviceId == null, ct).ConfigureAwait(false) ?? throw new XrayFailure("xray-client-missing");
             await CheckClientAsync(client, ct).ConfigureAwait(false);
             var configurations = await ClientConfigurationsAsync(id, ct).ConfigureAwait(false);
             var bindings = await BindingsAsync(configurations, ct).ConfigureAwait(false);
@@ -407,7 +456,32 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         }
     }
 
-    public async Task RemoveAsync(Guid id, CancellationToken ct)
+    public Task RemoveAsync(Guid id, CancellationToken ct) =>
+        RemoveCoreAsync(id, null, null, ct);
+
+    internal Task RemovePersonalAsync(
+        Guid interfaceId,
+        Guid bindingId,
+        Guid deviceId,
+        CancellationToken ct)
+    {
+        RequireNative(deviceId);
+        return RemoveCoreAsync(bindingId, interfaceId, deviceId, ct);
+    }
+
+    private void RequireNative(Guid deviceId)
+    {
+        if (deviceId == Guid.Empty || !_interfaces.OwnsInbounds || _clients is not IXrayClientCommitter)
+        {
+            throw new XrayFailure("xray-read-only");
+        }
+    }
+
+    private async Task RemoveCoreAsync(
+        Guid id,
+        Guid? interfaceId,
+        Guid? deviceId,
+        CancellationToken ct)
     {
         await _writes.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -416,29 +490,56 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
                 .SingleOrDefaultAsync(one => one.Id == id, ct).ConfigureAwait(false);
             if (configuration is null)
             {
+                if (deviceId.HasValue && await _db.XrayConfigurations.AnyAsync(one =>
+                    one.Client.PersonalDeviceId == deviceId && one.InterfaceId == interfaceId, ct).ConfigureAwait(false))
+                {
+                    throw new XrayFailure("xray-identity-conflict");
+                }
                 return;
             }
 
+            if (configuration.Client.PersonalDeviceId != deviceId
+                || interfaceId.HasValue && configuration.InterfaceId != interfaceId)
+            {
+                throw new XrayFailure("xray-identity-conflict");
+            }
             var binding = await _db.XrayInterfaces.FindAsync([configuration.InterfaceId], ct).ConfigureAwait(false);
             if (binding is null || binding.PanelId != configuration.Client.PanelId)
             {
                 throw new XrayFailure("xray-identity-conflict");
             }
-            if (await _interfaces.IsCurrentAsync(binding.PanelId, ct).ConfigureAwait(false))
+            var current = await _interfaces.IsCurrentAsync(binding.PanelId, ct).ConfigureAwait(false);
+            if (deviceId.HasValue && !current)
+            {
+                throw new XrayFailure("xray-panel-changed");
+            }
+            if (current)
             {
                 RequireManaged(binding);
                 var operation = ClientOperation(configuration, binding, binding.InboundId!.Value, attachExisting: false);
                 if (_clients is IXrayClientCommitter local)
                 {
+                    var last = deviceId.HasValue && !await _db.XrayConfigurations.AnyAsync(one =>
+                        one.ClientId == configuration.ClientId && one.Id != id, ct).ConfigureAwait(false);
+                    operation = operation with { RemoveAccount = last };
                     var removed = await local.CommitBindingAsync(operation, false, Stage, ct).ConfigureAwait(false);
                     EnsureRecorded(removed);
                     _db.Entry(configuration).State = EntityState.Detached;
+                    if (last)
+                    {
+                        _db.Entry(configuration.Client).State = EntityState.Detached;
+                    }
                     return;
 
                     void Stage(AppDbContext db)
                     {
                         var copy = (XrayConfigurationEntity)_db.Entry(configuration).CurrentValues.ToObject();
                         db.XrayConfigurations.Remove(copy);
+                        if (last)
+                        {
+                            var account = (XrayClientEntity)_db.Entry(configuration.Client).CurrentValues.ToObject();
+                            db.XrayClients.Remove(account);
+                        }
                     }
                 }
                 var result = await _clients.DetachVlessClientAsync(operation, ct).ConfigureAwait(false);
@@ -460,7 +561,8 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         {
             var owner = isClientId ? id : await _db.XrayConfigurations.Where(one => one.Id == id && one.Ready)
                 .Select(one => one.ClientId).SingleOrDefaultAsync(ct).ConfigureAwait(false);
-            var account = await _db.XrayClients.FindAsync([owner], ct).ConfigureAwait(false)
+            var account = await _db.XrayClients.SingleOrDefaultAsync(one => one.Id == owner
+                && one.PersonalDeviceId == null, ct).ConfigureAwait(false)
                 ?? throw new XrayFailure("xray-client-missing");
             await CheckClientAsync(account, ct).ConfigureAwait(false);
             account.SubscriptionId = SubscriptionId(request.SubscriptionId, create: false);
@@ -479,8 +581,12 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         XraySubscriptionQuery? query,
         CancellationToken ct)
     {
+        if (string.IsNullOrEmpty(id))
+        {
+            return null;
+        }
         var rows = await _db.XrayConfigurations.AsNoTracking().Include(one => one.Client)
-            .Where(one => one.Ready && one.Client.SubscriptionId == id)
+            .Where(one => one.Ready && one.Client.SubscriptionId == id && one.Client.PersonalDeviceId == null)
             .OrderBy(one => one.Client.Name).ThenBy(one => one.Id).ToListAsync(ct).ConfigureAwait(false);
         if (rows.Count == 0)
         {

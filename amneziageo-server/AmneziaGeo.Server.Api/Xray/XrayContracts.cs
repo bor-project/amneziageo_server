@@ -54,7 +54,10 @@ internal sealed record XrayHostOptions(
 internal sealed record XrayClient(string Email, bool Enabled);
 internal sealed record XrayClientCreate(
     Guid OperationId, int InboundId, string InboundTag, Guid Credential, string? PanelId = null,
-    string? ProviderEmail = null, bool AttachExisting = false);
+    string? ProviderEmail = null, bool AttachExisting = false)
+{
+    internal bool RemoveAccount { get; init; }
+}
 internal sealed record XrayClientIdentity(string PanelId, string Email, Guid Credential);
 internal sealed record XrayClientPolicy(
     bool Enabled,

@@ -223,6 +223,9 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
 
         builder.Entity<XrayClientEntity>(entity =>
         {
+            entity.HasOne<PersonalDeviceEntity>().WithMany()
+                .HasForeignKey(one => one.PersonalDeviceId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(one => new { one.PanelId, one.PersonalDeviceId }).IsUnique();
             entity.Property(one => one.PanelId).HasMaxLength(128);
             entity.Property(one => one.ProviderEmail).HasMaxLength(256).UseCollation("NOCASE");
             entity.Property(one => one.Name).HasMaxLength(64);

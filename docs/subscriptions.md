@@ -4,6 +4,9 @@ A subscription is an address a client application reads its configurations from 
 Clients sharing a subscription ID form one set. A person with several devices can refresh all of them
 from the same address.
 
+The [personal device access model](personal-device-access.md) covers separately approved
+installations and their local AWG and Xray memberships.
+
 ## Rights
 
 | Route | Right |

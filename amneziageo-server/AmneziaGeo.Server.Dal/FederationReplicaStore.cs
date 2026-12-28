@@ -32,8 +32,9 @@ public sealed partial class FederationStore
             return [];
         }
 
+        var candidates = ReplicaCandidates(_db);
         var grants = await ReplicaGrants(peerId, linkId).AsNoTracking()
-            .Join(_db.Clients, grant => grant.ClientId, client => client.Id,
+            .Join(candidates, grant => grant.ClientId, client => client.Id,
                 (grant, client) => new { Grant = grant, client.SubscriptionId })
             .Join(Link(peerId, linkId), item => item.Grant.PeerId, peer => peer.Id,
                 (item, peer) => new { item.Grant, item.SubscriptionId, peer.RolesJson, peer.PolicyJson })
@@ -81,7 +82,7 @@ public sealed partial class FederationStore
             return null;
         }
 
-        var sources = await _db.Clients.AsNoTracking()
+        var sources = await ReplicaCandidates(_db)
             .Where(client => clientIds.Contains(client.Id) && client.SubscriptionId != "")
             .Select(client => new { client.Id, client.SubscriptionId })
             .OrderBy(client => client.Id)

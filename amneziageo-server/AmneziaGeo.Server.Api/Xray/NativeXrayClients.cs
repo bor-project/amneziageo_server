@@ -197,7 +197,15 @@ internal sealed class NativeXrayClients : IXrayClients, IXrayClientPolicyWriter,
         }
         else if (!attach)
         {
+            if (request.RemoveAccount && client.InboundIds.Any(id => id != inbound.Id))
+            {
+                return Conflict();
+            }
             client.InboundIds.Remove(inbound.Id);
+            if (request.RemoveAccount)
+            {
+                state.Clients.Remove(client);
+            }
         }
         else if (!client.InboundIds.Contains(inbound.Id))
         {

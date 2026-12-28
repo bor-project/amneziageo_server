@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using System.Net;
 using System.Runtime.CompilerServices;
 using AmneziaGeo.Server.Awg.Client;
@@ -147,6 +148,44 @@ public sealed class ClientStore
     public Task<bool> SubscriptionHasKeyAsync(string id, string publicKey, CancellationToken ct) =>
         string.IsNullOrEmpty(id) ? Task.FromResult(false)
             : _db.Clients.AnyAsync(client => client.SubscriptionId == id && client.PublicKey == publicKey, ct);
+
+    public async Task<IReadOnlyList<TunnelClient>> ListIndependentAsync(long? configId, CancellationToken ct)
+    {
+        var query = PersonalAwgBindings.Independent(_db).AsNoTracking();
+        if (configId is { } id)
+        {
+            query = query.Where(client => client.ConfigId == id);
+        }
+
+        var found = await query.OrderBy(client => client.ConfigId).ThenBy(client => client.Name)
+            .ToListAsync(ct).ConfigureAwait(false);
+        return [.. found.Select(Read)];
+    }
+
+    public async Task<TunnelClient?> FindIndependentAsync(long id, CancellationToken ct)
+    {
+        var found = await PersonalAwgBindings.Independent(_db).AsNoTracking()
+            .SingleOrDefaultAsync(client => client.Id == id, ct).ConfigureAwait(false);
+        return found is null ? null : Read(found);
+    }
+
+    /// <summary>
+    /// Проверяет принадлежность участников персональным подпискам.
+    /// </summary>
+    public async Task<bool> ContainsPersonalAsync(IReadOnlyList<long> ids, CancellationToken ct)
+    {
+        var members = PersonalAwgBindings.Members(_db);
+        foreach (var group in ids.Chunk(128))
+        {
+            var bindings = group.Select(id => id.ToString(CultureInfo.InvariantCulture)).ToArray();
+            if (await members.AnyAsync(binding => bindings.Contains(binding), ct).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Reads selected clients for a federation export.

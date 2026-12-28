@@ -35,7 +35,7 @@ public static partial class ClientEndpoints
             return Refuse(StatusCodes.Status400BadRequest, "bad-statistics-period", "the traffic history period is 7, 30 or 90 days");
         }
 
-        var client = await clients.FindAsync(id, ct).ConfigureAwait(false);
+        var client = await clients.FindIndependentAsync(id, ct).ConfigureAwait(false);
         if (client is null)
         {
             return Refuse(StatusCodes.Status404NotFound, "unknown-client", $"there is no client under the number {id}");
@@ -102,7 +102,7 @@ public static partial class ClientEndpoints
         {
             return Refuse(StatusCodes.Status400BadRequest, "bad-statistics-period", "the statistics period is positive and no longer than 90 days");
         }
-        var client = await clients.FindAsync(id, ct).ConfigureAwait(false);
+        var client = await clients.FindIndependentAsync(id, ct).ConfigureAwait(false);
         if (client is null)
         {
             return Refuse(StatusCodes.Status404NotFound, "unknown-client", $"there is no client under the number {id}");

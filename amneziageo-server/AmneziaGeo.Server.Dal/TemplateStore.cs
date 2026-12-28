@@ -106,7 +106,7 @@ public sealed partial class TemplateStore
     /// </summary>
     public async Task<IReadOnlyDictionary<long, IReadOnlyList<long>>> MembersAsync(CancellationToken ct)
     {
-        var found = await _db.Clients.AsNoTracking()
+        var found = await PersonalAwgBindings.Independent(_db).AsNoTracking()
             .Where(client => client.TemplateId != null)
             .OrderBy(client => client.Id)
             .Select(client => new { client.Id, client.TemplateId })
@@ -121,7 +121,7 @@ public sealed partial class TemplateStore
     /// Returns the clients that take no template, by number.
     /// </summary>
     public async Task<IReadOnlyList<long>> PlainAsync(CancellationToken ct) =>
-        await _db.Clients.AsNoTracking()
+        await PersonalAwgBindings.Independent(_db).AsNoTracking()
             .Where(client => client.TemplateId == null)
             .OrderBy(client => client.Id)
             .Select(client => client.Id)
@@ -161,7 +161,7 @@ public sealed partial class TemplateStore
             return refusal;
         }
 
-        if (await StrangerAsync(clients, ct).ConfigureAwait(false) is { } stranger)
+        if (await CheckMembersAsync(clients, ct).ConfigureAwait(false) is { } stranger)
         {
             return stranger;
         }
@@ -212,7 +212,7 @@ public sealed partial class TemplateStore
             return refusal;
         }
 
-        if (await StrangerAsync(clients, ct).ConfigureAwait(false) is { } stranger)
+        if (await CheckMembersAsync(clients, ct).ConfigureAwait(false) is { } stranger)
         {
             return stranger;
         }
@@ -259,13 +259,13 @@ public sealed partial class TemplateStore
     {
         ArgumentNullException.ThrowIfNull(clients);
 
-        if (await StrangerAsync(clients, ct).ConfigureAwait(false) is { } stranger)
+        if (await CheckMembersAsync(clients, ct).ConfigureAwait(false) is { } stranger)
         {
             return stranger;
         }
 
         var wanted = clients.Distinct().ToArray();
-        var kept = await _db.Clients.AsNoTracking()
+        var kept = await PersonalAwgBindings.Independent(_db).AsNoTracking()
             .Where(client => client.TemplateId == null && !wanted.Contains(client.Id))
             .OrderBy(client => client.Id)
             .Select(client => client.Name)
@@ -280,7 +280,7 @@ public sealed partial class TemplateStore
         }
 
         var now = _time.GetUtcNow();
-        var moved = await _db.Clients
+        var moved = await PersonalAwgBindings.Independent(_db)
             .Where(client => client.TemplateId != null && wanted.Contains(client.Id))
             .ToListAsync(ct)
             .ConfigureAwait(false);
@@ -376,8 +376,9 @@ public sealed partial class TemplateStore
         return named.Where(id => !held.Contains(id)).Select(id => (long?)id).FirstOrDefault();
     }
 
-    // Returns the refusal of a list that names a client the panel does not hold, or null when it holds them all.
-    private async Task<TemplateResult?> StrangerAsync(IReadOnlyCollection<long>? clients, CancellationToken ct)
+    private async Task<TemplateResult?> CheckMembersAsync(
+        IReadOnlyCollection<long>? clients,
+        CancellationToken ct)
     {
         if (clients is null || clients.Count == 0)
         {
@@ -385,6 +386,15 @@ public sealed partial class TemplateStore
         }
 
         var wanted = clients.Distinct().ToArray();
+        var bindings = PersonalAwgBindings.Members(_db);
+        var personal = from member in _db.Clients
+                       join binding in bindings on member.Id.ToString() equals binding
+                       select member;
+        if (await personal.AnyAsync(member => wanted.Contains(member.Id), ct).ConfigureAwait(false))
+        {
+            return TemplateResult.No(TemplateOutcome.Invalid, "personal-client", "Change the template through the personal subscription.");
+        }
+
         var held = await _db.Clients.AsNoTracking()
             .Where(client => wanted.Contains(client.Id))
             .Select(client => client.Id)
@@ -406,7 +416,7 @@ public sealed partial class TemplateStore
         }
 
         var wanted = clients.Distinct().ToArray();
-        var touched = await _db.Clients
+        var touched = await PersonalAwgBindings.Independent(_db)
             .Where(client => client.TemplateId == id || wanted.Contains(client.Id))
             .ToListAsync(ct)
             .ConfigureAwait(false);

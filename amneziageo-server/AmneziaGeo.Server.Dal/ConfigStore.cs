@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Crypto;
@@ -18,6 +19,7 @@ public enum ConfigOutcome
     PortTaken = 4,
     SubnetOverlap = 6,
     AddressTaken = 7,
+    InUse = 8,
 }
 
 /// <summary>
@@ -562,6 +564,13 @@ public sealed class ConfigStore
         if (entity is null)
         {
             return Missing(id);
+        }
+
+        var target = id.ToString(CultureInfo.InvariantCulture);
+        var profiles = PersonalAwgBindings.Local(_db);
+        if (await profiles.AnyAsync(p => p.InterfaceId == target && (p.Allowed || p.BindingId != null), ct).ConfigureAwait(false))
+        {
+            return ConfigResult.No(ConfigOutcome.InUse, "personal-interface", "Remove the interface from personal subscriptions first.");
         }
 
         var gone = Read(entity);

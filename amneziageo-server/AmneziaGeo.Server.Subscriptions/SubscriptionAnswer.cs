@@ -484,12 +484,16 @@ public static class SubscriptionAnswer
     {
         ArgumentNullException.ThrowIfNull(request);
         var values = request.Headers[DeviceHeader];
-        var device = values.Count == 1 ? values[0]?.Trim() : null;
-        if (device is not { Length: > 0 and <= MaxDevice } || device.Contains(',') || device.Any(char.IsControl))
-        {
-            device = null;
-        }
+        var device = values.Count == 1 ? NormalizeDevice(values[0]) : null;
         return new XraySubscriptionQuery(device, memberId);
+    }
+
+    public static string? NormalizeDevice(string? value)
+    {
+        var device = value?.Trim();
+        return device is { Length: > 0 and <= MaxDevice } && !device.Contains(',') && !device.Any(char.IsControl)
+            ? device
+            : null;
     }
 
     private static async Task WriteXrayConfigAsync(
