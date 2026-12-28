@@ -119,6 +119,24 @@ internal sealed class PersonalOwnerRegistry
         return query.SingleOrDefaultAsync(ct);
     }
 
+    internal async Task<string?> ReadTokenAsync(
+        Guid ownerId,
+        Guid subscriptionId,
+        CancellationToken ct)
+    {
+        var stored = await _db.PersonalSubscriptions.AsNoTracking()
+            .Where(s => s.OwnerId == ownerId && s.Id == subscriptionId && s.Published)
+            .Select(s => s.ProtectedToken).SingleOrDefaultAsync(ct).ConfigureAwait(false);
+        if (stored is null)
+        {
+            return null;
+        }
+
+        var purpose = subscriptionId.ToString("D");
+        var protector = _protector.CreateProtector(purpose);
+        return protector.Unprotect(stored);
+    }
+
     private PersonalSubscriptionEntity Issue(Guid ownerId, bool published)
     {
         var subscriptionId = Guid.NewGuid();

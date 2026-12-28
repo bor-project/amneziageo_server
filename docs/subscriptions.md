@@ -6,6 +6,8 @@ from the same address.
 
 The [personal device access model](personal-device-access.md) covers separately approved
 installations and their local AWG and Xray memberships.
+The [personal mixed v2 contract](personal-subscriptions.md) describes the signed index,
+per-device files, withdrawals, mirrors and applied-version reports.
 
 ## Rights
 
@@ -15,6 +17,7 @@ installations and their local AWG and Xray memberships.
 | `PUT /api/subscription` | `access:write` |
 | `POST /api/subscription/open` | `access:write` |
 | `GET /<path>/<subscription>` | none, the name of the subscription is the secret |
+| `GET`, `HEAD`, `POST` under `/<path>/personal/<subscription-id>` | [Personal device credentials and HTTPS](personal-subscriptions.md#invitation-and-request) |
 | `POST`, `DELETE /<path>/<subscription>/hold` | none, the device names itself in `X-Hwid`, see [devices.md](devices.md) |
 | `GET /<path>/<subscription>/<number>` | none, the subscription ID grants access to one AmneziaWG configuration, see [services.md](services.md) |
 | `GET /<path>/<subscription>/xray-<UUID>` | the subscription ID and any required device header grant access to one Xray binding, see [subscription formats](#subscription-formats) |

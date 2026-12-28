@@ -1690,8 +1690,16 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<Guid>("OwnerId")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("PublishedHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
                     b.Property<long>("PublishedRevision")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("PublishedSignature")
+                        .HasMaxLength(86)
+                        .HasColumnType("TEXT");
 
                     b.Property<bool>("Revoked")
                         .HasColumnType("INTEGER");

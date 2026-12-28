@@ -1,8 +1,9 @@
 # Personal device access
 
 The server keeps one personal subscription per owner. The services below handle device admission
-and local membership. Publication of a personal feed, administration in the panel and remote
-provisioning have separate entry points planned. Existing [subscription URLs](subscriptions.md)
+and local membership. The [personal feed](personal-subscriptions.md) publishes a signed version
+for each device. Panel controls and remote provisioning are separate work items.
+Existing [subscription URLs](subscriptions.md)
 keep their previous format and permissions.
 
 ## Admission

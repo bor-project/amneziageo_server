@@ -145,6 +145,31 @@ public sealed class SubscriptionFeed : ISubscriptionSource, ISubscriptionSetSour
         return await BuildAsync(endpoints, members, host, keep, ct, linksOnly).ConfigureAwait(false);
     }
 
+    internal async Task<ClientSheet?> PersonalAsync(
+        long endpointId,
+        long memberId,
+        string host,
+        CancellationToken ct)
+    {
+        var member = await _clients.FindAsync(memberId, ct).ConfigureAwait(false);
+        if (member is null || member.ConfigId != endpointId || member.SubscriptionId.Length != 0
+            || member.Address.Count == 0 || _ledger.IsSpent(member))
+        {
+            return null;
+        }
+
+        var endpoint = await _configs.FindAsync(endpointId, ct).ConfigureAwait(false);
+        if (endpoint is null || !FederationReplicaFeeds.Eligible(member, endpoint, "amnezia"))
+        {
+            return null;
+        }
+
+        var endpoints = new[] { endpoint };
+        var members = new[] { member };
+        var feed = await BuildAsync(endpoints, members, host, keep: false, ct).ConfigureAwait(false);
+        return _ledger.IsSpent(member) ? null : feed.Sheets.SingleOrDefault();
+    }
+
     internal Task<ClientFeed> ReplicaAsync(
         ServerConfig endpoint,
         TunnelClient member,

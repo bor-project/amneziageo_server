@@ -34,7 +34,7 @@ public sealed record BusyBody(string Error, string Message, long Since);
 /// <summary>
 /// Answers the clients that read a subscription and names where they read it.
 /// </summary>
-public static class SubscriptionAnswer
+public static partial class SubscriptionAnswer
 {
     /// <summary>
     /// The header a device names itself in.
@@ -137,6 +137,12 @@ public static class SubscriptionAnswer
         if (!settings.IsEnabled)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        if (PersonalPath(context.Request.Path, settings) is { } personal)
+        {
+            await WritePersonalAsync(context, settings, scopes, personal).ConfigureAwait(false);
             return;
         }
 

@@ -1,4 +1,6 @@
 using AmneziaGeo.Server.Api.Federation;
+using AmneziaGeo.Server.Api.Xray;
+using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Subscriptions;
 using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Core.Panel;
@@ -10,6 +12,15 @@ namespace AmneziaGeo.Server.Api.Subscriptions;
 /// </summary>
 public static class SubscriptionServices
 {
+    internal static void AddPersonalFeed(this IServiceCollection services)
+    {
+        services.AddKeyedScoped<IPersonalFileSource, PersonalAwgFileSource>(AccessProtocol.Awg);
+        services.AddKeyedScoped<IPersonalFileSource, PersonalXrayFileSource>(AccessProtocol.Xray);
+        services.AddScoped<PersonalPublication>();
+        services.AddScoped<PersonalSubscriptionLinks>();
+        services.AddScoped<IPersonalSubscriptionSource, PersonalSubscriptionFeed>();
+    }
+
     /// <summary>
     /// Registers the server, the feed, the page and the holds of the subscriptions.
     /// </summary>
@@ -48,12 +59,13 @@ public static class SubscriptionServices
         {
             var settings = state.Current;
             var path = context.Request.Path;
+            var personal = SubscriptionAnswer.IsPersonal(path, settings);
             if (settings.IsEnabled
                 && (settings.Separate && settings.Port == panel.Port
-                    || !settings.Separate && SubscriptionAnswer.UsesPanelFormat(context, settings))
-                && (SubscriptionAnswer.Asked(path, settings)
+                    || !settings.Separate && (personal || SubscriptionAnswer.UsesPanelFormat(context, settings)))
+                && (personal || (SubscriptionAnswer.Asked(path, settings)
                     ?? SubscriptionAnswer.AskedHold(path, settings)
-                    ?? SubscriptionAnswer.AskedConfig(path, settings)?.Subscription) is not null)
+                    ?? SubscriptionAnswer.AskedConfig(path, settings)?.Subscription) is not null))
             {
                 if (certificates.OnRequest(context).IsGood)
                 {

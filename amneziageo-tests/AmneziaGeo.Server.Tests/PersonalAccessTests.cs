@@ -10,7 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace AmneziaGeo.Server.Tests;
 
-public sealed class PersonalAccessTests
+public sealed partial class PersonalAccessTests
 {
     [Fact]
     public async Task RepeatedEnrollmentUsesOneDeviceAndConcurrentApprovalsRespectLimit()
@@ -181,7 +181,7 @@ public sealed class PersonalAccessTests
         var fault = new InterruptedRevocation();
         using var bench = new Bench(configure: services =>
         {
-            Services(services);
+            FeedServices(services);
             services.AddKeyedScoped<IPersonalProvisioner>(AccessProtocol.Xray, (provider, _) =>
             {
                 var native = provider.GetRequiredService<PersonalXrayProvisioner>();
@@ -202,8 +202,9 @@ public sealed class PersonalAccessTests
         bench.Db.PersonalTemplateTargets.Add(extra);
         await bench.Db.SaveChangesAsync(ct).ConfigureAwait(false);
         var key = NewKey();
-        var phone = await RequestAsync(bench, owner.Token, "phone", key, ct).ConfigureAwait(false);
-        var device = phone.DeviceId!.Value;
+        var reader = new Reader(bench, owner.SubscriptionId, owner.Token, "phone", key);
+        var phone = await reader.IndexAsync(ct, true).ConfigureAwait(false);
+        var device = phone.Manifest.Device;
         var manager = bench.Services.GetRequiredService<PersonalAccessManager>();
         var ready = await manager.SetDeviceAsync(owner.Id, device, true, ct).ConfigureAwait(false);
         Assert.Equal(0, ready.PendingLocal);
@@ -219,6 +220,13 @@ public sealed class PersonalAccessTests
         Assert.Equal(AdmissionStatus.Revoked, access.Status);
         var restored = await manager.SetDeviceAsync(owner.Id, device, true, ct).ConfigureAwait(false);
         Assert.Equal(2, restored.PendingLocal);
+        var heldIndex = await reader.IndexAsync(ct).ConfigureAwait(false);
+        var old = Assert.Single(heldIndex.Manifest.Revoked);
+        var next = heldIndex.Manifest.Items.Single(item => item.Id == old.Id);
+        Assert.Equal("pending", next.State);
+        Assert.True(next.Generation > old.Generation);
+        var confirmation = await reader.ConfirmAsync(heldIndex, ct).ConfigureAwait(false);
+        Assert.Equal(409, confirmation.Status);
         var xray = bench.Db.PersonalProfiles.AsNoTracking().Where(p => p.Protocol == AccessProtocol.Xray);
         var granted = await xray.AnyAsync(p => p.Provisioned, ct).ConfigureAwait(false);
         Assert.False(granted);
@@ -238,6 +246,10 @@ public sealed class PersonalAccessTests
         Assert.All(bindings, b => Assert.Equal(issued.Id, b.ClientId));
         var delivered = await xray.CountAsync(p => p.Provisioned && !p.Retiring, ct).ConfigureAwait(false);
         Assert.Equal(2, delivered);
+        var complete = await reader.IndexAsync(ct).ConfigureAwait(false);
+        Assert.Empty(complete.Manifest.Revoked);
+        Assert.Contains(complete.Manifest.Items, item => item.Id == old.Id
+            && item.Generation == next.Generation && item.State == "ready");
     }
 
     [Fact]
@@ -366,7 +378,7 @@ public sealed class PersonalAccessTests
     {
         var federation = bench.Services.GetRequiredService<FederationStore>();
         var local = await federation.GetIdentityAsync(ct).ConfigureAwait(false);
-        var draft = ConfigDefaults.Fresh("awg1");
+        var draft = ConfigDefaults.Fresh("awg1") with { Host = "vpn.example.test" };
         var config = await bench.Configs.AddAsync(draft, ct).ConfigureAwait(false);
         Assert.True(config.IsOk, config.Message);
         var network = bench.Services.GetRequiredService<Ledger>();

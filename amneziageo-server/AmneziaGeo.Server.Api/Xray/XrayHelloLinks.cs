@@ -59,15 +59,16 @@ internal static class XrayHelloLinks
         }
 
         var db = services.GetRequiredService<AppDbContext>();
-        var bindings = await db.XrayConfigurations.AsNoTracking().Where(row => ids.Contains(row.Id) && row.Ready)
-            .Select(row => new { row.Id, row.InterfaceId, row.Client.SubscriptionId, row.Client.Credential })
+        var bindings = await db.XrayConfigurations.AsNoTracking()
+            .Where(row => ids.Contains(row.Id) && row.Ready && row.Client.PersonalDeviceId == null)
+            .Select(row => new { row.Id, row.ClientId, row.InterfaceId, row.Client.SubscriptionId, row.Client.Credential })
             .ToDictionaryAsync(row => row.Id, ct).ConfigureAwait(false);
         var store = services.GetRequiredService<FederationStore>();
         var identity = await store.GetSigningIdentityAsync(ct).ConfigureAwait(false);
         var signingKey = FederationSignatures.PublicKey(identity);
         return [.. rows.Select(row =>
         {
-            if (!bindings.TryGetValue(row.Id, out var binding) || binding.InterfaceId != row.InterfaceId
+            if (!bindings.TryGetValue(row.Id, out var binding) || binding.ClientId != row.ClientId || binding.InterfaceId != row.InterfaceId
                 || binding.SubscriptionId != row.SubscriptionId)
             {
                 return row;

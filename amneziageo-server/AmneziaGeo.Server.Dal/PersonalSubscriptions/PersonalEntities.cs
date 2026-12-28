@@ -32,6 +32,8 @@ public sealed class PersonalDeviceEntity
     public required string Name { get; set; }
     public bool Allowed { get; set; }
     public long PublishedRevision { get; set; }
+    public string? PublishedHash { get; set; }
+    public string? PublishedSignature { get; set; }
     public long AppliedRevision { get; set; }
 }
 
