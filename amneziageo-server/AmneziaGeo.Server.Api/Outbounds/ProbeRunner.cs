@@ -37,7 +37,7 @@ public sealed class ProbeRunner
     {
         ArgumentNullException.ThrowIfNull(outbound);
 
-        if (_live.Begin(outbound) is not { } attempt || ProbeTarget.Parse(outbound.Probe) is not { } target)
+        if (_live.Begin(outbound) is not { } attempt || ProbeTarget.ForOutbound(outbound) is not { } target)
         {
             return false;
         }

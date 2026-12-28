@@ -138,7 +138,7 @@ public sealed record RouteWays(
         var answering = ready.Where(member => Paths[member.Name].IsAlive).ToArray();
         var choices = answering.Length > 0 ? answering : ready;
         var first = choices[0];
-        if (choices.Any(member => !ProbeTarget.Same(member.Probe, first.Probe)
+        if (choices.Any(member => !ProbeTarget.Same(member, first)
             || Paths[member.Name].Probe is not { Attempts: >= ProbeDefaults.MinAttempts }))
         {
             return first;
@@ -159,7 +159,7 @@ public sealed record RouteWays(
 
     public bool CanCompare(IReadOnlyList<OutboundConfig> live) =>
         live.Count >= 2 && live[0].Probe.Length > 0
-        && live.All(one => ProbeTarget.Same(one.Probe, live[0].Probe)
+        && live.All(one => ProbeTarget.Same(one, live[0])
             && Latencies.ContainsKey(one.Name));
 
     /// <summary>

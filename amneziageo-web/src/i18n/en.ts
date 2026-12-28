@@ -2286,6 +2286,8 @@ export const en = {
   "outbounds.keepalive": "Keepalive",
   "outbounds.closePrivate": "Close private networks",
   "outbounds.probe": "Reachability check",
+  "outbounds.tcpGreetingHelp": "Choose a service that sends a greeting first. For a web server, choose HTTP or HTTPS.",
+  "outbounds.tcpGreeting": "TCP (server greeting)",
   "outbounds.probeType": "Check method",
   "outbounds.probeTarget": "Check address",
   "outbounds.probeLatency": "{ms} ms",

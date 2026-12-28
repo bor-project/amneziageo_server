@@ -68,10 +68,10 @@ export function XrayOutboundForm({ held, peer }: { held?: Outbound; peer: string
         <div className="sm:col-span-2"><ListLine id="xray-outbound-dns" caption={t("routing.serverDns")} value={dns} onChange={setDns} /></div>
       </Part>
       <Part title={t("outbounds.probe")}>
-        <ProbeFields id="xray-outbound-probe" probe={target} every={every} onProbe={setTarget} onEvery={setEvery} disabled={busy} />
+        <ProbeFields xray id="xray-outbound-probe" probe={target} every={every} onProbe={setTarget} onEvery={setEvery} disabled={busy} />
         {detail && <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
           <ChannelState outbound={detail} t={t} language={language} />
-          <button type="button" className={secondary} disabled={busy || !detail.isEnabled}
+          <button type="button" className={secondary} disabled={busy || !detail.isEnabled || target !== detail.probe || link !== ""}
             onClick={() => probe.mutate(detail.id)}>{t("outbounds.probeNow")}</button>
         </div>}
         {probe.error && <div role="alert" className="text-sm text-alarm"><RequestProblem error={probe.error} /></div>}

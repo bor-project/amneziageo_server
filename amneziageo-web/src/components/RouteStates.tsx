@@ -1,4 +1,4 @@
-import { parseProbe } from "@/components/probeTarget"
+import { parseProbe, probeLabel } from "@/components/probeTarget"
 import type { Balancer, BalancerMember } from "@/api/balancers"
 import { useOutbounds } from "@/api/outbounds"
 import { connectionCaption, connectionRoot, connectionsOf } from "@/components/outboundConnections"
@@ -10,7 +10,7 @@ type ChannelStatus = { text: TextKey; tone: string; rank: number }
 export function ChannelState({ outbound, t, language }: { outbound: TunnelSummary; t: Text; language: string }) {
   const status = channelStatus(outbound)
   const latency = outbound.state?.probe?.latencyMilliseconds
-  const method = parseProbe(outbound.probe).type.toUpperCase()
+  const method = probeLabel(parseProbe(outbound.probe).type, outbound.kind === "xray", t)
   return (
     <span className={status.tone} title={channelTitle(outbound, status, t, language)}>
       {t(status.text)}{outbound.isEnabled && outbound.probe.trim() && <> · {method}{latency != null && <> · {t("outbounds.probeLatency", { ms: Math.round(latency) })}</>}</>}
@@ -81,9 +81,12 @@ function channelTitle(outbound: TunnelSummary, status: ChannelStatus, t: Text, l
 
   if (status.text === "outbounds.probeDegraded" || status.text === "outbounds.noProbe") {
     const probe = state?.probe
-    return probe?.attempts !== undefined && probe.missed !== undefined && probe.attempts > 0
+    const message = probe?.attempts !== undefined && probe.missed !== undefined && probe.attempts > 0
       ? t("outbounds.probeMissed", { missed: probe.missed, attempts: probe.attempts })
       : t("outbounds.checkConnection")
+    return outbound.kind === "xray" && parseProbe(outbound.probe).type === "tcp"
+      ? message + " " + t("outbounds.tcpGreetingHelp")
+      : message
   }
 
   if (status.text === "outbounds.unknown" && state?.hasLink && outbound.probe.trim() !== "") {
