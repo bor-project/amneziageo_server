@@ -1,3 +1,4 @@
+import { balanceLabels } from "@/components/balanceStrategy"
 import { ValidationMessage } from "@/components/FormValidation"
 import { useBalancers } from "@/api/balancers"
 import { useOutbounds } from "@/api/outbounds"
@@ -42,7 +43,7 @@ export function DnsPolicyView({ policy }: { policy: DnsPolicy }) {
   if (policy.state === "unavailable") { return <span className="text-alarm"><ValidationMessage>{t("routing.dnsUnavailable")}</ValidationMessage></span> }
 
   return <div className="flex flex-col gap-1 text-xs">
-    {policy.variant !== "single" && <span className="text-muted">{t("routing.dnsRandom")}</span>}
+    {policy.variant !== "single" && <span className="text-muted">{t(policy.variant === "random" ? "routing.dnsRandom" : balanceLabels[policy.variant])}</span>}
     {policy.options.map((one, index) => <div key={one.path || index} className="min-w-0 [overflow-wrap:anywhere]">
       {policy.options.length > 1 && <span className="text-muted">{one.path}: </span>}
       {one.servers.length > 0 ? one.servers.join(", ") : <span className="text-alarm"><ValidationMessage>{t("routing.dnsMissing")}</ValidationMessage></span>}

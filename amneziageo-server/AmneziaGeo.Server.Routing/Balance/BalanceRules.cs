@@ -1,3 +1,5 @@
+using AmneziaGeo.Server.Awg.Config;
+
 namespace AmneziaGeo.Server.Routing.Balance;
 
 /// <summary>
@@ -10,6 +12,8 @@ public static class BalanceRules
     /// </summary>
     public const int MaxNameLength = 32;
 
+    public const int MaxWeight = 100;
+
     /// <summary>
     /// Returns why the settings of a balancer are unusable, or null when they hold.
     /// </summary>
@@ -20,6 +24,7 @@ public static class BalanceRules
         return CheckName(balancer.Name)
             ?? CheckStrategy(balancer.Strategy)
             ?? CheckMembers(balancer.Members, settings ?? BalanceSettings.Default)
+            ?? CheckWeights(balancer)
             ?? (Route.RouteRules.CheckDns(balancer.Dns, new Dictionary<string, IReadOnlyList<string>>()) is { } dns ? new BalanceFault(dns.Code, dns.Message) : null);
     }
 
@@ -44,6 +49,35 @@ public static class BalanceRules
         BalanceStrategy.Known(strategy)
             ? null
             : new BalanceFault("bad-strategy", $"'{strategy}' is not a strategy a balancer takes");
+
+    private static BalanceFault? CheckWeights(Balancer balancer)
+    {
+        if (balancer.Weights.Count == 0)
+        {
+            return null;
+        }
+
+        if (balancer.Strategy != BalanceStrategy.Weighted)
+        {
+            return new BalanceFault("unexpected-weights", "only weighted balancing takes member weights");
+        }
+
+        var names = balancer.Members.ToHashSet(StringComparer.Ordinal);
+        foreach (var (member, weight) in balancer.Weights)
+        {
+            if (!names.Contains(member) || member.Any(InterfaceNames.Forbidden))
+            {
+                return new BalanceFault("bad-weight-member", "each weight must belong to a member");
+            }
+
+            if (weight is < 1 or > MaxWeight)
+            {
+                return new BalanceFault("bad-weight", $"member weights must be between 1 and {MaxWeight}");
+            }
+        }
+
+        return null;
+    }
 
     private static BalanceFault? CheckMembers(IReadOnlyList<string> members, BalanceSettings settings)
     {

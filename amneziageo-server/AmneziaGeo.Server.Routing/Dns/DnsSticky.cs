@@ -1,6 +1,5 @@
-using System.Buffers.Binary;
 using System.Net;
-using System.Numerics;
+using AmneziaGeo.Server.Routing.Names;
 using AmneziaGeo.Server.Routing.Balance;
 using AmneziaGeo.Server.Routing.Route;
 
@@ -24,9 +23,10 @@ public static class DnsSticky
             return DnsWay.Closed("no-live-member", $"the balancer '{balancer.Name}' has no live member");
         }
 
-        var hash = Hash(client.GetAddressBytes(), balancer.Seed);
-        var index = (int)(((ulong)hash * (uint)members.Length) >> 32);
-        var picked = members[index];
+        var exit = RouteExit.Distribute(balancer, members);
+        var address = client.GetAddressBytes();
+        var mark = exit.ForClient(address);
+        var picked = members.First(one => one.Mark == mark);
 
         return new DnsWay(picked.Mark, picked.Name, null);
     }
@@ -38,40 +38,6 @@ public static class DnsSticky
             throw new ArgumentException("the address contains neither four nor sixteen bytes", nameof(address));
         }
 
-        unchecked
-        {
-            var a = 0xdeadbeefu + (uint)address.Length + seed;
-            var b = a;
-            var c = a;
-            if (address.Length == 16)
-            {
-                a += BinaryPrimitives.ReadUInt32LittleEndian(address);
-                b += BinaryPrimitives.ReadUInt32LittleEndian(address[4..]);
-                c += BinaryPrimitives.ReadUInt32LittleEndian(address[8..]);
-                a = (a - c) ^ BitOperations.RotateLeft(c, 4);
-                c += b;
-                b = (b - a) ^ BitOperations.RotateLeft(a, 6);
-                a += c;
-                c = (c - b) ^ BitOperations.RotateLeft(b, 8);
-                b += a;
-                a = (a - c) ^ BitOperations.RotateLeft(c, 16);
-                c += b;
-                b = (b - a) ^ BitOperations.RotateLeft(a, 19);
-                a += c;
-                c = (c - b) ^ BitOperations.RotateLeft(b, 4);
-                b += a;
-                address = address[12..];
-            }
-
-            a += BinaryPrimitives.ReadUInt32LittleEndian(address);
-            c = (c ^ b) - BitOperations.RotateLeft(b, 14);
-            a = (a ^ c) - BitOperations.RotateLeft(c, 11);
-            b = (b ^ a) - BitOperations.RotateLeft(a, 25);
-            c = (c ^ b) - BitOperations.RotateLeft(b, 16);
-            a = (a ^ c) - BitOperations.RotateLeft(c, 4);
-            b = (b ^ a) - BitOperations.RotateLeft(a, 14);
-
-            return (c ^ b) - BitOperations.RotateLeft(b, 24);
-        }
+        return NameMarks.Hash(address, seed);
     }
 }

@@ -279,6 +279,12 @@ namespace AmneziaGeo.Server.Dal.Migrations
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.BalancerEntity", b =>
                 {
+                    b.Property<string>("Weights")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("{}");
+
                     b.Property<string>("ProxyChoices")
                         .IsRequired()
                         .HasColumnType("TEXT");

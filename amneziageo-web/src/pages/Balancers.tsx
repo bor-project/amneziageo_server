@@ -5,6 +5,7 @@ import { useBalanceSettings, useBalancers, useMoveBalancer, useSaveBalanceSettin
 import { useFailure } from "@/api/failure"
 import { scopes } from "@/api/scopes"
 import { Find, Line } from "@/components/fields"
+import { balanceLabel } from "@/components/balanceStrategy"
 import { parseMemberLimit } from "@/components/balancerLimit"
 import { Move } from "@/components/Move"
 import { RoutingSettings, RoutingToolbar } from "@/components/RoutingEditor"
@@ -59,9 +60,9 @@ export function Balancers() {
                 {may ? <Link to={`/routing/balancers/${group.id}/edit`} className="font-semibold text-ink [overflow-wrap:anywhere] hover:text-brand-ink">{group.name}</Link> : group.name}
                 <div className="mt-1 text-xs"><GroupState balancer={group} t={t} /></div>
               </div> },
-            { key: "members", caption: t("routing.linkedServers"), cell: (group) => <Members members={group.state.members} /> },
-            { key: "strategy", caption: t("balancers.strategy"), width: 160,
-              cell: (group) => t(group.strategy === "random" ? "balancers.random" : group.strategy === "best" ? "balancers.best" : "balancers.priority") },
+            { key: "members", caption: t("routing.linkedServers"), cell: (group) => <Members balancer={group} /> },
+            { key: "strategy", caption: t("balancers.strategy"), width: 160, wrap: true,
+              cell: (group) => t(balanceLabel(group.strategy)) },
             { key: "actions", caption: t("balancers.actions"), width: 128, tail: true,
               cell: (group) => may && <div className="flex justify-end gap-1">
                 <Move first={all[0]?.id === group.id || move.isPending}

@@ -49,7 +49,7 @@ internal static class FederationReplicaServices
             Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
-        builder.Services.AddDataProtection().SetApplicationName("AmneziaGeo.Federation")
+        builder.Services.AddDataProtection().SetApplicationName(PortableBackup.ApplicationName)
             .PersistKeysToFileSystem(new DirectoryInfo(directory));
     }
 }

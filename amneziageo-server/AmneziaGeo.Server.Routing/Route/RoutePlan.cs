@@ -157,6 +157,9 @@ public sealed record RouteWays(
         return (double)reading.Missed / reading.Attempts;
     }
 
+    public bool HasLoad(IReadOnlyList<OutboundConfig> live) =>
+        live.Count > 0 && live.All(one => Paths.TryGetValue(one.Name, out var state) && state.Connections.HasValue);
+
     public bool CanCompare(IReadOnlyList<OutboundConfig> live) =>
         live.Count >= 2 && live[0].Probe.Length > 0
         && live.All(one => ProbeTarget.Same(one, live[0])
@@ -167,6 +170,11 @@ public sealed record RouteWays(
     /// </summary>
     public OutboundConfig Preferred(Balancer balancer, IReadOnlyList<OutboundConfig> live)
     {
+        if (balancer.Strategy == BalanceStrategy.LeastLoad && HasLoad(live))
+        {
+            return live.MinBy(one => Paths[one.Name].Connections)!;
+        }
+
         if (balancer.Strategy != BalanceStrategy.Best || !CanCompare(live))
         {
             return live[0];
@@ -403,11 +411,15 @@ public sealed record RoutePlan(IReadOnlyList<RouteLeg> Legs, IReadOnlyList<strin
             return (RouteExit.None, new RouteFault("no-live-member", message));
         }
 
-        var marks = BalanceStrategy.Spreads(balancer.Strategy)
-            ? members.Select(member => member.Mark).ToArray()
-            : [ways.Preferred(balancer, members).Mark];
+        if (BalanceStrategy.Spreads(balancer.Strategy))
+        {
+            var spread = RouteExit.Distribute(balancer, members);
+            return (spread, null);
+        }
 
-        return (new RouteExit(balancer.Strategy, marks) { Seed = balancer.Seed }, null);
+        var preferred = ways.Preferred(balancer, members);
+        var exit = new RouteExit(balancer.Strategy, [preferred.Mark]) { Seed = balancer.Seed };
+        return (exit, null);
     }
 
     private static IPNetwork[] Networks(IReadOnlyList<AwgAllowedIp> ranges, AddressFamily family) =>

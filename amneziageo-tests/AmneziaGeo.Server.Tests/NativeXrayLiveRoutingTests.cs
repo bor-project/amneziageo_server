@@ -24,8 +24,10 @@ public sealed class NativeXrayLiveRoutingTests
     private const string Inbound = "managed";
     private const string Loopback = "127.0.0.1";
 
-    [Fact]
-    public async Task SwitchesLiveRoutesAndRollsBackWithoutClosingAnAdjacentStream()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SwitchesLiveRoutesAndRollsBackWithoutClosingAnAdjacentStream(bool extended)
     {
         var binary = Environment.GetEnvironmentVariable("XRAY_TEST_EXECUTABLE");
         var available = File.Exists(binary);
@@ -72,7 +74,8 @@ public sealed class NativeXrayLiveRoutingTests
         var existing = ProcessIds(name);
         managed.Stop();
         adjacent.Stop();
-        await ApplyAsync(BalanceStrategy.Priority, both).ConfigureAwait(false);
+        var initial = extended ? BalanceStrategy.Weighted : BalanceStrategy.Priority;
+        await ApplyAsync(initial, both).ConfigureAwait(false);
         var fromBlockedPort = test with { SourcePort = 49152 };
         var blocked = await engine.TestAsync(state.PanelId, fromBlockedPort, ct).ConfigureAwait(false);
         Assert.Equal(XrayRouteBuilder.Block, blocked.Outbound);
@@ -90,6 +93,36 @@ public sealed class NativeXrayLiveRoutingTests
         await peer.ReadExactlyAsync(first, ct).ConfigureAwait(false);
         Assert.Equal(greeting, first);
         var sequence = (byte)1;
+
+        if (extended)
+        {
+            var picked = new HashSet<string>();
+            for (var index = 0; index < 64; index++)
+            {
+                var response = await engine.TestAsync(state.PanelId, test, ct).ConfigureAwait(false);
+                picked.Add(response.Outbound);
+            }
+            Assert.Equal(4, picked.Count);
+            var firstSlot = XrayBalanceSlots.SlotTag(0xa602, 0);
+            var nextSlot = XrayBalanceSlots.SlotTag(0xa601, 1);
+            await ApplyAsync(BalanceStrategy.RoundRobin, both).ConfigureAwait(false);
+            await CheckAsync([firstSlot]).ConfigureAwait(false);
+            await CheckAsync([nextSlot]).ConfigureAwait(false);
+            await CheckAsync([firstSlot]).ConfigureAwait(false);
+            await ApplyAsync(BalanceStrategy.RoundRobin, ["west"]).ConfigureAwait(false);
+            await CheckAsync([west]).ConfigureAwait(false);
+            await ApplyAsync(BalanceStrategy.RoundRobin, []).ConfigureAwait(false);
+            await CheckAsync([XrayRouteBuilder.Held]).ConfigureAwait(false);
+            await ApplyAsync(BalanceStrategy.RoundRobin, both).ConfigureAwait(false);
+            await CheckAsync([firstSlot]).ConfigureAwait(false);
+            await ApplyAsync(BalanceStrategy.ClientAffinity, both).ConfigureAwait(false);
+            var bound = await engine.TestAsync(state.PanelId, test, ct).ConfigureAwait(false);
+            Assert.Contains(bound.Outbound, new[] { east, west });
+            await CheckAsync([bound.Outbound]).ConfigureAwait(false);
+            await ApplyAsync(BalanceStrategy.LeastLoad, both).ConfigureAwait(false);
+            await CheckAsync([west]).ConfigureAwait(false);
+            await ApplyAsync(BalanceStrategy.Priority, both).ConfigureAwait(false);
+        }
 
         await CheckAsync([east]).ConfigureAwait(false);
         await ApplyAsync(BalanceStrategy.Priority, ["west"]).ConfigureAwait(false);
@@ -201,13 +234,24 @@ public sealed class NativeXrayLiveRoutingTests
         var key = XrayRouteBuilder.Selector(inbound.Id);
         var first = new OutboundConfig { Name = "east", Mark = 0xa601, Probe = Loopback };
         var second = new OutboundConfig { Name = "west", Mark = 0xa602, Probe = Loopback };
-        var group = new Balancer { Name = "group", Strategy = strategy, Members = ["east", "west"] };
+        var order = strategy == BalanceStrategy.RoundRobin ? new[] { "west", "east" } : ["east", "west"];
+        var weights = new Dictionary<string, int>();
+        if (strategy == BalanceStrategy.Weighted)
+        {
+            weights["west"] = 3;
+        }
+        var group = new Balancer { Name = "group", Strategy = strategy, Members = order, Weights = weights };
+        var states = new Dictionary<string, OutboundState>
+        {
+            ["east"] = OutboundState.Missing("east") with { Connections = 5 },
+            ["west"] = OutboundState.Missing("west") with { Connections = 2 },
+        };
         var delays = new Dictionary<string, double> { ["east"] = 20, ["west"] = 10 };
         var rule = new RouteRule { Id = 7, Name = "Test", Outbound = "group" };
         var available = live.ToHashSet(StringComparer.Ordinal);
         var blocked = new RouteRule { Id = 6, Name = "Port", Action = RouteAction.Block, SourcePorts = ["49152"] };
         var plan = RoutePlan.Build([blocked, rule], [first, second], index, [key],
-            balancers: [group], alive: available, latencies: delays);
+            balancers: [group], alive: available, latencies: delays, paths: states);
         return XrayRouteBuilder.Build(current.Document, plan, [inbound], [], true, null, true);
     }
 

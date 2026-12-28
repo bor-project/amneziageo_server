@@ -76,10 +76,26 @@ public static class DnsExit
         var pick = balancer.Strategy switch
         {
             BalanceStrategy.Random => live[Random.Shared.Next(live.Length)],
-            BalanceStrategy.Round => live[(int)(unchecked((ulong)turn) % (ulong)live.Length)],
+            BalanceStrategy.Weighted => Weighted(balancer, live),
+            BalanceStrategy.Round or BalanceStrategy.RoundRobin => live[(int)(unchecked((ulong)turn) % (ulong)live.Length)],
             _ => ways.Preferred(balancer, live),
         };
 
         return new DnsWay(pick.Mark, pick.Name, null);
+    }
+
+    private static OutboundConfig Weighted(Balancer group, OutboundConfig[] live)
+    {
+        var total = live.Sum(member => group.WeightOf(member.Name));
+        var slot = Random.Shared.Next(total);
+        foreach (var member in live)
+        {
+            slot -= group.WeightOf(member.Name);
+            if (slot < 0)
+            {
+                return member;
+            }
+        }
+        throw new InvalidOperationException("The selected weight is outside the live group.");
     }
 }

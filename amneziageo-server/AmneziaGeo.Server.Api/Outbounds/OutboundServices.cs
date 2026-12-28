@@ -49,6 +49,7 @@ public static class OutboundServices
         services.AddSingleton<ProbeLive>();
         services.AddSingleton<IProbeLink, ProbeLink>();
         services.AddSingleton<ProbeRunner>();
+        services.AddSingleton<ConnectionLoad>();
         services.AddSingleton<OutboundHost>();
         services.AddSingleton<RoutePlans>();
         services.AddSingleton<BalanceLive>();

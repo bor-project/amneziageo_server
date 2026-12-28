@@ -77,7 +77,7 @@ public static class BalanceEndpoints
     {
         var found = await store.ListAsync(ct).ConfigureAwait(false);
         var ways = await outbounds.ListAsync(ct).ConfigureAwait(false);
-        var states = host.States(ways);
+        var states = host.States(ways, found);
 
         return Results.Ok(found.Select(one => BalanceAnswers.Balancer(one, ways, states)).ToArray());
     }
@@ -97,7 +97,7 @@ public static class BalanceEndpoints
 
         var ways = await outbounds.ListAsync(ct).ConfigureAwait(false);
 
-        return Results.Ok(BalanceAnswers.Balancer(found, ways, host.States(ways)));
+        return Results.Ok(BalanceAnswers.Balancer(found, ways, host.States(ways, [found])));
     }
 
     private static IResult Draft(string? name) =>
@@ -239,7 +239,8 @@ public static class BalanceEndpoints
         await applier.SettlePathsAsync(ct).ConfigureAwait(false);
         var ways = await outbounds.ListAsync(ct).ConfigureAwait(false);
 
-        return BalanceAnswers.Balancer(balancer, ways, host.States(ways));
+        var states = host.States(ways, [balancer]);
+        return BalanceAnswers.Balancer(balancer, ways, states);
     }
 
     private static IResult Missing(long id) =>

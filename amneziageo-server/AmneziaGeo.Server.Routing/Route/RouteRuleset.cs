@@ -5,6 +5,7 @@ using AmneziaGeo.Server.Routing.Access;
 using AmneziaGeo.Server.Routing.Balance;
 using AmneziaGeo.Server.Routing.Dns;
 using AmneziaGeo.Server.Routing.Names;
+using AmneziaGeo.Server.Routing.Outbound;
 
 namespace AmneziaGeo.Server.Routing.Route;
 
@@ -123,6 +124,15 @@ public static class RouteRuleset
         foreach (var leg in live)
         {
             Sets(text, leg, plan.Dns);
+        }
+
+        if (plan.Ways.Balancers.Any(group => group.IsEnabled && group.Strategy == BalanceStrategy.LeastLoad))
+        {
+            text.Append("\tchain local_load {\n");
+            text.Append("\t\ttype filter hook output priority mangle; policy accept;\n");
+            text.Append("\t\tct direction original ct mark 0 meta mark ").Append(Hex(OutboundRules.FirstMark))
+                .Append('-').Append(Hex(OutboundRules.LastMark)).Append(" ct mark set meta mark\n");
+            text.Append("\t}\n");
         }
 
         Handed(text, plan);
@@ -639,7 +649,7 @@ public static class RouteRuleset
     }
 
     private static bool Sticky(RouteLeg leg) =>
-        !leg.IsBlock && leg.Exit.IsSpread && leg.Exit.Strategy == BalanceStrategy.Sticky;
+        !leg.IsBlock && leg.Exit.IsSpread && leg.Exit.Strategy is BalanceStrategy.Sticky or BalanceStrategy.ClientAffinity;
 
     private static IEnumerable<string> Sets(RouteLeg leg, bool six)
     {
@@ -852,18 +862,38 @@ public static class RouteRuleset
 
     private static string Pick(RouteExit exit, bool six)
     {
-        var count = exit.Marks.Count.ToString(CultureInfo.InvariantCulture);
+        var count = exit.Distribution.Count.ToString(CultureInfo.InvariantCulture);
 
         return exit.Strategy switch
         {
-            BalanceStrategy.Sticky => $"jhash {(six ? "ip6" : "ip")} saddr mod {count} seed {Hex(exit.Seed)}",
-            BalanceStrategy.Random => $"numgen random mod {count}",
+            BalanceStrategy.Sticky or BalanceStrategy.ClientAffinity => $"jhash {(six ? "ip6" : "ip")} saddr mod {count} seed {Hex(exit.Seed)}",
+            BalanceStrategy.Random or BalanceStrategy.Weighted => $"numgen random mod {count}",
             _ => $"numgen inc mod {count}",
         };
     }
 
-    private static string Map(RouteExit exit) =>
-        string.Join(", ", exit.Marks.Select((mark, at) => $"{at.ToString(CultureInfo.InvariantCulture)} : {Hex(mark)}"));
+    private static string Map(RouteExit exit)
+    {
+        var slots = exit.Distribution;
+        var entries = new List<string>();
+        for (var index = 0; index < slots.Count; index++)
+        {
+            var first = index;
+            var mark = slots[index];
+            while (index + 1 < slots.Count && slots[index + 1] == mark)
+            {
+                index++;
+            }
+
+            var key = first.ToString(CultureInfo.InvariantCulture);
+            if (index != first)
+            {
+                key += "-" + index.ToString(CultureInfo.InvariantCulture);
+            }
+            entries.Add($"{key} : {Hex(mark)}");
+        }
+        return string.Join(", ", entries);
+    }
 
     private static string Hex(uint mark) => "0x" + mark.ToString("x", CultureInfo.InvariantCulture);
 

@@ -117,3 +117,21 @@ test("legacy local paths inherit host DNS without becoming remote servers", () =
   const local = { ...server("local", []), kind: "local" }
   assert.deepEqual(selected(rule, "local", [local]).options[0].servers, ["192.168.1.1"])
 })
+
+test("DNS offers all eligible paths of every distributing strategy", () => {
+  for (const strategy of ["round-robin", "sticky-client", "weighted"]) {
+    const group = balancer(strategy, { weights: { first: 3, second: 1 } })
+    const answer = selected(rule, "pool", servers, [group])
+    assert.equal(answer.variant, strategy)
+    assert.deepEqual(answer.options.map((one) => one.path), ["first", "second"])
+    const remaining = selected(rule, "pool", [{ ...servers[0], isEnabled: false }, servers[1]], [group])
+    assert.deepEqual(remaining.options, [{ path: "second", servers: ["10.9.0.1"] }])
+  }
+})
+
+test("least load DNS follows the current preferred member or the priority fallback", () => {
+  const pool = balancer("least-load")
+  const group = { ...pool, state: { ...pool.state, preferred: "second", loadAvailable: true } }
+  assert.deepEqual(selected(rule, "pool", servers, [group]).options, [{ path: "second", servers: ["10.9.0.1"] }])
+  assert.deepEqual(selected(rule, "pool", servers, [pool]).options, [{ path: "first", servers: ["10.8.0.1"] }])
+})

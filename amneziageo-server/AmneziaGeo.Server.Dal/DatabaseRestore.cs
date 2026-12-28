@@ -22,7 +22,8 @@ public static class DatabaseRestore
     {
         ArgumentNullException.ThrowIfNull(database);
 
-        return Path.Combine(Folder(database), Name);
+        var folder = Folder(database);
+        return Path.Combine(folder, Name);
     }
 
     /// <summary>
@@ -34,9 +35,9 @@ public static class DatabaseRestore
         ArgumentNullException.ThrowIfNull(database);
 
         var staged = Staged(database);
+        Clear(backup);
         Clear(staged);
         File.Move(backup, staged, overwrite: true);
-        Clear(backup);
     }
 
     /// <summary>
@@ -66,27 +67,79 @@ public static class DatabaseRestore
         }
 
         var target = Path.GetFullPath(database);
-        var aside = Path.Combine(
-            Folder(target),
-            "backup",
-            now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-before-restore");
-        Directory.CreateDirectory(aside);
-        foreach (var file in Journals.Select(tail => target + tail).Prepend(target).Where(File.Exists))
-        {
-            File.Move(file, Path.Combine(aside, Path.GetFileName(file)), overwrite: true);
-        }
-
-        File.Move(staged, target);
         if (!OperatingSystem.IsWindows())
         {
-            File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.SetUnixFileMode(staged, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        var folder = Folder(target);
+        var stamp = now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        var name = stamp + "-before-restore";
+        var aside = Path.Combine(folder, "backup", name);
+        if (Directory.Exists(aside))
+        {
+            var unique = $"{name}-{Guid.NewGuid():N}";
+            aside = Path.Combine(folder, "backup", unique);
+        }
+
+        Directory.CreateDirectory(aside);
+        if (File.Exists(target))
+        {
+            var title = Path.GetFileName(target);
+            var saved = Path.Combine(aside, title);
+            File.Copy(target, saved);
+        }
+
+        var moved = new Stack<(string Original, string Saved)>();
+        try
+        {
+            foreach (var tail in Journals)
+            {
+                var original = target + tail;
+                if (Directory.Exists(original))
+                {
+                    throw new IOException("A journal path is occupied by a directory.");
+                }
+
+                if (!File.Exists(original))
+                {
+                    continue;
+                }
+
+                var title = Path.GetFileName(original);
+                var saved = Path.Combine(aside, title);
+                File.Move(original, saved);
+                moved.Push((original, saved));
+            }
+
+            File.Move(staged, target, overwrite: true);
+        }
+        catch (Exception swap)
+        {
+            try
+            {
+                foreach (var pair in moved)
+                {
+                    File.Move(pair.Saved, pair.Original);
+                }
+            }
+            catch (Exception rollback)
+            {
+                throw new AggregateException("The previous database journals could not be restored.", swap, rollback);
+            }
+
+            throw;
         }
 
         return aside;
     }
 
     // Returns the directory the database lies in.
-    private static string Folder(string database) => Path.GetDirectoryName(Path.GetFullPath(database)) ?? ".";
+    private static string Folder(string database)
+    {
+        var path = Path.GetFullPath(database);
+        return Path.GetDirectoryName(path) ?? ".";
+    }
 
     // Takes the journal a reader of a database file left beside it off the disk.
     private static void Clear(string file)

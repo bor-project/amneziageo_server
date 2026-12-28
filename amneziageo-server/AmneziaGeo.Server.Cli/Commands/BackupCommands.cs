@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Dal;
+using Microsoft.Data.Sqlite;
 
 namespace AmneziaGeo.Server.Cli.Commands;
 
@@ -14,9 +15,12 @@ public static class BackupCommands
     {
         ArgumentNullException.ThrowIfNull(args);
 
+        var restore = args.Has("restore");
+        var snapshot = args.Has("snapshot");
         return args.At(1) switch
         {
-            "check" when args.At(2) is { Length: > 0 } file => Check(file, args.Has("restore")),
+            "check" when args.At(2) is { Length: > 0 } file => Check(file, restore),
+            "prepare" when args.At(2) is { Length: > 0 } file => Prepare(file, snapshot),
             _ => Usage(),
         };
     }
@@ -27,10 +31,65 @@ public static class BackupCommands
     public static int Check(string file, bool restore = false)
     {
         var newest = DatabaseCheck.Newest();
-        var said = restore ? DatabaseCheck.JudgeRestore(file, newest).Message : DatabaseCheck.Inspect(file, newest);
+        var database = ServerDatabase.DefaultPath();
+        var provider = restore ? PortableBackup.Keys(database, readOnly: true) : null;
+        var said = restore ? DatabaseCheck.JudgeRestore(file, newest, provider).Message : DatabaseCheck.Inspect(file, newest);
         Terminal.Say(said);
 
         return said == DatabaseCheck.Sound ? 0 : 1;
+    }
+
+    private static int Prepare(string file, bool snapshot)
+    {
+        var database = ServerDatabase.DefaultPath();
+        var folder = Path.GetDirectoryName(database);
+        var input = Path.GetDirectoryName(file);
+        var name = Path.GetFileName(file);
+        if (folder != input || !name.StartsWith(".amneziageo-restore.", StringComparison.Ordinal))
+        {
+            return Usage();
+        }
+
+        if (snapshot)
+        {
+            return Snapshot(file);
+        }
+
+        var password = Terminal.AskSecret(string.Empty);
+        var provider = PortableBackup.Keys(database, readOnly: false);
+        var result = PortableBackup.Prepare(file, password, provider, CancellationToken.None);
+        Terminal.Say(result.Message);
+        return result.IsSound ? 0 : 1;
+    }
+
+    private static int Snapshot(string file)
+    {
+        var settings = new SqliteConnectionStringBuilder
+        {
+            DataSource = file, Mode = SqliteOpenMode.ReadWrite, Pooling = false
+        };
+        var connectionString = settings.ToString();
+        try
+        {
+            using var connection = new SqliteConnection(connectionString);
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA journal_mode = DELETE";
+            var mode = command.ExecuteScalar() as string;
+            if (mode != "delete")
+            {
+                Terminal.Fail("Could not consolidate the snapshot journal.");
+                return 1;
+            }
+        }
+        catch (SqliteException ex)
+        {
+            System.Diagnostics.Trace.TraceError("{0}", ex);
+            Terminal.Fail("Could not read the snapshot and its journal.");
+            return 1;
+        }
+
+        return Check(file, restore: true);
     }
 
     private static int Usage()

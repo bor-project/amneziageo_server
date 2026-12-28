@@ -120,7 +120,9 @@ public sealed partial class PersonalAccessTests
         Assert.Equal(pending.Device, allowed.Device);
         Assert.True(allowed.Version > pending.Version);
         Assert.NotEqual(first, current);
-        var alias = Assert.Single(allowed.Mirrors);
+        Assert.Equal(2, allowed.Mirrors.Count);
+        Assert.Equal(primary, allowed.Mirrors[0]);
+        var alias = allowed.Mirrors[1];
         var expected = $"https://{mirror}:{port}{path}";
         Assert.Equal(expected, alias);
         var (synced, duplicate) = await GetManifestAsync(alias).ConfigureAwait(false);

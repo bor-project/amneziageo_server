@@ -9,6 +9,7 @@ import type { RouteAnswer, RouteMember, RouteStep } from "@/api/routingEntries"
 import { useXrayRoutingChoices, useXrayRoutingTest } from "@/api/xrayRouting"
 import type { XrayTestAnswer } from "@/api/xrayRouting"
 import { scopes } from "@/api/scopes"
+import { balanceLabel } from "@/components/balanceStrategy"
 import { Line, Pick } from "@/components/fields"
 import { card, primary } from "@/components/styles"
 import { useText } from "@/i18n"
@@ -193,7 +194,7 @@ function Answer({
                 {answer.exit.name}
                 {answer.exit.isGroup && (
                   <span className="ml-1.5 rounded bg-chip px-1.5 py-0.5 text-xs text-chip-ink">
-                    {t(strategy(answer.exit.strategy))}
+                    {t(balanceLabel(answer.exit.strategy))}
                   </span>
                 )}
                 {selection && <div className="mt-1 text-sm text-muted">{t(selectionKey(selection))}</div>}
@@ -346,10 +347,6 @@ function verdict(answer: RouteAnswer, t: Text): string {
   }
 }
 
-function strategy(name: string): TextKey {
-  return name === "random" ? "balancers.random" : name === "best" ? "balancers.best" : "balancers.priority"
-}
-
 function selectionKey(value: string): TextKey {
   switch (value) {
     case "only": return "test.only"
@@ -358,13 +355,20 @@ function selectionKey(value: string): TextKey {
     case "best": return "test.fastest"
     case "priority": return "test.first"
     case "random": return "test.random"
+    case "round-robin": return "test.roundRobin"
+    case "sticky-client": return "test.stickyClient"
+    case "weighted": return "test.weighted"
+    case "least-load": return "test.leastLoad"
+    case "load-unavailable": return "balancers.loadFallback"
     default: return reason(value)
   }
 }
 
 function standing(member: RouteMember, selection?: string): TextKey {
   if (member.excluded) { return "test.memberExcluded" }
-  if (member.isPicked && selection === "random") { return "test.candidate" }
+  if (member.isPicked && (selection === "random" || selection === "weighted" || selection === "round-robin" || selection === "sticky-client")) {
+    return "test.candidate"
+  }
   if (member.isPicked && !member.carries) { return "test.unconfirmed" }
 
   if (!member.isEnabled) {

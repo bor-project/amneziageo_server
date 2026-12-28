@@ -54,15 +54,15 @@ public sealed class BalanceWatch : BackgroundService
             }
 
             var outbounds = await services.GetRequiredService<OutboundStore>().ListAsync(ct).ConfigureAwait(false);
-            if (!_live.Keep(_host.Carrying(outbounds)))
+            var carrying = _host.Carrying(outbounds);
+            if (_live.Alive?.SetEquals(carrying) == true)
             {
                 return;
             }
 
-            await services.GetRequiredService<RouteApplier>().SettleAsync(ct).ConfigureAwait(false);
-            _logger.LogInformation(
-                "the rules went on the host again: the balancers now pick from {Alive}",
-                string.Join(", ", _live.Alive ?? new HashSet<string>()));
+            await services.GetRequiredService<RouteApplier>().ApplyAsync(ct).ConfigureAwait(false);
+            var active = string.Join(", ", _live.Alive ?? new HashSet<string>());
+            _logger.LogInformation("The balancers now pick from {Alive}", active);
         }
         catch (Exception ex) when (ex is HostNetworkException or NetlinkException or InvalidOperationException)
         {

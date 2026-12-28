@@ -1,4 +1,5 @@
 using System.Reflection;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore.Migrations;
 
@@ -72,9 +73,17 @@ public static class DatabaseCheck
     /// <summary>
     /// Checks the database and assigned TLS material before a restore.
     /// </summary>
-    public static DatabaseVerdict JudgeRestore(string path, string newest) => Judge(path, newest, restore: true);
+    public static DatabaseVerdict JudgeRestore(
+        string path,
+        string newest,
+        IDataProtectionProvider? protection = null) =>
+        Judge(path, newest, restore: true, protection);
 
-    private static DatabaseVerdict Judge(string path, string newest, bool restore)
+    private static DatabaseVerdict Judge(
+        string path,
+        string newest,
+        bool restore,
+        IDataProtectionProvider? protection = null)
     {
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(newest);
@@ -91,13 +100,15 @@ public static class DatabaseCheck
 
         try
         {
+            var full = Path.GetFullPath(path);
             var source = new SqliteConnectionStringBuilder
             {
-                DataSource = new Uri(Path.GetFullPath(path)).AbsoluteUri + "?immutable=1",
+                DataSource = new Uri(full).AbsoluteUri + "?immutable=1",
                 Mode = SqliteOpenMode.ReadOnly,
                 Pooling = false,
             };
-            using var connection = new SqliteConnection(source.ToString());
+            var settings = source.ToString();
+            using var connection = new SqliteConnection(settings);
             connection.Open();
 
             using var names = connection.CreateCommand();
@@ -125,10 +136,17 @@ public static class DatabaseCheck
             }
 
             var fault = restore ? BackupCertificates.Fault(connection, mine, tables) : null;
+            if (restore && fault is null)
+            {
+                var provider = protection ?? PortableBackup.Keys(path, readOnly: true);
+                fault = PortableBackup.Check(connection, provider);
+            }
+
             return fault ?? new DatabaseVerdict(string.Empty, Sound);
         }
-        catch (SqliteException)
+        catch (SqliteException ex)
         {
+            System.Diagnostics.Trace.TraceError("{0}", ex);
             return Broken();
         }
     }

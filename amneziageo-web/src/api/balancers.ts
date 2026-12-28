@@ -3,7 +3,7 @@ import type { RouteLink } from "./routingEntries"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
 
-export type BalanceStrategy = "priority" | "random" | "best"
+export type BalanceStrategy = "priority" | "random" | "best" | "round-robin" | "sticky-client" | "weighted" | "least-load"
 
 export interface BalancerMember {
   name: string
@@ -11,11 +11,13 @@ export interface BalancerMember {
   isEnabled: boolean
   isAlive: boolean
   mark: number
+  connections?: number | null
 }
 
 export interface BalancerState {
   isLive: boolean
   preferred?: string | null
+  loadAvailable?: boolean
   members: BalancerMember[]
 }
 
@@ -26,6 +28,7 @@ export interface Balancer {
   isEnabled: boolean
   strategy: BalanceStrategy
   members: string[]
+  weights?: Record<string, number>
   proxyChoices?: Record<string, string>
   dns: string[]
   state: BalancerState
@@ -38,6 +41,7 @@ export interface BalancerDraft {
   isEnabled: boolean
   strategy: BalanceStrategy
   members: string[]
+  weights?: Record<string, number>
   proxyChoices?: Record<string, string>
   dns: string[]
   ruleLinks?: RouteLink[]
@@ -110,6 +114,7 @@ export function draftOf(balancer: Balancer): BalancerDraft {
     isEnabled: balancer.isEnabled,
     strategy: balancer.strategy,
     members: balancer.members,
+    weights: balancer.weights ?? {},
     proxyChoices: balancer.proxyChoices ?? {},
     dns: balancer.dns ?? [],
   }
@@ -120,6 +125,7 @@ export const freshBalancer: BalancerDraft = {
   isEnabled: true,
   strategy: "priority",
   members: [],
+  weights: {},
   proxyChoices: {},
   dns: [],
 }

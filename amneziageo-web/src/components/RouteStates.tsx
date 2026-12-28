@@ -1,5 +1,6 @@
 import { parseProbe, probeLabel } from "@/components/probeTarget"
-import type { Balancer, BalancerMember } from "@/api/balancers"
+import type { Balancer } from "@/api/balancers"
+import { memberWeight } from "@/components/balanceStrategy"
 import { useOutbounds } from "@/api/outbounds"
 import { connectionCaption, connectionRoot, connectionsOf } from "@/components/outboundConnections"
 import { useText } from "@/i18n"
@@ -108,16 +109,20 @@ export function GroupState({ balancer, t }: { balancer: Balancer; t: Text }) {
     return <span className="text-alarm">{t("error.noLiveMember")}</span>
   }
 
+  if (balancer.strategy === "least-load" && !balancer.state.loadAvailable) {
+    return <span className="text-warn">{t("balancers.loadFallback")}</span>
+  }
+
   return <span className="text-good">{t("balancers.live")}</span>
 }
 
-export function Members({ members }: { members: BalancerMember[] }) {
+export function Members({ balancer }: { balancer: Balancer }) {
   const t = useText()
   const outbounds = useOutbounds().data ?? []
 
   return (
     <span className="flex flex-wrap gap-2">
-      {members.map((member) => {
+      {balancer.state.members.map((member) => {
         const outbound = outbounds.find((one) => one.name === member.name)
         const root = outbound === undefined ? undefined : connectionRoot(outbound, outbounds)
         const name = outbound?.kind === "local" ? t("rules.actionDirect") + " (" + member.name + ")"
@@ -125,7 +130,13 @@ export function Members({ members }: { members: BalancerMember[] }) {
             ? root.name + " · " + connectionCaption(t, outbound)
             : member.name
         return <span key={member.name} className={"max-w-full rounded px-2 py-0.5 [overflow-wrap:anywhere] " +
-          (member.isAlive ? "bg-chip text-chip-ink" : "text-muted")}>{name}</span>
+          (member.isAlive ? "bg-chip text-chip-ink" : "text-muted")}>
+          {name}
+          {balancer.strategy === "weighted" && <> · {t("balancers.weight")} {memberWeight(balancer, member.name)}</>}
+          {balancer.strategy === "least-load" && member.connections != null &&
+            <> · {t("balancers.connections", { count: member.connections })}</>}
+          {balancer.state.preferred === member.name && <> · {t("test.memberCarries")}</>}
+        </span>
       })}
     </span>
   )

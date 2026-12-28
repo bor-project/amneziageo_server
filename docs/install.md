@@ -704,37 +704,48 @@ into a release of their own, `legacy-<date>`, and goes on from there.
 
 ## Moving to another server
 
-The card **Backup** on the **Overview** of the panel downloads a copy of the database and restores the panel from
-one. **Download a copy**, for a role with the right to download backups, `backup:read`, saves the database as it is
-at that moment: the accounts and tokens, the endpoints with their keys, the clients, the rules and the settings of
-the panel. On the new host, as root:
+For a move, open **Overview** over HTTPS on the original server and select **Portable backup** in the **Backup**
+card. This action requires both `backup:read` and `access:write`. Choose a unique password of 12 to 256 characters
+and store it separately from the downloaded `.agbk` file. Keep the original server available until the new panel
+has loaded the Xray interfaces, clients and linked server profiles.
+
+On the destination, install the same or a newer release. Copy any assigned TLS certificate files and private keys
+to their configured paths first. For a fresh installation, run the following command as root.
 
 ```
-amneziageo-server install --restore /root/amneziageo-<name>-<time>.db
+amneziageo-server install --restore /root/panel.agbk
 ```
 
-`install` without the option asks for the file as well. The script checks that the file is a sound database of the
-panel, puts the panel on as a package or a container, sets the fresh database aside in
-`/var/lib/amneziageo-server/backup` and starts the panel on the backup. On a host that runs the panel already,
-`amneziageo-server restore <file>` or **Restore a backup file** in item 5 does the same and sets the database it
-replaces aside; a backup of a newer release than the host runs waits until the panel is updated.
+For an installed panel, use **Restore from a file** on **Overview** over HTTPS, or run
+`amneziageo-server restore /root/panel.agbk`. Enter the password when prompted. The destination keeps its own
+Data Protection keys and protects the imported settings with them. The file includes the database, Xray settings
+and credentials, personal subscription tokens, replicas and release source credentials. It excludes the original
+key ring, external certificates, the sign-in signing key and geo files.
 
-**Restore from a file** on the same card puts a backup on the panel that runs, for a role with `access:write`, after a
-question: it replaces the accounts and every setting. The page sends the file, up to 1 GiB, as the body of
-`POST /api/backup/restore`. The panel checks it as the script does, and checks that it would come up on this host
-under the settings of the backup: the addresses it listens on and the certificate with its key. A file it turns down
-comes back with 400 and a code:
+**Download a copy** (`backup:read`) still creates a local SQLite snapshot, including accounts, clients and other
+sensitive data. Keep it private. Old SQLite copies with protected settings require the original
+`federation-keys` on the restoring instance. Use the original installation to generate a portable backup
+whenever possible. A missing key, invalid password or failed database check stops the restore before shutdown.
+A replacement failure keeps the live database and restores any journals moved aside.
 
-| Code | The file |
+The API accepts a JSON body containing `password` at `POST /api/backup/portable`. Restore with
+`POST /api/backup/restore` (`access:write`) using multipart fields `file` and `password` for portable files,
+or a raw SQLite request body for local snapshots. Portable transfers require HTTPS. The file limit is 1 GiB.
+The panel also checks its listening addresses, assigned certificates and keys on the receiving host.
+
+| Code | Meaning |
 |---|---|
-| `backup-empty` | is empty |
-| `backup-not-database` | is not a database |
-| `backup-foreign` | is a database, but not one of the panel |
-| `backup-damaged` | is a database of the panel that is damaged |
-| `backup-newer` | comes from a newer release of the panel than the host runs; the panel is updated first |
-| `backup-elsewhere` | holds settings the panel would not come up under on this host, an address the host does not carry or a certificate it lacks; `amneziageo-server restore <file>` in the console fits such a backup to the host |
-
-A file over 1 GiB is turned down with 413 and `backup-large`.
+| `backup-empty` | Empty or missing file |
+| `backup-not-database` | Unrecognized database format |
+| `backup-foreign` | Database from another application |
+| `backup-damaged` | Damaged database |
+| `backup-newer` | Update the receiving panel first |
+| `backup-elsewhere` | Incompatible host settings. Use the console to adapt the address and certificate. |
+| `backup-keys-unavailable` | Original keys unavailable or protected settings unreadable |
+| `backup-password-required` | Password must contain 12 to 256 characters |
+| `backup-cannot-open` | Wrong password or damaged portable file |
+| `backup-https` | Open the panel over HTTPS |
+| `backup-large` | The upload exceeds the size limit |
 
 A file the panel takes waits beside the database as `restore.db`. The panel writes `backup.restore` into the audit
 log of the database it replaces, answers 202 with `{"restarting":true}` and starts over; systemd starts it again, or

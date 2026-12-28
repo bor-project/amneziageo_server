@@ -5,6 +5,10 @@ namespace AmneziaGeo.Server.Routing.Balance;
 /// </summary>
 public sealed record Balancer
 {
+    public IReadOnlyDictionary<string, int> Weights { get; init; } = new Dictionary<string, int>();
+
+    public int WeightOf(string member) => Weights.GetValueOrDefault(member, 1);
+
     public IReadOnlyDictionary<string, string> ProxyChoices { get; init; } = new Dictionary<string, string>();
 
     /// <summary>

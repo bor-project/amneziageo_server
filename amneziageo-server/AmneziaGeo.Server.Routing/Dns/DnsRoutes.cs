@@ -20,8 +20,6 @@ public sealed class DnsRoutes : IDnsUpstream, IDisposable
 
     private readonly Lock _sync = new();
 
-    private long _turn;
-
     private RoutePlan? _checked;
 
     private HashSet<string> _checkedPaths = new(StringComparer.Ordinal);
@@ -59,7 +57,7 @@ public sealed class DnsRoutes : IDnsUpstream, IDisposable
             inbound = client is null ? null : plan?.DnsOriginLookup.Find(client);
         }
 
-        var selected = DnsRouting.Select(plan, name, client, inbound, Interlocked.Increment(ref _turn));
+        var selected = DnsRouting.Select(plan, name, client, inbound, null);
         if (selected.Way.Fault is { } fault)
         {
             Volatile.Write(ref _fault, fault.Message);
@@ -112,7 +110,7 @@ public sealed class DnsRoutes : IDnsUpstream, IDisposable
     }
 
     public IDnsUpstream ForRule(DnsWarmName name) => new Bound(this,
-        DnsRouting.Select(_plan(), name.Name, turn: Interlocked.Increment(ref _turn), rule: name.Rule));
+        DnsRouting.Select(_plan(), name.Name, turn: null, rule: name.Rule));
 
     public IDnsUpstream ForResolution(DnsResolution selected) => new Bound(this, selected);
 

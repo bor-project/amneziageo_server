@@ -15,14 +15,28 @@ using AmneziaGeo.Server.Routing.Route;
 namespace AmneziaGeo.Server.Api.Rules;
 
 /// <summary>
-/// Holds the plan the host was last given.
+/// Coordinates publication of routing plans.
 /// </summary>
-public sealed class RoutePlans
+public sealed class RoutePlans : IDisposable
 {
+    private readonly HostTurn _turn = new();
     private RoutePlan? _held;
+    private volatile bool _retry;
+
+    internal bool Retry => _retry;
+
+    internal Task<IDisposable> HoldAsync(CancellationToken ct) => _turn.HoldAsync(ct);
+
+    internal void Rejected(RoutePlan plan)
+    {
+        _retry = plan.Ways.Balancers.Any(group => group.IsEnabled)
+            || Held?.Ways.Balancers.Any(group => group.IsEnabled) == true;
+    }
+
+    public void Dispose() => _turn.Dispose();
 
     /// <summary>
-    /// Returns the plan built last, or null when none was built yet.
+    /// Returns the active routing plan.
     /// </summary>
     public RoutePlan? Held => Volatile.Read(ref _held);
 
@@ -32,11 +46,12 @@ public sealed class RoutePlans
     public event Action? Kept;
 
     /// <summary>
-    /// Keeps a plan as the one built last.
+    /// Publishes the active plan.
     /// </summary>
     public void Keep(RoutePlan plan)
     {
         Volatile.Write(ref _held, plan);
+        _retry = false;
         Kept?.Invoke();
     }
 }
@@ -161,17 +176,14 @@ public sealed class RouteApplier
         var clients = await _clients.ListAsync(ct).ConfigureAwait(false);
         var basic = await _rules.ReadBasicAsync(ct).ConfigureAwait(false);
         var standIns = await StandInsAsync(resolver, ct).ConfigureAwait(false);
-        var states = _host.States(outbounds);
-        if (routeInbounds is null)
-        {
-            var carrying = states.Where(one => one.Carries).Select(one => one.Name);
-            _live.Keep(carrying);
-        }
+        var states = _host.States(outbounds, balancers);
         var latencies = Latencies(states);
         var interfaces = routeInbounds ?? [.. configs.Select(config => config.Name)];
         var index = GeoIndex.Load(sources, _files);
         var paths = Paths(_host, outbounds, states);
-        var alive = _live.Alive;
+        var alive = routeInbounds is null
+            ? states.Where(one => one.Carries).Select(one => one.Name).ToHashSet(StringComparer.Ordinal)
+            : _live.Alive;
         if (sharedNetwork)
         {
             var usable = outbounds.Where(one => one.Mark == 0 || _host.HasRule(one.Mark))
@@ -179,7 +191,7 @@ public sealed class RouteApplier
             alive = states.Where(one => one.Carries && usable.Contains(one.Name))
                 .Select(one => one.Name).ToHashSet(StringComparer.Ordinal);
         }
-        var plan = RoutePlan.Build(
+        return RoutePlan.Build(
             rules,
             outbounds,
             index,
@@ -203,13 +215,6 @@ public sealed class RouteApplier
             StandIns = standIns,
             Unanswered = _resolver.KeptOut,
         };
-
-        if (routeInbounds is null)
-        {
-            _plans.Keep(plan);
-        }
-
-        return plan;
     }
 
     internal static IReadOnlyDictionary<string, double> Latencies(IReadOnlyList<OutboundState> states) =>
@@ -231,20 +236,33 @@ public sealed class RouteApplier
             : null;
 
     /// <summary>
-    /// Returns the plan built last, building one when there is none.
+    /// Returns the active plan or initializes the resolver at startup.
     /// </summary>
-    public async Task<RoutePlan> ReadAsync(CancellationToken ct) =>
-        _plans.Held ?? await BuildAsync(ct).ConfigureAwait(false);
+    public async Task<RoutePlan> ReadAsync(CancellationToken ct)
+    {
+        if (_plans.Held is { } held)
+        {
+            return held;
+        }
+
+        using var hold = await _plans.HoldAsync(ct).ConfigureAwait(false);
+        if (_plans.Held is { } current)
+        {
+            return current;
+        }
+
+        var initial = await BuildAsync(ct).ConfigureAwait(false);
+        if (!_plans.Retry)
+        {
+            _plans.Keep(initial);
+        }
+        return initial;
+    }
 
     /// <summary>
     /// Puts the rules on the host.
     /// </summary>
-    public async Task<RoutePlan> ApplyAsync(CancellationToken ct)
-    {
-        var plan = await BuildAsync(ct).ConfigureAwait(false);
-
-        return await LayAsync(plan, ct).ConfigureAwait(false);
-    }
+    public Task<RoutePlan> ApplyAsync(CancellationToken ct) => ApplyAsync(false, ct);
 
     /// <summary>
     /// Refreshes the rules and DNS origins for the clients.
@@ -280,20 +298,32 @@ public sealed class RouteApplier
     }
 
     /// <summary>
-    /// Puts the rules on the host, leaving a host that refuses to the next command.
+    /// Tries to apply the routing rules to the host.
     /// </summary>
-    public async Task<RoutePlan> SettleAsync(CancellationToken ct)
+    public Task<RoutePlan> SettleAsync(CancellationToken ct) => ApplyAsync(true, ct);
+
+    private async Task<RoutePlan> ApplyAsync(bool defer, CancellationToken ct)
     {
+        using var hold = await _plans.HoldAsync(ct).ConfigureAwait(false);
         var plan = await BuildAsync(ct).ConfigureAwait(false);
         try
         {
             return await LayAsync(plan, ct).ConfigureAwait(false);
         }
-        catch (HostNetworkException)
+        catch (HostNetworkException ex)
         {
-        }
+            if (!_plans.Retry)
+            {
+                _logger.LogWarning(ex, "The host refused the routing rules");
+            }
+            _plans.Rejected(plan);
+            if (!defer)
+            {
+                throw;
+            }
 
-        return plan;
+            return plan;
+        }
     }
 
     public async Task<RoutePlan> SettlePathsAsync(CancellationToken ct)
@@ -316,6 +346,11 @@ public sealed class RouteApplier
     private async Task<RoutePlan> LayAsync(RoutePlan plan, CancellationToken ct)
     {
         var laid = await RulesAsync(plan, ct).ConfigureAwait(false);
+        if (laid.Ways.Alive is { } alive)
+        {
+            _live.Keep(alive);
+        }
+        _plans.Keep(laid);
         await GuardAsync(laid, ct).ConfigureAwait(false);
         _routing?.Applied(laid);
 
@@ -346,10 +381,8 @@ public sealed class RouteApplier
         catch (HostNetworkException) when (plan.Reading is { Port: not null, Queue: not null })
         {
             _names.ClosePort();
-            var laid = await RulesAsync(plan with { Reading = plan.Reading with { Port = null } }, ct).ConfigureAwait(false);
-            _plans.Keep(laid);
-
-            return laid;
+            var queued = plan with { Reading = plan.Reading with { Port = null } };
+            return await RulesAsync(queued, ct).ConfigureAwait(false);
         }
         catch (HostNetworkException ex) when (plan.Reading is not null)
         {
@@ -357,7 +390,6 @@ public sealed class RouteApplier
             var laid = await RulesAsync(plain, ct).ConfigureAwait(false);
             _names.CloseQueue($"the host did not take the rules that show connections to the panel: {ex.Message}");
             _names.ClosePort();
-            _plans.Keep(laid);
 
             return laid;
         }
@@ -366,7 +398,6 @@ public sealed class RouteApplier
             var bare = plan with { Journal = null };
             await _sets.LayAsync(RouteRuleset.Text(bare), bare, ct).ConfigureAwait(false);
             _gate.Close($"the host did not take the rules that log the connections: {ex.Message}");
-            _plans.Keep(bare);
 
             return bare;
         }

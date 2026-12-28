@@ -283,7 +283,7 @@ public sealed class DnsHost : BackgroundService
             await _book.RefreshAsync(scope.ServiceProvider, ct).ConfigureAwait(false);
             await _holders.RefreshAsync(scope.ServiceProvider, ct).ConfigureAwait(false);
             var plan = _plans.Held
-                ?? await scope.ServiceProvider.GetRequiredService<RouteApplier>().BuildAsync(ct).ConfigureAwait(false);
+                ?? await scope.ServiceProvider.GetRequiredService<RouteApplier>().ReadAsync(ct).ConfigureAwait(false);
             var needed = DnsNeed.Of(plan, _book.Holds);
             var holders = _holders.Count;
             var picked = _holders.Picked;

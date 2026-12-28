@@ -9,7 +9,10 @@ namespace AmneziaGeo.Server.Api.Balancers;
 /// <summary>
 /// What the host carries for one outbound a balancer picks from.
 /// </summary>
-public sealed record BalanceMemberBody(string Name, bool IsKnown, bool IsEnabled, bool IsAlive, uint Mark);
+public sealed record BalanceMemberBody(string Name, bool IsKnown, bool IsEnabled, bool IsAlive, uint Mark)
+{
+    public int? Connections { get; init; }
+}
 
 /// <summary>
 /// What the host carries for one balancer.
@@ -17,6 +20,7 @@ public sealed record BalanceMemberBody(string Name, bool IsKnown, bool IsEnabled
 public sealed record BalanceStateBody(bool IsLive, IReadOnlyList<BalanceMemberBody> Members)
 {
     public string? Preferred { get; init; }
+    public bool LoadAvailable { get; init; }
 }
 
 /// <summary>
@@ -34,6 +38,7 @@ public sealed record BalanceResponse(
     DateTimeOffset UpdatedUtc)
 {
     public IReadOnlyList<string> Dns { get; init; } = [];
+    public IReadOnlyDictionary<string, int> Weights { get; init; } = new Dictionary<string, int>();
     public IReadOnlyDictionary<string, string> ProxyChoices { get; init; } = new Dictionary<string, string>();
 }
 
@@ -48,7 +53,8 @@ public sealed record BalanceRequest(
     IReadOnlyList<long>? Rules = null,
     IReadOnlyList<string>? Dns = null,
     IReadOnlyList<RouteLink>? RuleLinks = null,
-    IReadOnlyDictionary<string, string>? ProxyChoices = null);
+    IReadOnlyDictionary<string, string>? ProxyChoices = null,
+    IReadOnlyDictionary<string, int>? Weights = null);
 
 /// <summary>
 /// Whether a balancer is on.
@@ -77,9 +83,18 @@ public static class BalanceAnswers
         var members = balancer.Members.Select(name => Member(name, outbounds, states)).ToArray();
 
         var live = members.Where(one => one.IsAlive).Select(one => outbounds.Single(way => way.Name == one.Name)).ToArray();
-        var preferred = balancer.IsEnabled && balancer.Strategy == BalanceStrategy.Best && live.Length > 0
-            ? new RouteWays(outbounds, [], null) { Latencies = RouteApplier.Latencies(states) }.Preferred(balancer, live).Name
-            : null;
+        var ways = new RouteWays(outbounds, [], null)
+        {
+            Latencies = RouteApplier.Latencies(states),
+            Paths = states.ToDictionary(one => one.Name, StringComparer.Ordinal),
+        };
+        var compare = balancer.Strategy is BalanceStrategy.Best or BalanceStrategy.LeastLoad;
+        var active = balancer.IsEnabled && live.Length > 0;
+        var state = new BalanceStateBody(active, members)
+        {
+            Preferred = active && compare ? ways.Preferred(balancer, live).Name : null,
+            LoadAvailable = active && balancer.Strategy == BalanceStrategy.LeastLoad && ways.HasLoad(live),
+        };
 
         return new BalanceResponse(
             balancer.Id,
@@ -88,9 +103,14 @@ public static class BalanceAnswers
             balancer.IsEnabled,
             balancer.Strategy,
             balancer.Members,
-            new BalanceStateBody(balancer.IsEnabled && live.Length > 0, members) { Preferred = preferred },
+            state,
             balancer.CreatedUtc,
-            balancer.UpdatedUtc) { Dns = balancer.Dns, ProxyChoices = balancer.ProxyChoices };
+            balancer.UpdatedUtc)
+        {
+            Dns = balancer.Dns,
+            ProxyChoices = balancer.ProxyChoices,
+            Weights = balancer.Weights,
+        };
     }
 
     /// <summary>
@@ -102,11 +122,21 @@ public static class BalanceAnswers
 
         var members = Clean(request.Members);
         var choices = request.ProxyChoices ?? held?.ProxyChoices;
+        var strategy = (request.Strategy ?? BalanceStrategy.Priority).Trim();
+        var weights = request.Weights;
+        if (weights is null && strategy == BalanceStrategy.Weighted && held is not null)
+        {
+            var names = members.ToHashSet(StringComparer.Ordinal);
+            weights = held.Weights.Where(one => names.Contains(one.Key))
+                .ToDictionary(one => one.Key, one => one.Value, StringComparer.Ordinal);
+        }
+
         return new Balancer
         {
             Name = (request.Name ?? string.Empty).Trim(),
             IsEnabled = request.IsEnabled,
-            Strategy = (request.Strategy ?? BalanceStrategy.Priority).Trim(),
+            Strategy = strategy,
+            Weights = weights ?? new Dictionary<string, int>(),
             Members = members,
             ProxyChoices = choices is null ? new Dictionary<string, string>() : choices
                 .Where(one => members.Contains(one.Key, StringComparer.Ordinal))
@@ -138,7 +168,10 @@ public static class BalanceAnswers
         var outbound = outbounds[at];
         var alive = outbound.IsEnabled && at < states.Count && states[at].Carries;
 
-        return new BalanceMemberBody(name, true, outbound.IsEnabled, alive, outbound.Mark);
+        return new BalanceMemberBody(name, true, outbound.IsEnabled, alive, outbound.Mark)
+        {
+            Connections = at < states.Count ? states[at].Connections : null,
+        };
     }
 
     private static IReadOnlyList<string> Clean(IReadOnlyList<string>? values) =>

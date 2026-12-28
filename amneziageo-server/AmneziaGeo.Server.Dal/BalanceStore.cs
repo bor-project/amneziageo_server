@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AmneziaGeo.Server.Routing.Balance;
 using Microsoft.EntityFrameworkCore;
 
@@ -418,6 +419,11 @@ public sealed class BalanceStore
             entity.Members = string.Join(", ", next);
             if (!takes)
             {
+                var weights = ReadWeights(entity.Weights);
+                if (weights.Remove(outbound))
+                {
+                    entity.Weights = JsonSerializer.Serialize(weights);
+                }
                 var choices = LinkedPaths.ReadChoices(entity.ProxyChoices);
                 choices.Remove(outbound);
                 entity.ProxyChoices = LinkedPaths.WriteChoices(choices);
@@ -463,6 +469,7 @@ public sealed class BalanceStore
         Strategy = BalanceStrategy.Current(entity.Strategy),
         Members = Parts(entity.Members),
         ProxyChoices = LinkedPaths.ReadChoices(entity.ProxyChoices),
+        Weights = ReadWeights(entity.Weights),
         Dns = Parts(entity.Dns),
         CreatedUtc = entity.CreatedUtc,
         UpdatedUtc = entity.UpdatedUtc,
@@ -477,7 +484,11 @@ public sealed class BalanceStore
         entity.Strategy = balancer.Strategy;
         entity.Members = string.Join(", ", balancer.Members);
         entity.ProxyChoices = LinkedPaths.WriteChoices(balancer.ProxyChoices);
+        entity.Weights = JsonSerializer.Serialize(balancer.Weights);
     }
+
+    internal static Dictionary<string, int> ReadWeights(string text) =>
+        JsonSerializer.Deserialize<Dictionary<string, int>>(text) ?? [];
 
     private static IReadOnlyList<string> Parts(string text) =>
         [.. text.Split(Breaks, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
