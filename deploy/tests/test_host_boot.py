@@ -2,6 +2,7 @@
 import contextlib
 import fcntl
 import io
+import json
 import os
 import subprocess
 import tempfile
@@ -46,6 +47,14 @@ class BootTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
+        self.inspections = 0
+        module.CACHE = root / 'cache'
+        if os.getuid() != 0:
+            module.inventory_file = lambda kernel: root / (kernel + '.json')
+        for name in ('lsinitramfs', 'unmkinitramfs', 'lsinitrd'):
+            (root / name).touch()
+        stamp = module.file_stamp
+        module.file_stamp = lambda path: stamp(root / path)
         module.BOOT = root
         module.GRUB = root / 'grub.cfg'
         module.MODULES = root / 'modules'
@@ -85,6 +94,8 @@ class BootTests(unittest.TestCase):
         if args[0] == 'grub-editenv':
             return self.env
         if args[0] in ('lsinitrd', 'lsinitramfs'):
+            self.inspections += 1
+            self.inspected = Path(args[1]).read_bytes()
             return self.inspector
         if args[0] == 'modinfo':
             return None if self.failed_dkms and NEW in args else 'amneziawg.ko'
@@ -113,6 +124,111 @@ class BootTests(unittest.TestCase):
         if args[0] == 'update-grub':
             self.grub.write_text(config())
         return 0
+
+    def test_auto_inspection_reuses_only_image_inventory(self):
+        def automatic():
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.boot.main('check', str(MENU), '--cached')
+            return json.loads(output.getvalue())
+
+        self.assertEqual('ready', automatic()['state'])
+        self.assertEqual('ready', automatic()['state'])
+        self.assertEqual(1, self.inspections)
+        self.failed_dkms = True
+        self.assertEqual('vpnRisk', automatic()['state'])
+        self.failed_dkms = False
+        self.pending = ' openssh-server configuration pending\n'
+        self.assertIn('dpkgPending', automatic()['reasons'])
+        self.pending = ''
+        self.grub.write_text(config(initrd=False))
+        self.assertIn('unboundInitrd', automatic()['reasons'])
+        self.grub.write_text(config())
+        self.boot.disk_drivers = lambda: {'another_driver'}
+        self.assertIn('missingDrivers', automatic()['reasons'])
+        (self.boot.MODULES / NEW / 'modules.builtin').write_text('kernel/another-driver.ko\n')
+        self.assertEqual('ready', automatic()['state'])
+        self.assertEqual(1, self.inspections)
+        self.grub.write_text(config('1>0'))
+        self.assertEqual(OLD, automatic()['target'])
+        self.assertEqual(2, self.inspections)
+
+    def test_replaced_image_and_changed_inspector(self):
+        self.assertEqual('ready', self.boot.check(cached=True)['state'])
+        stamp = self.image.stat()
+        changed = self.image.with_suffix('.next')
+        changed.write_text('broken!')
+        os.utime(changed, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        changed.replace(self.image)
+        self.inspector = 'no archive'
+        self.assertIn('corruptInitrd', self.boot.check(cached=True)['reasons'])
+        self.inspector = 'init\n/kernel/hv_vmbus.ko.zst\n/kernel/hv_storvsc.ko.xz\n'
+        self.image.write_text('repaired')
+        self.assertEqual('ready', self.boot.check(cached=True)['state'])
+        self.assertEqual('ready', self.boot.check(cached=True)['state'])
+        self.assertEqual(3, self.inspections)
+        (self.boot.BOOT / 'unmkinitramfs').write_text('updated')
+        self.assertEqual('ready', self.boot.check(cached=True)['state'])
+        self.assertEqual(4, self.inspections)
+        self.image.unlink()
+        self.assertIn('missingInitrd', self.boot.check(cached=True)['reasons'])
+
+    def test_manual_check_replaces_inventory_and_errors_are_retried(self):
+        self.boot.check(cached=True)
+        self.inspector = None
+        self.assertIn('corruptInitrd', self.boot.check()['reasons'])
+        self.assertIn('corruptInitrd', self.boot.check(cached=True)['reasons'])
+        self.assertEqual(3, self.inspections)
+        self.inspector = 'init\n/kernel/hv_vmbus.ko\n'
+        self.assertIn('missingDrivers', self.boot.check(cached=True)['reasons'])
+        self.assertIn('missingDrivers', self.boot.check(cached=True)['reasons'])
+        self.assertEqual(4, self.inspections)
+        self.boot.inventory_file(NEW).write_text('bad json')
+        self.assertIn('missingDrivers', self.boot.check(cached=True)['reasons'])
+        self.assertEqual(5, self.inspections)
+
+    def test_changed_while_inspecting(self):
+        def replace(*_):
+            self.image.write_text('different')
+            return self.inspector
+
+        with patch.object(self.boot, 'image_listing', side_effect=replace):
+            with self.assertRaises(ValueError):
+                self.boot.check(cached=True)
+        self.assertFalse(self.boot.inventory_file(NEW).exists())
+
+    @staticmethod
+    def archive(names):
+        data = bytearray()
+        for name in [*names, 'TRAILER!!!']:
+            encoded = name.encode() + b'\0'
+            header = [1, 0o100644, 0, 0, 1, 0, 0, 0, 0, 0, 0, len(encoded), 0]
+            data.extend(b'070701' + b''.join(b'%08x' % value for value in header) + encoded)
+            data.extend(b'\0' * (-len(data) % 4))
+        return bytes(data) + b'\0' * (-len(data) % 512)
+
+    def test_large_early_archives_need_one_inspector_for_compressed_tail(self):
+        early = self.archive(['microcode'] * 6) + self.archive(['kernel/hv_vmbus.ko'] * 1535)
+        self.image.write_bytes(early + b'compressed')
+        self.inspector = 'init\n/kernel/hv_storvsc.ko\n'
+        self.assertEqual('ready', self.boot.check(cached=True)['state'])
+        self.assertEqual(b'compressed', self.inspected)
+        self.assertEqual('ready', self.boot.check(cached=True)['state'])
+        self.assertEqual(1, self.inspections)
+        self.inspector = None
+        self.assertIn('corruptInitrd', self.boot.check()['reasons'])
+
+    def test_raw_archive_and_invalid_headers(self):
+        raw = self.archive(['init', 'kernel/hv_vmbus.ko', 'kernel/hv_storvsc.ko'])
+        self.image.write_bytes(raw)
+        self.assertEqual('ready', self.boot.check()['state'])
+        for bad in (raw[:125], b'070701', raw[:54] + b'ffffffff' + raw[62:],
+                    self.archive(['init', 'lib/modules/other/kernel/hv_vmbus.ko'])):
+            self.image.write_bytes(bad)
+            self.assertIn('corruptInitrd', self.boot.check()['reasons'])
+        self.assertEqual(0, self.inspections)
+        with patch('shutil.which', side_effect=lambda name: None if name == 'lsinitramfs' else name):
+            self.assertEqual('ready', self.boot.check()['state'])
+            self.assertEqual(1, self.inspections)
 
     def test_missing_initrd_and_dkms(self):
         with patch('shutil.which', side_effect=lambda name: None if name == 'dracut' else name):

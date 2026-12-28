@@ -4,9 +4,15 @@ using AmneziaGeo.Server.Api.Updates;
 
 namespace AmneziaGeo.Server.Api.Diagnostics;
 
+internal enum BootCheckMode
+{
+    Full,
+    Cached
+}
+
 internal interface IBootTool
 {
-    Task<BootStatus> CheckAsync();
+    Task<BootStatus> CheckAsync(BootCheckMode mode);
     Task<string> RepairAsync(BootStatus status, Action<string> progress);
 }
 
@@ -33,15 +39,20 @@ internal sealed class BootTool : IBootTool
     private static string? Limitation() => Unavailable(OperatingSystem.IsLinux(),
         Environment.GetEnvironmentVariable(UpdateModes.ContainerVariable), File.Exists);
 
-    public async Task<BootStatus> CheckAsync()
+    internal static string[] CheckArguments(BootCheckMode mode) =>
+        mode == BootCheckMode.Cached ? ["boot-check", "--cached"] : ["boot-check"];
+
+    public async Task<BootStatus> CheckAsync(BootCheckMode mode)
     {
         if (Limitation() is { } reason)
         {
             return BootStatus.Unavailable(reason);
         }
 
-        using var process = Start("boot-check");
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var arguments = CheckArguments(mode);
+        using var process = Start(arguments);
+        var timeout = TimeSpan.FromSeconds(45);
+        using var limit = new CancellationTokenSource(timeout);
         try
         {
             var json = await process.StandardOutput.ReadToEndAsync(limit.Token).ConfigureAwait(false);

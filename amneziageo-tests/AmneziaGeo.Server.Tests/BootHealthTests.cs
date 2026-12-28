@@ -48,6 +48,60 @@ public sealed class BootHealthTests
         Assert.Equal("unavailable", BootTool.Parse("{}").State);
     }
 
+    [Fact]
+    public void OnlyAutomaticChecksCanReuseTheInitrdInspection()
+    {
+        var cached = BootTool.CheckArguments(BootCheckMode.Cached);
+        var full = BootTool.CheckArguments(BootCheckMode.Full);
+        Assert.Equal(["boot-check", "--cached"], cached);
+        Assert.Equal(["boot-check"], full);
+    }
+
+    [Fact]
+    public async Task QueuedManualRefreshBypassesTheAutomaticCheckAndCombinesConcurrentRequests()
+    {
+        var clock = new Clock(DateTimeOffset.UtcNow);
+        var pending = new TaskCompletionSource<BootStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tool = new Tool { FirstCheck = pending.Task, Status = Risk };
+        var boot = new BootHealth(tool, clock, NullLogger<BootHealth>.Instance);
+        var ct = CancellationToken.None;
+
+        var automatic = boot.ReadAsync(false, ct);
+        var manual = boot.ReadAsync(true, ct);
+        var duplicate = boot.ReadAsync(true, ct);
+        Assert.False(manual.IsCompleted);
+        Assert.Equal(1, tool.Checks);
+        pending.SetResult(Ready);
+
+        var first = await automatic.ConfigureAwait(false);
+        var second = await manual.ConfigureAwait(false);
+        var third = await duplicate.ConfigureAwait(false);
+        var next = await boot.ReadAsync(false, ct).ConfigureAwait(false);
+        Assert.Equal(Ready, first);
+        Assert.Equal(Risk, second);
+        Assert.Equal(Risk, third);
+        Assert.Equal(Risk, next);
+        Assert.Equal([BootCheckMode.Cached, BootCheckMode.Full], tool.Modes);
+    }
+
+    [Fact]
+    public async Task FailedCachedCheckCanBeRetriedImmediatelyWithAFullCheck()
+    {
+        var clock = new Clock(DateTimeOffset.UtcNow);
+        var failure = new OperationCanceledException();
+        var failed = Task.FromException<BootStatus>(failure);
+        var tool = new Tool { FirstCheck = failed, Status = Ready };
+        var boot = new BootHealth(tool, clock, NullLogger<BootHealth>.Instance);
+        var ct = CancellationToken.None;
+
+        var automatic = await boot.ReadAsync(false, ct).ConfigureAwait(false);
+        var manual = await boot.ReadAsync(true, ct).ConfigureAwait(false);
+        Assert.Equal("unavailable", automatic.State);
+        Assert.Contains("timeout", automatic.Reasons);
+        Assert.Equal(Ready, manual);
+        Assert.Equal([BootCheckMode.Cached, BootCheckMode.Full], tool.Modes);
+    }
+
     [Theory]
     [InlineData("ready", 120)]
     [InlineData("unknown", 60)]
@@ -73,6 +127,7 @@ public sealed class BootHealthTests
         clock.Pass(TimeSpan.FromSeconds(2));
         await boot.ReadAsync(true, ct).ConfigureAwait(false);
         Assert.Equal(4, tool.Checks);
+        Assert.Equal([BootCheckMode.Cached, BootCheckMode.Cached, BootCheckMode.Full, BootCheckMode.Full], tool.Modes);
     }
 
     [Fact]
@@ -125,6 +180,7 @@ public sealed class BootHealthTests
         }
 
         Assert.Equal(2, tool.Checks);
+        Assert.Equal([BootCheckMode.Full, BootCheckMode.Full], tool.Modes);
         Assert.Equal(failure, after.Error);
         Assert.Equal(tool.Status.State, after.State);
         tool.Status = Ready;
@@ -169,6 +225,7 @@ public sealed class BootHealthTests
         var login = await LoginAsync("root").ConfigureAwait(false);
         var status = await client.GetFromJsonAsync<BootStatus>("boot?refresh=true", ct).ConfigureAwait(false);
         Assert.True(status!.CanRepair);
+        Assert.Equal([BootCheckMode.Cached, BootCheckMode.Full], tool.Modes);
         Assert.Equal(Risk.Target, status.Target);
         await bench.Login.EndAsync(login.Principal!.SessionId, ct).ConfigureAwait(false);
         await PostAsync(Request, HttpStatusCode.Forbidden).ConfigureAwait(false);
@@ -200,12 +257,19 @@ public sealed class BootHealthTests
     {
         internal BootStatus Status { get; set; } = Risk;
         internal int Repairs { get; private set; }
-        internal int Checks { get; private set; }
+        internal List<BootCheckMode> Modes { get; } = [];
+        internal int Checks => Modes.Count;
+        internal Task<BootStatus>? FirstCheck { get; init; }
         internal TaskCompletionSource<string> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Task<BootStatus> CheckAsync()
+        public Task<BootStatus> CheckAsync(BootCheckMode mode)
         {
-            Checks++;
+            Modes.Add(mode);
+            if (Checks == 1 && FirstCheck is not null)
+            {
+                return FirstCheck;
+            }
+
             return Task.FromResult(Status);
         }
 

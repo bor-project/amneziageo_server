@@ -2796,6 +2796,7 @@ GRUB = BOOT / 'grub/grub.cfg'
 MODULES = Path('/lib/modules')
 RUNNING = os.uname().release
 LOCK = '/run/amneziageo-boot-repair.lock'
+CACHE = Path('/var/cache/amneziageo-boot')
 VERSION = r'[0-9][0-9A-Za-z._+-]{0,126}'
 GUARD = '# AmneziaGeo fallback '
 os.environ.update(LC_ALL='C', DEBIAN_FRONTEND='noninteractive', NEEDRESTART_MODE='l')
@@ -2931,7 +2932,138 @@ def image_ok(kernel):
         return False
 
 
-def initrd_issues(entry):
+def image_listing(source, inspector):
+    # Read uncompressed newc headers without a shell pipeline per field.
+    if Path(inspector).name != 'lsinitramfs':
+        return query(inspector, str(source), timeout=25)
+    with source.open('rb') as image:
+        size = os.fstat(image.fileno()).st_size
+        names = []
+        while image.tell() < size:
+            offset = image.tell()
+            header = image.read(110)
+            if not header.startswith(b'070701'):
+                if not names or header.startswith(b'070702'):
+                    return query(inspector, str(source), timeout=25)
+                # Pass the compressed archive to the installed inspector.
+                image.seek(offset)
+                with tempfile.NamedTemporaryFile(dir='/var/tmp') as tail:
+                    shutil.copyfileobj(image, tail)
+                    tail.flush()
+                    listing = query(inspector, tail.name, timeout=25)
+                if not listing or not listing.strip():
+                    return None
+                names.append(listing)
+                break
+            if len(header) != 110 or not re.fullmatch(b'[0-9a-fA-F]+', header[6:]):
+                return None
+            length = int(header[54:62], 16)
+            count = int(header[94:102], 16)
+            if not 1 <= count <= 4096:
+                return None
+            name = image.read(count)
+            if len(name) != count or name[-1] or b'\0' in name[:-1]:
+                return None
+            end = ((image.tell() + 3) & ~3) + length
+            if end > size:
+                return None
+            image.seek((end + 3) & ~3)
+            if name != b'TRAILER!!!\0':
+                names.append(name[:-1].decode(errors='replace'))
+                if image.tell() >= size:
+                    return None
+                continue
+            while image.tell() < size:
+                chunk = image.read(4096)
+                rest = chunk.lstrip(b'\0')
+                if rest:
+                    image.seek(-len(rest), os.SEEK_CUR)
+                    break
+                if not chunk:
+                    return None
+        return '\n'.join(names)
+
+
+def file_stamp(path):
+    info = path.stat()
+    return [str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
+def inspection_stamp(source, inspector):
+    paths = [source, Path(inspector)]
+    if paths[1].name == 'lsinitramfs':
+        helper = shutil.which('unmkinitramfs')
+        if helper:
+            paths.append(Path(helper))
+    return [1, *map(file_stamp, paths)]
+
+
+def inventory_file(kernel):
+    try:
+        if os.geteuid() or not re.fullmatch(VERSION, kernel):
+            return None
+        CACHE.mkdir(mode=0o700, exist_ok=True)
+        info = CACHE.lstat()
+        if info.st_uid != os.geteuid() or info.st_mode & 0o077 or not CACHE.is_dir() or CACHE.is_symlink():
+            return None
+        return CACHE / (kernel + '.json')
+    except OSError:
+        return None
+
+
+def saved_modules(path, stamp):
+    try:
+        record = json.loads(path.read_text())
+        if isinstance(record, dict) and record.get('stamp') == stamp:
+            modules = record.get('modules')
+            if isinstance(modules, list) and all(isinstance(m, str) for m in modules):
+                return set(modules)
+    except (OSError, ValueError, RecursionError):
+        pass
+    return None
+
+
+def save_modules(path, stamp, modules):
+    try:
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            pending = Path(tmp) / 'inventory'
+            pending.write_text(json.dumps(dict(stamp=stamp, modules=sorted(modules))))
+            pending.replace(path)
+    except OSError:
+        pass
+
+
+def module_names(text):
+    return {m.replace('-', '_') for m in re.findall(r'/([\w-]+)\.ko\b', text)}
+
+
+def image_modules(source, kernel, inspector, cached):
+    stamp = inspection_stamp(source, inspector)
+    path = inventory_file(kernel)
+    if path:
+        if cached:
+            modules = saved_modules(path, stamp)
+            if modules is not None and stamp == inspection_stamp(source, inspector):
+                return modules
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            path = None
+    listing = image_listing(source, inspector)
+    if stamp != inspection_stamp(source, inspector):
+        raise ValueError('initrd changed during inspection')
+    if not listing or not re.search(r'(?:^|[ /])init(?:\s|$)', listing, re.M):
+        return None
+    versions = set(re.findall(r'(?:^|/)lib/modules/([^/\s]+)/', listing, re.M))
+    if versions and kernel not in versions:
+        return None
+    modules = module_names(listing)
+    if path:
+        save_modules(path, stamp, modules)
+    return modules
+
+
+def initrd_issues(entry, cached=False):
     kernel = entry['kernel']
     source = BOOT / ('initrd.img-' + kernel)
     if not source.is_file() or source.stat().st_size == 0:
@@ -2942,14 +3074,10 @@ def initrd_issues(entry):
     inspector = shutil.which('lsinitramfs') or shutil.which('lsinitrd')
     if not inspector:
         return issues + ['uncheckedDrivers']
-    listing = query(inspector, str(source), timeout=25)
-    if not listing or not re.search(r'(?:^|[ /])init(?:\s|$)', listing, re.M):
+    included = image_modules(source, kernel, inspector, cached)
+    if included is None:
         return issues + ['corruptInitrd']
-    versions = set(re.findall(r'(?:^|/)lib/modules/([^/\s]+)/', listing, re.M))
-    if versions and kernel not in versions:
-        return issues + ['corruptInitrd']
-    modules = listing + '\n' + read(MODULES / kernel / 'modules.builtin')
-    included = {m.replace('-', '_') for m in re.findall(r'/([\w-]+)\.ko\b', modules)}
+    included.update(module_names(read(MODULES / kernel / 'modules.builtin')))
     drivers = disk_drivers()
     if drivers is None:
         issues.append('uncheckedDrivers')
@@ -3007,7 +3135,7 @@ def container():
             or Path('/run/systemd/container').exists() or bool(os.getenv('container')))
 
 
-def check(installing=False):
+def check(installing=False, cached=False):
     if container():
         return status('unavailable', ['unavailable'])
     if os.geteuid():
@@ -3030,7 +3158,7 @@ def check(installing=False):
         if not saved:
             return status('unknown', ['unknownTarget'])
         next_kernel = saved['kernel']
-        if not image_ok(next_kernel) or initrd_issues(saved):
+        if not image_ok(next_kernel) or initrd_issues(saved, cached):
             entry = saved
             kernel = next_kernel
     audit = query('dpkg', '--audit')
@@ -3048,7 +3176,7 @@ def check(installing=False):
     if not image_ok(kernel):
         reason = 'invalidImage' if (BOOT / ('vmlinuz-' + kernel)).exists() else 'missingKernel'
         return status('bootRisk', [reason] if next_kernel == kernel else [reason, 'fallback'], kernel, next_kernel)
-    issues = initrd_issues(entry)
+    issues = initrd_issues(entry, cached)
     vpn = module_issues(kernel, installing)
     if apt_busy():
         return status('updating', ['aptBusy'])
@@ -3208,7 +3336,7 @@ def main(action, program, *args):
         return 0
     if action == 'repair':
         return repair(list(args), program)
-    result = check(action == 'installer')
+    result = check(action == 'installer', cached=action == 'check' and args == ('--cached',))
     print(json.dumps(result))
     return int(action == 'installer' and result['state'] != 'ready')
 
@@ -7867,7 +7995,7 @@ usage:
   amneziageo-server update [beta]      move the panel to the newest release, of the beta channel for beta
   amneziageo-server rollback           go back to the release before
   amneziageo-server uninstall          take the panel off this host
-  amneziageo-server boot-check         inspect the next GRUB boot and AmneziaWG
+  amneziageo-server boot-check [--cached] inspect the next GRUB boot and AmneziaWG
   amneziageo-server boot-repair        review and confirm a repair without rebooting
   amneziageo-server boot-guard enable|disable
                                        keep a working kernel when the default is incomplete
@@ -7909,7 +8037,8 @@ main() {
   esac
 
   if [ "${1:-}" = boot-check ]; then
-    host_boot check
+    shift
+    host_boot check "$@"
     return
   fi
   need_root

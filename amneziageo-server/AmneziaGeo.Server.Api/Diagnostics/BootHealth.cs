@@ -17,20 +17,36 @@ internal sealed record BootStatus(string State, string Current, string Next, str
         or "buildModule" or "rebuildInitrd" or "updateGrub" or "recheck";
 }
 
-internal sealed class BootHealth(IBootTool tool, TimeProvider time, ILogger<BootHealth> logger)
+internal sealed class BootHealth
 {
+    private readonly IBootTool _tool;
+    private readonly TimeProvider _time;
+    private readonly ILogger<BootHealth> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile BootStatus? _status;
     private DateTimeOffset _checked;
     private DateTimeOffset _refreshed;
     private DateTimeOffset _started;
 
+    /// <summary>
+    /// ctor
+    /// </summary>
+    public BootHealth(
+        IBootTool tool,
+        TimeProvider time,
+        ILogger<BootHealth> logger)
+    {
+        _tool = tool;
+        _time = time;
+        _logger = logger;
+    }
+
     internal async Task<BootStatus> ReadAsync(bool refresh, CancellationToken ct)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var now = time.GetUtcNow();
+            var now = _time.GetUtcNow();
             if (_status is { State: "repairing" } active)
             {
                 return now - _started >= TimeSpan.FromMinutes(30) ? active with { Error = "timeout" } : active;
@@ -48,10 +64,11 @@ internal sealed class BootHealth(IBootTool tool, TimeProvider time, ILogger<Boot
                 return _status;
             }
 
-            var current = await CheckAsync().ConfigureAwait(false);
+            var mode = refresh ? BootCheckMode.Full : BootCheckMode.Cached;
+            var current = await CheckAsync(mode).ConfigureAwait(false);
             if (refresh)
             {
-                _refreshed = time.GetUtcNow();
+                _refreshed = _time.GetUtcNow();
             }
             else if (current.State != "ready" && _status is { Error.Length: > 0 } previous
                 && current.Target == previous.Target)
@@ -67,7 +84,10 @@ internal sealed class BootHealth(IBootTool tool, TimeProvider time, ILogger<Boot
         }
     }
 
-    internal async Task<(BootStatus? Status, string Error)> StartAsync(BootRepair request, string user, CancellationToken ct)
+    internal async Task<(BootStatus? Status, string Error)> StartAsync(
+        BootRepair request,
+        string user,
+        CancellationToken ct)
     {
         if (!await _gate.WaitAsync(0, ct).ConfigureAwait(false))
         {
@@ -81,7 +101,8 @@ internal sealed class BootHealth(IBootTool tool, TimeProvider time, ILogger<Boot
                 return (null, "busy");
             }
 
-            var current = Remember(await CheckAsync().ConfigureAwait(false));
+            var current = await CheckAsync(BootCheckMode.Full).ConfigureAwait(false);
+            Remember(current);
             if (current.State == "updating")
             {
                 return (null, "busy");
@@ -93,11 +114,11 @@ internal sealed class BootHealth(IBootTool tool, TimeProvider time, ILogger<Boot
             }
 
             ct.ThrowIfCancellationRequested();
-            _started = time.GetUtcNow();
+            _started = _time.GetUtcNow();
             var active = current with { State = "repairing", CanRepair = false, Error = "" };
             _status = active;
-            logger.LogInformation("Boot repair for {Kernel} started by {User}: {Plan}", active.Target, user,
-                string.Join(',', active.Plan));
+            var plan = string.Join(',', active.Plan);
+            _logger.LogInformation("Boot repair for {Kernel} started by {User}: {Plan}", active.Target, user, plan);
             _ = RepairAsync(active);
             return (active, "");
         }
@@ -110,20 +131,21 @@ internal sealed class BootHealth(IBootTool tool, TimeProvider time, ILogger<Boot
     private BootStatus Remember(BootStatus status)
     {
         _status = status;
-        _checked = time.GetUtcNow();
+        _checked = _time.GetUtcNow();
         return status;
     }
 
-    private async Task<BootStatus> CheckAsync()
+    private async Task<BootStatus> CheckAsync(BootCheckMode mode)
     {
         try
         {
-            return await tool.CheckAsync().ConfigureAwait(false);
+            return await _tool.CheckAsync(mode).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Host boot check failed");
-            return BootStatus.Unavailable(ex is OperationCanceledException ? "timeout" : "checkFailed");
+            _logger.LogWarning(ex, "Host boot check failed");
+            var reason = ex is OperationCanceledException ? "timeout" : "checkFailed";
+            return BootStatus.Unavailable(reason);
         }
     }
 
@@ -132,21 +154,22 @@ internal sealed class BootHealth(IBootTool tool, TimeProvider time, ILogger<Boot
         var error = "repairFailed";
         try
         {
-            error = await tool.RepairAsync(active, step => _status = active with { Step = step }).ConfigureAwait(false);
+            error = await _tool.RepairAsync(active, step => _status = active with { Step = step }).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Host boot repair failed for {Kernel}", active.Target);
+            _logger.LogError(ex, "Host boot repair failed for {Kernel}", active.Target);
         }
 
         _status = active with { Step = "recheck" };
-        var current = await CheckAsync().ConfigureAwait(false);
+        var current = await CheckAsync(BootCheckMode.Full).ConfigureAwait(false);
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
             _refreshed = default;
-            Remember(current with { Error = error });
-            logger.LogInformation("Boot repair for {Kernel} finished with status {State} and error {Error}",
+            var result = current with { Error = error };
+            Remember(result);
+            _logger.LogInformation("Boot repair for {Kernel} finished with status {State} and error {Error}",
                 active.Target, current.State, error);
         }
         finally
