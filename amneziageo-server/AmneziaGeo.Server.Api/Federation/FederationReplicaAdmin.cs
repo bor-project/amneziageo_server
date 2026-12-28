@@ -78,7 +78,7 @@ internal static partial class FederationReplicaAdmin
         AppDbContext db, long[] selected, string role, bool publicOnly, CancellationToken ct)
     {
         var rows = await (
-            from member in db.Clients.AsNoTracking()
+            from member in FederationStore.ReplicaCandidates(db)
             join endpoint in db.Configs.AsNoTracking() on member.ConfigId equals endpoint.Id
             where role == "amnezia" || member.SubscriptionId != "" || selected.Contains(member.Id)
             let active = member.IsEnabled && endpoint.IsEnabled && (publicOnly || member.PrivateKey != "")
@@ -161,6 +161,11 @@ internal static partial class FederationReplicaAdmin
         if (!existing.SequenceEqual(expected.Order()))
         {
             return Changed();
+        }
+
+        if (await clients.ContainsPersonalAsync(wanted, ct).ConfigureAwait(false))
+        {
+            return Refuse(400, "federation-replica-selection", "select eligible configurations within the allowed limit");
         }
 
         foreach (var id in wanted.Except(existing))

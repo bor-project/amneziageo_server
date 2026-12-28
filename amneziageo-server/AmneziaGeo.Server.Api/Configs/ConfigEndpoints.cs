@@ -547,7 +547,7 @@ public static partial class ConfigEndpoints
     private static int Status(ConfigOutcome outcome) => outcome switch
     {
         ConfigOutcome.Unknown => StatusCodes.Status404NotFound,
-        ConfigOutcome.NameTaken or ConfigOutcome.PortTaken or ConfigOutcome.AddressTaken or ConfigOutcome.SubnetOverlap => StatusCodes.Status409Conflict,
+        ConfigOutcome.NameTaken or ConfigOutcome.PortTaken or ConfigOutcome.AddressTaken or ConfigOutcome.SubnetOverlap or ConfigOutcome.InUse => StatusCodes.Status409Conflict,
         _ => StatusCodes.Status400BadRequest,
     };
 

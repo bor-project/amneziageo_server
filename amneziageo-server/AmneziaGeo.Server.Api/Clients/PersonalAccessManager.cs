@@ -1,0 +1,174 @@
+using System.Threading.Channels;
+using AmneziaGeo.Server.Core.PersonalSubscriptions;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace AmneziaGeo.Server.Api.Clients;
+
+internal sealed record PersonalAccessResult(AccessOutcome Outcome, int PendingLocal);
+
+internal sealed class PersonalAccessManager : IDisposable
+{
+    private readonly IServiceScopeFactory _scopes;
+    private readonly ILogger<PersonalAccessManager> _logger;
+    private readonly SemaphoreSlim _writes = new(1, 1);
+    private readonly Channel<bool> _retry = Channel.CreateBounded<bool>(1);
+
+    /// <summary>
+    /// ctor
+    /// </summary>
+    public PersonalAccessManager(
+        IServiceScopeFactory scopes,
+        ILogger<PersonalAccessManager> logger)
+    {
+        _scopes = scopes;
+        _logger = logger;
+    }
+
+    internal Task<PersonalAccessResult> SetDeviceAsync(
+        Guid ownerId,
+        Guid deviceId,
+        bool allowed,
+        CancellationToken ct)
+    {
+        var change = new PersonalChange(ownerId, AccessChange.Device, allowed, deviceId);
+        return ChangeAsync(change, ct);
+    }
+
+    internal Task<PersonalAccessResult> SetEnabledAsync(
+        Guid ownerId,
+        bool enabled,
+        CancellationToken ct)
+    {
+        var change = new PersonalChange(ownerId, AccessChange.Owner, enabled);
+        return ChangeAsync(change, ct);
+    }
+
+    internal Task<PersonalAccessResult> SetPublishedAsync(
+        Guid ownerId,
+        bool published,
+        CancellationToken ct)
+    {
+        var change = new PersonalChange(ownerId, AccessChange.Publication, published);
+        return ChangeAsync(change, ct);
+    }
+
+    internal Task<PersonalAccessResult> ReconcileAsync(Guid ownerId, CancellationToken ct)
+    {
+        var change = new PersonalChange(ownerId, AccessChange.Reconcile);
+        return ChangeAsync(change, ct);
+    }
+
+    internal ValueTask<bool> WaitAsync(CancellationToken ct) => _retry.Reader.ReadAsync(ct);
+
+    internal async Task<bool> ResumeAsync(CancellationToken ct)
+    {
+        var scope = _scopes.CreateAsyncScope();
+        await using var disposal = scope.ConfigureAwait(false);
+        var profiles = scope.ServiceProvider.GetRequiredService<PersonalLocalProfiles>();
+        var owners = await profiles.PendingOwnersAsync(ct).ConfigureAwait(false);
+        var pending = false;
+        foreach (var owner in owners)
+        {
+            await _writes.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                var remaining = await RunAsync(owner, profiles, ct).ConfigureAwait(false);
+                pending |= remaining != 0;
+            }
+            finally
+            {
+                _writes.Release();
+            }
+        }
+
+        return pending;
+    }
+
+    public void Dispose() => _writes.Dispose();
+
+    private async Task<PersonalAccessResult> ChangeAsync(PersonalChange change, CancellationToken ct)
+    {
+        await _writes.WaitAsync(ct).ConfigureAwait(false);
+        var retry = true;
+        try
+        {
+            var scope = _scopes.CreateAsyncScope();
+            await using var disposal = scope.ConfigureAwait(false);
+            var policy = scope.ServiceProvider.GetRequiredService<PersonalAccessPolicy>();
+            var outcome = await policy.ApplyAsync(change, ct).ConfigureAwait(false);
+            if (outcome != AccessOutcome.Accepted)
+            {
+                retry = false;
+                return new PersonalAccessResult(outcome, 0);
+            }
+
+            var profiles = scope.ServiceProvider.GetRequiredService<PersonalLocalProfiles>();
+            var count = change.Kind == AccessChange.Publication
+                ? (await profiles.PendingAsync(change.OwnerId, ct).ConfigureAwait(false)).Length
+                : await RunAsync(change.OwnerId, profiles, ct).ConfigureAwait(false);
+            retry = count > 0;
+            return new PersonalAccessResult(outcome, count);
+        }
+        finally
+        {
+            _writes.Release();
+            if (retry)
+            {
+                _retry.Writer.TryWrite(true);
+            }
+        }
+    }
+
+    private async Task<int> RunAsync(
+        Guid ownerId,
+        PersonalLocalProfiles profiles,
+        CancellationToken ct)
+    {
+        var pending = await profiles.PendingAsync(ownerId, ct).ConfigureAwait(false);
+        var held = new HashSet<(Guid Device, AccessProtocol Protocol)>();
+        foreach (var operation in pending.Where(item => item.Action == AssignmentAction.Revoke || item.Retiring))
+        {
+            if (!await TryExecuteAsync(operation, true, ct).ConfigureAwait(false))
+            {
+                var key = (operation.DeviceId, operation.Protocol);
+                held.Add(key);
+            }
+        }
+
+        foreach (var operation in pending.Where(item => item.Action != AssignmentAction.Revoke))
+        {
+            var key = (operation.DeviceId, operation.Protocol);
+            if (!held.Contains(key))
+            {
+                await TryExecuteAsync(operation, false, ct).ConfigureAwait(false);
+            }
+        }
+
+        var remaining = await profiles.PendingAsync(ownerId, ct).ConfigureAwait(false);
+        return remaining.Length;
+    }
+
+    private async Task<bool> TryExecuteAsync(
+        LocalOperation operation,
+        bool release,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            var scope = _scopes.CreateAsyncScope();
+            await using var disposal = scope.ConfigureAwait(false);
+            var services = scope.ServiceProvider;
+            var local = services.GetRequiredService<PersonalLocalProfiles>();
+            var provisioner = services.GetRequiredKeyedService<IPersonalProvisioner>(operation.Protocol);
+            await local.ExecuteAsync(operation, provisioner, release, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Local profile {ProfileId} generation {Generation} is pending",
+                operation.ProfileId, operation.Generation);
+            return false;
+        }
+    }
+}

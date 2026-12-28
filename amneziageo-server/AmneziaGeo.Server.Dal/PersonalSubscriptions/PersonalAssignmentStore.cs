@@ -187,11 +187,17 @@ public sealed class PersonalAssignmentStore
 
         if (action == AssignmentAction.Create)
         {
+            if (profile.Retiring || profile.BindingId is not null && profile.BindingId != bindingId)
+            {
+                return false;
+            }
+
             profile.BindingId = bindingId;
             profile.Provisioned = true;
         }
         else if (action == AssignmentAction.Revoke)
         {
+            profile.Retiring = false;
             profile.BindingId = null;
             profile.Provisioned = false;
         }
@@ -235,6 +241,10 @@ public sealed class PersonalAssignmentStore
                 if (change.Allowed && !profile.Allowed)
                 {
                     profile.Provisioned = false;
+                }
+                else if (!change.Allowed && profile.BindingId is not null)
+                {
+                    profile.Retiring = true;
                 }
 
                 profile.Generation = checked(profile.Generation + 1);
@@ -295,7 +305,7 @@ public sealed class PersonalAssignmentStore
 
         foreach (var owner in owners)
         {
-            var members = byOwner[owner.Id].Select(device => new AccessDevice(device.Id, device.Allowed)).ToArray();
+            var members = byOwner[owner.Id].Select(device => new AccessDevice(device.Id, device.Allowed && !device.Revoked)).ToArray();
             var included = overrides[owner.Id].Where(item => !item.Excluded).Select(Selection).ToArray();
             var excluded = overrides[owner.Id].Where(item => item.Excluded).Select(Target).ToArray();
             var assigned = members.SelectMany(device => byDevice[device.DeviceId]).ToArray();

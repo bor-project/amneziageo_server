@@ -1,5 +1,6 @@
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Awg.Device;
+using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Routing.Host;
 using AmneziaGeo.Server.Routing.Traffic;
 
@@ -35,7 +36,6 @@ public static class ClientServices
         services.AddSingleton<ClientBandwidthHost>();
         services.AddSingleton<ClientMeter>();
         services.AddScoped<TemplateRefresher>();
-        services.AddScoped<PersonalOwnerRegistry>();
         services.AddScoped<TemplateRenewer>();
         services.AddSingleton<TemplateSchedule>();
         services.AddHostedService(provider => provider.GetRequiredService<TemplateSchedule>());
@@ -66,5 +66,17 @@ public static class ClientServices
         services.AddHostedService(provider => provider.GetRequiredService<ClientRoutingUpdates>());
 
         return services;
+    }
+
+    internal static void AddPersonalAccess(this IServiceCollection services)
+    {
+        services.AddScoped<PersonalOwnerRegistry>();
+        services.AddScoped<PersonalDeviceRegistry>();
+        services.AddScoped<PersonalAccessPolicy>();
+        services.AddScoped<PersonalLocalProfiles>();
+        services.AddKeyedScoped<IPersonalProvisioner, PersonalAwgProvisioner>(AccessProtocol.Awg);
+        services.AddKeyedScoped<IPersonalProvisioner, PersonalXrayProvisioner>(AccessProtocol.Xray);
+        services.AddSingleton<PersonalAccessManager>();
+        services.AddHostedService<PersonalAccessWorker>();
     }
 }

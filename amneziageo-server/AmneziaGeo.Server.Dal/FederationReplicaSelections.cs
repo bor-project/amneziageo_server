@@ -20,6 +20,12 @@ public sealed partial class FederationStore
 
     private const string SubscriptionClientsRole = "subscription-clients";
 
+    /// <summary>
+    /// Выбирает участников для репликации отдельных конфигураций и подписок.
+    /// </summary>
+    public static IQueryable<ClientEntity> ReplicaCandidates(AppDbContext db) =>
+        PersonalAwgBindings.Independent(db).AsNoTracking();
+
     public Task<FederationReplicaGroupGrant[]> GetReplicaGroupGrantsAsync(
         Guid peerId, string linkId, CancellationToken ct, bool publicOnly = false) =>
         GetReplicaSelectionsAsync(peerId, linkId, "subscriptions", ct, publicOnly);
@@ -88,8 +94,9 @@ public sealed partial class FederationStore
     private async Task<FederationReplicaGroupGrant[]> GetReplicaSelectionsAsync(
         Guid peerId, string linkId, string role, CancellationToken ct, bool publicOnly)
     {
+        var candidates = ReplicaCandidates(_db);
         var grants = await ReplicaSelections(peerId, linkId, SelectionRole(role, publicOnly)).AsNoTracking()
-            .Join(_db.Clients, grant => grant.AnchorClientId, client => client.Id,
+            .Join(candidates, grant => grant.AnchorClientId, client => client.Id,
                 (grant, client) => new { Grant = grant, client.SubscriptionId })
             .Join(Link(peerId, linkId), item => item.Grant.PeerId, peer => peer.Id,
                 (item, peer) => new { item.Grant, item.SubscriptionId, peer.RolesJson, peer.PolicyJson })
@@ -126,14 +133,14 @@ public sealed partial class FederationStore
         var minted = new List<FederationReplicaMintedGroup>();
         foreach (var selection in groups.Where(item => !item.GrantId.HasValue))
         {
-            var source = await _db.Clients.AsNoTracking().Where(item => item.Id == selection.AnchorClientId)
+            var source = await ReplicaCandidates(_db).Where(item => item.Id == selection.AnchorClientId)
                 .Select(item => item.SubscriptionId).SingleOrDefaultAsync(ct).ConfigureAwait(false);
             if (string.IsNullOrEmpty(source))
             {
                 return null;
             }
 
-            var memberIds = await _db.Clients.AsNoTracking().Where(item => item.SubscriptionId == source)
+            var memberIds = await ReplicaCandidates(_db).Where(item => item.SubscriptionId == source)
                 .OrderBy(item => item.Id).Select(item => item.Id).Take(MaxReplicaMembers + 1).ToArrayAsync(ct).ConfigureAwait(false);
             var fingerprint = RefreshTokenStore.Fingerprint(source);
             if (memberIds.Length is < 2 or > MaxReplicaMembers
@@ -173,7 +180,7 @@ public sealed partial class FederationStore
         }
 
         var addedIds = clientIds.Where(id => !existing.Contains(id)).ToArray();
-        var sources = await _db.Clients.AsNoTracking()
+        var sources = await ReplicaCandidates(_db)
             .Where(item => addedIds.Contains(item.Id) && (role == "amnezia" || item.SubscriptionId != ""))
             .OrderBy(item => item.Id).Select(item => new { item.Id, item.SubscriptionId }).ToArrayAsync(ct).ConfigureAwait(false);
         if (sources.Length != addedIds.Length)

@@ -28,8 +28,10 @@ internal static class PersonalModel
             entity.HasOne<PersonalOwnerEntity>().WithMany()
                 .HasForeignKey(d => d.OwnerId).OnDelete(DeleteBehavior.Restrict);
             entity.Property(d => d.HardwareHash).HasMaxLength(64);
+            entity.Property(d => d.InstallationHash).HasMaxLength(64);
             entity.Property(d => d.Name).HasMaxLength(128);
             entity.HasIndex(d => new { d.OwnerId, d.HardwareHash }).IsUnique();
+            entity.HasIndex(d => new { d.OwnerId, d.InstallationHash }).IsUnique();
             entity.ToTable(t => t.HasCheckConstraint(
                 "CK_PersonalDevices_Revisions",
                 "AppliedRevision >= 0 AND AppliedRevision <= PublishedRevision"));

@@ -48,15 +48,36 @@ public static partial class ClientEndpoints
         changing.MapPost("/", AddAsync).Recheck(ServiceChecks.Resolver);
         changing.MapPost("/apply", ApplyAsync).Recheck(ServiceChecks.Resolver);
         changing.MapPost("/import", ImportAsync);
-        changing.MapPost("/switch", SwitchAllAsync).Recheck(ServiceChecks.Resolver);
-        changing.MapPost("/remove", RemoveAllAsync).Recheck(ServiceChecks.Resolver);
-        changing.MapPut("/{id:long}", ChangeAsync).Recheck(ServiceChecks.Resolver);
-        changing.MapPost("/{id:long}/limits/reset", ResetLimitsAsync);
-        changing.MapPost("/{id:long}/traffic/reset", ResetTrafficAsync);
-        changing.MapPost("/{id:long}/switch", SwitchAsync).Recheck(ServiceChecks.Resolver);
-        changing.MapDelete("/{id:long}", RemoveAsync).Recheck(ServiceChecks.Resolver);
+        var independent = changing.MapGroup(string.Empty).AddEndpointFilter(IndependentAsync);
+        independent.MapPost("/switch", SwitchAllAsync).Recheck(ServiceChecks.Resolver);
+        independent.MapPost("/remove", RemoveAllAsync).Recheck(ServiceChecks.Resolver);
+        independent.MapPut("/{id:long}", ChangeAsync).Recheck(ServiceChecks.Resolver);
+        independent.MapPost("/{id:long}/limits/reset", ResetLimitsAsync);
+        independent.MapPost("/{id:long}/traffic/reset", ResetTrafficAsync);
+        independent.MapPost("/{id:long}/switch", SwitchAsync).Recheck(ServiceChecks.Resolver);
+        independent.MapDelete("/{id:long}", RemoveAsync).Recheck(ServiceChecks.Resolver);
 
         return routes;
+    }
+
+    private static async ValueTask<object?> IndependentAsync(
+        EndpointFilterInvocationContext context,
+        EndpointFilterDelegate next)
+    {
+        var ids = context.Arguments[0] switch
+        {
+            long id => new[] { id },
+            ClientBatchRequest batch => batch.Ids,
+            _ => null,
+        };
+        var store = context.HttpContext.RequestServices.GetRequiredService<ClientStore>();
+        var ct = context.HttpContext.RequestAborted;
+        if (ids is { Count: > 0 } && await store.ContainsPersonalAsync(ids, ct).ConfigureAwait(false))
+        {
+            return Refuse(StatusCodes.Status409Conflict, "personal-client", "Manage this client through its personal subscription.");
+        }
+
+        return await next(context).ConfigureAwait(false);
     }
 
     private static async Task<IResult> ListAsync(
@@ -78,9 +99,7 @@ public static partial class ClientEndpoints
         }
 
         var endpoints = selected is null ? await configs.ListAsync(ct).ConfigureAwait(false) : new[] { selected };
-        var clients = config.HasValue
-            ? await store.ListAsync(config.Value, ct).ConfigureAwait(false)
-            : await store.ListAsync(ct).ConfigureAwait(false);
+        var clients = await store.ListIndependentAsync(config, ct).ConfigureAwait(false);
         var grouped = clients.GroupBy(client => client.ConfigId)
             .ToDictionary(group => group.Key, group => group.ToArray());
         var secrets = Secrets(context);
@@ -119,7 +138,7 @@ public static partial class ClientEndpoints
         ClientSignals signals,
         CancellationToken ct)
     {
-        var client = await store.FindAsync(id, ct).ConfigureAwait(false);
+        var client = await store.FindIndependentAsync(id, ct).ConfigureAwait(false);
         if (client is null)
         {
             return Refuse(StatusCodes.Status404NotFound, "unknown-client", $"there is no client under the number {id}");
@@ -149,7 +168,7 @@ public static partial class ClientEndpoints
         ClientSignals signals,
         CancellationToken ct)
     {
-        var client = await store.FindAsync(id, ct).ConfigureAwait(false);
+        var client = await store.FindIndependentAsync(id, ct).ConfigureAwait(false);
         if (client is null)
         {
             return Refuse(StatusCodes.Status404NotFound, "unknown-client", $"there is no client under the number {id}");
@@ -249,7 +268,7 @@ public static partial class ClientEndpoints
         SubscriptionCertificates certificates,
         CancellationToken ct)
     {
-        var client = await store.FindAsync(id, ct).ConfigureAwait(false);
+        var client = await store.FindIndependentAsync(id, ct).ConfigureAwait(false);
         if (client is null)
         {
             return Refuse(StatusCodes.Status404NotFound, "unknown-client", $"there is no client under the number {id}");

@@ -646,11 +646,14 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<string>("Credential").IsRequired().HasColumnType("TEXT");
                     b.Property<string>("Name").IsRequired().HasMaxLength(64).HasColumnType("TEXT");
                     b.Property<string>("PanelId").IsRequired().HasMaxLength(128).HasColumnType("TEXT");
+                    b.Property<Guid?>("PersonalDeviceId").HasColumnType("TEXT");
                     b.Property<string>("ProviderEmail").IsRequired().HasMaxLength(256).HasColumnType("TEXT").UseCollation("NOCASE");
                     b.Property<string>("SubscriptionId").IsRequired().HasMaxLength(64).HasColumnType("TEXT");
 
                     b.HasKey("Id");
                     b.HasIndex("SubscriptionId");
+                    b.HasIndex("PersonalDeviceId");
+                    b.HasIndex("PanelId", "PersonalDeviceId").IsUnique();
                     b.HasIndex("PanelId", "ProviderEmail").IsUnique();
                     b.ToTable("XrayClients");
                 });
@@ -1678,6 +1681,10 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("InstallationHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime?>("LastSeenUtc")
                         .HasColumnType("TEXT");
 
@@ -1692,9 +1699,15 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<long>("PublishedRevision")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("Revoked")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("OwnerId", "HardwareHash")
+                        .IsUnique();
+
+                    b.HasIndex("OwnerId", "InstallationHash")
                         .IsUnique();
 
                     b.ToTable("PersonalDevices", t =>
@@ -1801,6 +1814,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("Provisioned")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Retiring")
                         .HasColumnType("INTEGER");
 
                     b.Property<Guid>("ServerId")
@@ -2849,6 +2865,14 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .HasForeignKey("ClientId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayClientEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.PersonalDeviceEntity", null)
+                        .WithMany()
+                        .HasForeignKey("PersonalDeviceId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayConfigurationEntity", b =>
