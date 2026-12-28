@@ -306,7 +306,8 @@ public sealed partial class TemplateStore
             return Missing(id);
         }
 
-        if (await _db.Clients.AnyAsync(client => client.TemplateId == id, ct).ConfigureAwait(false))
+        if (await _db.Clients.AnyAsync(client => client.TemplateId == id, ct).ConfigureAwait(false)
+            || await _db.PersonalOwners.AnyAsync(owner => owner.TemplateId == id, ct).ConfigureAwait(false))
         {
             return TemplateResult.No(
                 TemplateOutcome.InUse,

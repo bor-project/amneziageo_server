@@ -35,6 +35,7 @@ public static class ClientServices
         services.AddSingleton<ClientBandwidthHost>();
         services.AddSingleton<ClientMeter>();
         services.AddScoped<TemplateRefresher>();
+        services.AddScoped<PersonalOwnerRegistry>();
         services.AddScoped<TemplateRenewer>();
         services.AddSingleton<TemplateSchedule>();
         services.AddHostedService(provider => provider.GetRequiredService<TemplateSchedule>());

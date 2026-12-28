@@ -579,6 +579,8 @@ public sealed class PanelEntity
 
     public string ProxyNameTemplate { get; set; } = ProxyName.Default;
 
+    public string SubscriptionNameTemplate { get; set; } = SubscriptionName.Default;
+
     public bool LocalComponents { get; set; }
 
     public DateTimeOffset UpdatedUtc { get; set; }

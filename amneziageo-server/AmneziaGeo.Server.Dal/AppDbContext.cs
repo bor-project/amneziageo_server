@@ -95,6 +95,18 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
 
     public DbSet<SubscriptionEntity> Subscription => Set<SubscriptionEntity>();
 
+    public DbSet<PersonalOwnerEntity> PersonalOwners => Set<PersonalOwnerEntity>();
+
+    public DbSet<PersonalSubscriptionEntity> PersonalSubscriptions => Set<PersonalSubscriptionEntity>();
+
+    public DbSet<PersonalDeviceEntity> PersonalDevices => Set<PersonalDeviceEntity>();
+
+    public DbSet<PersonalTemplateTargetEntity> PersonalTemplateTargets => Set<PersonalTemplateTargetEntity>();
+
+    public DbSet<PersonalOverrideEntity> PersonalOverrides => Set<PersonalOverrideEntity>();
+
+    public DbSet<PersonalProfileEntity> PersonalProfiles => Set<PersonalProfileEntity>();
+
     public DbSet<ClientUpdateEntity> ClientUpdates => Set<ClientUpdateEntity>();
 
     public DbSet<SeedEntity> Seeds => Set<SeedEntity>();
@@ -109,6 +121,7 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        PersonalModel.Configure(builder);
 
         builder.Entity<AppUser>(entity =>
         {
@@ -371,6 +384,7 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
             entity.Property(row => row.Language).HasMaxLength(8);
             entity.Property(row => row.NameTemplate).HasMaxLength(ConfigName.MaxLength);
             entity.Property(row => row.ProxyNameTemplate).HasMaxLength(ProxyName.MaxLength).HasDefaultValue(ProxyName.Default);
+            entity.Property(row => row.SubscriptionNameTemplate).HasMaxLength(SubscriptionName.MaxLength).HasDefaultValue(SubscriptionName.Default);
         });
 
         builder.Entity<SubscriptionEntity>(entity =>

@@ -9,7 +9,7 @@ import { useConfigs } from "@/api/configs"
 import { useFailure } from "@/api/failure"
 import { outside, usePortState } from "@/api/firewall"
 import type { Holding } from "@/api/firewall"
-import { draftOf, useNameSample, usePanel, useProxyNameSample, useSavePanel } from "@/api/panel"
+import { draftOf, useNameSample, usePanel, useProxyNameSample, useSavePanel, useSubscriptionNameSample } from "@/api/panel"
 import type { Panel, PanelDraft } from "@/api/panel"
 import { scopes } from "@/api/scopes"
 import { busy, useSelectUpdateChannel, useUpdate } from "@/api/update"
@@ -18,7 +18,11 @@ import { CertificateCatalog } from "@/components/CertificateCatalog"
 import { KeepQuestion, PortNote } from "@/components/PortNote"
 import { PanelCertificateInfo } from "@/components/PanelCertificateInfo"
 import { Count, Flag, Help, Line, Multi, Part, Pick } from "@/components/fields"
-import { defaultName, defaultProxyName, fillName, fillProxyName, proxyNameKeys, unknownKeys } from "@/components/names"
+import {
+  defaultName, defaultProxyName, defaultSubscriptionName,
+  fillName, fillProxyName, fillSubscriptionName,
+  proxyNameKeys, subscriptionNameKeys, subscriptionNameLimit, unknownKeys,
+} from "@/components/names"
 import { manual, useOpening } from "@/components/opening"
 import { socketFault } from "@/components/ports"
 import { label, primary, secondary } from "@/components/styles"
@@ -76,15 +80,17 @@ function Editor({ settings, may, managesUpdates, part }: { settings: Panel; may:
   const embedded = useEmbedded()
   const vpn = embedded("amnezia")
   const proxy = embedded("proxy")
-  const templateWidth = vpn && proxy ? "" : "sm:col-span-2"
+  const subscriptions = embedded("subscriptions")
   const names = useNameSample(part === "names" && vpn)
   const proxyNames = useProxyNameSample(part === "names" && proxy)
+  const subscriptionNames = useSubscriptionNameSample(part === "names" && subscriptions)
   const saved = draftOf(settings)
   const draft = {
     ...saved,
     ...kept,
     nameTemplate: vpn && kept ? kept.nameTemplate : saved.nameTemplate,
     proxyNameTemplate: proxy && kept ? kept.proxyNameTemplate : saved.proxyNameTemplate,
+    subscriptionNameTemplate: subscriptions ? kept?.subscriptionNameTemplate ?? saved.subscriptionNameTemplate : saved.subscriptionNameTemplate,
   }
   const dirty = !same(draft, saved)
   const { able, reach, ufw } = useOpening(scopes.manageAccess)
@@ -104,6 +110,8 @@ function Editor({ settings, may, managesUpdates, part }: { settings: Panel; may:
   const strange = vpn ? unknownKeys(template) : []
   const proxyTemplate = draft.proxyNameTemplate.trim() || defaultProxyName
   const proxyStrange = proxy ? unknownKeys(proxyTemplate, proxyNameKeys) : []
+  const subscriptionTemplate = draft.subscriptionNameTemplate.trim() || defaultSubscriptionName
+  const subscriptionStrange = subscriptions ? unknownKeys(subscriptionTemplate, subscriptionNameKeys) : []
   const sample =
     strange.length === 0 && names.data !== undefined && names.data.stamp.length > 0
       ? fillName(template, names.data.values, names.data.stamp)
@@ -112,6 +120,34 @@ function Editor({ settings, may, managesUpdates, part }: { settings: Panel; may:
     proxyStrange.length === 0 && proxyNames.data !== undefined && proxyNames.data.stamp.length > 0
       ? fillProxyName(proxyTemplate, proxyNames.data.values, proxyNames.data.stamp)
       : ""
+  const subscriptionFault = subscriptions && subscriptionTemplate.length > subscriptionNameLimit
+    ? t("error.longSubscriptionNameTemplate")
+    : unknownMessage(subscriptionStrange)
+  const subscriptionSample = !subscriptionFault && subscriptionNames.data
+    ? fillSubscriptionName(subscriptionTemplate, subscriptionNames.data.values)
+    : ""
+  const nameFields = [
+    {
+      enabled: vpn, id: "panel-name-template", key: "nameTemplate",
+      title: "settings.nameTemplate", help: "settings.nameKeys",
+      placeholder: defaultName, preview: sample, fault: unknownMessage(strange),
+    },
+    {
+      enabled: proxy, id: "panel-proxy-name-template", key: "proxyNameTemplate",
+      title: "settings.proxyNameTemplate", help: "settings.proxyNameKeys",
+      placeholder: defaultProxyName, preview: proxySample, fault: unknownMessage(proxyStrange),
+    },
+    {
+      enabled: subscriptions, id: "panel-subscription-name-template", key: "subscriptionNameTemplate",
+      title: "settings.subscriptionNameTemplate", help: "settings.subscriptionNameKeys",
+      placeholder: defaultSubscriptionName, preview: subscriptionSample, fault: subscriptionFault,
+    },
+  ] as const
+  const shownNames = nameFields.filter((field) => field.enabled)
+
+  function unknownMessage(keys: string[]) {
+    return keys.length > 0 ? t("settings.nameUnknown", { list: keys.join(", ") }) : ""
+  }
 
   function set(change: Partial<PanelDraft>) {
     const next = { ...draft, ...change }
@@ -267,42 +303,24 @@ function Editor({ settings, may, managesUpdates, part }: { settings: Panel; may:
         </Part>
       ) : part === "names" ? (
         <Part title={t("tab.nameTemplates")}>
-          {vpn && (
-            <div className={`min-w-0 [overflow-wrap:anywhere] ${templateWidth}`}>
+          {shownNames.map((field) => (
+            <div key={field.key} className="min-w-0 [overflow-wrap:anywhere] sm:odd:last:col-span-2">
               <Line
-                id="panel-name-template"
+                id={field.id}
                 caption={
                   <span className="flex items-center gap-1">
-                    {t("settings.nameTemplate")}
-                    <Help text={t("settings.nameKeys")} />
+                    {t(field.title)}
+                    <Help text={t(field.help)} />
                   </span>
                 }
-                value={draft.nameTemplate}
-                placeholder={defaultName}
-                onChange={(nameTemplate) => set({ nameTemplate })}
-                preview={sample}
-                fault={strange.length > 0 ? t("settings.nameUnknown", { list: strange.join(", ") }) : ""}
+                value={draft[field.key]}
+                placeholder={field.placeholder}
+                onChange={(value) => set({ [field.key]: value })}
+                preview={field.preview}
+                fault={field.fault}
               />
             </div>
-          )}
-          {proxy && (
-            <div className={`min-w-0 [overflow-wrap:anywhere] ${templateWidth}`}>
-              <Line
-                id="panel-proxy-name-template"
-                caption={
-                  <span className="flex items-center gap-1">
-                    {t("settings.proxyNameTemplate")}
-                    <Help text={t("settings.proxyNameKeys")} />
-                  </span>
-                }
-                value={draft.proxyNameTemplate}
-                placeholder={defaultProxyName}
-                onChange={(proxyNameTemplate) => set({ proxyNameTemplate })}
-                preview={proxySample}
-                fault={proxyStrange.length > 0 ? t("settings.nameUnknown", { list: proxyStrange.join(", ") }) : ""}
-              />
-            </div>
-          )}
+          ))}
         </Part>
       ) : (
         <Part title={t("settings.partCertificate")}>
@@ -356,7 +374,7 @@ function Editor({ settings, may, managesUpdates, part }: { settings: Panel; may:
           type="button"
           className={primary}
           disabled={!may || (!dirty && !opening) || save.isPending || blocked || socket.length > 0
-            || (part === "names" && (strange.length > 0 || proxyStrange.length > 0))}
+            || (part === "names" && shownNames.some((field) => field.fault.length > 0))}
           onClick={go}
         >
           {t("settings.save")}

@@ -1039,6 +1039,9 @@ export const ru: Dictionary = {
   "settings.nameTemplate": "Шаблон имени конфигурации",
   "tab.nameTemplates": "Шаблоны имён",
   "settings.proxyNameTemplate": "Шаблон имени прокси",
+  "settings.subscriptionNameTemplate": "Шаблон имени подписки",
+  "settings.subscriptionNameKeys":
+    "{HOST} - адрес сервера подписки\n{CLIENT} - имя клиента\n{ID} - публичный идентификатор клиента",
   "settings.proxyNameKeys":
     "{HOST} - адрес прокси\n{PROXY} - имя прокси\n{TRANSPORT} - транспорт\n{ID} - номер прокси\n{PORT} - публичный порт\n{PATH} - путь",
   "settings.nameKeys":
@@ -2379,6 +2382,8 @@ export const ru: Dictionary = {
   "error.longNameTemplate": "Шаблон имени длиннее 128 символов",
   "error.badProxyNameTemplate": "Шаблон имени прокси должен быть одной строкой с известными подстановками",
   "error.longProxyNameTemplate": "Шаблон имени прокси длиннее 128 символов",
+  "error.badSubscriptionNameTemplate": "Не удалось сохранить имя подписки. Введите шаблон в одну строку и используйте подстановки из списка.",
+  "error.longSubscriptionNameTemplate": "Сократите шаблон имени подписки до 128 символов.",
   "error.componentsUnavailable": "Не удалось получить состояние компонентов. Повторите проверку. Если ошибка останется, попросите администратора проверить службу управления компонентами.",
   "error.componentChangeFailed": "Не удалось изменить состояние компонента. Проверьте его состояние в разделе «Службы» и повторите попытку.",
   "error.componentManagedByPanel": "Управляйте компонентом в настройках панели",

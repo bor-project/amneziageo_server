@@ -62,6 +62,17 @@ internal static partial class NamePattern
         return line.ToString().Trim(Separators.ToCharArray());
     }
 
+    internal static string Limit(string name, int maximum)
+    {
+        var length = Math.Min(name.Length, maximum);
+        if (length > 0 && length < name.Length && char.IsHighSurrogate(name[length - 1]))
+        {
+            length--;
+        }
+
+        return name[..length];
+    }
+
     private static string? Known(string key, IReadOnlyList<string> keys) =>
         keys.FirstOrDefault(one => string.Equals(one, key.Trim(), StringComparison.OrdinalIgnoreCase));
 

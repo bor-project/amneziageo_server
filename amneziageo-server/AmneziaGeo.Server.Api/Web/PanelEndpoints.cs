@@ -9,6 +9,7 @@ using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Dal;
+using AmneziaGeo.Server.Subscriptions;
 
 namespace AmneziaGeo.Server.Api.Web;
 
@@ -30,6 +31,7 @@ public static class PanelEndpoints
         reading.MapGet("/", ReadAsync);
         reading.MapGet("/names", NamesAsync);
         reading.MapGet("/proxy-names", ProxyNamesAsync);
+        reading.MapGet("/subscription-names", SubscriptionNamesAsync);
 
         var writing = routes.MapGroup("/api/panel").RequireScope(Scopes.ManageAccess);
         writing.MapPut("/", SaveAsync).NotifyPeers("amnezia", "subscriptions", "updates", "proxy").Recheck(ServiceChanges.Panel);
@@ -116,6 +118,22 @@ public static class PanelEndpoints
         return first is null
             ? Results.Ok(new NameSample(new Dictionary<string, string>(), string.Empty))
             : Results.Ok(new NameSample(ProxyText.Values(first, context.Request.Host.Host.Trim('[', ']')), first.Name));
+    }
+
+    internal static async Task<IResult> SubscriptionNamesAsync(
+        HttpContext context,
+        SubscriptionStore subscriptions,
+        PanelStore panels,
+        CancellationToken ct)
+    {
+        var settings = await subscriptions.ReadAsync(ct).ConfigureAwait(false);
+        var panel = await panels.ReadAsync(ct).ConfigureAwait(false);
+        var host = context.Request.Host.Host.Trim('[', ']');
+        var publisher = SubscriptionAnswer.Name(settings, panel, host);
+        var example = new Guid("aaaaaaaa-0000-4000-8000-000000000001");
+        var values = SubscriptionName.Values(publisher, "client", example);
+        var sample = new NameSample(values, "client");
+        return Results.Ok(sample);
     }
 
     private static async Task<IResult> SaveAsync(

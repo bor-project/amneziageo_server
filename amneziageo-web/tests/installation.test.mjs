@@ -30,7 +30,7 @@ test("only installed roles appear in the sidebar and settings across all 16 inst
     assert.ok(pages.includes("/settings/diagnostics"))
     assert.ok(pages.includes("/settings/about"))
     assert.equal(pages.includes("/settings/geo"), installed("amnezia"))
-    assert.equal(pages.includes("/settings/names"), installed("amnezia") || installed("proxy"))
+    assert.equal(pages.includes("/settings/names"), installed("amnezia") || installed("proxy") || installed("subscriptions"))
     assert.ok(!pages.includes("/settings/services"))
     assert.ok(!pages.some((path) => path.startsWith("/settings/components")))
   }

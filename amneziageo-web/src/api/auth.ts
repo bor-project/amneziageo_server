@@ -372,6 +372,8 @@ const complaints: Record<string, TextKey> = {
   "long-name-template": "error.longNameTemplate",
   "bad-proxy-name-template": "error.badProxyNameTemplate",
   "long-proxy-name-template": "error.longProxyNameTemplate",
+  "bad-subscription-name-template": "error.badSubscriptionNameTemplate",
+  "long-subscription-name-template": "error.longSubscriptionNameTemplate",
   "bad-lifetime": "error.badLifetime",
   "bad-cache": "error.badCache",
   "bad-ttl": "error.badTtl",

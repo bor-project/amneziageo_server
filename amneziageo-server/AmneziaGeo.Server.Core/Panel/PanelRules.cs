@@ -40,8 +40,9 @@ public static class PanelRules
             ?? CheckCertificate(settings.Certificate, settings.CertificateKey)
             ?? CheckPath(settings.Path)
             ?? CheckLanguage(settings.Language)
-            ?? CheckNameTemplate(settings.NameTemplate)
-            ?? CheckProxyNameTemplate(settings.ProxyNameTemplate);
+            ?? CheckNameTemplate(settings.NameTemplate, "", ConfigName.MaxLength, ConfigName.Unknown)
+            ?? CheckNameTemplate(settings.ProxyNameTemplate, "proxy", ProxyName.MaxLength, ProxyName.Unknown)
+            ?? CheckNameTemplate(settings.SubscriptionNameTemplate, "subscription", SubscriptionName.MaxLength, SubscriptionName.Unknown);
     }
 
     private static PanelFault? CheckPort(int port) => port is < 1 or > 65535
@@ -131,37 +132,34 @@ public static class PanelRules
             ? new PanelFault("bad-language", $"'{language}' is not a language the panel opens in")
             : null;
 
-    private static PanelFault? CheckProxyNameTemplate(string template)
+    private static PanelFault? CheckNameTemplate(
+        string template,
+        string kind,
+        int maxLength,
+        Func<string, IReadOnlyList<string>> unknownKeys)
     {
-        if (template.Length > ProxyName.MaxLength)
+        var field = kind.Length == 0 ? "name-template" : kind + "-name-template";
+        var label = field.Replace('-', ' ');
+        if (template.Length > maxLength)
         {
-            return new PanelFault("long-proxy-name-template", $"the proxy name template holds {ProxyName.MaxLength} characters at most");
+            var code = "long-" + field;
+            var message = $"the {label} holds {maxLength} characters at most";
+            return new PanelFault(code, message);
         }
 
+        var invalid = "bad-" + field;
         if (template.Any(char.IsControl))
         {
-            return new PanelFault("bad-proxy-name-template", "the proxy name template holds one line");
+            var message = $"the {label} holds one line";
+            return new PanelFault(invalid, message);
         }
 
-        return ProxyName.Unknown(template) is [var unknown, ..]
-            ? new PanelFault("bad-proxy-name-template", $"'{unknown}' is not a substitution of the proxy name template")
-            : null;
-    }
-
-    private static PanelFault? CheckNameTemplate(string template)
-    {
-        if (template.Length > ConfigName.MaxLength)
+        if (unknownKeys(template) is [var unknown, ..])
         {
-            return new PanelFault("long-name-template", $"the name template holds {ConfigName.MaxLength} characters at most");
+            var message = $"'{unknown}' is not a substitution of the {label}";
+            return new PanelFault(invalid, message);
         }
 
-        if (template.Any(char.IsControl))
-        {
-            return new PanelFault("bad-name-template", "the name template holds one line");
-        }
-
-        return ConfigName.Unknown(template) is [var unknown, ..]
-            ? new PanelFault("bad-name-template", $"'{unknown}' is not a substitution of the name template")
-            : null;
+        return null;
     }
 }

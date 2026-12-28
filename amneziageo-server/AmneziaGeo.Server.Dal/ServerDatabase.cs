@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using AmneziaGeo.Server.Auth;
+using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Geo.Files;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -88,6 +89,8 @@ public static class ServerDatabase
         services.AddScoped<PresetStore>();
         services.AddScoped<RoutingDefaultsStore>();
         services.AddScoped<SubscriptionStore>();
+        services.TryAddSingleton<IPersonalComposition, PersonalComposition>();
+        services.AddScoped<PersonalAssignmentStore>();
         services.AddScoped<ClientUpdateStore>();
         services.AddScoped<DatabaseBackup>();
         services.AddScoped<IRefreshTokens, RefreshTokenStore>();

@@ -1,0 +1,69 @@
+using AmneziaGeo.Server.Core.PersonalSubscriptions;
+
+namespace AmneziaGeo.Server.Dal;
+
+public sealed class PersonalOwnerEntity
+{
+    public Guid Id { get; set; }
+    public required string Name { get; set; }
+    public long? TemplateId { get; set; }
+    public bool Enabled { get; set; } = true;
+    public int DeviceLimit { get; set; }
+    public long Revision { get; set; }
+}
+
+public sealed class PersonalSubscriptionEntity
+{
+    public Guid Id { get; set; }
+    public Guid OwnerId { get; set; }
+    public required string TokenHash { get; set; }
+    public required string ProtectedToken { get; set; }
+    public bool Published { get; set; }
+}
+
+public sealed class PersonalDeviceEntity
+{
+    public Guid Id { get; set; }
+    public Guid OwnerId { get; set; }
+    public required string HardwareHash { get; set; }
+    public DateTime? LastSeenUtc { get; set; }
+    public required string Name { get; set; }
+    public bool Allowed { get; set; }
+    public long PublishedRevision { get; set; }
+    public long AppliedRevision { get; set; }
+}
+
+public sealed class PersonalTemplateTargetEntity
+{
+    public Guid Id { get; set; }
+    public long? TemplateId { get; set; }
+    public Guid ServerId { get; set; }
+    public AccessProtocol Protocol { get; set; }
+    public required string InterfaceId { get; set; }
+    public int? Priority { get; set; }
+}
+
+public sealed class PersonalOverrideEntity
+{
+    public Guid OwnerId { get; set; }
+    public Guid ServerId { get; set; }
+    public AccessProtocol Protocol { get; set; }
+    public required string InterfaceId { get; set; }
+    public bool Excluded { get; set; }
+    public int? Priority { get; set; }
+}
+
+public sealed class PersonalProfileEntity
+{
+    public Guid Id { get; set; }
+    public Guid DeviceId { get; set; }
+    public Guid ServerId { get; set; }
+    public AccessProtocol Protocol { get; set; }
+    public required string InterfaceId { get; set; }
+    public int? Priority { get; set; }
+    public long Generation { get; set; }
+    public AssignmentAction PendingAction { get; set; }
+    public bool Allowed { get; set; }
+    public bool Provisioned { get; set; }
+    public string? BindingId { get; set; }
+}

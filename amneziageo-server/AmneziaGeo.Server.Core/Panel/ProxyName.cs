@@ -29,12 +29,6 @@ public static class ProxyName
         var original = values.GetValueOrDefault("PROXY", string.Empty);
         var filled = template == "{PROXY}" ? original : NamePattern.Fill(template, values, Keys);
         var name = filled.Length > 0 ? filled : original;
-        var length = Math.Min(name.Length, MaxNameLength);
-        if (length < name.Length && char.IsHighSurrogate(name[length - 1]))
-        {
-            length--;
-        }
-
-        return name[..length];
+        return NamePattern.Limit(name, MaxNameLength);
     }
 }

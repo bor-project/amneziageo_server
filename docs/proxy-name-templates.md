@@ -1,10 +1,32 @@
 # Name templates
 
-The panel's **Settings → Data and templates → Name templates** page contains the existing client
-configuration name template and a separate proxy name template. Both use
-case-insensitive substitutions in braces and provide a preview from an existing
-record. Unknown substitutions and control characters are rejected; a template
-contains at most 128 characters.
+The panel's **Settings → Data and templates → Name templates** page has separate
+templates for [configurations](clients.md), proxies and personal subscriptions.
+Each installed panel component provides its own field and preview. Substitutions in
+braces are case-insensitive. Templates take up to 128 characters on one line.
+The panel rejects unknown substitutions and control characters.
+
+## Personal subscriptions
+
+The default template is `{HOST}-{CLIENT}`. The following substitutions are available.
+
+| Substitution | Value |
+| --- | --- |
+| `{HOST}` | First subscription domain, first panel domain or request host, in that order |
+| `{CLIENT}` | Name of the client that owns the subscription |
+| `{ID}` | Public ID of the owner |
+
+The subscription URL and its access token are independent of the displayed name.
+An empty result uses the client name, then the public ID. The title is limited to
+128 UTF-16 code units and preserves surrogate pairs. The global **Subscription name**
+in [Subscriptions](subscriptions.md) still applies to existing legacy feeds.
+
+`GET /api/panel/subscription-names` returns the publisher host, the example name
+`client` and a fixed example ID. The preview never reads a customer's records.
+`GET /api/panel` includes `subscriptionNameTemplate`. Omitting it from
+`PUT /api/panel` preserves the stored value. An empty string restores the default.
+
+## Proxies
 
 The proxy template uses:
 
