@@ -1041,6 +1041,9 @@ export const en = {
   "settings.nameTemplate": "Config name template",
   "tab.nameTemplates": "Name templates",
   "settings.proxyNameTemplate": "Proxy name template",
+  "settings.subscriptionNameTemplate": "Subscription name template",
+  "settings.subscriptionNameKeys":
+    "{HOST} - subscription server address\n{CLIENT} - client name\n{ID} - public client ID",
   "settings.proxyNameKeys":
     "{HOST} - proxy address\n{PROXY} - proxy name\n{TRANSPORT} - transport\n{ID} - proxy number\n{PORT} - public port\n{PATH} - path",
   "settings.nameKeys":
@@ -2390,6 +2393,8 @@ export const en = {
   "error.longNameTemplate": "The name template is longer than 128 characters",
   "error.badProxyNameTemplate": "The proxy name template must be one line with known substitutions",
   "error.longProxyNameTemplate": "The proxy name template is longer than 128 characters",
+  "error.badSubscriptionNameTemplate": "Could not save the subscription name. Enter a single line and use substitutions from the list.",
+  "error.longSubscriptionNameTemplate": "Shorten the subscription name template to 128 characters or fewer.",
   "error.componentsUnavailable": "Component status is unavailable. Try again. If the problem persists, ask the administrator to check the component manager.",
   "error.componentChangeFailed": "Could not change the component state. Check its status under Services and try again.",
   "error.componentManagedByPanel": "Manage this component in the panel settings",

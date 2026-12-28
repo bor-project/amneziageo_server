@@ -28,7 +28,8 @@ public sealed record PanelResponse(
     bool Pending,
     bool Secure,
     PanelPlace Running,
-    string ProxyNameTemplate = ProxyName.Default);
+    string ProxyNameTemplate = ProxyName.Default,
+    string SubscriptionNameTemplate = SubscriptionName.Default);
 
 /// <summary>
 /// The settings the panel is changed with; keep leaves the port the panel held open before it moved open in the
@@ -46,7 +47,8 @@ public sealed record PanelRequest(
     bool Prereleases,
     string? NameTemplate = null,
     bool? Keep = null,
-    string? ProxyNameTemplate = null);
+    string? ProxyNameTemplate = null,
+    string? SubscriptionNameTemplate = null);
 
 /// <summary>
 /// What the substitutions of the name template stand for with the first client, and the name it takes when nothing is
@@ -70,6 +72,9 @@ public static class PanelAnswers
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(answering);
 
+        var certificates = PanelChoices.Domains(options.CertificateRoot);
+        var addresses = PanelChoices.Addresses();
+        var pending = settings.Differs(running) || secure != answering.Secure;
         return new PanelResponse(
             settings.Listen,
             settings.Domains,
@@ -81,13 +86,14 @@ public static class PanelAnswers
             settings.Language,
             settings.Prereleases,
             settings.NameTemplate,
-            PanelChoices.Domains(options.CertificateRoot),
-            PanelChoices.Addresses(),
+            certificates,
+            addresses,
             options.CertificateRoot,
-            settings.Differs(running) || secure != answering.Secure,
+            pending,
             secure,
             answering,
-            settings.ProxyNameTemplate);
+            settings.ProxyNameTemplate,
+            settings.SubscriptionNameTemplate);
     }
 
     /// <summary>
@@ -109,9 +115,8 @@ public static class PanelAnswers
             Language = request.Language is { Length: > 0 } language ? language : PanelDefaults.Language,
             Prereleases = request.Prereleases,
             NameTemplate = Trim(request.NameTemplate) is { Length: > 0 } named ? named : ConfigName.Default,
-            ProxyNameTemplate = request.ProxyNameTemplate is null
-                ? held?.ProxyNameTemplate ?? ProxyName.Default
-                : Trim(request.ProxyNameTemplate) is { Length: > 0 } proxyName ? proxyName : ProxyName.Default,
+            ProxyNameTemplate = Template(request.ProxyNameTemplate, held?.ProxyNameTemplate, ProxyName.Default),
+            SubscriptionNameTemplate = Template(request.SubscriptionNameTemplate, held?.SubscriptionNameTemplate, SubscriptionName.Default),
         };
     }
 
@@ -122,7 +127,19 @@ public static class PanelAnswers
         {
             NameTemplate = roles.Amnezia ? draft.NameTemplate : held.NameTemplate,
             ProxyNameTemplate = roles.Proxy ? draft.ProxyNameTemplate : held.ProxyNameTemplate,
+            SubscriptionNameTemplate = roles.Subscriptions ? draft.SubscriptionNameTemplate : held.SubscriptionNameTemplate,
         };
+    }
+
+    private static string Template(string? requested, string? held, string fallback)
+    {
+        if (requested is null)
+        {
+            return held ?? fallback;
+        }
+
+        var trimmed = requested.Trim();
+        return trimmed.Length > 0 ? trimmed : fallback;
     }
 
     private static string Trim(string? value) => value is null ? string.Empty : value.Trim();

@@ -240,6 +240,7 @@ public sealed class PanelStore
         Prereleases = row.Prereleases,
         NameTemplate = row.NameTemplate.Length > 0 ? row.NameTemplate : ConfigName.Default,
         ProxyNameTemplate = row.ProxyNameTemplate.Length > 0 ? row.ProxyNameTemplate : ProxyName.Default,
+        SubscriptionNameTemplate = row.SubscriptionNameTemplate.Length > 0 ? row.SubscriptionNameTemplate : SubscriptionName.Default,
     };
 
     private static void Write(PanelEntity row, PanelSettings settings)
@@ -255,5 +256,6 @@ public sealed class PanelStore
         row.Prereleases = settings.Prereleases;
         row.NameTemplate = settings.NameTemplate;
         row.ProxyNameTemplate = settings.ProxyNameTemplate;
+        row.SubscriptionNameTemplate = settings.SubscriptionNameTemplate;
     }
 }

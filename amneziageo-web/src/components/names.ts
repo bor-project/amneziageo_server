@@ -6,6 +6,12 @@ export const defaultProxyName = "{PROXY}-{HOST}-{TRANSPORT}"
 
 export const proxyNameKeys = ["HOST", "PROXY", "TRANSPORT", "ID", "PORT", "PATH"]
 
+export const defaultSubscriptionName = "{HOST}-{CLIENT}"
+
+export const subscriptionNameKeys = ["HOST", "CLIENT", "ID"]
+
+export const subscriptionNameLimit = 128
+
 const separators = "-_.| "
 
 interface Part {
@@ -49,7 +55,17 @@ export function fillName(template: string, values: Record<string, string>, stamp
 export function fillProxyName(template: string, values: Record<string, string>, stamp: string): string {
   const original = values.PROXY ?? stamp
   const name = template === "{PROXY}" ? original : fillName(template, values, original, proxyNameKeys)
-  let length = Math.min(name.length, 64)
+  return limit(name, 64)
+}
+
+export function fillSubscriptionName(template: string, values: Record<string, string>): string {
+  const fallback = fillName("{CLIENT}", values, values.ID, subscriptionNameKeys)
+  const name = fillName(template.trim() || defaultSubscriptionName, values, fallback, subscriptionNameKeys)
+  return limit(name, subscriptionNameLimit)
+}
+
+function limit(name: string, maximum: number): string {
+  let length = Math.min(name.length, maximum)
   const last = name.charCodeAt(length - 1)
   if (length < name.length && last >= 0xd800 && last <= 0xdbff) {
     length--

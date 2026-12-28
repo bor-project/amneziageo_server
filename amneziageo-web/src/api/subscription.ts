@@ -41,6 +41,7 @@ export function useSaveSubscription() {
     onSuccess: async () => {
       void queryClient.invalidateQueries({ queryKey: ["firewall", "port"] })
       await queryClient.invalidateQueries({ queryKey: ["subscription"] })
+      await queryClient.invalidateQueries({ queryKey: ["panel", "subscription-names"] })
       await queryClient.invalidateQueries({ queryKey: ["client-config"] })
       await queryClient.invalidateQueries({ queryKey: ["components"] })
     },

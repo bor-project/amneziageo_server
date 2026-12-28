@@ -63,6 +63,11 @@ public sealed record PanelSettings
     public string ProxyNameTemplate { get; init; } = ProxyName.Default;
 
     /// <summary>
+    /// Names personal subscriptions.
+    /// </summary>
+    public string SubscriptionNameTemplate { get; init; } = SubscriptionName.Default;
+
+    /// <summary>
     /// Returns the addresses with the port the panel binds.
     /// </summary>
     public IReadOnlyList<string> Entries => Listen.Count == 0

@@ -1661,6 +1661,239 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.ToTable("Outbounds");
                 });
 
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.PersonalDeviceEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Allowed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("AppliedRevision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("HardwareHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("LastSeenUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("PublishedRevision")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerId", "HardwareHash")
+                        .IsUnique();
+
+                    b.ToTable("PersonalDevices", t =>
+                        {
+                            t.HasCheckConstraint("CK_PersonalDevices_Revisions", "AppliedRevision >= 0 AND AppliedRevision <= PublishedRevision");
+                        });
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.PersonalOverrideEntity", b =>
+                {
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ServerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Protocol")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("InterfaceId")
+                        .HasMaxLength(36)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Excluded")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("Priority")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("OwnerId", "ServerId", "Protocol", "InterfaceId");
+
+                    b.ToTable("PersonalOverrides", t =>
+                        {
+                            t.HasCheckConstraint("CK_PersonalOverrides_Priority", "Priority IS NULL OR (Priority >= 0 AND Excluded = 0)");
+                        });
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.PersonalOwnerEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("DeviceLimit")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("TemplateId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TemplateId");
+
+                    b.ToTable("PersonalOwners", t =>
+                        {
+                            t.HasCheckConstraint("CK_PersonalOwners_DeviceLimit", "DeviceLimit >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.PersonalProfileEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Allowed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("BindingId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Generation")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("InterfaceId")
+                        .IsRequired()
+                        .HasMaxLength(36)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("PendingAction")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("Priority")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Protocol")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Provisioned")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("ServerId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ServerId", "Protocol", "BindingId")
+                        .IsUnique();
+
+                    b.HasIndex("DeviceId", "ServerId", "Protocol", "InterfaceId")
+                        .IsUnique();
+
+                    b.ToTable("PersonalProfiles", t =>
+                        {
+                            t.HasCheckConstraint("CK_PersonalProfiles_Binding", "Provisioned = 0 OR length(coalesce(BindingId, '')) > 0");
+
+                            t.HasCheckConstraint("CK_PersonalProfiles_Generation", "Generation > 0");
+
+                            t.HasCheckConstraint("CK_PersonalProfiles_Priority", "Priority >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.PersonalSubscriptionEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProtectedToken")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Published")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerId")
+                        .IsUnique();
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.ToTable("PersonalSubscriptions");
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.PersonalTemplateTargetEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("InterfaceId")
+                        .IsRequired()
+                        .HasMaxLength(36)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("Priority")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Protocol")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("ServerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("TemplateId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ServerId", "Protocol", "InterfaceId")
+                        .IsUnique()
+                        .HasFilter("TemplateId IS NULL");
+
+                    b.HasIndex("TemplateId", "ServerId", "Protocol", "InterfaceId")
+                        .IsUnique();
+
+                    b.ToTable("PersonalTemplateTargets", t =>
+                        {
+                            t.HasCheckConstraint("CK_PersonalTemplateTargets_Priority", "Priority >= 0");
+                        });
+                });
+
             modelBuilder.Entity("AmneziaGeo.Server.Dal.PanelEntity", b =>
                 {
                     b.Property<long>("Id")
@@ -1720,6 +1953,13 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("TEXT")
                         .HasDefaultValue("{PROXY}-{HOST}-{TRANSPORT}");
+
+                    b.Property<string>("SubscriptionNameTemplate")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("{HOST}-{CLIENT}");
 
                     b.Property<DateTimeOffset>("UpdatedUtc")
                         .HasColumnType("TEXT");
@@ -2815,6 +3055,57 @@ namespace AmneziaGeo.Server.Dal.Migrations
             modelBuilder.Entity("AmneziaGeo.Server.Dal.RoutingEntryEntity", b =>
                 {
                     b.Navigation("Matches");
+                });
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.PersonalDeviceEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.PersonalOwnerEntity", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.PersonalOverrideEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.PersonalOwnerEntity", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.PersonalOwnerEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.TemplateEntity", null)
+                        .WithMany()
+                        .HasForeignKey("TemplateId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.PersonalProfileEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.PersonalDeviceEntity", null)
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.PersonalSubscriptionEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.PersonalOwnerEntity", null)
+                        .WithOne()
+                        .HasForeignKey("AmneziaGeo.Server.Dal.PersonalSubscriptionEntity", "OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.PersonalTemplateTargetEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.TemplateEntity", null)
+                        .WithMany()
+                        .HasForeignKey("TemplateId")
+                        .OnDelete(DeleteBehavior.Cascade);
                 });
 #pragma warning restore 612, 618
         }

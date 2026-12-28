@@ -106,7 +106,7 @@ export function applicable(
   },
 ) {
   if (needs === "names") {
-    return embedded("amnezia") || embedded("proxy")
+    return embedded("amnezia") || embedded("proxy") || embedded("subscriptions")
   }
   if (needs === "interfaces") return installed("amnezia") || xrayInterfaces === true
   return !needs || installed(needs)

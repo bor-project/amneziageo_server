@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
-import { defaultProxyName } from "@/components/names"
+import { defaultProxyName, defaultSubscriptionName } from "@/components/names"
 import type { Holding } from "./firewall"
 
 export interface PanelDraft {
@@ -14,6 +14,7 @@ export interface PanelDraft {
   prereleases: boolean
   nameTemplate: string
   proxyNameTemplate: string
+  subscriptionNameTemplate: string
 }
 
 export interface PanelPlace {
@@ -112,6 +113,14 @@ export function useProxyNameSample(enabled = true) {
   })
 }
 
+export function useSubscriptionNameSample(enabled = true) {
+  return useQuery({
+    queryKey: ["panel", "subscription-names"],
+    queryFn: async () => (await client.get<NameSample>("/panel/subscription-names")).data,
+    enabled,
+  })
+}
+
 export function useSavePanel() {
   return useRefreshing((draft: PanelDraft & Holding) => client.put("/panel", draft))
 }
@@ -150,6 +159,7 @@ export function draftOf(panel: Panel): PanelDraft {
     prereleases: panel.prereleases,
     nameTemplate: panel.nameTemplate,
     proxyNameTemplate: panel.proxyNameTemplate ?? defaultProxyName,
+    subscriptionNameTemplate: panel.subscriptionNameTemplate ?? defaultSubscriptionName,
   }
 }
 
