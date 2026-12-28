@@ -55,6 +55,55 @@ public sealed class ProbeLinkTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TcpGreetingRequiresDataFromTheService(bool replies)
+    {
+        using var limit = Limit();
+        var ct = limit.Token;
+        using var server = new TcpListener(IPAddress.Loopback, 0);
+        server.Start();
+        var endpoint = (IPEndPoint)server.LocalEndpoint;
+        var target = new ProbeTarget(ProbeMethod.TcpGreeting, endpoint);
+        var link = Link();
+        var probe = link.ReachAsync(target, Mark, Budget, ct);
+        using var peer = await server.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+        Assert.False(probe.IsCompleted);
+        Assert.Equal(0, peer.Available);
+        if (replies)
+        {
+            var greeting = "Ready"u8.ToArray();
+            var stream = peer.GetStream();
+            await stream.WriteAsync(greeting, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            peer.Client.Shutdown(SocketShutdown.Send);
+        }
+
+        var outcome = await probe.ConfigureAwait(false);
+        var expected = replies ? ProbeOutcome.Reached : ProbeOutcome.Missed;
+        Assert.Equal(expected, outcome);
+        Assert.Equal(1, _marks);
+    }
+
+    [Fact]
+    public async Task CancellingTheGreetingWaitStopsTheProbe()
+    {
+        using var limit = Limit();
+        var ct = limit.Token;
+        using var server = new TcpListener(IPAddress.Loopback, 0);
+        server.Start();
+        var endpoint = (IPEndPoint)server.LocalEndpoint;
+        var target = new ProbeTarget(ProbeMethod.TcpGreeting, endpoint);
+        var link = Link();
+        var probe = link.ReachAsync(target, Mark, Budget, ct);
+        using var peer = await server.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+        await limit.CancelAsync().ConfigureAwait(false);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => probe).ConfigureAwait(false);
+    }
+
+    [Theory]
     [InlineData(ProbeMethod.Http, 200)]
     [InlineData(ProbeMethod.Http, 301)]
     [InlineData(ProbeMethod.Http, 503)]
@@ -135,6 +184,7 @@ public sealed class ProbeLinkTests
 
     [Theory]
     [InlineData(ProbeMethod.Dns)]
+    [InlineData(ProbeMethod.TcpGreeting)]
     [InlineData(ProbeMethod.Tcp)]
     [InlineData(ProbeMethod.Http)]
     [InlineData(ProbeMethod.Https)]
@@ -163,6 +213,7 @@ public sealed class ProbeLinkTests
 
     [Theory]
     [InlineData(ProbeMethod.Dns)]
+    [InlineData(ProbeMethod.TcpGreeting)]
     [InlineData(ProbeMethod.Http)]
     [InlineData(ProbeMethod.Https)]
     public async Task TimesOutWhenThePeerDoesNotReply(ProbeMethod method)

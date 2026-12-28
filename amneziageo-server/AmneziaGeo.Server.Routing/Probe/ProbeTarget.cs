@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using AmneziaGeo.Server.Routing.Dns;
+using AmneziaGeo.Server.Routing.Outbound;
 
 namespace AmneziaGeo.Server.Routing.Probe;
 
@@ -11,6 +12,7 @@ public enum ProbeMethod
     Tcp,
     Http,
     Https,
+    TcpGreeting,
 }
 
 public sealed record ProbeTarget
@@ -27,6 +29,17 @@ public sealed record ProbeTarget
         Method = method;
         Server = server;
         Url = url;
+    }
+
+    public static ProbeTarget? ForOutbound(OutboundConfig outbound)
+    {
+        var target = Parse(outbound.Probe);
+        if (target?.Method == ProbeMethod.Tcp && outbound.Kind == OutboundKind.Xray)
+        {
+            return new ProbeTarget(ProbeMethod.TcpGreeting, target.Server);
+        }
+
+        return target;
     }
 
     public static ProbeTarget? Parse(string value)
@@ -72,6 +85,17 @@ public sealed record ProbeTarget
 
         var method = scheme == "http" ? ProbeMethod.Http : ProbeMethod.Https;
         return new ProbeTarget(method, endpoint, uri);
+    }
+
+    public static bool Same(OutboundConfig left, OutboundConfig right)
+    {
+        if (!Same(left.Probe, right.Probe))
+        {
+            return false;
+        }
+
+        var mixed = (left.Kind == OutboundKind.Xray) != (right.Kind == OutboundKind.Xray);
+        return !mixed || Parse(left.Probe)?.Method != ProbeMethod.Tcp;
     }
 
     public static bool Same(string left, string right)

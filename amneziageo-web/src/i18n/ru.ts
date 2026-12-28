@@ -2299,6 +2299,8 @@ export const ru: Dictionary = {
   "outbounds.keepalive": "Keepalive",
   "outbounds.closePrivate": "Закрыть частные сети",
   "outbounds.probe": "Проверка доступности",
+  "outbounds.tcpGreetingHelp": "Выберите службу, которая первой присылает приветствие. Для веб-сервера выберите HTTP или HTTPS.",
+  "outbounds.tcpGreeting": "TCP (приветствие сервера)",
   "outbounds.probeType": "Способ проверки",
   "outbounds.probeTarget": "Адрес проверки",
   "outbounds.probeLatency": "{ms} мс",

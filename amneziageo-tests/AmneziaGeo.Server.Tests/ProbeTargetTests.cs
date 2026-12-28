@@ -90,7 +90,7 @@ public sealed class ProbeTargetTests
 
     [Theory]
     [InlineData("192.0.2.1", ProbeMethod.Dns)]
-    [InlineData("tcp://192.0.2.1:443", ProbeMethod.Tcp)]
+    [InlineData("tcp://192.0.2.1:443", ProbeMethod.TcpGreeting)]
     [InlineData("http://192.0.2.1/check", ProbeMethod.Http)]
     [InlineData("https://192.0.2.1/check", ProbeMethod.Https)]
     public async Task TracksFailuresRecoveryLatencyAndMethod(string value, ProbeMethod method)
@@ -119,6 +119,30 @@ public sealed class ProbeTargetTests
         Assert.NotNull(state.LatencyMilliseconds);
         var due = runner.IsDue(outbound);
         Assert.False(due);
+    }
+
+    [Theory]
+    [InlineData("tcp://192.0.2.1:25", false)]
+    [InlineData("https://192.0.2.1/", true)]
+    [InlineData("http://192.0.2.1/", true)]
+    [InlineData("192.0.2.1", true)]
+    public void BestComparesOnlyEquivalentChecksAcrossTransports(string value, bool comparable)
+    {
+        var awg = new OutboundConfig { Name = "a", Kind = OutboundKind.Wg, Probe = value };
+        var xray = new OutboundConfig { Name = "b", Kind = OutboundKind.Xray, Probe = value };
+        var second = xray with { Name = "a" };
+        var mixed = new[] { awg, xray };
+        var pair = new[] { second, xray };
+        var times = new Dictionary<string, double> { ["a"] = 20, ["b"] = 5 };
+        var ways = RouteWays.None with { Latencies = times };
+        var group = new Balancer { Name = "best", Strategy = BalanceStrategy.Best, Members = ["a", "b"] };
+        var same = ways.CanCompare(mixed);
+        var choice = ways.Preferred(group, mixed);
+        var expected = comparable ? "b" : "a";
+        Assert.Equal(comparable, same);
+        Assert.Equal(expected, choice.Name);
+        var both = ways.Preferred(group, pair);
+        Assert.Equal("b", both.Name);
     }
 
     [Fact]

@@ -88,6 +88,13 @@ public sealed class ProbeLink : IProbeLink
                 return ProbeOutcome.Reached;
             }
 
+            if (target.Method == ProbeMethod.TcpGreeting)
+            {
+                var greeting = new byte[1];
+                var received = await socket.ReceiveAsync(greeting, SocketFlags.None, token).ConfigureAwait(false);
+                return received > 0 ? ProbeOutcome.Reached : ProbeOutcome.Missed;
+            }
+
             return await RequestAsync(socket, target.Url!, token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is SocketException or IOException or HttpRequestException

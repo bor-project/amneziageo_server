@@ -1,6 +1,11 @@
 export const probeTypes = ["dns", "tcp", "http", "https"] as const
 export type ProbeType = typeof probeTypes[number]
 
+export function probeLabel(type: ProbeType, xray: boolean, t: (key: "outbounds.tcpGreeting") => string) {
+  if (type === "tcp" && xray) return t("outbounds.tcpGreeting")
+  return type === "dns" ? "DNS (UDP)" : type.toUpperCase()
+}
+
 export function parseProbe(value: string) {
   const match = /^(tcp|https?):\/\//i.exec(value.trimStart())
   const type = (match?.[1].toLowerCase() ?? "dns") as ProbeType

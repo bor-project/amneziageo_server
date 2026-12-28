@@ -64,7 +64,7 @@ devices:
   - /dev/net/tun:/dev/net/tun
 ```
 
-**Check now** sends a DNS request through the selected TUN. A usable direction requires a response. Select the probe resolver in the connection settings. Disabling the direction withdraws the interface and route. A revoked or disabled pair withdraws the route for its own connections. External connections remain ordinary routing entries. All connections use the existing rule and balancer references.
+**Check now** runs the selected [probe](#the-probe) through the TUN. A usable direction requires a response. Disabling the direction withdraws the interface and route. A revoked or disabled pair withdraws the route for its own connections. External connections remain ordinary routing entries. All connections use the existing rule and balancer references.
 
 ## Exchange between linked servers
 
@@ -532,18 +532,25 @@ it. A tunnel that carries some of it is checked the way an endpoint is. The link
 
 ## The probe
 
-Every outbound carries a probe of its own: the name server it asks over UDP, and how often. The question
-goes out under the mark of the outbound, so it takes the way out the rules take, and an answer means that
-way is open. The panel asks for `example.com` and waits two seconds.
+Choose a check method, a target IP address and an interval of 5 to 3600 seconds. A blank
+target disables checks. Each check has a two-second deadline and uses the selected outbound's
+routing mark. If the mark cannot be applied, the check fails without sending any traffic.
 
-| Setting | Holds |
-|---|---|
-| Name server | the server the probe asks, empty for no probe |
-| Every, seconds | how often the probe goes out, from 5 to 3600 |
+| Method | Stored target example | Successful check |
+|---|---|---|
+| DNS (UDP) | `192.0.2.1` or `192.0.2.1:5353` | DNS response to the query for `example.com`. The default port is 53. |
+| TCP over AmneziaWG or direct | `tcp://192.0.2.1:443` | TCP connection established. |
+| TCP over Xray | `tcp://192.0.2.1:22` | At least one byte from the remote service. Choose a service that sends a greeting first, such as SSH. |
+| HTTP or HTTPS | `https://192.0.2.1/health` | The HEAD request returns 2xx. Redirects fail. HTTPS requires a trusted certificate for the IP address. |
 
-Two probes that miss in a row take the outbound off the balancers, and one answer brings it back. A probe
-that cannot be marked, which is what happens without `CAP_NET_ADMIN`, leaves the verdict as it was, and the
-age of the handshake stands in again.
+Xray's TUN can complete a local TCP handshake before it reaches the target. The TCP check
+waits for the remote greeting without sending a payload. A service waiting for a request will
+time out. Use HTTP or HTTPS for web servers. Existing TCP targets on Xray follow this rule too.
+
+**Best** compares latency only for equivalent methods and targets. TCP greetings and plain
+TCP connections measure different events. Choose the same DNS, HTTP or HTTPS check on
+both types of outbound to compare them. Two consecutive misses mark a path unavailable.
+One successful check restores reachability.
 
 `POST /api/outbounds/{id}/probe` sends one probe at once and answers with what the host holds for the
 outbound. The panel does the same under `Probe now` in the row menu.
