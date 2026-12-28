@@ -25,7 +25,7 @@ export function NewClient() {
   const add = useAddClient()
   const [revision, restart] = useEditorRevision()
   const asked = Number(params.get("config") ?? 0)
-  const back = useSpot("/clients")
+  const back = useSpot("/clients/awg")
 
   useTail([{ label: t("clients.newTitle") }])
 
@@ -61,7 +61,7 @@ export function ClientView() {
   const { clientId } = useParams()
   const clients = useClients()
   const location = useLocation()
-  const back = useSpot("/clients")
+  const back = useSpot("/clients/awg")
   const held = (clients.data ?? []).find((one) => one.id === Number(clientId))
 
   useTail(held === undefined ? [] : [{ label: held.name }])
@@ -119,7 +119,7 @@ export function ClientSettings() {
   const held = useOutletContext<Client>()
   const change = useChangeClient()
   const [revision, restart] = useEditorRevision()
-  const back = useSpot("/clients")
+  const back = useSpot("/clients/awg")
 
   return (
     <ClientForm

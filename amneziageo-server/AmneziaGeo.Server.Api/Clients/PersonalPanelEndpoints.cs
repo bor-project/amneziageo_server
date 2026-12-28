@@ -1,0 +1,162 @@
+using AmneziaGeo.Server.Api.Auth;
+using AmneziaGeo.Server.Api.Subscriptions;
+using AmneziaGeo.Server.Auth;
+using AmneziaGeo.Server.Dal;
+using Microsoft.EntityFrameworkCore;
+
+namespace AmneziaGeo.Server.Api.Clients;
+
+internal sealed class PanelFault : Exception
+{
+    internal string Code { get; }
+    internal int Status { get; }
+
+    /// <summary>
+    /// ctor
+    /// </summary>
+    private PanelFault(
+        string code,
+        string message,
+        int status = StatusCodes.Status409Conflict)
+        : base(message)
+    {
+        Code = code;
+        Status = status;
+    }
+
+    internal static PanelFault Missing() =>
+        new("personal-missing", "Client or device not found.", StatusCodes.Status404NotFound);
+
+    internal static PanelFault Changed() => new("personal-changed", "Settings changed. Reload the page.");
+    internal static PanelFault Duplicate() => new("personal-duplicate", "Choose a different client name.");
+    internal static PanelFault Stale() => new("personal-stale", "Review the updated assignments.");
+    internal static PanelFault Blocked() => new("personal-blocked", "Device admission is blocked.");
+    internal static PanelFault Limit() => new("personal-limit", "The device limit has been reached.");
+    internal static PanelFault Unavailable() => new("personal-unavailable", "Subscription link unavailable.");
+    internal static PanelFault Invalid() =>
+        new("personal-invalid", "Check client settings, interfaces and priorities.", StatusCodes.Status400BadRequest);
+
+    internal static PanelFault From(AccessOutcome outcome) => outcome switch
+    {
+        AccessOutcome.NotFound => Missing(),
+        AccessOutcome.LimitReached => Limit(),
+        AccessOutcome.Blocked => Blocked(),
+        _ => Invalid(),
+    };
+
+    internal IResult Result()
+    {
+        var failure = new Failure(Code, Message);
+        return Results.Json(failure, statusCode: Status);
+    }
+}
+
+internal static class PersonalPanelEndpoints
+{
+    internal static void AddPersonalPanel(this IServiceCollection services)
+    {
+        services.AddScoped<PersonalPanelCatalog>();
+        services.AddScoped<PersonalPanelReader>();
+        services.AddScoped<PersonalPanelPlanner>();
+        services.AddScoped<PersonalPanelEditor>();
+    }
+
+    internal static void MapPersonalPanel(this IEndpointRouteBuilder routes)
+    {
+        var panel = routes.MapGroup("/api/personal");
+        panel.MapGet("/", ReadAsync).RequireScope(Scopes.ReadState);
+        var writing = panel.MapGroup(string.Empty).RequireScope(Scopes.ManageClients);
+        writing.AddEndpointFilter(CheckAsync);
+        writing.MapPost("/preview", PreviewAsync);
+        writing.MapPost("/apply", ApplyAsync).NotifyPeers("amnezia", "subscriptions");
+        writing.MapPost("/{ownerId:guid}/invitation", InvitationAsync);
+        writing.MapPost("/{ownerId:guid}/retry", RetryAsync).NotifyPeers("amnezia", "subscriptions");
+    }
+
+    private static async ValueTask<object?> CheckAsync(
+        EndpointFilterInvocationContext context,
+        EndpointFilterDelegate next)
+    {
+        var logger = context.HttpContext.RequestServices.GetRequiredService<ILogger<PersonalPanelEditor>>();
+        try
+        {
+            return await next(context).ConfigureAwait(false);
+        }
+        catch (PanelFault ex)
+        {
+            logger.LogDebug(ex, "Personal subscription change rejected");
+            return ex.Result();
+        }
+        catch (ArgumentException ex)
+        {
+            logger.LogDebug(ex, "Invalid personal subscription settings");
+            return PanelFault.Invalid().Result();
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            logger.LogWarning(ex, "Personal subscription changed during confirmation");
+            return PanelFault.Stale().Result();
+        }
+    }
+
+    private static async Task<IResult> ReadAsync(
+        HttpContext context,
+        PersonalPanelReader reader,
+        CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var state = await reader.ListAsync(context.Request.Host.Host, ct).ConfigureAwait(false);
+        return Results.Ok(state);
+    }
+
+    private static async Task<IResult> PreviewAsync(
+        PanelDraft draft,
+        PersonalPanelEditor editor,
+        CancellationToken ct)
+    {
+        var preview = await editor.PreviewAsync(draft, ct).ConfigureAwait(false);
+        return Results.Ok(preview);
+    }
+
+    private static async Task<IResult> ApplyAsync(
+        PanelDraft draft,
+        PersonalPanelEditor editor,
+        CancellationToken ct)
+    {
+        await editor.ApplyAsync(draft, ct).ConfigureAwait(false);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> InvitationAsync(
+        Guid ownerId,
+        HttpContext context,
+        AppDbContext db,
+        PersonalSubscriptionLinks links,
+        CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var host = context.Request.Host.Host;
+        var url = await db.AloneAsync(() => links.InvitationAsync(ownerId, host, ct), ct).ConfigureAwait(false);
+        if (url is null)
+        {
+            throw PanelFault.Unavailable();
+        }
+
+        var invitation = new { url };
+        return Results.Ok(invitation);
+    }
+
+    private static async Task<IResult> RetryAsync(
+        Guid ownerId,
+        PersonalAccessManager manager,
+        CancellationToken ct)
+    {
+        var result = await manager.ReconcileAsync(ownerId, ct).ConfigureAwait(false);
+        if (result.Outcome != AccessOutcome.Accepted)
+        {
+            throw PanelFault.From(result.Outcome);
+        }
+
+        return Results.NoContent();
+    }
+}

@@ -19,6 +19,8 @@ import { Layout } from "@/components/Layout"
 import { RequireAuth, RequireScope } from "@/components/RequireAuth"
 import { Sectioned } from "@/components/Section"
 import { clients, interfaces, proxies, settings, subscriptions, updates } from "@/components/menu"
+import { legacyFilters } from "@/components/personal"
+import { PersonalClients, PersonalPage } from "@/pages/PersonalClients"
 import { XrayClients } from "@/components/XrayClients"
 import { RoutingSection } from "@/components/RoutingEditor"
 import { Balancers } from "@/pages/Balancers"
@@ -115,14 +117,22 @@ const router = createBrowserRouter(
                 <Route path=":configId/delete" element={<RemovalRedirect />} />
               </Route>
             </Route>
-            <Route path="clients" element={<Sectioned title="nav.clients" to="/clients" items={clients} tabbed />}>
-              <Route index element={<Clients />} />
+            <Route path="clients" element={<ClientSection />}>
+              <Route index element={<PersonalClients />} />
+              <Route path="awg" element={<Clients />} />
+              <Route path="queue" element={<PersonalPage view="queue" />} />
+              <Route path="personal/:ownerId" element={<PersonalPage view="owner" />} />
+              <Route path="personal/:ownerId/devices" element={<PersonalPage view="devices" />} />
+              <Route path="personal/:ownerId/subscription" element={<PersonalPage view="subscription" />} />
+              <Route path="templates/:templateId/interfaces" element={<PersonalPage view="interfaces" />} />
               <Route path="templates" element={<Templates />} />
               <Route path="templates/default" element={<DefaultTemplate />} />
               <Route path="templates/:templateId" element={<Navigate to="edit" replace />} />
               <Route path="presets" element={<Presets />} />
               <Route path="presets/:presetId" element={<Navigate to="edit" replace />} />
               <Route element={<RequireScope scope={scopes.manageClients} />}>
+                <Route path="personal/new" element={<PersonalPage view="new" />} />
+                <Route path="personal/:ownerId/edit" element={<PersonalPage view="edit" />} />
                 <Route path="xray" element={<XrayClients />} />
                 <Route path="new" element={<NewClient />} />
                 <Route path="delete" element={<ClientsRemove />} />
@@ -200,7 +210,7 @@ const router = createBrowserRouter(
             ))}
           </Route>
           <Route element={<RequireScope scope={scopes.manageAccess} or={scopes.readState} />}>
-            <Route path="subscriptions" element={<Sectioned title="tab.subscriptions" to="/subscriptions" items={subscriptions} />}>
+            <Route path="subscriptions" element={<Sectioned title="components.subscriptions" to="/subscriptions" items={subscriptions} />}>
               <Route index element={<ComponentPage role="subscriptions"><Subscriptions /></ComponentPage>} />
             </Route>
             <Route path="updates" element={<Sectioned title="info.updates" to="/updates" items={updates} />}>
@@ -291,6 +301,14 @@ function Root() {
         pathname === "/routing/channels" || pathname === "/routing/balancers" ? pathname + search : key} />
     </>
   )
+}
+
+function ClientSection() {
+  const { pathname, search, hash } = useLocation()
+  if (pathname.replace(/\/+$/, "") === "/clients" && legacyFilters(new URLSearchParams(search))) {
+    return <Navigate to={"/clients/awg" + search + hash} replace />
+  }
+  return <Sectioned title="nav.clients" to="/clients" items={clients} tabbed wrapTabs />
 }
 
 function RoutingIndex() {

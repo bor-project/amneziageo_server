@@ -195,6 +195,7 @@ function useRefreshing<TArgs, TResult>(call: (args: TArgs) => Promise<TResult>) 
     onSuccess: async () => {
       recheckDns(queryClient)
       await queryClient.invalidateQueries({ queryKey: ["templates"] })
+      await queryClient.invalidateQueries({ queryKey: ["personal"] })
       await queryClient.invalidateQueries({ queryKey: ["template-defaults"] })
       await queryClient.invalidateQueries({ queryKey: ["clients"] })
       await queryClient.invalidateQueries({ queryKey: ["presets"] })

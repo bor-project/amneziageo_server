@@ -22,6 +22,14 @@ export interface Session {
 }
 
 const complaints: Record<string, TextKey> = {
+  "personal-changed": "personal.changed",
+  "personal-duplicate": "personal.duplicate",
+  "personal-stale": "personal.stale",
+  "personal-invalid": "personal.invalid",
+  "personal-limit": "personal.atLimit",
+  "personal-blocked": "personal.blocked",
+  "personal-missing": "personal.missing",
+  "personal-unavailable": "personal.unavailable",
   "xray-client-missing": "xrayInterface.configurationMissing",
   "xray-client-request": "xrayInterface.configurationName",
   "xray-client-policy": "xrayClient.invalidPolicy",

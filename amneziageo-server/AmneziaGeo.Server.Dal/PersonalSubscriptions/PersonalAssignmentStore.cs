@@ -142,7 +142,8 @@ public sealed class PersonalAssignmentStore
     public async Task<IReadOnlyList<PlannedProfile>> ReconcileAsync(
         Guid ownerId,
         AssignmentSignals signals,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool templateChanged = false)
     {
         await PrepareAsync(ct).ConfigureAwait(false);
         var owners = _db.PersonalOwners.Where(owner => owner.Id == ownerId);
@@ -152,7 +153,7 @@ public sealed class PersonalAssignmentStore
             .Where(item => item.TemplateId == templateId)
             .ToArrayAsync(ct).ConfigureAwait(false);
         var selection = targets.Select(Selection).ToArray();
-        var snapshot = await ReadAsync(owners, selection, signals, true, ct).ConfigureAwait(false);
+        var snapshot = await ReadAsync(owners, selection, signals, true, ct, templateChanged).ConfigureAwait(false);
         return await StoreAsync(snapshot, ct).ConfigureAwait(false);
     }
 
@@ -280,7 +281,8 @@ public sealed class PersonalAssignmentStore
         IReadOnlyList<InterfaceSelection> selection,
         AssignmentSignals signals,
         bool track,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool templateChanged = false)
     {
         ArgumentNullException.ThrowIfNull(signals);
         ArgumentNullException.ThrowIfNull(signals.ActiveProfiles);
@@ -319,7 +321,10 @@ public sealed class PersonalAssignmentStore
                 included,
                 excluded,
                 current,
-                signals.OfflineServers);
+                signals.OfflineServers)
+            {
+                TemplateChanged = templateChanged,
+            };
 
             foreach (var plan in _composition.Plan(request))
             {

@@ -178,7 +178,7 @@ function AwgInterfaces() {
               caption: t("configs.count"),
               sort: (one) => count(one),
               cell: (one) => (
-                <Link to={`/clients?config=${one.id}`} className="text-brand-ink hover:text-brand-lit">
+                <Link to={`/clients/awg?config=${one.id}`} className="text-brand-ink hover:text-brand-lit">
                   {count(one)}
                 </Link>
               ),

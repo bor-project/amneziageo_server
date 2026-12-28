@@ -1,3 +1,4 @@
+import { legacyFilters } from "@/components/personal"
 import { useAppSelector } from "./hooks"
 
 const key = "amneziageo.spots"
@@ -23,7 +24,12 @@ export function useSpot(path: string): string {
 export function storedSpots(): Spots {
   const kept = read(key)
 
-  return kept === null ? {} : parsed(kept)
+  const spots = kept === null ? {} : parsed(kept)
+  if (legacyFilters(new URLSearchParams(spots["/clients"]))) {
+    spots["/clients/awg"] ??= spots["/clients"]
+    delete spots["/clients"]
+  }
+  return spots
 }
 
 export function rememberSpots(spots: Spots): void {

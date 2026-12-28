@@ -70,6 +70,7 @@ public static class ClientServices
 
     internal static void AddPersonalAccess(this IServiceCollection services)
     {
+        services.AddPersonalPanel();
         services.AddScoped<PersonalOwnerRegistry>();
         services.AddScoped<PersonalDeviceRegistry>();
         services.AddScoped<PersonalAccessPolicy>();
