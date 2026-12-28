@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom"
 import { FieldError, ValidationMessage } from "@/components/FormValidation"
 import { FormFooter } from "@/components/FormFooter"
 import type { Removal } from "@/components/FormFooter"
@@ -162,6 +163,11 @@ export function TemplateForm({
       )}
       <EditorClose onClose={onClose} pending={pending} />
       {!pending && prompt}
+      {held && (
+        <Link to={`/clients/templates/${held.id || "default"}/interfaces`} className="self-start text-sm text-brand-ink hover:underline">
+          {t("personal.interfaces")} ›
+        </Link>
+      )}
       <fieldset disabled={readOnly || pending} className="contents">
       <Part title={t("templates.partMain")}>
         {fixedName ? (

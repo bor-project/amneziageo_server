@@ -56,8 +56,9 @@ internal sealed class PersonalOwnerRegistry
             throw new ArgumentException("Invalid personal owner.");
         }
 
-        var transaction = await _db.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
-        await using (transaction.ConfigureAwait(false))
+        return await _db.AloneAsync(RegisterCoreAsync, ct).ConfigureAwait(false);
+
+        async Task<PersonalOwner> RegisterCoreAsync()
         {
             var existing = await FindAsync(draft.Id, ct).ConfigureAwait(false);
             if (existing is not null)
@@ -89,7 +90,6 @@ internal sealed class PersonalOwnerRegistry
             _db.PersonalOwners.Add(owner);
             _db.PersonalSubscriptions.Add(subscription);
             await _db.SaveChangesAsync(ct).ConfigureAwait(false);
-            await transaction.CommitAsync(ct).ConfigureAwait(false);
             return new PersonalOwner(
                 owner.Id,
                 subscription.Id,

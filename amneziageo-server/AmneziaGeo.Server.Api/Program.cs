@@ -111,6 +111,7 @@ app.MapRoles();
 app.MapTokens();
 app.MapConfigs();
 app.MapClients();
+app.MapPersonalPanel();
 app.MapTemplates();
 app.MapPresets();
 app.MapGeo();

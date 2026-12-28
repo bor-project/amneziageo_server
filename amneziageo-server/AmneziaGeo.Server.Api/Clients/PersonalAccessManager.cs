@@ -64,6 +64,42 @@ internal sealed class PersonalAccessManager : IDisposable
 
     internal ValueTask<bool> WaitAsync(CancellationToken ct) => _retry.Reader.ReadAsync(ct);
 
+    /// <summary>
+    /// Согласует групповую запись с исполнителем локальных назначений.
+    /// </summary>
+    internal async Task ApplyBatchAsync(
+        Func<CancellationToken, Task<Guid[]>> persist,
+        CancellationToken ct)
+    {
+        await _writes.WaitAsync(ct).ConfigureAwait(false);
+        var retry = false;
+        try
+        {
+            var owners = await persist(ct).ConfigureAwait(false);
+            retry = true;
+            _changes?.Published();
+            var scope = _scopes.CreateAsyncScope();
+            await using var disposal = scope.ConfigureAwait(false);
+            var profiles = scope.ServiceProvider.GetRequiredService<PersonalLocalProfiles>();
+            var pending = false;
+            foreach (var ownerId in owners)
+            {
+                var count = await RunAsync(ownerId, profiles, ct).ConfigureAwait(false);
+                pending |= count > 0;
+            }
+
+            retry = pending;
+        }
+        finally
+        {
+            _writes.Release();
+            if (retry)
+            {
+                _retry.Writer.TryWrite(true);
+            }
+        }
+    }
+
     internal async Task<bool> ResumeAsync(CancellationToken ct)
     {
         var scope = _scopes.CreateAsyncScope();

@@ -224,7 +224,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             var binding = await ManagedInterfaceAsync(interfaceId, ct).ConfigureAwait(false);
             var inventory = await _interfaces.ReadInterfacesAsync(false, ct).ConfigureAwait(false);
             var row = EnsureCurrent(binding, inventory);
-            if (deviceId.HasValue && !row.Inbound.Enabled)
+            if (deviceId.HasValue && (!row.Inbound.Enabled || row.Fields.ExcludeFromSubscription == true))
             {
                 throw new XrayFailure("xray-routing-core");
             }

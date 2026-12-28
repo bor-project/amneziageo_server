@@ -132,7 +132,7 @@ internal sealed class PersonalLocalProfiles
                 return;
             }
         }
-        else if (operation.Action == AssignmentAction.Create)
+        else if (operation.Action == AssignmentAction.Create || operation.Protocol == AccessProtocol.Awg)
         {
             await provisioner.EnsureAsync(grant, ct).ConfigureAwait(false);
         }

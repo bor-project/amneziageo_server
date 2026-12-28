@@ -2,6 +2,8 @@ import { RequestProblem } from "@/components/RequestProblem"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { findingsOf, useDnsConflicts } from "@/api/dns"
 import { useFailure } from "@/api/failure"
+import { useDirectory } from "@/api/personal"
+import { templateCounts } from "@/components/personal"
 import { usePresets } from "@/api/presets"
 import { scopes } from "@/api/scopes"
 import { useDefaultTemplate, useTemplateDefaults, useTemplates } from "@/api/templates"
@@ -24,6 +26,8 @@ export function Templates() {
   const user = useAppSelector((s) => s.auth.user)
   const [params, setParams] = useSearchParams()
   const templates = useTemplates()
+  const directory = useDirectory()
+  const counts = templateCounts(directory.data?.owners ?? [])
   const failed = useFailure(templates)
   const defaults = useTemplateDefaults().data
   const may = holds(user, scopes.manageClients)
@@ -50,7 +54,10 @@ export function Templates() {
   }
 
   function actions(one: Template): RowAction[] {
-    return [{ label: t("action.settings"), onPick: () => navigate(pageOf(one)) }]
+    return [
+      { label: t("action.settings"), onPick: () => navigate(pageOf(one)) },
+      { label: t("personal.interfaces"), onPick: () => navigate(targetsOf(one)) },
+    ]
   }
 
   function resolved(one: Template) {
@@ -79,6 +86,7 @@ export function Templates() {
         {failed !== null && (
           <div className={all.length === 0 ? alarmLine : alarmBar}><RequestProblem error={failed} /></div>
         )}
+        {directory.error && <div className={alarmBar}><RequestProblem error={directory.error} /></div>}
         {templates.isSuccess && all.length === 0 && plain === null && (
           <div className="px-4 py-6 text-sm text-muted">{t("templates.empty")}</div>
         )}
@@ -164,15 +172,36 @@ export function Templates() {
               },
               {
                 key: "clients",
-                width: 120,
-                caption: t("templates.clients"),
+                width: 148,
+                caption: t("configs.amnezia"),
                 sort: (one) => one.clients,
                 cell: (one) => (
                   <Link
-                    to={`/clients?template=${one.id === 0 ? "none" : one.id}`}
+                    to={`/clients/awg?template=${one.id === 0 ? "none" : one.id}`}
                     className="text-brand-ink hover:text-brand-lit"
                   >
                     {one.clients}
+                  </Link>
+                ),
+              },
+              {
+                key: "owners",
+                width: 120,
+                caption: t("templates.clients"),
+                sort: (one) => directory.data ? counts.get(one.id) ?? 0 : null,
+                cell: (one) => (
+                  <Link to={`/clients?plan=${one.id || "default"}`} className="text-brand-ink hover:text-brand-lit">
+                    {directory.data ? counts.get(one.id) ?? 0 : "—"}
+                  </Link>
+                ),
+              },
+              {
+                key: "interfaces",
+                width: 144,
+                caption: t("clients.subscription"),
+                cell: (one) => (
+                  <Link to={targetsOf(one)} className="text-brand-ink hover:text-brand-lit">
+                    {t("nav.interfaces")}
                   </Link>
                 ),
               },
@@ -189,6 +218,10 @@ export function Templates() {
       </div>
     </div>
   )
+}
+
+function targetsOf(one: Template): string {
+  return `/clients/templates/${one.id || "default"}/interfaces`
 }
 
 function pageOf(one: Template): string {

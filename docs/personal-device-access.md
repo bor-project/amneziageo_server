@@ -2,7 +2,7 @@
 
 The server keeps one personal subscription per owner. The services below handle device admission
 and local membership. The [personal feed](personal-subscriptions.md) publishes a signed version
-for each device. Panel controls and remote provisioning are separate work items.
+for each device. Use the [personal client panel](personal-panel.md) for templates and device decisions.
 Existing [subscription URLs](subscriptions.md)
 keep their previous format and permissions.
 

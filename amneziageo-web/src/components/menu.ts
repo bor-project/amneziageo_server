@@ -35,12 +35,17 @@ export const interfaces: Item[] = [
   },
 ]
 
-// The tabs of the page of the clients: their configurations, the templates they are made from and the routing lists
-// the templates hand out.
 export const clients: Item[] = [
   {
     to: "/clients",
-    label: "tab.configs",
+    label: "nav.clients",
+    icon: "people",
+    scope: scopes.readState,
+    add: { to: "/clients/personal/new", scope: scopes.manageClients },
+  },
+  {
+    to: "/clients/awg",
+    label: "configs.amnezia",
     icon: "devices",
     scope: scopes.readState,
     add: { to: "/clients/new", scope: scopes.manageClients },
@@ -92,7 +97,7 @@ export const updates: Item[] = [
 ]
 
 export const subscriptions: Item[] = [
-  { to: "/subscriptions", label: "tab.subscriptions", icon: "feed", scope: scopes.readState, or: scopes.manageAccess },
+  { to: "/subscriptions", label: "components.subscriptions", icon: "feed", scope: scopes.readState, or: scopes.manageAccess },
 ]
 
 type Requirement = FederationRole | "names" | "interfaces"
@@ -154,7 +159,7 @@ export const sections: Section[] = [
   { to: "/clients", label: "nav.clients", icon: "devices", scopes: [scopes.readState], needs: "amnezia" },
   { to: "/routing", label: "nav.routing", icon: "fork", scopes: [scopes.readState], needs: "amnezia" },
   { to: "/updates", label: "info.updates", icon: "download", scopes: [scopes.readState, [scopes.manageAccess, scopes.manageClientUpdates]], needs: "updates" },
-  { to: "/subscriptions", label: "tab.subscriptions", icon: "feed", scopes: panelAdmin, needs: "subscriptions" },
+  { to: "/subscriptions", label: "components.subscriptions", icon: "feed", scopes: panelAdmin, needs: "subscriptions" },
   { to: "/proxies", label: "proxies.title", icon: "route", scopes: [scopes.readState], needs: "proxy" },
   { to: "/settings", label: "nav.settings", icon: "gear", scopes: [scopes.manageAccess, scopes.readState] },
 ]

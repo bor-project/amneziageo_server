@@ -40,7 +40,10 @@ public sealed record CompositionRequest(
     IReadOnlyList<InterfaceSelection> Included,
     IReadOnlyList<AccessInterface> Excluded,
     IReadOnlyList<CurrentAssignment> Current,
-    IReadOnlySet<Guid> OfflineServers);
+    IReadOnlySet<Guid> OfflineServers)
+{
+    public bool TemplateChanged { get; init; }
+}
 
 public sealed record AssignmentPlan(
     Guid OwnerId,
@@ -55,6 +58,11 @@ public sealed record AssignmentPlan(
 public interface IPersonalComposition
 {
     void ValidateTemplate(IReadOnlyList<InterfaceSelection> selection);
+
+    IReadOnlyList<InterfaceSelection> Resolve(
+        IReadOnlyList<InterfaceSelection> template,
+        IReadOnlyList<InterfaceSelection> included,
+        IReadOnlyList<AccessInterface> excluded);
 
     /// <summary>
     /// Рассчитывает назначения для предпросмотра и применения.

@@ -19,7 +19,7 @@ public sealed class PersonalComposition : IPersonalComposition
             throw new ArgumentException("Missing owner or server identity.");
         }
 
-        var targets = SelectInterfaces(request);
+        var targets = Resolve(request.Template, request.Included, request.Excluded);
         var devices = IndexDevices(request.Devices);
         var remaining = IndexAssignments(request.Current);
         var plans = new List<AssignmentPlan>();
@@ -34,7 +34,7 @@ public sealed class PersonalComposition : IPersonalComposition
             {
                 var key = (deviceId, target);
                 remaining.Remove(key, out var current);
-                var action = ActionFor(current, priority);
+                var action = ActionFor(current, priority, request.TemplateChanged);
                 var plan = Describe(request, deviceId, target, priority, action, current);
                 plans.Add(plan);
             }
@@ -58,7 +58,10 @@ public sealed class PersonalComposition : IPersonalComposition
             .ToArray();
     }
 
-    private static AssignmentAction ActionFor(CurrentAssignment? current, int? priority)
+    private static AssignmentAction ActionFor(
+        CurrentAssignment? current,
+        int? priority,
+        bool templateChanged)
     {
         if (current is not { Allowed: true, Provisioned: true })
         {
@@ -66,6 +69,7 @@ public sealed class PersonalComposition : IPersonalComposition
         }
 
         return current.Priority != priority || current.PendingAction == AssignmentAction.Update
+            || templateChanged && current.Target.Protocol == AccessProtocol.Awg
             ? AssignmentAction.Update
             : AssignmentAction.Keep;
     }
@@ -84,24 +88,27 @@ public sealed class PersonalComposition : IPersonalComposition
         return new AssignmentPlan(request.OwnerId, deviceId, target, priority, action, queued, allowed, active);
     }
 
-    private static Dictionary<AccessInterface, int?> SelectInterfaces(CompositionRequest request)
+    public IReadOnlyList<InterfaceSelection> Resolve(
+        IReadOnlyList<InterfaceSelection> template,
+        IReadOnlyList<InterfaceSelection> included,
+        IReadOnlyList<AccessInterface> excluded)
     {
-        ArgumentNullException.ThrowIfNull(request.Excluded);
-        var targets = IndexSelections(request.Template);
-        var included = IndexSelections(request.Included);
-        foreach (var (target, priority) in included)
+        ArgumentNullException.ThrowIfNull(excluded);
+        var targets = IndexSelections(template);
+        var additions = IndexSelections(included);
+        foreach (var (target, priority) in additions)
         {
             targets[target] = priority;
         }
 
-        foreach (var target in request.Excluded)
+        foreach (var target in excluded)
         {
             ValidateTarget(target);
             targets.Remove(target);
         }
 
         ValidatePriorities(targets.Values);
-        return targets;
+        return targets.Select(item => new InterfaceSelection(item.Key, item.Value)).ToArray();
     }
 
     private static void ValidatePriorities(IEnumerable<int?> values)

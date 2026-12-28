@@ -25,6 +25,11 @@ test("API errors use localized advice even when the status is generic", () => {
     ["updates-sync-inactive", "error.syncInactive"], ["updates-preset-changed", "error.presetChanged"],
     ["updates-download-token", "error.downloadToken"],
     ["updates-no-restore", "error.noRestore"],
+    ["personal-changed", "personal.changed"], ["personal-stale", "personal.stale"],
+    ["personal-duplicate", "personal.duplicate"],
+    ["personal-invalid", "personal.invalid"], ["personal-limit", "personal.atLimit"],
+    ["personal-blocked", "personal.blocked"], ["personal-missing", "personal.missing"],
+    ["personal-unavailable", "personal.unavailable"],
     ["test-channel-unavailable", "error.testUnavailable"], ["client-limits-not-applied", "error.trafficNotApplied"],
   ]) {
     const error = response(code, 500)

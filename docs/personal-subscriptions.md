@@ -17,7 +17,8 @@ https://publisher.example/sub/personal/<subscription>?format=mixed#ag2.<issuer>.
 The two IDs are UUIDs in D format. The signing key is Base64url-encoded DER SubjectPublicKeyInfo.
 The token is 32 random bytes encoded as lowercase hex. The agent imports the fragment into protected
 storage and removes it before the HTTP request. Keep the entire invitation out of telemetry, browser
-logs, exported profiles and diagnostics. Panel controls and the consuming agent are separate work items.
+logs, exported profiles and diagnostics. The [personal client panel](personal-panel.md) requests the
+invitation only when an administrator asks to copy the link.
 
 Require HTTPS and normal certificate validation. Disable redirects. The path below uses the default
 prefix `/sub/`. Include `?format=mixed` on every request. Send each header once.

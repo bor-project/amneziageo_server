@@ -9,11 +9,13 @@ export function Dialog({
   children,
   actions,
   onClose,
+  wide = false,
 }: {
   title: string
   children?: ReactNode
   actions: ReactNode
   onClose: () => void
+  wide?: boolean
 }) {
   const heading = useId()
   const panel = useRef<HTMLDivElement>(null)
@@ -51,12 +53,12 @@ export function Dialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={heading}
-        className={`flex w-full max-w-md flex-col gap-3 p-5 shadow-[var(--shade)] ${card}`}
+        className={`flex w-full flex-col gap-3 p-5 shadow-[var(--shade)] ${wide ? "max-h-full max-w-2xl overflow-y-auto" : "max-w-md"} ${card}`}
       >
         <h2 id={heading} className="text-base font-semibold text-ink">
           {title}
         </h2>
-        {children !== undefined && <InlineValidation><div className="text-sm text-body">{children}</div></InlineValidation>}
+        {children !== undefined && <InlineValidation><div className={`text-sm text-body ${wide ? "min-h-20 overflow-y-auto" : ""}`}>{children}</div></InlineValidation>}
         <div className="mt-2 flex flex-wrap justify-end gap-2">{actions}</div>
       </div>
     </div>

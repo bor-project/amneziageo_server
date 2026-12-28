@@ -14,7 +14,7 @@ import { useSpot } from "@/store/spots"
 export function ClientsRemove() {
   const t = useText()
   const navigate = useNavigate()
-  const back = useSpot("/clients")
+  const back = useSpot("/clients/awg")
   const [params] = useSearchParams()
   const clients = useClients()
   const remove = useRemoveClients()

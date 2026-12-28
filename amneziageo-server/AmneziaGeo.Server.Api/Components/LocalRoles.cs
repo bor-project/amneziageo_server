@@ -46,7 +46,8 @@ internal sealed record LocalRoles(bool Amnezia, bool Proxy, bool Subscriptions, 
         if (!Amnezia && (path.StartsWithSegments("/api/panel/awg") || path.StartsWithSegments("/api/configs")
             || path.StartsWithSegments("/api/panel/names") || path.StartsWithSegments("/api/geo")
             || path.StartsWithSegments("/api/templates") || path.StartsWithSegments("/api/balancers")
-            || path.StartsWithSegments("/api/clients") || path.StartsWithSegments("/api/routing")
+            || path.StartsWithSegments("/api/clients") || path.StartsWithSegments("/api/personal")
+            || path.StartsWithSegments("/api/routing")
             || path.StartsWithSegments("/api/routing-entries") || path.StartsWithSegments("/api/traffic-rules")
             || path.StartsWithSegments("/api/outbounds") || path.StartsWithSegments("/api/dns")))
         {
