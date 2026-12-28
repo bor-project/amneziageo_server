@@ -640,10 +640,52 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.ToTable("XrayHostGrants");
                 });
 
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.DelegatedProfileEntity", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("TEXT");
+                    b.Property<bool>("Allowed").HasColumnType("INTEGER");
+                    b.Property<string>("BindingId").HasColumnType("TEXT");
+                    b.Property<Guid>("DeviceId").HasColumnType("TEXT");
+                    b.Property<long>("Generation").IsConcurrencyToken().HasColumnType("INTEGER");
+                    b.Property<Guid>("GrantId").HasColumnType("TEXT");
+                    b.Property<string>("InterfaceId").IsRequired().HasMaxLength(36).HasColumnType("TEXT");
+                    b.Property<string>("LinkId").IsRequired().HasColumnType("TEXT");
+                    b.Property<Guid>("OriginId").HasColumnType("TEXT");
+                    b.Property<Guid>("PeerId").HasColumnType("TEXT");
+                    b.Property<int>("PendingAction").IsConcurrencyToken().HasColumnType("INTEGER");
+                    b.Property<int>("Protocol").HasColumnType("INTEGER");
+                    b.Property<bool>("Provisioned").HasColumnType("INTEGER");
+                    b.Property<bool>("Retiring").HasColumnType("INTEGER");
+                    b.Property<Guid>("ServerId").HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+                    b.HasIndex("Protocol", "BindingId").IsUnique();
+                    b.HasIndex("PeerId", "LinkId", "OriginId").IsUnique();
+                    b.ToTable("DelegatedProfiles", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_DelegatedProfiles_Binding", "Provisioned = 0 OR length(coalesce(BindingId, '')) > 0");
+                            t.HasCheckConstraint("CK_DelegatedProfiles_Generation", "Generation > 0");
+                        });
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.InterfaceGrantEntity", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("TEXT");
+                    b.Property<string>("InterfaceId").IsRequired().HasMaxLength(36).HasColumnType("TEXT");
+                    b.Property<string>("LinkId").IsRequired().HasColumnType("TEXT");
+                    b.Property<Guid>("PeerId").HasColumnType("TEXT");
+                    b.Property<int>("Protocol").HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+                    b.HasIndex("PeerId", "Protocol", "InterfaceId").IsUnique();
+                    b.ToTable("PersonalInterfaceGrants");
+                });
+
             modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayClientEntity", b =>
                 {
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("TEXT");
                     b.Property<string>("Credential").IsRequired().HasColumnType("TEXT");
+                    b.Property<Guid?>("DelegatedDeviceId").HasColumnType("TEXT");
                     b.Property<string>("Name").IsRequired().HasMaxLength(64).HasColumnType("TEXT");
                     b.Property<string>("PanelId").IsRequired().HasMaxLength(128).HasColumnType("TEXT");
                     b.Property<Guid?>("PersonalDeviceId").HasColumnType("TEXT");
@@ -652,10 +694,15 @@ namespace AmneziaGeo.Server.Dal.Migrations
 
                     b.HasKey("Id");
                     b.HasIndex("SubscriptionId");
+                    b.HasIndex("DelegatedDeviceId");
+                    b.HasIndex("PanelId", "DelegatedDeviceId").IsUnique();
                     b.HasIndex("PersonalDeviceId");
                     b.HasIndex("PanelId", "PersonalDeviceId").IsUnique();
                     b.HasIndex("PanelId", "ProviderEmail").IsUnique();
-                    b.ToTable("XrayClients");
+                    b.ToTable("XrayClients", t =>
+                        {
+                            t.HasCheckConstraint("CK_XrayClients_OneDevice", "PersonalDeviceId IS NULL OR DelegatedDeviceId IS NULL");
+                        });
                 });
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayConfigurationEntity", b =>
@@ -1824,11 +1871,17 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<bool>("Provisioned")
                         .HasColumnType("INTEGER");
 
+                    b.Property<Guid?>("RemoteGrantId")
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("Retiring")
                         .HasColumnType("INTEGER");
 
                     b.Property<Guid>("ServerId")
                         .HasColumnType("TEXT");
+
+                    b.Property<long?>("WithdrawnThrough")
+                        .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
 
@@ -2875,8 +2928,23 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.InterfaceGrantEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.FederationPeerEntity", null)
+                        .WithMany()
+                        .HasForeignKey("PeerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayClientEntity", b =>
                 {
+                    b.HasOne("AmneziaGeo.Server.Dal.DelegatedProfileEntity", null)
+                        .WithMany()
+                        .HasForeignKey("DelegatedDeviceId")
+                        .HasPrincipalKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("AmneziaGeo.Server.Dal.PersonalDeviceEntity", null)
                         .WithMany()
                         .HasForeignKey("PersonalDeviceId")

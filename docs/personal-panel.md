@@ -7,8 +7,9 @@ The device count includes approved installations. Pending requests have a separa
 ## Set up the first subscription
 
 1. Open **Clients → Templates** and choose **Servers and interfaces** on a template or the default row.
-   Select the local interfaces and their recommended priorities. A neutral priority leaves the choice
-   to the application. Review the affected devices and apply the change.
+   Select local or [granted remote interfaces](personal-federation.md) and their recommended priorities.
+   A neutral priority leaves the choice to the application. Review the affected devices and apply
+   the change.
 2. Use **+** on the Clients tab. Enter a name, choose the template and optionally limit the
    number of approved devices. Zero means unlimited. Use the interface checkboxes for exceptions.
    Restoring the template removes all individual additions, priority overrides and exclusions.
@@ -30,14 +31,13 @@ The existing subscription link survives name and composition changes.
 - Pausing publication stops delivery. Disabling the owner withdraws access for all devices and
   preserves individual admission decisions. Revoking a device affects that device alone.
 - The queue shows unfinished operations. Retry after restoring the service. An unfinished
-  revocation remains visible until the local engine confirms it. Previous credentials may
+  revocation remains visible until the responsible server confirms it. Previous credentials may
   still work on the node during cleanup.
 - A successful save records the assignments. An installation reports its applied version
   separately. A device can still be waiting for a refresh or an acknowledgement.
-- New selections are limited to eligible local interfaces. Existing unavailable targets can
-  be retained or removed. Catalog sharing and mirrors grant no permission to provision links
-  on other servers. Remote provisioning and active-profile reports require the corresponding
-  federation and client support.
+- Use **Refresh interfaces** to update the selection and retry pending work on linked servers.
+  New selections require an available interface and an explicit grant for each remote target.
+  Existing unavailable targets can be retained or removed. Active-profile reports require client support.
 - Independent records remain under **AmneziaWG** and **Xray**. Links to the old filtered
   client list open the AmneziaWG tab. Existing [subscription formats](subscriptions.md)
   keep their addresses and access checks.

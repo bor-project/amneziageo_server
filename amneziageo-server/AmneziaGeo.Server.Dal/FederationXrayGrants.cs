@@ -140,12 +140,12 @@ public sealed partial class FederationStore
             && item.Role == role && item.PublicOnly == publicOnly);
 
     private IQueryable<XrayChoiceRow> XrayChoices(string role) => role == "subscriptions"
-        ? _db.XrayClients.AsNoTracking().Where(item => item.PersonalDeviceId == null && item.SubscriptionId != ""
+        ? PersonalXrayBindings.IndependentClients(_db).AsNoTracking().Where(item => item.SubscriptionId != ""
             && _db.XrayConfigurations.Any(binding => binding.Ready && binding.ClientId == item.Id))
             .Select(item => new XrayChoiceRow { Id = item.Id, ClientId = item.Id, SubscriptionId = item.SubscriptionId, Name = item.Name })
-        : from binding in _db.XrayConfigurations.AsNoTracking()
+        : from binding in PersonalXrayBindings.IndependentConfigurations(_db).AsNoTracking()
           join inbound in _db.XrayInterfaces.AsNoTracking() on binding.InterfaceId equals inbound.Id
-          where binding.Ready && binding.Client.PersonalDeviceId == null && binding.Client.SubscriptionId != ""
+          where binding.Ready && binding.Client.SubscriptionId != ""
           select new XrayChoiceRow
           {
               Id = binding.Id, ClientId = binding.ClientId, SubscriptionId = binding.Client.SubscriptionId,

@@ -125,6 +125,8 @@ export function usePeerEditor(peer: FederationPeer, services: RoleDirection[], i
         }
         void cache.invalidateQueries({ queryKey: summaryKey })
         void cache.invalidateQueries({ queryKey: ["federation", "recovery", serverId] })
+        void cache.invalidateQueries({ queryKey: ["federation", "personal", serverId] })
+        void cache.invalidateQueries({ queryKey: ["personal"] })
       }
       reset()
     } catch (error) {

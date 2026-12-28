@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Core.PersonalSubscriptions;
@@ -43,9 +44,22 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
     /// <summary>
     /// Формирует адреса одного входа для разрешённой установки.
     /// </summary>
-    public async Task<PersonalFile?> ReadAsync(
+    public Task<PersonalFile?> ReadAsync(
         PersonalProfileEntity profile,
         string host,
+        CancellationToken ct) => PublishAsync(profile, ct);
+
+    public async Task<PersonalFile?> ReadDelegatedAsync(
+        DelegatedProfileEntity profile,
+        string host,
+        CancellationToken ct)
+    {
+        var granted = await DelegatedBindings.IsGrantedAsync(_db, profile, ct).ConfigureAwait(false);
+        return granted ? await PublishAsync(profile, ct).ConfigureAwait(false) : null;
+    }
+
+    private async Task<PersonalFile?> PublishAsync(
+        IProfileBinding profile,
         CancellationToken ct)
     {
         if (!_components.Roles.Amnezia || !_core.Running || profile.Protocol != AccessProtocol.Xray || profile.DeviceId == Guid.Empty
@@ -74,15 +88,14 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
     }
 
     private async Task<PersonalFile?> ReadBindingAsync(
-        PersonalProfileEntity profile,
+        IProfileBinding profile,
         Guid interfaceId,
         Guid bindingId,
         CancellationToken ct)
     {
-        var current = _db.PersonalProfiles.Where(p => p.Id == profile.Id && p.Generation == profile.Generation
-            && p.ServerId == profile.ServerId && p.DeviceId == profile.DeviceId && p.Protocol == AccessProtocol.Xray
-            && p.BindingId == profile.BindingId && p.InterfaceId == profile.InterfaceId
-            && p.Allowed && p.Provisioned && !p.Retiring && p.PendingAction == AssignmentAction.Keep);
+        var current = PersonalBindings.Available(_db, profile);
+        var personalId = profile is PersonalProfileEntity ? profile.DeviceId : default(Guid?);
+        var delegatedId = profile is DelegatedProfileEntity ? profile.DeviceId : default(Guid?);
         var query =
             from config in _db.XrayConfigurations.AsNoTracking()
             join binding in _db.XrayInterfaces on config.InterfaceId equals binding.Id
@@ -90,7 +103,8 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
             join settings in _db.XrayInboundSettings on binding.Id equals settings.InterfaceId
             join policy in _db.XrayClientPolicies on config.ClientId equals policy.ClientId
             where config.Id == bindingId && config.Ready && config.InterfaceId == interfaceId
-                && config.Client.PersonalDeviceId == profile.DeviceId && config.Client.PanelId == core.PanelId
+                && config.Client.PersonalDeviceId == personalId && config.Client.DelegatedDeviceId == delegatedId
+                && config.Client.PanelId == core.PanelId
                 && core.Id == 1 && core.Revision > 0 && binding.Managed && binding.PendingOperation == null
                 && settings.Enabled && current.Any()
             select new { config.Client, Binding = binding, Settings = settings, Policy = policy };

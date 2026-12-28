@@ -203,13 +203,12 @@ export function ProfileQueue({ data, may }: { data: Directory; may: boolean }) {
     {retry.error && <div role="alert" className="text-sm text-alarm"><RequestProblem error={retry.error} /></div>}
     {[...owners].map((owner) => {
       const jobs = items.filter((row) => row.owner === owner)
-      const local = jobs.some((row) => data.interfaces.some((entry) =>
-        entry.local && targetKey(entry) === targetKey(row.profile)))
       return <section key={owner.id} className={group}>
         <div className={line}>
           <Link className="min-w-0 font-semibold wrap-anywhere text-brand-ink hover:underline"
             to={`/clients/personal/${owner.id}/devices`}>{owner.name} · {jobs.length} ›</Link>
-          {may && local && <button type="button" className={secondary} disabled={retry.isPending}
+          {may && <button type="button" className={secondary} disabled={retry.isPending}
+            aria-busy={retry.isPending && retry.variables === owner.id}
             onClick={() => retry.mutate(owner.id)}>{t("personal.retry")}</button>}
         </div>
         {jobs.map(({ device, profile }) => <div key={profile.id}>

@@ -65,7 +65,7 @@ internal sealed class PersonalAwgProvisioner : IPersonalProvisioner
         }
 
         using var hold = await _keeper.HoldAsync(ct).ConfigureAwait(false);
-        var profile = await ProfileAsync(grant, ct).ConfigureAwait(false);
+        var profile = await PersonalBindings.RequireAsync(_db, grant, Protocol, ct).ConfigureAwait(false);
         if (profile.Allowed && !profile.Retiring || profile.BindingId != grant.BindingId)
         {
             throw new DbUpdateConcurrencyException("AWG revocation changed.");
@@ -101,7 +101,7 @@ internal sealed class PersonalAwgProvisioner : IPersonalProvisioner
         var transaction = await _db.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
         await using (transaction.ConfigureAwait(false))
         {
-            var profile = await ProfileAsync(grant, ct).ConfigureAwait(false);
+            var profile = await PersonalBindings.RequireAsync(_db, grant, Protocol, ct).ConfigureAwait(false);
             if (!profile.Allowed || profile.Retiring || grant.BindingId is not null && profile.BindingId != grant.BindingId)
             {
                 throw new DbUpdateConcurrencyException("AWG assignment changed.");
@@ -145,10 +145,6 @@ internal sealed class PersonalAwgProvisioner : IPersonalProvisioner
             await transaction.CommitAsync(ct).ConfigureAwait(false);
         }
     }
-
-    private Task<PersonalProfileEntity> ProfileAsync(PersonalGrant grant, CancellationToken ct) =>
-        _db.PersonalProfiles.SingleAsync(p => p.Id == grant.ProfileId && p.DeviceId == grant.DeviceId
-            && p.ServerId == grant.ServerId && p.Protocol == AccessProtocol.Awg && p.InterfaceId == grant.InterfaceId, ct);
 
     private async Task ApplyPeersAsync(ServerConfig endpoint, CancellationToken ct)
     {

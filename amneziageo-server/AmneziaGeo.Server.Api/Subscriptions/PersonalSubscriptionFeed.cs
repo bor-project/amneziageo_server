@@ -17,6 +17,7 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
     private readonly PanelStore _panels;
     private readonly PersonalPublication _publication;
     private readonly PersonalSubscriptionLinks _links;
+    private readonly DelegatedFiles? _remote;
 
     /// <summary>
     /// ctor
@@ -28,7 +29,8 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
         FederationStore servers,
         PanelStore panels,
         PersonalPublication publication,
-        PersonalSubscriptionLinks links)
+        PersonalSubscriptionLinks links,
+        DelegatedFiles? remote = null)
     {
         _db = db;
         _devices = devices;
@@ -37,6 +39,7 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
         _panels = panels;
         _publication = publication;
         _links = links;
+        _remote = remote;
     }
 
     public async Task<PersonalResponse> ReadAsync(
@@ -50,13 +53,16 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
             return Missing;
         }
 
-        var response = await _db.AloneAsync(() => ReadSnapshotAsync(request, settings, ct), ct).ConfigureAwait(false);
+        var files = _remote is null ? null : await _remote.FetchAsync(request, ct).ConfigureAwait(false);
+        var response = await _db.AloneAsync(() => ReadSnapshotAsync(request, settings, files, ct), ct)
+            .ConfigureAwait(false);
         return _links.Current(settings) ? response : Missing;
     }
 
     private async Task<PersonalResponse> ReadSnapshotAsync(
         PersonalRequest request,
         SubscriptionSettings settings,
+        DelegatedFiles.Snapshot? files,
         CancellationToken ct)
     {
         var access = await _devices.RequestAsync(
@@ -86,6 +92,7 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
         var identity = await _servers.GetSigningIdentityAsync(ct).ConfigureAwait(false);
         var includeMirrors = request.Download is null && access.Status == AdmissionStatus.Allowed;
         var publisher = _links.Publisher(settings, identity.ServerId, owner.SubscriptionId, request.Host, includeMirrors);
+        publisher = publisher with { Remote = files };
         if (request.Download is { } download)
         {
             return await _publication.DownloadAsync(publisher, deviceId, download, ct).ConfigureAwait(false);

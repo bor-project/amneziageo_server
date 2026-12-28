@@ -44,7 +44,8 @@ internal sealed class PersonalDeviceRegistry
         string installationKey,
         string? name,
         CancellationToken ct,
-        Guid? subscriptionId = null)
+        Guid? subscriptionId = null,
+        bool lookupOnly = false)
     {
         var hwid = SubscriptionAnswer.NormalizeDevice(hardware);
         var label = name?.Trim();
@@ -84,15 +85,18 @@ internal sealed class PersonalDeviceRegistry
                     return Denied;
                 }
 
-                var now = _clock.GetUtcNow().UtcDateTime;
-                await devices.Where(row => row.Id == existing.Id)
-                    .ExecuteUpdateAsync(update => update.SetProperty(row => row.LastSeenUtc, now), ct)
-                    .ConfigureAwait(false);
+                if (!lookupOnly)
+                {
+                    var now = _clock.GetUtcNow().UtcDateTime;
+                    await devices.Where(row => row.Id == existing.Id)
+                        .ExecuteUpdateAsync(update => update.SetProperty(row => row.LastSeenUtc, now), ct)
+                        .ConfigureAwait(false);
+                }
                 var state = State(owner, subscription, existing);
                 return new PersonalAdmission(state, ownerId, existing.Id);
             }
 
-            if (label is null || !owner.Enabled || !subscription.Published
+            if (lookupOnly || label is null || !owner.Enabled || !subscription.Published
                 || await devices.AnyAsync(row => row.InstallationHash == proof, ct).ConfigureAwait(false))
             {
                 return Denied;

@@ -200,6 +200,7 @@ public sealed class PersonalAssignmentStore
         {
             profile.Retiring = false;
             profile.BindingId = null;
+            profile.RemoteGrantId = null;
             profile.Provisioned = false;
         }
 
@@ -249,6 +250,11 @@ public sealed class PersonalAssignmentStore
                 }
 
                 profile.Generation = checked(profile.Generation + 1);
+                if (!change.Allowed && profile.RemoteGrantId.HasValue)
+                {
+                    profile.WithdrawnThrough = profile.Generation;
+                }
+
                 profile.PendingAction = change.Action;
                 profile.Allowed = change.Allowed;
                 profile.Priority = change.Priority;

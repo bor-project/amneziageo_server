@@ -122,6 +122,7 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
     {
         base.OnModelCreating(builder);
         PersonalModel.Configure(builder);
+        DelegationModel.Configure(builder);
 
         builder.Entity<AppUser>(entity =>
         {

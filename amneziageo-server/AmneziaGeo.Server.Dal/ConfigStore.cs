@@ -578,7 +578,9 @@ public sealed class ConfigStore
 
         var target = id.ToString(CultureInfo.InvariantCulture);
         var profiles = PersonalAwgBindings.Local(_db);
-        if (await profiles.AnyAsync(p => p.InterfaceId == target && (p.Allowed || p.BindingId != null), ct).ConfigureAwait(false))
+        var delegated = PersonalAwgBindings.Delegated(_db);
+        if (await profiles.AnyAsync(p => p.InterfaceId == target && (p.Allowed || p.BindingId != null), ct).ConfigureAwait(false)
+            || await delegated.AnyAsync(p => p.InterfaceId == target && (p.Allowed || p.BindingId != null), ct).ConfigureAwait(false))
         {
             return ConfigResult.No(ConfigOutcome.InUse, "personal-interface", "Remove the interface from personal subscriptions first.");
         }

@@ -91,6 +91,11 @@ public sealed partial class PersonalAccessTests
 
             return _source.ReadAsync(profile, host, ct);
         }
+
+        public Task<PersonalFile?> ReadDelegatedAsync(
+            DelegatedProfileEntity profile,
+            string host,
+            CancellationToken ct) => _source.ReadDelegatedAsync(profile, host, ct);
     }
 
     [Fact]

@@ -84,6 +84,13 @@ public sealed partial class FederationStore
         CancellationToken ct)
     {
         var own = policy.Roles.Where(role => role.Own).Select(role => role.Role).ToArray();
+        if (original.Roles.Any(role => role.Role == "amnezia" && role.SendCatalog)
+            && !policy.Roles.Any(role => role.Role == "amnezia" && role.SendCatalog))
+        {
+            await _db.Set<InterfaceGrantEntity>().Where(g => g.PeerId == peerId && g.LinkId == linkId)
+                .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+        }
+
         if (!own.Contains("subscriptions", StringComparer.Ordinal))
         {
             await ReplicaGrants(peerId, linkId).ExecuteDeleteAsync(ct).ConfigureAwait(false);

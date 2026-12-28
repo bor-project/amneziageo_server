@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Subscriptions;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,6 +13,7 @@ internal sealed class PersonalAccessManager : IDisposable
     private readonly IServiceScopeFactory _scopes;
     private readonly ILogger<PersonalAccessManager> _logger;
     private readonly SubscriptionChanges? _changes;
+    private readonly DelegationSignal? _delegation;
     private readonly SemaphoreSlim _writes = new(1, 1);
     private readonly Channel<bool> _retry = Channel.CreateBounded<bool>(1);
 
@@ -21,11 +23,13 @@ internal sealed class PersonalAccessManager : IDisposable
     public PersonalAccessManager(
         IServiceScopeFactory scopes,
         ILogger<PersonalAccessManager> logger,
-        SubscriptionChanges? changes = null)
+        SubscriptionChanges? changes = null,
+        DelegationSignal? delegation = null)
     {
         _scopes = scopes;
         _logger = logger;
         _changes = changes;
+        _delegation = delegation;
     }
 
     internal Task<PersonalAccessResult> SetDeviceAsync(
@@ -76,6 +80,7 @@ internal sealed class PersonalAccessManager : IDisposable
         try
         {
             var owners = await persist(ct).ConfigureAwait(false);
+            _delegation?.Wake();
             retry = true;
             _changes?.Published();
             var scope = _scopes.CreateAsyncScope();
@@ -143,6 +148,7 @@ internal sealed class PersonalAccessManager : IDisposable
             }
 
             _changes?.Published();
+            _delegation?.Wake();
             var profiles = scope.ServiceProvider.GetRequiredService<PersonalLocalProfiles>();
             var count = change.Kind == AccessChange.Publication
                 ? (await profiles.PendingAsync(change.OwnerId, ct).ConfigureAwait(false)).Length
