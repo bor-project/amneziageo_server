@@ -98,21 +98,10 @@ internal sealed partial class XraySettingsRecords
             {
                 throw new XrayFailure("xray-settings");
             }
-            var credential = Credential(account);
             var hosts = allowed[row.ClientId].ToArray();
-            var hostIds = hosts.Length == 0 ? null : hosts.Select(host => host.HostId).ToArray();
-            var owners = hosts.Where(host => host.InboundId.HasValue)
-                .ToDictionary(host => host.HostId, host => host.InboundId!.Value, StringComparer.Ordinal);
-            var policy = new XrayClientPolicy(row.Enabled, row.ExpiryTime, row.TrafficLimit, row.IpLimit,
-                row.Group, row.LimitHwid, hostIds);
             var inboundIds = memberships[row.ClientId].Select(id => ids.GetValueOrDefault(id)).Order().ToList();
-            var linked = !inboundIds.Contains(0);
-            Check(linked);
             var deviceHashes = hashes[row.ClientId].ToArray();
-            var known = deviceHashes.Length == 0 ? null : deviceHashes;
-            var grantsById = owners.Count == 0 ? null : owners;
-            var client = new NativeXrayClient(account.ProviderEmail, credential, policy, inboundIds,
-                row.Upload, row.Download, row.BlockedUntil, known, grantsById);
+            var client = ReadClient(account, row, inboundIds, hosts, deviceHashes);
             state.Clients.Add(client);
         }
         var assigned = policies.Select(policy => policy.ClientId).ToHashSet();
@@ -121,7 +110,28 @@ internal sealed partial class XraySettingsRecords
         return state;
     }
 
-    private XrayInterfaceFields ReadFields(
+    internal NativeXrayClient ReadClient(
+        XrayClientEntity account,
+        XrayClientPolicyEntity row,
+        List<int> inboundIds,
+        XrayHostGrantEntity[] hosts,
+        string[] deviceHashes)
+    {
+        var linked = !inboundIds.Contains(0) && row.ClientId == account.Id;
+        Check(linked);
+        var credential = Credential(account);
+        var hostIds = hosts.Length == 0 ? null : hosts.Select(host => host.HostId).ToArray();
+        var owners = hosts.Where(host => host.InboundId.HasValue)
+            .ToDictionary(host => host.HostId, host => host.InboundId!.Value, StringComparer.Ordinal);
+        var policy = new XrayClientPolicy(row.Enabled, row.ExpiryTime, row.TrafficLimit, row.IpLimit,
+            row.Group, row.LimitHwid, hostIds);
+        var known = deviceHashes.Length == 0 ? null : deviceHashes;
+        var grantsById = owners.Count == 0 ? null : owners;
+        return new NativeXrayClient(account.ProviderEmail, credential, policy, inboundIds,
+            row.Upload, row.Download, row.BlockedUntil, known, grantsById);
+    }
+
+    internal XrayInterfaceFields ReadFields(
         XrayInboundSettingsEntity row,
         XrayInterfaceEntity binding,
         IEnumerable<XrayVariantEntity> published,

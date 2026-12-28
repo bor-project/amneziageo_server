@@ -32,7 +32,7 @@ namespace AmneziaGeo.Server.Tests;
 
 #pragma warning disable xUnit1030
 
-public sealed class XrayHelloApiTests
+public sealed partial class XrayHelloApiTests
 {
     [Theory]
     [InlineData(GeoKind.Ip, "amneziageo")]

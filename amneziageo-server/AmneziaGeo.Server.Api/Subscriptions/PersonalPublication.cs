@@ -1,0 +1,174 @@
+using System.Globalization;
+using AmneziaGeo.Server.Core.PersonalSubscriptions;
+using AmneziaGeo.Server.Dal;
+using AmneziaGeo.Server.Subscriptions;
+using Microsoft.EntityFrameworkCore;
+
+namespace AmneziaGeo.Server.Api.Subscriptions;
+
+internal sealed record PersonalPublisher(Guid Server, string Host, string Root, IReadOnlyList<string> Mirrors);
+
+internal sealed class PersonalPublication
+{
+    private static readonly TimeSpan ReadBudget = TimeSpan.FromSeconds(5);
+    private readonly AppDbContext _db;
+    private readonly ILogger<PersonalPublication> _logger;
+    private readonly IPersonalFileSource _awg;
+    private readonly IPersonalFileSource _xray;
+
+    /// <summary>
+    /// ctor
+    /// </summary>
+    public PersonalPublication(
+        AppDbContext db,
+        ILogger<PersonalPublication> logger,
+        [FromKeyedServices(AccessProtocol.Awg)] IPersonalFileSource awg,
+        [FromKeyedServices(AccessProtocol.Xray)] IPersonalFileSource xray)
+    {
+        _db = db;
+        _logger = logger;
+        _awg = awg;
+        _xray = xray;
+    }
+
+    /// <summary>
+    /// Проверяет назначение и содержимое запрошенного файла.
+    /// </summary>
+    internal async Task<PersonalResponse> DownloadAsync(
+        PersonalPublisher publisher,
+        Guid deviceId,
+        PersonalDownload download,
+        CancellationToken ct)
+    {
+        var row = await _db.PersonalProfiles.AsNoTracking().SingleOrDefaultAsync(
+            p => p.Id == download.Profile && p.DeviceId == deviceId, ct).ConfigureAwait(false);
+        if (row is null || !row.Allowed || row.Retiring)
+        {
+            return new PersonalResponse(StatusCodes.Status404NotFound);
+        }
+
+        if (row.Generation != download.Generation)
+        {
+            return new PersonalResponse(StatusCodes.Status412PreconditionFailed);
+        }
+
+        var file = await FileAsync(publisher, row, ct).ConfigureAwait(false);
+        if (file is null)
+        {
+            return new PersonalResponse(StatusCodes.Status503ServiceUnavailable);
+        }
+
+        var revision = SubscriptionAnswer.ConfigRevision(file.Body);
+        return revision == download.Revision
+            ? new PersonalResponse(StatusCodes.Status200OK, file.Body)
+            : new PersonalResponse(StatusCodes.Status412PreconditionFailed);
+    }
+
+    /// <summary>
+    /// Собирает элементы и явные отзывы одного устройства.
+    /// </summary>
+    internal async Task<PersonalManifest> BuildAsync(
+        PersonalPublisher publisher,
+        string signingKey,
+        Guid subscription,
+        Guid device,
+        string state,
+        string title,
+        CancellationToken ct)
+    {
+        var items = new List<PersonalItem>();
+        var revoked = new List<PersonalRevocation>();
+        var profiles = await _db.PersonalProfiles.AsNoTracking()
+            .Where(p => p.DeviceId == device)
+            .OrderBy(p => p.Priority == null).ThenBy(p => p.Priority).ThenBy(p => p.Id)
+            .ToArrayAsync(ct).ConfigureAwait(false);
+        foreach (var profile in profiles)
+        {
+            if (!profile.Allowed || state is "blocked" or "revoked")
+            {
+                var withdrawal = new PersonalRevocation(profile.Id, profile.Generation);
+                revoked.Add(withdrawal);
+                continue;
+            }
+
+            if (profile.Retiring)
+            {
+                var previous = checked(profile.Generation - 1);
+                var withdrawal = new PersonalRevocation(profile.Id, previous);
+                revoked.Add(withdrawal);
+            }
+
+            if (state != "allowed")
+            {
+                continue;
+            }
+
+            var file = await FileAsync(publisher, profile, ct).ConfigureAwait(false);
+            var protocol = profile.Protocol == AccessProtocol.Awg ? "awg" : "xray";
+            var status = file is null ? "pending" : "ready";
+            var revision = file is null ? null : SubscriptionAnswer.ConfigRevision(file.Body);
+            var url = revision is null ? null : string.Create(CultureInfo.InvariantCulture,
+                $"{publisher.Root}/{profile.Id:D}/{profile.Generation}/{revision}?format=mixed");
+            var item = new PersonalItem(
+                profile.Id,
+                profile.ServerId,
+                protocol,
+                profile.Generation,
+                items.Count,
+                profile.Priority,
+                status,
+                file?.Name,
+                revision,
+                url);
+            items.Add(item);
+        }
+
+        var mirrors = state == "allowed" ? publisher.Mirrors : [];
+        return new PersonalManifest(
+            PersonalManifest.Usage,
+            2,
+            publisher.Server,
+            signingKey,
+            subscription,
+            device,
+            0,
+            state,
+            title,
+            mirrors,
+            items,
+            revoked);
+    }
+
+    private async Task<PersonalFile?> FileAsync(
+        PersonalPublisher publisher,
+        PersonalProfileEntity profile,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (profile.ServerId != publisher.Server
+            || !profile.Allowed || profile.Retiring || !profile.Provisioned
+            || profile.PendingAction != AssignmentAction.Keep || profile.BindingId is null)
+        {
+            return null;
+        }
+
+        var source = profile.Protocol switch
+        {
+            AccessProtocol.Awg => _awg,
+            AccessProtocol.Xray => _xray,
+            _ => throw new InvalidOperationException("Unknown profile protocol."),
+        };
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(ReadBudget);
+        try
+        {
+            return await source.ReadAsync(profile, publisher.Host, budget.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested
+            && (ex is IOException or TimeoutException || ex is OperationCanceledException && budget.IsCancellationRequested))
+        {
+            _logger.LogWarning(ex, "Personal profile {ProfileId} is unavailable", profile.Id);
+            return null;
+        }
+    }
+}

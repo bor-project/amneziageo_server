@@ -42,14 +42,16 @@ internal sealed class PersonalDeviceRegistry
         string token,
         string hardware,
         string installationKey,
-        string name,
-        CancellationToken ct)
+        string? name,
+        CancellationToken ct,
+        Guid? subscriptionId = null)
     {
         var hwid = SubscriptionAnswer.NormalizeDevice(hardware);
         var label = name?.Trim();
         if (!IsKey(token) || !IsKey(installationKey) || installationKey == token || hwid is null
-            || label is not { Length: > 0 and <= 128 } || label.Any(char.IsControl) || label == hwid
-            || label == token || label == installationKey)
+            || label is not null && (label.Length is 0 or > 128 || label.Any(char.IsControl)
+                || label == hwid || label.Contains(token, StringComparison.OrdinalIgnoreCase)
+                || label.Contains(installationKey, StringComparison.OrdinalIgnoreCase)))
         {
             return Task.FromResult(Denied);
         }
@@ -62,7 +64,7 @@ internal sealed class PersonalDeviceRegistry
         {
             var subscription = await _db.PersonalSubscriptions.AsNoTracking()
                 .SingleOrDefaultAsync(row => row.TokenHash == tokenHash, ct).ConfigureAwait(false);
-            if (subscription is null)
+            if (subscription is null || subscriptionId.HasValue && subscription.Id != subscriptionId)
             {
                 return Denied;
             }
@@ -90,7 +92,7 @@ internal sealed class PersonalDeviceRegistry
                 return new PersonalAdmission(state, ownerId, existing.Id);
             }
 
-            if (!owner.Enabled || !subscription.Published
+            if (label is null || !owner.Enabled || !subscription.Published
                 || await devices.AnyAsync(row => row.InstallationHash == proof, ct).ConfigureAwait(false))
             {
                 return Denied;

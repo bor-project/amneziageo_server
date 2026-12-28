@@ -206,6 +206,13 @@ public sealed class ServiceDesk
         var words = Says(request, proven.Shared);
         if (words?.VpnTransport is { } transport)
         {
+            if (proven.Personal)
+            {
+                var denied = new HelloFailure("vpn-unavailable", "VPN node unavailable");
+                await RefuseAsync(context, StatusCodes.Status403Forbidden, denied).ConfigureAwait(false);
+                return;
+            }
+
             using var scope = _scopes.CreateScope();
             var service = scope.ServiceProvider.GetRequiredService<LinkedVpnTransport>();
             var remote = new HelloPeer(proven.Client!, proven.Endpoint!, proven.Template, context);
@@ -228,6 +235,11 @@ public sealed class ServiceDesk
         var offered = new HelloOfferBuilder();
         foreach (var feature in _features)
         {
+            if (proven.Personal && !PersonalFeature(feature.Name))
+            {
+                continue;
+            }
+
             if (await feature.OfferAsync(peer, ct).ConfigureAwait(false) is { } arguments)
             {
                 if (arguments is LinkedOffers linked)
@@ -250,6 +262,19 @@ public sealed class ServiceDesk
             }
         }
 
+        if (proven.Personal)
+        {
+            using var scope = _scopes.CreateScope();
+            var store = scope.ServiceProvider.GetRequiredService<ClientStore>();
+            var current = await store.HelloAccessAsync(client, ct).ConfigureAwait(false);
+            if (current != ClientHelloAccess.Personal)
+            {
+                var denied = new HelloFailure("unknown-peer", "the endpoint carries no such peer");
+                await RefuseAsync(context, StatusCodes.Status403Forbidden, denied).ConfigureAwait(false);
+                return;
+            }
+        }
+
         await ReplyAsync(offered).ConfigureAwait(false);
 
         Task ReplyAsync(HelloOfferBuilder features)
@@ -262,6 +287,12 @@ public sealed class ServiceDesk
             return WriteAsync(context, StatusCodes.Status200OK, answer);
         }
     }
+
+    private static bool PersonalFeature(string name) =>
+        name is FeatureNames.WebSocket or FeatureNames.Proxies or "proxiesV2" or FeatureNames.Inbound
+            or "inboundAccess" or FeatureNames.Disconnect or FeatureNames.Routing or FeatureNames.Speed
+            or FeatureNames.Inside or FeatureNames.Services or FeatureNames.Sources or FeatureNames.Presets
+            or FeatureNames.Dns or FeatureNames.Updates or FeatureNames.Default or FeatureNames.Update;
 
     // Keeps whether the application of a client takes the signal to disconnect, as its hello says.
     private async Task<TunnelClient> HeardAsync(Said? words, Proven proven, CancellationToken ct)
@@ -664,7 +695,7 @@ public sealed class ServiceDesk
 
         return subscriptions.IsEnabled
             && (!subscriptions.Separate || subscriptions.Port == point.Port)
-            && asked is not null
+            && (asked is not null || SubscriptionAnswer.IsPersonal(path, subscriptions))
             && _certificates?.OnRequest(context).IsGood != false
             ? Wanted.Subscription
             : Wanted.None;
@@ -700,7 +731,8 @@ public sealed class ServiceDesk
         }
 
         using var scope = _scopes.CreateScope();
-        var client = await scope.ServiceProvider.GetRequiredService<ClientStore>().FindByKeyAsync(key, ct).ConfigureAwait(false);
+        var clients = scope.ServiceProvider.GetRequiredService<ClientStore>();
+        var client = await clients.FindByKeyAsync(key, ct).ConfigureAwait(false);
         if (client is null || !client.IsEnabled || point.Of(client.ConfigId) is null)
         {
             return Proven.No(new HelloFailure("unknown-peer", "the endpoint carries no such peer"));
@@ -724,10 +756,23 @@ public sealed class ServiceDesk
             return Proven.No(new HelloFailure("replayed", "that token was already taken"));
         }
 
+        var access = await clients.HelloAccessAsync(client, ct).ConfigureAwait(false);
+        if (access == ClientHelloAccess.Denied)
+        {
+            var denied = new HelloFailure("unknown-peer", "the endpoint carries no such peer");
+            return Proven.No(denied);
+        }
+
+        var personal = access == ClientHelloAccess.Personal;
+        if (personal)
+        {
+            client = client with { SubscriptionId = string.Empty };
+        }
+
         var template = await scope.ServiceProvider.GetRequiredService<TemplateStore>()
             .EffectiveAsync(client.TemplateId, ct).ConfigureAwait(false);
 
-        return new Proven(client, endpoint, template, shared, null);
+        return new Proven(client, endpoint, template, shared, null, personal);
     }
 
     private async Task DownAsync(HttpContext context)
@@ -865,7 +910,8 @@ public sealed class ServiceDesk
         ServerConfig? Endpoint,
         ClientTemplate? Template,
         byte[] Shared,
-        HelloFailure? Failure)
+        HelloFailure? Failure,
+        bool Personal = false)
     {
         public static Proven No(HelloFailure failure) => new(null, null, null, [], failure);
     }

@@ -1,0 +1,33 @@
+using AmneziaGeo.Server.Core.Panel;
+
+namespace AmneziaGeo.Server.Subscriptions;
+
+public interface IPersonalSubscriptionSource
+{
+    Task<PersonalResponse> ReadAsync(
+        PersonalRequest request,
+        SubscriptionSettings settings,
+        CancellationToken ct);
+}
+
+public sealed record PersonalDownload(Guid Profile, long Generation, string Revision);
+
+public sealed record PersonalConfirmation(long Version, string ETag);
+
+public sealed record PersonalRequest(
+    Guid Subscription,
+    string Host,
+    string Token,
+    string Hardware,
+    string Installation,
+    string? Name,
+    PersonalDownload? Download,
+    PersonalConfirmation? Confirmation)
+{
+    public override string ToString() => nameof(PersonalRequest);
+}
+
+public sealed record PersonalResponse(int Status, string? Body = null)
+{
+    public override string ToString() => nameof(PersonalResponse);
+}

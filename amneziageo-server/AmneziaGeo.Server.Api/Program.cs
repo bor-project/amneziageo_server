@@ -64,6 +64,7 @@ builder.Services.AddScoped<FederationLinkCheck>();
 builder.AddFederationReplicas();
 builder.AddXray();
 builder.Services.AddPersonalAccess();
+builder.Services.AddPersonalFeed();
 builder.Services.AddScoped<FederationRecovery>();
 builder.Services.AddFederationChanges();
 builder.Services.AddHostedService<FederationWorker>();

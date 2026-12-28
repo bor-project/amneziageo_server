@@ -6,6 +6,7 @@ using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Awg.Device;
 using AmneziaGeo.Server.Core.Crypto;
+using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using Microsoft.EntityFrameworkCore;
 
 namespace AmneziaGeo.Server.Dal;
@@ -24,6 +25,13 @@ public enum ClientOutcome
     UnknownConfig = 6,
     UnknownTemplate = 7,
     Changed = 8,
+}
+
+public enum ClientHelloAccess
+{
+    Denied,
+    Independent,
+    Personal,
 }
 
 /// <summary>
@@ -132,7 +140,7 @@ public sealed class ClientStore
             return [];
         }
 
-        var found = await _db.Clients.AsNoTracking()
+        var found = await PersonalAwgBindings.Independent(_db).AsNoTracking()
             .Where(client => client.SubscriptionId == id)
             .OrderBy(client => client.ConfigId)
             .ThenBy(client => client.Name)
@@ -147,7 +155,32 @@ public sealed class ClientStore
     /// </summary>
     public Task<bool> SubscriptionHasKeyAsync(string id, string publicKey, CancellationToken ct) =>
         string.IsNullOrEmpty(id) ? Task.FromResult(false)
-            : _db.Clients.AnyAsync(client => client.SubscriptionId == id && client.PublicKey == publicKey, ct);
+            : PersonalAwgBindings.Independent(_db).AnyAsync(client => client.SubscriptionId == id && client.PublicKey == publicKey, ct);
+
+    /// <summary>
+    /// Проверяет доступ к hello по текущей привязке участника.
+    /// </summary>
+    public Task<ClientHelloAccess> HelloAccessAsync(TunnelClient client, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        var local = PersonalAwgBindings.Local(_db);
+        var target = client.ConfigId.ToString(CultureInfo.InvariantCulture);
+        var permitted = from device in _db.PersonalDevices
+                        join owner in _db.PersonalOwners on device.OwnerId equals owner.Id
+                        where owner.Enabled && device.Allowed && !device.Revoked && device.InstallationHash != null
+                        select device.Id;
+        var access = from member in _db.Clients
+                     where member.Id == client.Id && member.ConfigId == client.ConfigId
+                         && member.IsEnabled && member.PublicKey == client.PublicKey
+                     join binding in local on member.Id.ToString() equals binding.BindingId into bindings
+                     from profile in bindings.DefaultIfEmpty()
+                     select profile == null ? ClientHelloAccess.Independent
+                         : profile.InterfaceId == target && profile.Allowed && profile.Provisioned && !profile.Retiring
+                             && profile.PendingAction == AssignmentAction.Keep && permitted.Contains(profile.DeviceId)
+                             ? ClientHelloAccess.Personal
+                             : ClientHelloAccess.Denied;
+        return access.SingleOrDefaultAsync(ct);
+    }
 
     public async Task<IReadOnlyList<TunnelClient>> ListIndependentAsync(long? configId, CancellationToken ct)
     {

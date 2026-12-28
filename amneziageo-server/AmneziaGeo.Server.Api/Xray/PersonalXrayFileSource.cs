@@ -1,0 +1,154 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using AmneziaGeo.Server.Api.Components;
+using AmneziaGeo.Server.Api.Subscriptions;
+using AmneziaGeo.Server.Core.PersonalSubscriptions;
+using AmneziaGeo.Server.Dal;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+
+namespace AmneziaGeo.Server.Api.Xray;
+
+internal sealed class PersonalXrayFileSource : IPersonalFileSource
+{
+    private readonly AppDbContext _db;
+    private readonly FederationStore _servers;
+    private readonly LocalComponents _components;
+    private readonly IXrayCoreProcess _core;
+    private readonly XraySettingsRecords _records;
+    private readonly TimeProvider _clock;
+    private readonly ILogger<PersonalXrayFileSource> _logger;
+
+    /// <summary>
+    /// ctor
+    /// </summary>
+    public PersonalXrayFileSource(
+        AppDbContext db,
+        FederationStore servers,
+        LocalComponents components,
+        IXrayCoreProcess core,
+        IDataProtectionProvider protection,
+        TimeProvider clock,
+        ILogger<PersonalXrayFileSource> logger)
+    {
+        _db = db;
+        _servers = servers;
+        _components = components;
+        _core = core;
+        _records = new XraySettingsRecords(protection);
+        _clock = clock;
+        _logger = logger;
+    }
+
+    /// <summary>
+    /// Формирует адреса одного входа для разрешённой установки.
+    /// </summary>
+    public async Task<PersonalFile?> ReadAsync(
+        PersonalProfileEntity profile,
+        string host,
+        CancellationToken ct)
+    {
+        if (!_components.Roles.Amnezia || !_core.Running || profile.Protocol != AccessProtocol.Xray || profile.DeviceId == Guid.Empty
+            || !Guid.TryParseExact(profile.InterfaceId, "D", out var interfaceId) || interfaceId == Guid.Empty
+            || !Guid.TryParseExact(profile.BindingId, "D", out var bindingId) || bindingId == Guid.Empty)
+        {
+            return null;
+        }
+
+        var local = await _servers.GetIdentityAsync(ct).ConfigureAwait(false);
+        if (profile.ServerId != local)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await _db.AloneAsync(() => ReadBindingAsync(profile, interfaceId, bindingId, ct), ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is XrayFailure or CryptographicException or JsonException or FormatException)
+        {
+            _logger.LogWarning(ex, "Could not publish the Xray profile");
+            return null;
+        }
+    }
+
+    private async Task<PersonalFile?> ReadBindingAsync(
+        PersonalProfileEntity profile,
+        Guid interfaceId,
+        Guid bindingId,
+        CancellationToken ct)
+    {
+        var current = _db.PersonalProfiles.Where(p => p.Id == profile.Id && p.Generation == profile.Generation
+            && p.ServerId == profile.ServerId && p.DeviceId == profile.DeviceId && p.Protocol == AccessProtocol.Xray
+            && p.BindingId == profile.BindingId && p.InterfaceId == profile.InterfaceId
+            && p.Allowed && p.Provisioned && !p.Retiring && p.PendingAction == AssignmentAction.Keep);
+        var query =
+            from config in _db.XrayConfigurations.AsNoTracking()
+            join binding in _db.XrayInterfaces on config.InterfaceId equals binding.Id
+            join core in _db.XrayCore on binding.PanelId equals core.PanelId
+            join settings in _db.XrayInboundSettings on binding.Id equals settings.InterfaceId
+            join policy in _db.XrayClientPolicies on config.ClientId equals policy.ClientId
+            where config.Id == bindingId && config.Ready && config.InterfaceId == interfaceId
+                && config.Client.PersonalDeviceId == profile.DeviceId && config.Client.PanelId == core.PanelId
+                && core.Id == 1 && core.Revision > 0 && binding.Managed && binding.PendingOperation == null
+                && settings.Enabled && current.Any()
+            select new { config.Client, Binding = binding, Settings = settings, Policy = policy };
+        var row = await query.SingleOrDefaultAsync(ct).ConfigureAwait(false);
+        if (row is null || row.Binding.InboundId is not > 0)
+        {
+            return null;
+        }
+
+        var inboundId = row.Binding.InboundId.Value;
+        var variants = await _db.XrayVariants.AsNoTracking().Where(item => item.InterfaceId == interfaceId)
+            .OrderBy(item => item.Position).ToArrayAsync(ct).ConfigureAwait(false);
+        var fields = _records.ReadFields(row.Settings, row.Binding, variants, inboundId);
+        if (fields.ExcludeFromSubscription == true)
+        {
+            return null;
+        }
+
+        var grants = await _db.XrayHostGrants.AsNoTracking().Where(item => item.ClientId == row.Client.Id)
+            .OrderBy(item => item.Position).ToArrayAsync(ct).ConfigureAwait(false);
+        var inboundIds = new List<int> { inboundId };
+        var hashes = Array.Empty<string>();
+        var client = _records.ReadClient(row.Client, row.Policy, inboundIds, grants, hashes);
+        var now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
+        if (!NativeXrayClients.IsActive(client, now))
+        {
+            return null;
+        }
+
+        var inbound = new NativeXrayInbound(inboundId, row.Binding.Tag, fields, true);
+        var state = new NativeXrayState
+        {
+            PanelId = row.Binding.PanelId,
+            Inbounds = [inbound],
+            Clients = [client],
+        };
+        var access = NativeXrayAccess.Check(state, client, null, register: false);
+        if (access is not { Allowed: true })
+        {
+            return null;
+        }
+
+        var hosts = fields.PublishedVariants ?? [];
+        if (access.HostIds is { } allowed)
+        {
+            hosts = [.. hosts.Where(site => allowed.Contains(site.Id))];
+        }
+        var snapshot = NativeXrayInbounds.Snapshot(state, inbound);
+        var direct = access.HostIds is null;
+        var links = XrayPublication.Build(row.Binding, snapshot, hosts, string.Empty, row.Client.Name,
+            client.Credential, subscription: true, allowDirect: direct, local: true);
+        if (links.Length == 0 || !_core.Running)
+        {
+            return null;
+        }
+
+        var title = $"{row.Client.Name} · {row.Binding.Name}";
+        var body = string.Join('\n', links);
+        return new PersonalFile(title, body);
+    }
+}

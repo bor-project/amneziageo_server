@@ -1,0 +1,127 @@
+# Personal subscriptions · mixed v2
+
+The subscription publisher serves one owner URL and an independent snapshot per approved installation.
+Existing [subscription formats](subscriptions.md#subscription-formats) keep their URLs, response formats
+and access checks. The new route uses the configured subscription prefix, the existing service and panel
+listeners, and native AmneziaGeo storage.
+
+## Invitation and request
+
+The internal panel service `PersonalSubscriptionLinks.InvitationAsync` returns the following shape for
+an enabled owner with a published subscription and a valid server certificate.
+
+```text
+https://publisher.example/sub/personal/<subscription>?format=mixed#ag2.<issuer>.<signingKey>.<token>
+```
+
+The two IDs are UUIDs in D format. The signing key is Base64url-encoded DER SubjectPublicKeyInfo.
+The token is 32 random bytes encoded as lowercase hex. The agent imports the fragment into protected
+storage and removes it before the HTTP request. Keep the entire invitation out of telemetry, browser
+logs, exported profiles and diagnostics. Panel controls and the consuming agent are separate work items.
+
+Require HTTPS and normal certificate validation. Disable redirects. The path below uses the default
+prefix `/sub/`. Include `?format=mixed` on every request. Send each header once.
+
+| Header | Value |
+|---|---|
+| `Authorization` | `Bearer <token>` |
+| `X-Hwid` | The same stable device identity used for hello |
+| `X-AmneziaGeo-Installation` | Independent random 32-byte installation key in lowercase hex, stored locally |
+| `X-AmneziaGeo-Device-Name` | On explicit enrollment only, Base64url without padding of the UTF-8 display name, up to 128 characters |
+
+Only an index GET with a display name can register a pending installation. After the first successful
+registration retain the device UUID from the verified reply and omit the name. A changed HWID or
+installation key cannot replace an existing binding. The same invitation on another installation
+creates an independent approval request. The device limit is enforced again at approval.
+
+| Request under `/sub/personal/<subscription>` | Result |
+|---|---|
+| `GET ?format=mixed` | Signed complete index, or 304 for a matching `If-None-Match` |
+| `HEAD ?format=mixed` | Current ETag, no body. A single quoted ETag in `If-None-Match` waits up to 25 seconds for a change |
+| `GET` or `HEAD` on the item's `url` | Current file or its headers after checking the device, permission, binding, generation and file digest |
+| `POST /applied?format=mixed` | Empty body. Send the quoted index ETag in `If-Match` and the decimal applied version in `X-AmneziaGeo-Version`. A successful report returns 204 |
+
+## Signed index
+
+The outer JSON uses the existing federation envelope `senderId`, `payload`, `signature`.
+Decode the payload from Base64url and verify its original bytes with the pinned invitation key.
+The signature uses ECDSA P-256, SHA-256 and IEEE P1363 fixed-field concatenation, encoded as Base64url.
+Check the envelope sender, payload issuer, key and subscription against the invitation. Check the
+device against the binding saved on first registration. Each device has its own increasing version.
+Reject a lower version or different data at the same version. Keep the last verified index and the
+last fully applied version separately.
+
+The JSON below illustrates the decoded payload. Placeholders stand for UUIDs, digests and key bytes.
+
+```json
+{
+  "purpose": "personal-subscription-v2",
+  "format": 2,
+  "issuer": "<publisher-id>",
+  "signingKey": "<public-key>",
+  "subscription": "<subscription-id>",
+  "device": "<device-id>",
+  "version": 7,
+  "state": "allowed",
+  "title": "Office",
+  "mirrors": ["https://alias.example/sub/personal/<subscription-id>?format=mixed"],
+  "items": [
+    {
+      "id": "<profile-id>",
+      "server": "<server-id>",
+      "protocol": "xray",
+      "generation": 3,
+      "order": 0,
+      "priority": 0,
+      "state": "ready",
+      "name": "Office",
+      "revision": "<sha256>",
+      "url": "/sub/personal/<subscription-id>/<profile-id>/3/<sha256>?format=mixed"
+    }
+  ],
+  "revoked": [{"id": "<retired-id>", "generation": 2}]
+}
+```
+
+- The index ETag is the quoted first 32 lowercase hex digits of SHA-256 of the UTF-8 envelope.
+  The publisher persists the content digest, version and signature together. The same content
+  produces the same envelope on retries. Enrollment, publication and confirmation use a transaction.
+- `pending` at the top level means approval is pending. `unpublished` pauses delivery.
+  Neither state grants files. `blocked` disables the owner and `revoked` withdraws this device.
+  Process explicit withdrawals even when downloads are unavailable.
+- Each item has a stable ID. A lower order comes first. Priority 0 means primary, positive priorities
+  indicate ordered backups and null means neutral. Respect local priority overrides.
+- A `pending` item has no file. Keep the previous working version subject to explicit revocations.
+  When reapproval overlaps cleanup, a withdrawal through the previous generation and a pending
+  replacement with a greater generation may share a profile ID.
+- A withdrawal invalidates access through the specified generation. Process it before downloading
+  replacements. Missing items and transport failures alone never establish revocation.
+- Accept only a path under the same personal subscription on the publisher or a verified alias.
+  Compare SHA-256 of the original file bytes to the signed 64-digit lowercase `revision`.
+  File ETags quote the full revision. An AWG file contains one configuration link. An Xray file
+  contains ordered connection variants of one inbound, separated by LF. Variants share one card.
+- Certified additional subscription domains of this publisher can appear in the signed mirrors list.
+  Refresh that list on each verified response. A peer in the federation, an arbitrary redirect target
+  or a role in a legacy replica catalog grants no permission to receive installation secrets.
+  Assignments on other servers stay pending until the separate federation adapter supplies them.
+- Personal AWG hello returns profile-specific settings with no group link or replica grants.
+  Personal Xray links contain no legacy hello ticket. Standalone profiles and previously issued
+  independent subscriptions retain their existing hello behavior.
+
+## Retries and confirmations
+
+Retry unfinished files even after a 304. Report a version only after every ready item and withdrawal
+has been applied, with no pending items. Repeating a current report succeeds. The server checks
+the current index again at confirmation. Confirmation records the agent's report, independently
+of the last contact time.
+
+| HTTP status | Agent action |
+|---|---|
+| 404 | Check the publisher and installation binding. Do not infer revocation |
+| 409 | Enrollment limit reached or the version cannot be confirmed yet |
+| 412 | Fetch a fresh index before retrying an obsolete file or report |
+| 429 or 503 | Keep verified data and retry later |
+
+Run the server tests matching `PersonalAccessTests`, `PersonalAwgFeedTests`, `PersonalXrayFeedTests`,
+`PersonalAwgHello`, `PersonalXrayHello` and `PersonalSubscriptionMigrationTests`. The real HTTPS
+test uses a loopback listener and a temporary trusted certificate authority.

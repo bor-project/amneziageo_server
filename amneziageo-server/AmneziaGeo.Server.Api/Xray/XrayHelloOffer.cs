@@ -186,7 +186,7 @@ internal sealed class XrayHelloOffer
 
     private Task<XrayConfigurationEntity?> BindingAsync(Guid id, CancellationToken ct) =>
         _db.XrayConfigurations.AsNoTracking().Include(item => item.Client)
-            .SingleOrDefaultAsync(item => item.Id == id, ct);
+            .SingleOrDefaultAsync(item => item.Id == id && item.Client.PersonalDeviceId == null, ct);
 
     private static bool Matches(XrayConfigurationEntity? row, XrayHelloTicket ticket, Guid issuer)
     {

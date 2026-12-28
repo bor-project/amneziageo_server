@@ -29,6 +29,8 @@ internal static class PersonalModel
                 .HasForeignKey(d => d.OwnerId).OnDelete(DeleteBehavior.Restrict);
             entity.Property(d => d.HardwareHash).HasMaxLength(64);
             entity.Property(d => d.InstallationHash).HasMaxLength(64);
+            entity.Property(d => d.PublishedHash).HasMaxLength(64);
+            entity.Property(d => d.PublishedSignature).HasMaxLength(86);
             entity.Property(d => d.Name).HasMaxLength(128);
             entity.HasIndex(d => new { d.OwnerId, d.HardwareHash }).IsUnique();
             entity.HasIndex(d => new { d.OwnerId, d.InstallationHash }).IsUnique();

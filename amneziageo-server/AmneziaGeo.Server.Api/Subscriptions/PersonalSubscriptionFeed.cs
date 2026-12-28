@@ -1,0 +1,135 @@
+using AmneziaGeo.Server.Api.Clients;
+using AmneziaGeo.Server.Api.Federation;
+using AmneziaGeo.Server.Core.Panel;
+using AmneziaGeo.Server.Dal;
+using AmneziaGeo.Server.Subscriptions;
+using Microsoft.EntityFrameworkCore;
+
+namespace AmneziaGeo.Server.Api.Subscriptions;
+
+internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
+{
+    private static readonly PersonalResponse Missing = new(StatusCodes.Status404NotFound);
+    private readonly AppDbContext _db;
+    private readonly PersonalDeviceRegistry _devices;
+    private readonly PersonalOwnerRegistry _owners;
+    private readonly FederationStore _servers;
+    private readonly PanelStore _panels;
+    private readonly PersonalPublication _publication;
+    private readonly PersonalSubscriptionLinks _links;
+
+    /// <summary>
+    /// ctor
+    /// </summary>
+    public PersonalSubscriptionFeed(
+        AppDbContext db,
+        PersonalDeviceRegistry devices,
+        PersonalOwnerRegistry owners,
+        FederationStore servers,
+        PanelStore panels,
+        PersonalPublication publication,
+        PersonalSubscriptionLinks links)
+    {
+        _db = db;
+        _devices = devices;
+        _owners = owners;
+        _servers = servers;
+        _panels = panels;
+        _publication = publication;
+        _links = links;
+    }
+
+    public async Task<PersonalResponse> ReadAsync(
+        PersonalRequest request,
+        SubscriptionSettings settings,
+        CancellationToken ct)
+    {
+        if (!_links.Current(settings) || settings.Domains.Count > 0
+            && !settings.Domains.Contains(request.Host, StringComparer.OrdinalIgnoreCase))
+        {
+            return Missing;
+        }
+
+        var response = await _db.AloneAsync(() => ReadSnapshotAsync(request, settings, ct), ct).ConfigureAwait(false);
+        return _links.Current(settings) ? response : Missing;
+    }
+
+    private async Task<PersonalResponse> ReadSnapshotAsync(
+        PersonalRequest request,
+        SubscriptionSettings settings,
+        CancellationToken ct)
+    {
+        var access = await _devices.RequestAsync(
+            request.Token,
+            request.Hardware,
+            request.Installation,
+            request.Name,
+            ct,
+            request.Subscription).ConfigureAwait(false);
+        if (access.Status == AdmissionStatus.LimitReached)
+        {
+            return new PersonalResponse(StatusCodes.Status409Conflict);
+        }
+
+        if (access.DeviceId is not { } deviceId || access.OwnerId is not { } ownerId
+            || request.Download is not null && access.Status != AdmissionStatus.Allowed)
+        {
+            return Missing;
+        }
+
+        var owner = await _owners.FindAsync(ownerId, ct).ConfigureAwait(false);
+        if (owner is null || owner.SubscriptionId != request.Subscription)
+        {
+            return Missing;
+        }
+
+        var identity = await _servers.GetSigningIdentityAsync(ct).ConfigureAwait(false);
+        var includeMirrors = request.Download is null && access.Status == AdmissionStatus.Allowed;
+        var publisher = _links.Publisher(settings, identity.ServerId, owner.SubscriptionId, request.Host, includeMirrors);
+        if (request.Download is { } download)
+        {
+            return await _publication.DownloadAsync(publisher, deviceId, download, ct).ConfigureAwait(false);
+        }
+
+        var device = await _db.PersonalDevices.SingleAsync(d => d.Id == deviceId && d.OwnerId == ownerId, ct)
+            .ConfigureAwait(false);
+        var publicKey = FederationSignatures.PublicKey(identity);
+        var state = access.Status.ToString().ToLowerInvariant();
+        var panel = await _panels.ReadAsync(ct).ConfigureAwait(false);
+        var title = access.Status == AdmissionStatus.Allowed ? owner.Title(panel, publisher.Host) : string.Empty;
+        var manifest = await _publication.BuildAsync(
+            publisher,
+            publicKey,
+            owner.SubscriptionId,
+            deviceId,
+            state,
+            title,
+            ct).ConfigureAwait(false);
+        var body = manifest.Publish(identity, device);
+        var result = request.Confirmation is { } confirmation
+            ? Confirm(device, manifest, body, confirmation)
+            : new PersonalResponse(StatusCodes.Status200OK, body);
+        await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+        return result;
+    }
+
+    private static PersonalResponse Confirm(
+        PersonalDeviceEntity device,
+        PersonalManifest manifest,
+        string body,
+        PersonalConfirmation confirmation)
+    {
+        if (confirmation.Version != device.PublishedRevision || confirmation.ETag != SubscriptionAnswer.Revision(body))
+        {
+            return new PersonalResponse(StatusCodes.Status412PreconditionFailed);
+        }
+
+        if (manifest.State is "pending" or "unpublished" || manifest.Items.Any(item => item.State != "ready"))
+        {
+            return new PersonalResponse(StatusCodes.Status409Conflict);
+        }
+
+        device.AppliedRevision = confirmation.Version;
+        return new PersonalResponse(StatusCodes.Status204NoContent);
+    }
+}
