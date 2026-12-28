@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
+import type { Balancer } from "./balancers"
 import { client } from "./client"
 
 export interface ExchangePlan {
@@ -17,6 +18,7 @@ export interface ExchangePlan {
   detached: string[]
   detachedRules?: string[]
   doc: {
+    balancers?: Pick<Balancer, "name" | "strategy" | "members" | "weights">[]
     rules: { name: string }[]
     entries: { name: string }[]
     presets: { name: string }[]

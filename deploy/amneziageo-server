@@ -4456,7 +4456,7 @@ wait_version() {
 
 # Puts a copy of the database back while the panel is stopped, the database it held kept aside.
 restore_backup() {
-  local dir copies choice picked aside was i
+  local dir copies choice picked i
   dir=$(data_dir)
   mapfile -t copies < <(ls -1t "$dir/backup" 2> /dev/null)
   if [ ${#copies[@]} -eq 0 ]; then
@@ -4475,17 +4475,7 @@ restore_backup() {
 
   picked=$dir/backup/${copies[$((choice - 1))]}
   confirm "Put $picked back?" || return 0
-  was=$(panel_state)
-  stop_panel
-  aside=$dir/backup/$(date -u +%Y%m%d-%H%M%S)-before-restore
-  mkdir -p "$aside"
-  cp -a "$dir"/server.db* "$aside/" 2> /dev/null
-  rm -f "$dir/server.db-wal" "$dir/server.db-shm"
-  cp -a "$picked"/server.db* "$dir/"
-  good "put back $picked, the database before it lies in $aside"
-  if [ "$was" = running ]; then
-    start_panel
-  fi
+  restore_copy "$picked/server.db" local
 }
 
 # Copies the database aside while the panel is stopped for a moment.
@@ -4513,6 +4503,10 @@ offer_backup() {
 # Prints ok for a sound database of the panel, or what is wrong with it; a database of the host to compare it with
 # turns down a backup of a newer release.
 check_copy() {
+  if [ -f "$1" ] && [ "$(head -c 8 -- "$1")" = AGBK0001 ]; then
+    printf 'ok'
+    return 0
+  fi
   if [ "$(kind)" = container ]; then
     cli backup check "$1" | tr -d '\r'
     return 0
@@ -4642,14 +4636,15 @@ fit_host() {
 # Puts a backup downloaded from a panel in place of the database, keeping the database it replaces aside, and starts
 # the panel on it.
 restore_copy() (
-  local file=$1 dir said aside incoming check
+  local file=$1 dir said aside incoming check secret was tail rejected=
+  local snapshot=${2:-file}
   dir=$(data_dir)
   if [ ! -f "$dir/server.db" ]; then
     cli panel get port > /dev/null 2>&1
   fi
 
   incoming=$(mktemp "$dir/.amneziageo-restore.XXXXXX") || return 1
-  trap 'rm -f -- "$incoming"' EXIT
+  trap 'rm -f -- "$incoming" "$incoming-wal" "$incoming-shm" "$incoming-journal"' EXIT
   if ! install -m 600 -- "$file" "$incoming"; then
     return 1
   fi
@@ -4659,18 +4654,57 @@ restore_copy() (
     check=/var/lib/amneziageo-server/${incoming##*/}
   fi
 
-  if ! said=$(cli backup check "$check" --restore | tr -d '\r') || [ "$said" != ok ]; then
+  if [ "$snapshot" = local ]; then
+    for tail in -wal -journal; do
+      if [ -f "$file$tail" ]; then
+        install -m 600 -- "$file$tail" "$incoming$tail" || return 1
+      fi
+    done
+    said=$(cli backup prepare "$check" --snapshot | tr -d '\r') || rejected=1
+  elif [ "$(head -c 8 -- "$incoming")" = AGBK0001 ]; then
+    set +x
+    printf 'Backup password: ' >&2
+    IFS= read -rs secret || return 1
+    printf '\n' >&2
+    said=$(printf '%s\n' "$secret" | cli_in backup prepare "$check" | tr -d '\r') || rejected=1
+    unset secret
+  else
+    said=$(cli backup check "$check" --restore | tr -d '\r') || rejected=1
+  fi
+  if [ -n "$rejected" ] || [ "$said" != ok ]; then
     bad "$file: ${said:-the backup could not be checked}"
     return 1
   fi
 
+  was=$(panel_state)
+  mkdir -p "$dir/backup" || return 1
+  aside=$(mktemp -d "$dir/backup/$(date -u +%Y%m%d-%H%M%S)-before-restore.XXXXXX") || return 1
   stop_panel || return 1
-  aside=$dir/backup/$(date -u +%Y%m%d-%H%M%S)-before-restore
-  mkdir -p "$aside"
-  cp -a "$dir"/server.db* "$aside/" 2> /dev/null
-  rm -f "$dir/server.db-wal" "$dir/server.db-shm"
-  mv -Tf -- "$incoming" "$dir/server.db" || return 1
+  if [ -f "$dir/server.db" ] && ! cp -a -- "$dir/server.db" "$aside/"; then
+    if [ "$was" = running ]; then start_panel; fi
+    return 1
+  fi
+
+  for tail in -wal -shm -journal; do
+    if [ -d "$dir/server.db$tail" ] || { [ -f "$dir/server.db$tail" ] && ! mv -T -- "$dir/server.db$tail" "$aside/server.db$tail"; }; then
+      break
+    fi
+    tail=
+  done
+  if [ -n "$tail" ] || ! mv -Tf -- "$incoming" "$dir/server.db"; then
+    for tail in -wal -shm -journal; do
+      if [ -f "$aside/server.db$tail" ]; then
+        mv -T -- "$aside/server.db$tail" "$dir/server.db$tail" || return 1
+      fi
+    done
+    if [ "$was" = running ]; then start_panel; fi
+    return 1
+  fi
   good "restored $file, the database before it lies in $aside"
+  if [ "$snapshot" = local ]; then
+    if [ "$was" = running ]; then start_panel || return 1; fi
+    return 0
+  fi
   fit_host || return 1
   start_panel || return 1
   cli geo update

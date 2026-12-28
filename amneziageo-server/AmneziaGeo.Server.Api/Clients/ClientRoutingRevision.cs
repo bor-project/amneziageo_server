@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Awg.Config;
+using AmneziaGeo.Server.Routing.Balance;
 using AmneziaGeo.Server.Routing.Route;
 using AmneziaGeo.Server.Routing.Outbound;
 using AmneziaGeo.Server.Routing.Template;
@@ -117,7 +118,7 @@ public sealed class ClientRoutingRevision
         var group = rule.Action == RouteAction.Out && ways.Outbound(name) is null ? ways.Balancer(name) : null;
         var members = rule.Action == RouteAction.Out ? group?.Members ?? [name] : [];
         var paths = members.Select(ways.Outbound).OfType<OutboundConfig>();
-        return Hash(new
+        var definition = new
         {
             rule.Action,
             rule.Outbound,
@@ -145,7 +146,15 @@ public sealed class ClientRoutingRevision
             {
                 path.Name, path.IsEnabled, path.Kind, path.Host, path.Port, path.Address, path.Dns, path.ClosePrivate,
             }),
-        });
+        };
+        if (group?.Strategy != BalanceStrategy.Weighted)
+        {
+            return Hash(definition);
+        }
+
+        var weights = group.Members.Select(group.WeightOf);
+        var weighted = new { Definition = definition, Weights = weights };
+        return Hash(weighted);
     }
 
     private static string Hash<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));

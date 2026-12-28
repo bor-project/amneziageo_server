@@ -25,7 +25,7 @@ internal sealed record XrayRouteChange(
 
 internal static class XrayRouteBuilder
 {
-    private const string Prefix = "amneziageo-routing-";
+    internal const string Prefix = "amneziageo-routing-";
     internal const string Direct = Prefix + "direct";
     internal const string Block = Prefix + "block";
     internal const string Probe = Prefix + "probe";
@@ -92,6 +92,8 @@ internal static class XrayRouteBuilder
         var selectors = clients.ToDictionary(client => Selector(client.Id), StringComparer.OrdinalIgnoreCase);
         var needsIpResolution = false;
         var hasBalancer = false;
+        var reserved = new HashSet<string>(StringComparer.Ordinal);
+        var slots = new XrayBalanceSlots(plan.Ways.Outbounds);
         if (resolver is not null && IPEndPoint.TryParse(resolver, out var endpoint) && managedTags.Length > 0)
         {
             if (after["dns"] is not null)
@@ -166,22 +168,49 @@ internal static class XrayRouteBuilder
                 }
                 var id = entry.Id.ToString(CultureInfo.InvariantCulture);
                 var key = Prefix + "rule-" + id + "-" + target.Id.ToString("N");
-                if (!entry.HasTargets || names.Length > 0)
+                if (leg.Exit is { Strategy: BalanceStrategy.ClientAffinity, IsSpread: true })
                 {
-                    var fields = Rule(key + "-domain", [target.Tag], users, entry);
-                    fields[exit.Value.Key] = exit.Value.Tag;
-                    if (entry.HasTargets)
+                    var selected = clients.Where(client => client.Inbounds.Contains(target.Id)
+                        && (entry.Clients.Count == 0 || entry.Clients.Contains(Selector(client.Id), StringComparer.OrdinalIgnoreCase)));
+                    foreach (var group in selected.GroupBy(client => Affinity(leg.Exit, client.Id)))
                     {
-                        fields["domain"] = Values(names);
+                        var patterns = group.Select(client => Pattern(client.Email)).Distinct(StringComparer.Ordinal).ToArray();
+                        var routeKey = key + "-" + group.Key.ToString("x", CultureInfo.InvariantCulture);
+                        var tag = Register(group.Key);
+                        Add(routeKey, patterns, "outboundTag", tag);
                     }
-                    list.Add(fields);
+
+                    if (entry.Clients.Count == 0)
+                    {
+                        var mark = Affinity(leg.Exit, target.Id);
+                        var tag = Register(mark);
+                        Add(key, [], "outboundTag", tag);
+                    }
                 }
-                if (entry.HasTargets && address.Length > 0)
+                else
                 {
-                    var fields = Rule(key + "-ip", [target.Tag], users, entry);
-                    fields[exit.Value.Key] = exit.Value.Tag;
-                    fields["ip"] = Values(address);
-                    list.Add(fields);
+                    Add(key, users, exit.Value.Key, exit.Value.Tag);
+                }
+
+                void Add(string ruleKey, string[] patterns, string field, string destination)
+                {
+                    if (!entry.HasTargets || names.Length > 0)
+                    {
+                        var fields = Rule(ruleKey + "-domain", [target.Tag], patterns, entry);
+                        fields[field] = destination;
+                        if (entry.HasTargets)
+                        {
+                            fields["domain"] = Values(names);
+                        }
+                        list.Add(fields);
+                    }
+                    if (entry.HasTargets && address.Length > 0)
+                    {
+                        var fields = Rule(ruleKey + "-ip", [target.Tag], patterns, entry);
+                        fields[field] = destination;
+                        fields["ip"] = Values(address);
+                        list.Add(fields);
+                    }
                 }
             }
         }
@@ -194,6 +223,18 @@ internal static class XrayRouteBuilder
         {
             var retained = Owned(after, rules, outbounds, balancers);
             return Change(after, before, string.Empty, issues, old, retained);
+        }
+
+        if (hasBalancer)
+        {
+            foreach (var (mark, count) in slots.Reserve(old.Keys))
+            {
+                Register(mark);
+                for (var index = 0; index < count; index++)
+                {
+                    Register(mark, index);
+                }
+            }
         }
 
         var payload = JsonSerializer.Serialize(new { list, generated, groups });
@@ -228,10 +269,19 @@ internal static class XrayRouteBuilder
 
         (string Key, string Tag)? Exit(RouteLeg leg)
         {
-            if (sharedNetwork && leg.Rule.Action == RouteAction.Out)
+            if (leg.Rule.Action == RouteAction.Out)
             {
                 var name = leg.Rule.Outbound.Trim();
-                Reserve(name);
+                if (sharedNetwork)
+                {
+                    Reserve(name);
+                }
+                else if (plan.Ways.Balancer(name)?.Strategy is BalanceStrategy.RoundRobin or BalanceStrategy.Weighted
+                    or BalanceStrategy.ClientAffinity or BalanceStrategy.LeastLoad)
+                {
+                    issues.Add(new XrayRouteIssue(leg.Rule.Id, "balance-strategy", leg.Rule.Name));
+                    return null;
+                }
             }
             if (leg.IsHeld)
             {
@@ -274,7 +324,30 @@ internal static class XrayRouteBuilder
             {
                 return ("outboundTag", members[0]);
             }
-            if (leg.Exit.Strategy != BalanceStrategy.Random || members.Count == 0)
+            if (leg.Exit.Strategy == BalanceStrategy.ClientAffinity)
+            {
+                return ("outboundTag", members[0]);
+            }
+
+            var strategy = "random";
+            if (leg.Exit.Strategy == BalanceStrategy.RoundRobin)
+            {
+                strategy = "roundRobin";
+                members = leg.Exit.Marks.Select((mark, index) => XrayBalanceSlots.SlotTag(mark, index)).ToList();
+            }
+            else if (leg.Exit.Strategy == BalanceStrategy.Weighted)
+            {
+                members.Clear();
+                foreach (var bucket in leg.Exit.Distribution.GroupBy(mark => mark))
+                {
+                    var count = bucket.Count();
+                    for (var index = 0; index < count; index++)
+                    {
+                        members.Add(XrayBalanceSlots.SlotTag(bucket.Key, index));
+                    }
+                }
+            }
+            else if (leg.Exit.Strategy != BalanceStrategy.Random || members.Count == 0)
             {
                 issues.Add(new XrayRouteIssue(leg.Rule.Id, "balance-strategy", leg.Rule.Name));
                 return null;
@@ -286,7 +359,7 @@ internal static class XrayRouteBuilder
             {
                 ["tag"] = group,
                 ["selector"] = Values(members),
-                ["strategy"] = new JsonObject { ["type"] = "random" },
+                ["strategy"] = new JsonObject { ["type"] = strategy },
                 ["fallbackTag"] = Held
             };
             return ("balancerTag", group);
@@ -294,10 +367,16 @@ internal static class XrayRouteBuilder
 
         void Reserve(string name)
         {
+            if (!reserved.Add(name))
+            {
+                return;
+            }
+
             EnsureBlock(Held);
             if (plan.Ways.Balancer(name) is { } balancer)
             {
                 hasBalancer = true;
+                slots.Include(balancer);
                 foreach (var member in balancer.Members)
                 {
                     if (plan.Ways.Outbound(member) is { } candidate)
@@ -312,9 +391,9 @@ internal static class XrayRouteBuilder
             }
         }
 
-        string Register(uint mark)
+        string Register(uint mark, int? slot = null)
         {
-            var tag = mark == 0 ? Direct : MarkTag(mark);
+            var tag = slot is { } index ? XrayBalanceSlots.SlotTag(mark, index) : mark == 0 ? Direct : MarkTag(mark);
             if (!generated.ContainsKey(tag))
             {
                 var outbound = mark == 0 ? Freedom(tag) : Marked(tag, mark);
@@ -340,13 +419,21 @@ internal static class XrayRouteBuilder
         }
     }
 
+    private static uint Affinity(RouteExit exit, Guid identity)
+    {
+        var key = identity.ToByteArray();
+        return exit.ForClient(key);
+    }
+
+    private static string Pattern(string email) => "regexp:(?i)^" + System.Text.RegularExpressions.Regex.Escape(email) + "$";
+
     private static bool Selects(IReadOnlyList<string> selectors, Guid id) =>
         selectors.Count == 0 || selectors.Contains(Selector(id), StringComparer.OrdinalIgnoreCase);
 
     private static string[] Users(RouteRule entry, XrayRouteInbound inbound, IReadOnlyDictionary<string, XrayRouteUser> clients) =>
         [.. entry.Clients.Where(clients.ContainsKey).Select(selector => clients[selector])
             .Where(client => client.Inbounds.Contains(inbound.Id))
-            .Select(client => "regexp:(?i)^" + System.Text.RegularExpressions.Regex.Escape(client.Email) + "$")
+            .Select(client => Pattern(client.Email))
             .Distinct(StringComparer.Ordinal)];
 
     private static JsonObject Rule(string tag, IReadOnlyList<string> inbounds, IReadOnlyList<string> users, RouteRule? entry)

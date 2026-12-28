@@ -21,6 +21,10 @@ public sealed class NativeXrayRuleUpdateTests
     [InlineData(BalanceStrategy.Priority)]
     [InlineData(BalanceStrategy.Random)]
     [InlineData(BalanceStrategy.Best)]
+    [InlineData(BalanceStrategy.RoundRobin)]
+    [InlineData(BalanceStrategy.ClientAffinity)]
+    [InlineData(BalanceStrategy.Weighted)]
+    [InlineData(BalanceStrategy.LeastLoad)]
     public async Task SwitchesAndRecoversWithoutRestartingOrDoubleCounting(string strategy)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -30,6 +34,7 @@ public sealed class NativeXrayRuleUpdateTests
         var west = new[] { "west" };
         await panel.ApplyAsync(strategy, both, ct).ConfigureAwait(false);
         var starts = panel.Core.Starts;
+        var initialTarget = panel.Core.Target;
         var current = await panel.Runtime.ReadAsync(ct).ConfigureAwait(false);
         var account = Assert.Single(current.Clients);
         var counter = "user>>>" + account.Email + ">>>traffic>>>uplink";
@@ -43,7 +48,9 @@ public sealed class NativeXrayRuleUpdateTests
         Assert.Equal(XrayRouteBuilder.Held, panel.Core.Target);
         await panel.ApplyAsync(strategy, both, ct).ConfigureAwait(false);
         await panel.ApplyAsync(strategy, both, ct).ConfigureAwait(false);
-        Assert.Equal(3, panel.Core.Updates);
+        var expectedUpdates = strategy == BalanceStrategy.ClientAffinity && initialTarget == tag ? 2 : 3;
+        Assert.Equal(expectedUpdates, panel.Core.Updates);
+        Assert.Equal(initialTarget, panel.Core.Target);
         Assert.Equal(starts, panel.Core.Starts);
 
         var restored = await panel.Store.LoadAsync(ct).ConfigureAwait(false);

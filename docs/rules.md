@@ -105,7 +105,7 @@ use that route. It does not switch the traffic to Direct.
 option is available on regular and default rows that allow traffic. A linked server or balancer still
 carries the application traffic. A local DNS answer does not make an unavailable route usable.
 
-Priority uses the first available member. Best uses the preferred member from comparable probe results. Random can select different available members, so the panel can show several possible resolver addresses.
+The [balancing strategy](balancers.md#the-strategies) selects an available member. For strategies that distribute traffic, the panel can show several possible resolver addresses.
 
 Cloudflare, Google and Quad9 presets store explicit DNS addresses as `dnsMode: "custom"`; custom mode also accepts
 the supported plain DNS, DNS-over-TLS and DNS-over-HTTPS forms described in [dns.md](dns.md). The address syntax

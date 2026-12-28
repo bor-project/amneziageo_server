@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using AmneziaGeo.Server.Awg.Device;
 using AmneziaGeo.Server.Awg.Netlink;
+using AmneziaGeo.Server.Routing.Balance;
 using AmneziaGeo.Server.Routing.Carrier;
 using AmneziaGeo.Server.Routing.Outbound;
 using AmneziaGeo.Server.Routing.Probe;
@@ -17,6 +18,7 @@ public sealed class OutboundHost : IDisposable
     private static readonly TimeSpan AddressWait = TimeSpan.FromSeconds(15);
 
     private readonly IHostNetwork _network;
+    private readonly ConnectionLoad? _load;
 
     private readonly IAwgDevices _devices;
 
@@ -48,7 +50,8 @@ public sealed class OutboundHost : IDisposable
         ProbeLive? probes = null,
         Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null,
         Func<IPEndPoint, bool>? hasRoute = null,
-        IXrayOutbound? xray = null)
+        IXrayOutbound? xray = null,
+        ConnectionLoad? load = null)
     {
         _network = network;
         _devices = devices;
@@ -56,6 +59,7 @@ public sealed class OutboundHost : IDisposable
         _carriers = carriers;
         _probes = probes;
         _xray = xray;
+        _load = load;
         _resolve = resolve ?? HostAddress.ResolveAsync;
         _hasRoute = hasRoute ?? HostAddress.HasRoute;
     }
@@ -372,11 +376,21 @@ public sealed class OutboundHost : IDisposable
     /// <summary>
     /// Returns what the host holds for every outbound.
     /// </summary>
-    public IReadOnlyList<OutboundState> States(IReadOnlyList<OutboundConfig> outbounds)
+    public IReadOnlyList<OutboundState> States(
+        IReadOnlyList<OutboundConfig> outbounds,
+        IReadOnlyList<Balancer>? groups = null)
     {
         ArgumentNullException.ThrowIfNull(outbounds);
 
-        return [.. outbounds.Select(State)];
+        var measure = groups?.Any(group => group.IsEnabled && group.Strategy == BalanceStrategy.LeastLoad) == true;
+        var load = measure ? _load?.Read() : null;
+        return [.. outbounds.Select(outbound =>
+        {
+            var state = State(outbound);
+            return load is not null && HasRule(outbound.Mark)
+                ? state with { Connections = load.GetValueOrDefault(outbound.Mark) }
+                : state;
+        })];
     }
 
     /// <summary>

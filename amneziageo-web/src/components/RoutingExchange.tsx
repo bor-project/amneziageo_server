@@ -3,6 +3,7 @@ import { useRef, useState } from "react"
 import { reason } from "@/api/auth"
 import { useRoutingApply, useRoutingExport, useRoutingImport } from "@/api/exchange"
 import type { ExchangeAnswer, ExchangeIssue, ExchangePlan } from "@/api/exchange"
+import { balanceLabel, memberWeight } from "@/components/balanceStrategy"
 import { Glyph } from "@/components/Glyph"
 import { Help } from "@/components/fields"
 import { card, primary, secondary } from "@/components/styles"
@@ -118,15 +119,26 @@ export function RoutingExchange({ may }: { may: boolean }) {
 }
 
 function Plan({ plan, t }: { plan: ExchangePlan; t: Text }) {
+  const groups = new Map((plan.doc.balancers ?? []).map((group) => [group.name, group]))
+  function balancerItem(name: string) {
+    const title = t("exchange.itemBalancer", { name })
+    const group = groups.get(name)
+    if (!group) { return title }
+    const label = t(balanceLabel(group.strategy))
+    const members = (group.members ?? []).map((member) =>
+      group.strategy === "weighted" ? member + " × " + memberWeight(group, member) : member)
+    return [title, label, members.join(", ")].filter(Boolean).join(" · ")
+  }
+
   const added = [
-    ...(plan.newBalancers ?? []).map((name) => t("exchange.itemBalancer", { name })),
+    ...(plan.newBalancers ?? []).map(balancerItem),
     ...plan.newEntries.map((name) => t("routing.entryItem", { name })),
     ...plan.newRules.map((name) => t("exchange.itemRule", { name })),
     ...plan.newPresets.map((name) => t("exchange.itemPreset", { name })),
     ...plan.newSources.map((name) => t("exchange.itemSource", { name })),
   ]
   const replaced = [
-    ...(plan.replacedBalancers ?? []).map((name) => t("exchange.itemBalancer", { name })),
+    ...(plan.replacedBalancers ?? []).map(balancerItem),
     ...plan.replacedEntries.map((name) => t("routing.entryItem", { name })),
     ...plan.replacedRules.map((name) => t("exchange.itemRule", { name })),
     ...plan.replacedPresets.map((name) => t("exchange.itemPreset", { name })),
@@ -141,7 +153,7 @@ function Plan({ plan, t }: { plan: ExchangePlan; t: Text }) {
           <div className="text-muted">{t("exchange.none")}</div>
         ) : (
           added.map((one, at) => (
-            <div key={at}>{one}</div>
+            <div key={at} className="wrap-anywhere">{one}</div>
           ))
         )}
         <div className="mt-2 font-semibold text-ink">{t("exchange.replaced")}</div>
@@ -149,7 +161,7 @@ function Plan({ plan, t }: { plan: ExchangePlan; t: Text }) {
           <div className="text-muted">{t("exchange.none")}</div>
         ) : (
           replaced.map((one, at) => (
-            <div key={at}>{one}</div>
+            <div key={at} className="wrap-anywhere">{one}</div>
           ))
         )}
       </div>

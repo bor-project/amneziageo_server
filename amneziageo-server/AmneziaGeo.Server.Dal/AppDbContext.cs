@@ -417,6 +417,7 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
             entity.Property(balancer => balancer.Name).HasMaxLength(BalanceRules.MaxNameLength);
             entity.Property(balancer => balancer.Strategy).HasMaxLength(16);
             entity.Property(balancer => balancer.Dns).HasDefaultValue(string.Empty);
+            entity.Property(balancer => balancer.Weights).HasDefaultValue("{}");
             entity.HasIndex(balancer => balancer.Name).IsUnique();
             entity.HasIndex(balancer => balancer.Position);
         });

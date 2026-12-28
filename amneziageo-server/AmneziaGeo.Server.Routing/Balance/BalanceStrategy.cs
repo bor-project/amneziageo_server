@@ -23,11 +23,19 @@ public static class BalanceStrategy
     /// <summary>
     /// Every strategy a balancer takes.
     /// </summary>
-    public static readonly string[] All = [Priority, Random, Best];
+    public static readonly string[] All = [Priority, Random, Best, RoundRobin, ClientAffinity, Weighted, LeastLoad];
 
     public const string Random = "random";
 
     public const string Best = "best";
+
+    public const string RoundRobin = "round-robin";
+
+    public const string ClientAffinity = "sticky-client";
+
+    public const string Weighted = "weighted";
+
+    public const string LeastLoad = "least-load";
 
     public static string Current(string strategy) => strategy is Round or Sticky ? Priority : strategy;
 
@@ -39,5 +47,5 @@ public static class BalanceStrategy
     /// <summary>
     /// Tells whether a strategy spreads the traffic over every live member.
     /// </summary>
-    public static bool Spreads(string? strategy) => strategy is Random or Round or Sticky;
+    public static bool Spreads(string? strategy) => strategy is Random or Round or Sticky or RoundRobin or ClientAffinity or Weighted;
 }

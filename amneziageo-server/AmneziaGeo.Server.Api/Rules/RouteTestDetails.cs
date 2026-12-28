@@ -70,6 +70,10 @@ internal static class RouteTestDetails
         {
             return "incomparable";
         }
+        if (group.Strategy == BalanceStrategy.LeastLoad && !ways.HasLoad(available))
+        {
+            return "load-unavailable";
+        }
         return group.Strategy;
     }
 }

@@ -39,7 +39,7 @@ internal static class XrayRouteForecast
             _ => result.Matched ? RouteProbe.Out : "default",
         };
 
-        var way = plan.Ways.Outbounds.FirstOrDefault(one => XrayRouteBuilder.MarkTag(one.Mark) == result.Outbound);
+        var way = plan.Ways.Outbounds.FirstOrDefault(one => XrayBalanceSlots.MatchesMark(result.Outbound, one.Mark));
         var known = way is not null || verdict is RouteProbe.Block or RouteProbe.Held or RouteProbe.Resolver or RouteProbe.Host;
         var tag = known ? result.Outbound : string.Empty;
         var selected = syncState == "applied" && way is not null ? way.Name : string.Empty;

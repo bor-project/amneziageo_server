@@ -5,8 +5,9 @@ import { useState } from "react"
 import { Link } from "react-router-dom"
 import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import type { EditorNavigation } from "@/components/EditorExit"
-import type { BalanceStrategy, BalancerDraft } from "@/api/balancers"
+import type { BalanceStrategy, BalancerDraft, BalancerState } from "@/api/balancers"
 import { useBalanceSettings } from "@/api/balancers"
+import { balanceLabels, memberWeight, savedWeights, validWeight } from "@/components/balanceStrategy"
 import { canJoinBalancer } from "@/components/balancerLimit"
 import { RequestProblem } from "@/components/RequestProblem"
 import { useDnsDefaults } from "@/api/trafficRules"
@@ -19,7 +20,7 @@ import { connectionRoot, connectionsOf, proxyAddress } from "@/components/outbou
 import { Line, ListLine, Part, Switch } from "@/components/fields"
 import { WayUse } from "@/components/Holders"
 import { wayTo } from "@/components/members"
-import { field, label, primary, quiet, secondary } from "@/components/styles"
+import { field, fieldBox, label, primary, quiet, secondary } from "@/components/styles"
 import { useLanguage, useText, type Text } from "@/i18n"
 import { same } from "@/store/draftSlice"
 
@@ -55,6 +56,7 @@ function memberPaths(t: Text, one: Outbound, choice?: string) {
 export function BalancerForm({
   start,
   self,
+  state,
   pending,
   error,
   onSave,
@@ -64,6 +66,7 @@ export function BalancerForm({
 }: {
   start: BalancerDraft
   self?: string
+  state?: BalancerState
   pending: boolean
   error: unknown
   onSave: (draft: BalancerDraft, leave: EditorNavigation) => void
@@ -100,11 +103,14 @@ export function BalancerForm({
     put(selectBalancerPath(draft, at, selected.outbound, selected.proxy))
   }
 
+  const weighted = draft.strategy === "weighted"
+  const badWeight = weighted && draft.members.some((name) => !validWeight(memberWeight(draft, name)))
   const edited = !same(draft, start)
   const { leave, prompt } = useEditorExit(edited, pending)
   const previewName = draft.name || self || "balance"
   const preview = { ...draft, id: 0, position: 0, name: previewName, createdUtc: "", updatedUtc: "", state: {
     isLive: true,
+    preferred: draft.strategy === start.strategy && same(draft.members, start.members) ? state?.preferred : null,
     members: draft.members.map((name) => {
       const one = outbounds.data?.find((item) => item.name === name)
       return { name, isKnown: one !== undefined, isEnabled: one?.isEnabled ?? false, isAlive: one?.state?.carries ?? false, mark: one?.mark ?? 0 }
@@ -116,6 +122,7 @@ export function BalancerForm({
   function put(change: Partial<BalancerDraft>) {
     const next = { ...draft, ...change }
     if (change.members !== undefined) {
+      next.weights = Object.fromEntries(Object.entries(next.weights ?? {}).filter(([name]) => next.members.includes(name)))
       next.proxyChoices = Object.fromEntries(Object.entries(next.proxyChoices ?? {}).filter(([name]) => next.members.includes(name)))
     }
     setDraft(next)
@@ -159,9 +166,7 @@ export function BalancerForm({
             onChange={(e) => put({ strategy: e.target.value as BalanceStrategy })}
             className={`mt-1 ${field}`}
           >
-            <option value="priority">{t("balancers.priority")}</option>
-            <option value="random">{t("balancers.random")}</option>
-            <option value="best">{t("balancers.best")}</option>
+            {Object.entries(balanceLabels).map(([key, text]) => <option key={key} value={key}>{t(text)}</option>)}
           </select>
         </div>
 
@@ -178,15 +183,26 @@ export function BalancerForm({
               const options = root === undefined ? [] : connectionsOf(root, all).filter((one) => one.name === name || free(one.name))
               const next = options.find((one) => one.name !== name)
               const to = wayTo(name, all, [])
+              const weight = memberWeight(draft, name)
+              const invalid = weighted && !validWeight(weight)
               const title = root?.kind === "local" ? t("rules.actionDirect") + " (" + name + ")" : root?.name ?? name
               return <div key={name} className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2 text-sm text-ink last:border-b-0">
-                {to === undefined ? <span>{title}</span> : <Link to={to} className="text-brand-ink hover:text-brand-lit">{title}</Link>}
+                {to === undefined ? <span className="wrap-anywhere">{title}</span> :
+                  <Link to={to} className="wrap-anywhere text-brand-ink hover:text-brand-lit">{title}</Link>}
                 {root !== undefined && root.kind !== "local" &&
-                  <select aria-label={t("outbounds.connection")} value={selected && pathKey(selected, currentPath(selected))} className={"min-w-0 flex-1 " + field}
+                  <select aria-label={t("outbounds.connection")} value={selected && pathKey(selected, currentPath(selected))} className={"min-w-0 flex-[1_1_10rem] " + field}
                     onChange={(event) => choosePath(event.target.value, at)}>
                     {pathOptions(options)}
                   </select>}
                 {selected !== undefined && <span className="text-xs"><ChannelState outbound={selected} t={t} language={language} /></span>}
+                {weighted && <label className="flex items-center gap-2 text-xs text-muted">
+                  {t("balancers.weight")}
+                  <input type="number" min={1} max={100} step={1} className={`w-20 tabular-nums ${fieldBox}`}
+                    aria-label={t("balancers.memberWeight", { name })} disabled={pending}
+                    aria-invalid={invalid || undefined} aria-describedby={invalid ? "balancer-weight-error" : undefined}
+                    value={Number.isNaN(weight) ? "" : weight}
+                    onChange={(event) => put({ weights: { ...draft.weights, [name]: event.currentTarget.valueAsNumber } })} />
+                </label>}
                 <span className="flex gap-1">
                   {canAdd && next !== undefined && <button type="button" className={quiet}
                     title={t("outbounds.duplicateConnection")} aria-label={t("outbounds.duplicateConnection")}
@@ -224,6 +240,7 @@ export function BalancerForm({
               </div>
             )}
           </div>
+          {badWeight && <FieldError id="balancer-weight-error">{t("error.badWeight")}</FieldError>}
           {tooMany && <FieldError>{t("error.tooManyMembers")}</FieldError>}
           {edited && !draft.members.length && <FieldError>{t("error.noMembers")}</FieldError>}
         </div>
@@ -242,8 +259,8 @@ export function BalancerForm({
         </button>
         <button
           type="button"
-          onClick={() => onSave(draft, leave)}
-          disabled={!edited || pending || tooMany || draft.name.length === 0 || draft.members.length === 0 || draft.ruleLinks?.some((one) => !one.action)}
+          onClick={() => onSave({ ...draft, weights: savedWeights(draft) }, leave)}
+          disabled={!edited || pending || badWeight || tooMany || draft.name.length === 0 || draft.members.length === 0 || draft.ruleLinks?.some((one) => !one.action)}
           className={primary}
         >
           {pending ? t("balancers.busy") : t("balancers.save")}

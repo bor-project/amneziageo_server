@@ -21,7 +21,7 @@ import { HostBootStatus } from "@/components/HostBootStatus"
 import { ServiceStatus } from "@/components/ServiceStatus"
 import { UpdateBackupCard } from "@/components/UpdateBackupCard"
 import { useCrumbs } from "@/components/crumbs"
-import { Help } from "@/components/fields"
+import { Help, Line } from "@/components/fields"
 import { card, danger, quiet, secondary, tool } from "@/components/styles"
 import { average, bytes, peak, percent, rate, share, span } from "@/format"
 import { useText } from "@/i18n"
@@ -211,15 +211,34 @@ function Backup() {
   const restore = useRestore()
   const picker = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<File | null>(null)
+  const [portable, setPortable] = useState(false)
+  const [password, setPassword] = useState("")
+  const [repeat, setRepeat] = useState("")
+  const secure = window.location.protocol === "https:"
+  const mismatch = repeat.length !== 0 && password !== repeat
+  const ready = !portable || (secure && password.trim() !== "" && password.length >= 12 && password.length <= 256
+    && (file !== null || password === repeat))
   const [share, setShare] = useState(0)
   const take = holds(user, scopes.readBackup)
   const put = holds(user, scopes.manageAccess)
 
-  async function go(picked: File) {
+  function close() {
     setFile(null)
+    setPortable(false)
+    setPassword("")
+    setRepeat("")
+  }
+
+  async function go() {
+    if (!ready) return
+    close()
+    if (file === null) {
+      backup.mutate({ password })
+      return
+    }
     setShare(0)
     try {
-      await restore.mutateAsync({ file: picked, progress: setShare })
+      await restore.mutateAsync({ file, progress: setShare, password: portable ? password : undefined })
       window.location.reload()
     } catch {
       return
@@ -239,18 +258,30 @@ function Backup() {
           <button
             type="button"
             className={tool}
-            disabled={backup.isPending}
-            onClick={() => backup.mutate()}
+            disabled={backup.isPending || restore.isPending}
+            onClick={() => backup.mutate(undefined)}
           >
             <Down />
             {t("backup.download")}
+          </button>
+        )}
+        {take && put && (
+          <button
+            type="button"
+            className={tool}
+            disabled={!secure || backup.isPending || restore.isPending}
+            title={secure ? undefined : t("error.backupHttps")}
+            onClick={() => setPortable(true)}
+          >
+            <Down />
+            {t("backup.portable")}
           </button>
         )}
         {put && (
           <button
             type="button"
             className={tool}
-            disabled={restore.isPending}
+            disabled={restore.isPending || backup.isPending}
             onClick={() => picker.current?.click()}
           >
             <Up />
@@ -260,13 +291,15 @@ function Backup() {
         <input
           ref={picker}
           type="file"
-          accept=".db,.sqlite,.sqlite3,application/vnd.sqlite3,application/octet-stream"
+          accept=".db,.sqlite,.sqlite3,.agbk,application/vnd.sqlite3,application/octet-stream"
           className="hidden"
-          onChange={(event) => {
+          onChange={async (event) => {
             const picked = event.target.files?.[0]
             event.target.value = ""
             if (picked !== undefined) {
+              const header = await picked.slice(0, 8).text().catch(() => "")
               restore.reset()
+              setPortable(header === "AGBK0001" || /\.agbk$/i.test(picked.name))
               setFile(picked)
             }
           }}
@@ -295,22 +328,33 @@ function Backup() {
         </div>
       )}
 
-      {file !== null && (
+      {(file !== null || portable) && (
         <Dialog
-          title={t("backup.confirmTitle")}
-          onClose={() => setFile(null)}
+          title={t(file ? "backup.confirmTitle" : "backup.portable")}
+          onClose={close}
           actions={
-            <>
-              <button type="button" className={secondary} onClick={() => setFile(null)}>
+            <div className="grid w-full auto-rows-fr grid-cols-1 gap-2 sm:grid-cols-2">
+              <button type="button" className={secondary} onClick={close}>
                 {t("backup.cancel")}
               </button>
-              <button type="button" className={danger} onClick={() => void go(file)}>
-                {t("backup.confirm")}
+              <button type="button" className={file ? danger : secondary} disabled={!ready} onClick={() => void go()}>
+                {t(file ? "backup.confirm" : "backup.download")}
               </button>
-            </>
+            </div>
           }
         >
-          <p>{t("backup.confirmFile", { name: file.name, size: bytes(t, file.size) })}</p>
+          <div className="flex flex-col gap-3">
+            {file && <p className="break-all">{t("backup.confirmFile", { name: file.name, size: bytes(t, file.size) })}</p>}
+            {portable && !secure && <p role="alert" className="text-alarm">{t("error.backupHttps")}</p>}
+            {portable && secure && (
+              <Line id="backup-password" password caption={t("backup.password")} value={password}
+                onChange={setPassword} placeholder={t("backup.length")} />
+            )}
+            {portable && !file && (
+              <Line id="backup-repeat" password caption={t("backup.repeat")} value={repeat}
+                onChange={setRepeat} fault={mismatch ? t("error.backupMismatch") : ""} />
+            )}
+          </div>
         </Dialog>
       )}
     </div>

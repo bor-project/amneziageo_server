@@ -101,7 +101,9 @@ The JSON below illustrates the decoded payload. Placeholders stand for UUIDs, di
   Compare SHA-256 of the original file bytes to the signed 64-digit lowercase `revision`.
   File ETags quote the full revision. An AWG file contains one configuration link. An Xray file
   contains ordered connection variants of one inbound, separated by LF. Variants share one card.
-- Certified additional subscription domains of this publisher can appear in the signed mirrors list.
+- The signed mirror list includes the publisher’s configured subscription domains with valid certificates,
+  including the primary domain. Clients deduplicate the invitation URL. A promoted alias remains
+  available for downloads and confirmations when the original domain stops serving the index.
   Refresh that list on each verified response. A peer in the federation, an arbitrary redirect target
   or a role in a legacy replica catalog grants no permission to receive installation secrets.
 - [Linked servers](personal-federation.md) can provision profiles under explicit interface grants.

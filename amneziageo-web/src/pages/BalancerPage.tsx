@@ -64,6 +64,7 @@ function HeldBalancer({ balancerId }: { balancerId: number }) {
       key={`${held.id}:${revision}`}
       start={draftOf(held)}
       self={held.name}
+      state={held.state}
       pending={change.isPending}
       error={change.error}
       onSave={(draft) => void change.mutateAsync({ id: held.id, draft }).then(restart).catch(() => undefined)}

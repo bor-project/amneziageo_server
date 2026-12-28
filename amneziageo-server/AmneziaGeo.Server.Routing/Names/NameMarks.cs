@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Net;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using AmneziaGeo.Server.Routing.Balance;
 using AmneziaGeo.Server.Routing.Route;
 
@@ -13,7 +14,12 @@ public sealed class NameMarks
 {
     private const uint Start = 0xDEADBEEF;
 
-    private long _turn;
+    private readonly ConditionalWeakTable<RouteExit, Cursor> _turns = new();
+
+    private sealed class Cursor
+    {
+        public long Turn = -1;
+    }
 
     /// <summary>
     /// Returns the mark of the outbound a client leaves through by a way out, 0 when the way out carries none.
@@ -28,15 +34,21 @@ public sealed class NameMarks
             return exit.Mark;
         }
 
-        var count = (uint)exit.Marks.Count;
-        var at = exit.Strategy switch
+        if (exit.Strategy is BalanceStrategy.Sticky or BalanceStrategy.ClientAffinity)
         {
-            BalanceStrategy.Sticky => Scale(Hash(client.GetAddressBytes(), exit.Seed), count),
-            BalanceStrategy.Random => (uint)Random.Shared.Next(exit.Marks.Count),
-            _ => (uint)((ulong)Interlocked.Increment(ref _turn) % count),
-        };
+            var address = client.GetAddressBytes();
+            return exit.ForClient(address);
+        }
 
-        return exit.Marks[(int)at];
+        var slots = exit.Distribution;
+        if (exit.Strategy is BalanceStrategy.Random or BalanceStrategy.Weighted)
+        {
+            return slots[Random.Shared.Next(slots.Count)];
+        }
+
+        var cursor = _turns.GetOrCreateValue(exit);
+        var turn = unchecked((ulong)Interlocked.Increment(ref cursor.Turn));
+        return slots[(int)(turn % (ulong)slots.Count)];
     }
 
     /// <summary>
@@ -79,6 +91,7 @@ public sealed class NameMarks
         }
 
         Span<byte> last = stackalloc byte[12];
+        last.Clear();
         key.CopyTo(last);
         a += BinaryPrimitives.ReadUInt32LittleEndian(last);
         b += BinaryPrimitives.ReadUInt32LittleEndian(last[4..]);
@@ -100,7 +113,4 @@ public sealed class NameMarks
 
         return c;
     }
-
-    // Brings a hash into a count of choices the way the kernel does.
-    private static uint Scale(uint hash, uint count) => (uint)(((ulong)hash * count) >> 32);
 }

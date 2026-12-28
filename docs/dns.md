@@ -132,7 +132,7 @@ item 29 and the installation offer the same once the resolver answers. A host wi
 ufw whose rules nftables shows only as matches of iptables names nothing.
 
 With Route DNS and Custom DNS the rule determines the socket mark. A linked server uses its own mark, and a
-balancer selects an available member using its strategy. Priority uses the first available member. Best uses comparable DNS probe results with priority as the fallback. Random can select different members for successive queries. Custom
+balancer selects an available member using its strategy. See [balancing strategies](balancers.md#the-strategies) for order, affinity, weights and load measurements. Custom
 member overrides are selected only for the member carrying the question. With Default mode, a balancer's own DNS
 takes precedence over its member's source DNS.
 

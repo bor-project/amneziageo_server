@@ -30,6 +30,8 @@ public sealed record OutboundState(
     /// </summary>
     public bool Counted { get; init; } = true;
 
+    public int? Connections { get; init; }
+
     /// <summary>
     /// Tells whether the outbound carries traffic, taking the probe over the handshake.
     /// </summary>

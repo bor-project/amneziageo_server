@@ -23,8 +23,9 @@ share a namespace. The settings open on a separate page under **Routing → Bala
 | Setting | Holds |
 |---|---|
 | Name | what the rules call the balancer by, up to 32 characters |
-| Strategy | `priority`, `random` or `best` |
-| Linked servers | up to 16 registered connections, in the order they are taken |
+| Strategy | Priority, Random, Best, Round Robin, Sticky, Weighted or Least Load |
+| Weights | whole numbers from 1 to 100 for members of a Weighted group |
+| Linked servers | ordered connections, up to the configured limit (16 by default) |
 | DNS | optional default resolvers; empty uses the DNS of the selected linked server |
 | On | whether the rules that name the balancer go on the host |
 
@@ -52,7 +53,7 @@ to **Follow shared path**, or use separate client configurations for independent
 
 Rules set to **Route DNS** use the balancer’s resolvers when present, otherwise the selected member’s DNS.
 **System DNS of this server** uses the current host’s resolvers. Custom DNS settings keep their own resolvers
-and any existing per-member overrides. The preview can show several DNS addresses for **Random**.
+and any existing per-member overrides. The preview shows the possible DNS addresses for strategies that distribute requests across members.
 
 ## Move rules or remove a balancer
 
@@ -83,28 +84,64 @@ the rules. A successful removal returns HTTP 204.
 
 ## The strategies
 
-`priority` picks the first available member in configured order. `random` picks an available member
-for each new connection. `best` chooses the lowest measured latency when all available members share
-the same probe destination and have samples, otherwise it follows priority order. Existing Round and
-By client values are presented as Priority in the current editor.
+| API value | How a new flow is assigned |
+|---|---|
+| `priority` | First available member in configured order. |
+| `random` | Uniform random choice among available members. |
+| `best` | Lowest measured latency for comparable [probes](outbounds.md#the-probe). Otherwise the first available member. |
+| `round-robin` | Cycle through available members in configured order. Each ruleset decision point and DNS sequence has its own cursor. Rebuilding the rule can restart its sequence. |
+| `sticky-client` | Assign each client to a position in the ordered group. If that position is down, use the next available one, wrapping at the end. |
+| `weighted` | Random choice in proportion to the weights of the available members. |
+| `least-load` | Lowest number of active marked connections in the latest complete sample. Ties follow configured order. |
+
+Existing `round` and `sticky` records still load as Priority. Select the new strategy explicitly.
+The managed Xray core shares the host network. Existing remote templates without shared socket marks
+cannot use the four new strategies. A preview reports an incompatible strategy before application.
+
+### Client affinity
+
+AWG uses the source IP of the tunnel client. The DNS service and the name-based forwarder use the same
+source address and group seed. Xray uses the stable client ID for identified users and the inbound ID
+for anonymous traffic. Identity is scoped to the current inbound. The local Xray DNS forwarder sees a
+shared loopback source, so a DNS request cannot identify the original Xray user. Use common resolvers
+for the group when they must be identical across all members.
+
+An outage keeps unaffected positions stable. Reordering, adding or deleting members can reassign
+clients when they open new connections.
+
+### Member weights
+
+Send `weights` as an object keyed by member name, for example `{"east": 1, "west": 3}`. This sends
+about one quarter of new connections to east and three quarters to west over a large sample. Each
+name occurs once in `members`. Missing weights default to 1. An update that omits the object retains
+existing weights for remaining members. Sending `{}` resets them. Selecting another strategy clears
+them. The routing export preserves the weights.
+
+### Least Load
+
+Linux supplies a single conntrack snapshot for the group. The server counts established TCP connections
+and UDP flows with a reply by the routing mark in the low 16 bits. Xray sockets and traffic forwarded
+from AWG contribute to the same counters. The sample includes marked local traffic such as DNS probes
+until the corresponding conntrack entries expire. Unanswered UDP packets and closed TCP sessions do not count.
+The probe cycle checks for changes every five seconds and publishes new rules when the choice changes.
+On a missing or incomplete reading the panel shows unavailable metrics and the group uses Priority.
+The API returns `state.loadAvailable`, `state.preferred` and `state.members[].connections`.
+A missing reading is represented by null. A complete reading can contain a count of zero.
 
 ## What carries traffic
 
-An outbound counts while its probe gets through: a question to a name server sent under the mark of the
-outbound, with the address and the period held by the outbound itself, see [outbounds.md](outbounds.md).
-Two probes that miss in a row take a member off, and one answer brings it back. Until an outbound is
-probed the handshake stands in: an outbound through the host itself always counts, and a tunnel counts
-while its last handshake is under three minutes old. The server reads this back every fifteen seconds, and
-when the set of live outbounds is other than before it lays the whole ruleset again, so a member that went
-quiet is replaced without anyone touching the panel. A change made in the panel does not wait for that round:
-laying the rules reads the members off the host first, so an outbound turned off, removed or taken out of a
-group leaves the ruleset at once. An outbound that was turned on joins it as soon as it carries traffic, which
-takes a handshake or a probe.
+The host checks [reachability](outbounds.md#the-probe) through each outbound. If no path is healthy,
+the existing degraded AWG fallback may still select an installed tunnel. Without a usable path the rule
+holds the traffic. Recovered members rejoin the group on the next policy update.
 
 ## What the host takes
 
-A rule with a single selected member sets the member's mark. Random selects a live member with
-an nftables random map. Connection tracking retains the chosen mark for subsequent packets.
+Linux saves the selected mark in connection tracking. Xray uses ordered, distinct outbound tags for
+Round Robin and weighted choices. The slots point to existing routing marks and do not create extra VPN
+tunnels or duplicate the members in storage. Rule-only updates leave established streams on their
+chosen path. A new outbound, a larger slot allocation or other changes to the Xray process configuration
+can require a core restart. A failed physical link cannot carry an existing stream while it is down.
+
 A linked server can be listed with distinct connection choices. Each peer runs one path at a time.
 Independent concurrent paths require different client configurations.
 

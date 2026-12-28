@@ -228,6 +228,9 @@ public sealed record BalancerBlock(string Name, int Position, bool IsEnabled, st
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, string>? ProxyChoices { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, int>? Weights { get; init; }
+
     public Balancer Draft() => new()
     {
         Name = Name,
@@ -235,6 +238,7 @@ public sealed record BalancerBlock(string Name, int Position, bool IsEnabled, st
         Strategy = BalanceStrategy.Current(Strategy),
         Members = Members,
         ProxyChoices = ProxyChoices ?? new Dictionary<string, string>(),
+        Weights = Weights ?? new Dictionary<string, int>(),
         Dns = Dns,
     };
 }

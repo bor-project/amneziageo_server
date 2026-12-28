@@ -27,8 +27,6 @@ public sealed class ProbeWatch : BackgroundService
 
     private readonly OutboundHost _host;
 
-    private readonly BalanceLive _carrying;
-
     private readonly ConfigWatch _endpoints;
 
     private readonly DatabaseVersion _version;
@@ -55,7 +53,6 @@ public sealed class ProbeWatch : BackgroundService
         ProbeRunner runner,
         ProbeLive live,
         OutboundHost host,
-        BalanceLive carrying,
         ConfigWatch endpoints,
         DatabaseVersion version,
         HostChanges changes,
@@ -66,7 +63,6 @@ public sealed class ProbeWatch : BackgroundService
         _runner = runner;
         _live = live;
         _host = host;
-        _carrying = carrying;
         _endpoints = endpoints;
         _version = version;
         _changes = changes;
@@ -97,7 +93,6 @@ public sealed class ProbeWatch : BackgroundService
                 return;
             }
 
-            _carrying.Keep(_host.Carrying(outbounds));
             await services.GetRequiredService<RouteApplier>().SettleAsync(ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException)
@@ -108,14 +103,20 @@ public sealed class ProbeWatch : BackgroundService
 
     private bool SelectionChanged(IServiceProvider services, IReadOnlyList<OutboundConfig> outbounds, bool rechecked)
     {
-        var plan = services.GetRequiredService<RoutePlans>().Held;
+        var plans = services.GetRequiredService<RoutePlans>();
+        if (plans.Retry)
+        {
+            return true;
+        }
+
+        var plan = plans.Held;
         if (plan is null)
         {
             return false;
         }
 
         var watched = plan.Ways.Balancers.Where(one => one.IsEnabled &&
-            (one.Strategy == BalanceStrategy.Best
+            (one.Strategy is BalanceStrategy.Best or BalanceStrategy.LeastLoad
                 || rechecked && !one.Members.Any(name => plan.Ways.IsAlive(name) && plan.Ways.Outbound(name) is { IsEnabled: true }))).ToArray();
         var linked = rechecked
             ? plan.Legs.Where(leg => leg.IsOnHost && leg.Rule.Action == RouteAction.Out)
@@ -128,7 +129,7 @@ public sealed class ProbeWatch : BackgroundService
             return false;
         }
 
-        var states = _host.States(outbounds);
+        var states = _host.States(outbounds, plan.Ways.Balancers);
         var next = plan.Ways with
         {
             Latencies = RouteApplier.Latencies(states),
@@ -142,6 +143,12 @@ public sealed class ProbeWatch : BackgroundService
     private static IEnumerable<string> Selected(RouteWays ways, Balancer balancer)
     {
         var (_, candidates) = ways.Members(balancer);
+        if (balancer.Strategy == BalanceStrategy.LeastLoad && candidates.Length > 0)
+        {
+            var selected = ways.Preferred(balancer, candidates);
+            return [selected.Name, ways.HasLoad(candidates) ? "measured" : "fallback"];
+        }
+
         return candidates.Length > 0 && !BalanceStrategy.Spreads(balancer.Strategy)
             ? [ways.Preferred(balancer, candidates).Name]
             : candidates.Select(one => one.Name);

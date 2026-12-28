@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.CompilerServices;
 using AmneziaGeo.Server.Geo;
 using AmneziaGeo.Server.Routing.Balance;
 using AmneziaGeo.Server.Routing.Route;
@@ -30,12 +31,19 @@ public sealed record DnsOrigin(IPNetwork Network, string Inbound);
 /// </summary>
 public static class DnsRouting
 {
+    private static readonly ConditionalWeakTable<RouteExit, Cursor> Turns = new();
+
+    private sealed class Cursor
+    {
+        public long Turn = -1;
+    }
+
     public static DnsResolution Select(
         RoutePlan? plan,
         string name,
         IPAddress? client = null,
         string? inbound = null,
-        long turn = 0,
+        long? turn = 0,
         long? rule = null)
         => Select(plan, new DnsRouteQuestion(name, client, inbound, rule), turn, null);
 
@@ -50,7 +58,7 @@ public static class DnsRouting
         {
             var question = new DnsRouteQuestion(CheckName, null, null, leg.Rule.Id) { Applied = true };
             var balancer = plan.Ways.Balancer(leg.Rule.Outbound);
-            var outgoing = balancer is { IsEnabled: true, Strategy: BalanceStrategy.Random or BalanceStrategy.Round or BalanceStrategy.Sticky }
+            var outgoing = balancer is { IsEnabled: true } && BalanceStrategy.Spreads(balancer.Strategy)
                 ? plan.Ways.Members(balancer).Available.FirstOrDefault()?.Name
                 : null;
             if (leg.Rule.Criteria.Count == 0 && (!leg.Rule.HasTargets || leg.Domains.Count > 0))
@@ -65,7 +73,7 @@ public static class DnsRouting
         }
     }
 
-    private static DnsResolution Select(RoutePlan? plan, DnsRouteQuestion question, long turn, string? outgoing)
+    private static DnsResolution Select(RoutePlan? plan, DnsRouteQuestion question, long? turn, string? outgoing)
     {
         var name = question.Name;
         var forced = question.Rule is { } id
@@ -98,7 +106,7 @@ public static class DnsRouting
     }
 
     private static DnsResolution ForLeg(RoutePlan plan, DnsRouteQuestion question, RouteLeg leg, TrafficRule? criterion,
-        long turn, string? outgoing)
+        long? turn, string? outgoing)
     {
         var inherited = criterion?.DnsMode == TrafficDnsMode.Default;
         var servers = criterion?.Dns ?? leg.Rule.Dns;
@@ -121,7 +129,13 @@ public static class DnsRouting
 
         var ways = plan.Ways;
         var balancer = ways.Balancer(leg.Rule.Outbound);
-        var picked = Pick(leg.Rule.Outbound, balancer, ways, question.Client, turn, outgoing);
+        if (turn is null && balancer?.Strategy == BalanceStrategy.RoundRobin && leg.Exit.IsSpread)
+        {
+            var cursor = Turns.GetOrCreateValue(leg.Exit);
+            turn = Interlocked.Increment(ref cursor.Turn);
+        }
+        var sequence = turn.GetValueOrDefault();
+        var picked = Pick(leg.Rule.Outbound, balancer, ways, question.Client, sequence, outgoing);
         var selected = ways.Outbound(picked.Outbound);
         if (picked.Fault is not null || picked.Mark is null)
         {
@@ -160,7 +174,7 @@ public static class DnsRouting
             return new DnsWay(held.Mark, held.Name, null);
         }
 
-        return balancer is { Strategy: BalanceStrategy.Sticky } && client is not null
+        return balancer is { Strategy: BalanceStrategy.Sticky or BalanceStrategy.ClientAffinity } && client is not null
             ? DnsSticky.Way(balancer, ways, client)
             : DnsExit.Way(target, ways, turn);
     }

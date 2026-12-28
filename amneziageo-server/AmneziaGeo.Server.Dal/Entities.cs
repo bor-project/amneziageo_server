@@ -673,6 +673,8 @@ public sealed class TermsEntity
 /// </summary>
 public sealed class BalancerEntity
 {
+    public string Weights { get; set; } = "{}";
+
     public string ProxyChoices { get; set; } = "{}";
 
     public long Id { get; set; }

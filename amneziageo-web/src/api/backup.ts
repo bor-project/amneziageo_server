@@ -1,10 +1,26 @@
+import axios from "axios"
 import { useMutation } from "@tanstack/react-query"
 import { bare, client } from "./client"
 
 export function useBackup() {
   return useMutation({
-    mutationFn: async () => {
-      const response = await client.get<Blob>("/backup", { responseType: "blob", timeout: 300000 })
+    gcTime: 0,
+    mutationFn: async (request?: { password: string }) => {
+      const options = { responseType: "blob" as const, timeout: 300000 }
+      const payload = request && { password: request.password }
+      if (request) request.password = ""
+      const response = await (payload
+        ? client.post<Blob>("/backup/portable", payload, options)
+        : client.get<Blob>("/backup", options)).catch(async (error: unknown) => {
+        if (axios.isAxiosError(error)) {
+          if (error.config) error.config.data = undefined
+          if (error.response?.data instanceof Blob && error.response.data.size < 8192) {
+            const text = await error.response.data.text()
+            if (text.startsWith("{")) error.response.data = JSON.parse(text)
+          }
+        }
+        throw error
+      })
       const url = URL.createObjectURL(response.data)
       const link = document.createElement("a")
       link.href = url
@@ -19,11 +35,22 @@ export function useBackup() {
 // the panel answers again.
 export function useRestore() {
   return useMutation({
-    mutationFn: async ({ file, progress }: { file: File; progress: (share: number) => void }) => {
-      await client.post("/backup/restore", file, {
-        headers: { "Content-Type": "application/octet-stream" },
+    gcTime: 0,
+    mutationFn: async (request: { file: File; progress: (share: number) => void; password?: string }) => {
+      const { file, progress } = request
+      const form = request.password === undefined ? undefined : new FormData()
+      if (form) {
+        form.append("file", file)
+        form.append("password", request.password!)
+        request.password = ""
+      }
+      await client.post("/backup/restore", form ?? file, {
+        headers: form ? undefined : { "Content-Type": "application/octet-stream" },
         timeout: 0,
         onUploadProgress: (event) => progress(event.total ? event.loaded / event.total : 0),
+      }).catch((error: unknown) => {
+        if (axios.isAxiosError(error) && error.config) error.config.data = undefined
+        throw error
       })
       await restarted()
     },

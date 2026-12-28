@@ -14,6 +14,7 @@ import type { RoutingEntry } from "@/api/routingEntries"
 import { scopes } from "@/api/scopes"
 import { useTrafficRules } from "@/api/trafficRules"
 import { routingNotice, useXrayRoutingChoices, useXrayRoutingPreview } from "@/api/xrayRouting"
+import { balanceLabel } from "@/components/balanceStrategy"
 import { Dialog } from "@/components/Dialog"
 import { DnsChoiceLabel, EffectiveDns } from "@/components/EffectiveDns"
 import { DnsMark } from "@/components/DnsMark"
@@ -155,12 +156,14 @@ export function RoutingTable() {
           { key: "processing", caption: t("routing.route"), width: 124, wrap: true, cell: (one) => {
             const to = may && one.action === "out" ? wayTo(one.outbound, outbounds, balancers) : undefined
             const connection = one.action === "out" ? outbounds.find((way) => way.name === one.outbound) : undefined
+            const group = one.action === "out" && !connection ? balancers.find((way) => way.name === one.outbound) : undefined
             const server = connection === undefined ? undefined : connectionRoot(connection, outbounds)
             const title = one.action === "out"
               ? connection?.kind === "local" ? `${t("rules.actionDirect")} (${one.outbound})` : server?.name ?? one.outbound
               : t(one.action === "block" ? "rules.actionBlock" : "rules.actionDirect")
             return <div className={one.action === "block" ? "text-alarm" : ""}>
               {to ? <Link to={to} className="text-brand-ink">{title}</Link> : title}
+              {group && <div className="mt-1 text-xs text-muted">{t(balanceLabel(group.strategy))}</div>}
               {connection !== undefined && connection.kind !== "local" &&
                 <div className="mt-1 text-xs text-muted">{connectionCaption(t, connection, one.proxyChoice)}</div>}
             </div>

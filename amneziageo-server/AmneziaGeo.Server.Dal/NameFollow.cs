@@ -37,6 +37,12 @@ internal static class NameFollow
         foreach (var balancer in balancers.Where(balancer => Names(balancer.Members, old, StringComparer.Ordinal)))
         {
             balancer.Members = Swap(balancer.Members, old, anew, StringComparer.Ordinal);
+            var weights = BalanceStore.ReadWeights(balancer.Weights);
+            if (weights.Remove(old, out var weight))
+            {
+                weights[anew] = weight;
+                balancer.Weights = JsonSerializer.Serialize(weights);
+            }
             var choices = LinkedPaths.ReadChoices(balancer.ProxyChoices);
             if (choices.Remove(old, out var proxy))
             {

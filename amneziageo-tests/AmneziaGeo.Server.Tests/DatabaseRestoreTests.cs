@@ -133,6 +133,46 @@ public sealed class DatabaseRestoreTests : IDisposable
         Assert.False(File.Exists(DatabaseRestore.Staged(database)));
     }
 
+    [Fact]
+    public void AFailedJournalMoveKeepsTheDatabaseAndEarlierJournalsInPlace()
+    {
+        var database = Write("server.db", "live");
+        var journal = Write("server.db-wal", "uncommitted");
+        var obstacle = Path.Combine(_folder.FullName, "server.db-shm");
+        Directory.CreateDirectory(obstacle);
+        var upload = Write("candidate.db", "incoming");
+        DatabaseRestore.Stage(upload, database);
+        Assert.Throws<IOException>(() => DatabaseRestore.Swap(database, Now));
+        var live = File.ReadAllText(database);
+        var contents = File.ReadAllText(journal);
+        var pending = DatabaseRestore.Staged(database);
+        var staged = File.ReadAllText(pending);
+        Assert.Equal("live", live);
+        Assert.Equal("uncommitted", contents);
+        Assert.Equal("incoming", staged);
+    }
+
+    [Fact]
+    public void RestoresInTheSameSecondKeepBothPreviousDatabases()
+    {
+        var database = Write("server.db", "first");
+        var upload = Write("candidate.db", "second");
+        DatabaseRestore.Stage(upload, database);
+        var first = DatabaseRestore.Swap(database, Now);
+        var next = Write("next.db", "third");
+        DatabaseRestore.Stage(next, database);
+        var second = DatabaseRestore.Swap(database, Now);
+        Assert.NotEqual(first, second);
+        var firstPath = Path.Combine(first!, "server.db");
+        var secondPath = Path.Combine(second!, "server.db");
+        var original = File.ReadAllText(firstPath);
+        var middle = File.ReadAllText(secondPath);
+        var current = File.ReadAllText(database);
+        Assert.Equal("first", original);
+        Assert.Equal("second", middle);
+        Assert.Equal("third", current);
+    }
+
     private string Write(string name, string text)
     {
         var file = Path.Combine(_folder.FullName, name);

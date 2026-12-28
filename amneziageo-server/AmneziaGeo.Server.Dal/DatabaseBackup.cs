@@ -29,7 +29,9 @@ public sealed class DatabaseBackup
         {
             using var from = new SqliteConnection(connection);
             from.Open();
-            using var to = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = target, Pooling = false }.ToString());
+            var options = new SqliteConnectionStringBuilder { DataSource = target, Pooling = false };
+            var destination = options.ToString();
+            using var to = new SqliteConnection(destination);
             await to.OpenAsync(ct).ConfigureAwait(false);
             from.BackupDatabase(to);
         }
@@ -76,31 +78,37 @@ public sealed class DatabaseBackup
     {
         ArgumentNullException.ThrowIfNull(file);
 
-        DatabaseRestore.Stage(file, Source());
+        var database = Source();
+        DatabaseRestore.Stage(file, database);
     }
 
     // Returns the path of the database.
-    private string Source() =>
-        Path.GetFullPath(new SqliteConnectionStringBuilder(_db.Database.GetConnectionString() ?? string.Empty).DataSource);
+    private string Source()
+    {
+        var connection = _db.Database.GetConnectionString() ?? string.Empty;
+        var settings = new SqliteConnectionStringBuilder(connection);
+        return Path.GetFullPath(settings.DataSource);
+    }
 
     // Makes an empty file next to the database, open to its owner only, and returns its path.
     private string Fresh()
     {
-        var target = Path.Combine(Path.GetDirectoryName(Source()) ?? Path.GetTempPath(), $"backup-{Guid.NewGuid():N}.db");
+        var source = Source();
+        return Fresh(source);
+    }
 
-        File.WriteAllBytes(target, []);
-        try
+    internal static string Fresh(string source)
+    {
+        var directory = Path.GetDirectoryName(source) ?? Path.GetTempPath();
+        var name = $"backup-{Guid.NewGuid():N}.db";
+        var target = Path.Combine(directory, name);
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows())
         {
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            }
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         }
-        catch
-        {
-            File.Delete(target);
-            throw;
-        }
+
+        using var file = new FileStream(target, options);
 
         return target;
     }

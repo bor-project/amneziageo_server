@@ -86,7 +86,7 @@ internal sealed class PersonalSubscriptionLinks
         var mirrors = new List<string>();
         if (includeMirrors)
         {
-            foreach (var alias in settings.Domains.Distinct(StringComparer.OrdinalIgnoreCase).Skip(1))
+            foreach (var alias in settings.Domains.Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 if (Address(settings, alias, root) is { } address)
                 {

@@ -29,7 +29,10 @@ public static class RoutingExport
         {
             Balancers = groups is { Count: > 0 }
                 ? [.. groups.Select(one => new BalancerBlock(one.Name, one.Position, one.IsEnabled, one.Strategy, one.Members, one.Dns)
-                    { ProxyChoices = one.ProxyChoices.Count > 0 ? one.ProxyChoices : null })]
+                {
+                    ProxyChoices = one.ProxyChoices.Count > 0 ? one.ProxyChoices : null,
+                    Weights = one.Weights.Count > 0 ? one.Weights : null,
+                })]
                 : null,
         };
     }
