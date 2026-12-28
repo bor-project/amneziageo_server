@@ -264,17 +264,20 @@ internal sealed class NativeXrayCore : IXrayCoreProcess, IXrayRuleUpdater
         var response = await query.ResponseAsync.ConfigureAwait(false);
         var bytes = response.Items.ToDictionary(item => item.Name, item => item.Value, StringComparer.OrdinalIgnoreCase);
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var online = default(Dictionary<string, string[]>);
         if (withAddresses)
         {
+            online = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
             var empty = new Empty();
             var call = client.GetUsersStatsAsync(empty, deadline: deadline, cancellationToken: ct);
             var users = await call.ResponseAsync.ConfigureAwait(false);
             foreach (var user in users.Users)
             {
                 counts[user.Email] = user.Addresses.Count;
+                online[user.Email] = user.Addresses.Select(item => item.Ip).ToArray();
             }
         }
-        return new NativeXrayUsage(bytes, counts);
+        return new NativeXrayUsage(bytes, counts) { Online = online };
     }
 
     private Process Launch(params string[] args)

@@ -37,10 +37,27 @@ creates an independent approval request. The device limit is enforced again at a
 
 | Request under `/sub/personal/<subscription>` | Result |
 |---|---|
+| `GET /usage?format=mixed` | Signed usage for this device and a subscription total. Requires an approved binding. |
 | `GET ?format=mixed` | Signed complete index, or 304 for a matching `If-None-Match` |
 | `HEAD ?format=mixed` | Current ETag, no body. A single quoted ETag in `If-None-Match` waits up to 25 seconds for a change |
 | `GET` or `HEAD` on the item's `url` | Current file or its headers after checking the device, permission, binding, generation and file digest |
 | `POST /applied?format=mixed` | Empty body. Send the quoted index ETag in `If-Match` and the decimal applied version in `X-AmneziaGeo-Version`. A successful report returns 204 |
+
+## Traffic usage
+
+Request usage with the same bearer token, hardware ID and installation key as the index.
+Only an approved device can read it. An unknown or revoked binding receives 404.
+A read cannot create an installation. Refresh usage independently of the index ETag.
+Both counters can change while the profile list stays unchanged.
+
+Verify the envelope with the publisher key, then match the payload purpose
+`personal-usage-v1`, issuer, subscription, device and version against the approved index.
+`total` covers the subscription. `current` covers the requesting device. Both include archived
+traffic. `profiles` lists measured active profiles of this device by ID. Upload and download
+are cumulative bytes from the device perspective. History can exceed the sum of current
+profiles after a withdrawal. The oldest known sample time is `asOfUtc` and can be null.
+`complete` is false while measurements are missing or stale. Keep the date when displaying
+cached data, discard the snapshot on revocation and ignore responses for an earlier binding.
 
 ## Signed index
 

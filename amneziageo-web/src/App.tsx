@@ -123,6 +123,7 @@ const router = createBrowserRouter(
               <Route path="queue" element={<PersonalPage view="queue" />} />
               <Route path="personal/:ownerId" element={<PersonalPage view="owner" />} />
               <Route path="personal/:ownerId/devices" element={<PersonalPage view="devices" />} />
+              <Route path="personal/:ownerId/traffic" element={<PersonalPage view="traffic" />} />
               <Route path="personal/:ownerId/subscription" element={<PersonalPage view="subscription" />} />
               <Route path="templates/:templateId/interfaces" element={<PersonalPage view="interfaces" />} />
               <Route path="templates" element={<Templates />} />

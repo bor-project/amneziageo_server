@@ -711,8 +711,69 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         });
                 });
 
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.ProfileTrafficEntity", b =>
+                {
+                    b.Property<Guid>("Id").HasColumnType("TEXT");
+                    b.Property<Guid>("OwnerId").HasColumnType("TEXT");
+                    b.Property<Guid>("DeviceId").HasColumnType("TEXT");
+                    b.Property<Guid>("ServerId").HasColumnType("TEXT");
+                    b.Property<string>("Protocol").IsRequired().HasColumnType("TEXT");
+                    b.Property<string>("InterfaceId").IsRequired().HasColumnType("TEXT");
+                    b.Property<string>("DeviceName").IsRequired().HasColumnType("TEXT");
+                    b.Property<string>("Name").IsRequired().HasColumnType("TEXT");
+                    b.Property<string>("Source").IsRequired().HasColumnType("TEXT");
+                    b.Property<long>("SeenUpload").HasColumnType("INTEGER");
+                    b.Property<long>("SeenDownload").HasColumnType("INTEGER");
+                    b.Property<long>("Updated").HasColumnType("INTEGER");
+                    b.Property<long>("Applied").HasColumnType("INTEGER");
+                    b.Property<string>("Plan").IsRequired().HasColumnType("TEXT");
+                    b.Property<string>("Error").IsRequired().HasColumnType("TEXT");
+                    b.HasKey("Id");
+                    b.HasIndex("OwnerId");
+                    b.ToTable("ProfileTraffic");
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.ProfileDayEntity", b =>
+                {
+                    b.Property<Guid>("ProfileId").HasColumnType("TEXT");
+                    b.Property<int>("Day").HasColumnType("INTEGER");
+                    b.Property<long>("Upload").HasColumnType("INTEGER");
+                    b.Property<long>("Download").HasColumnType("INTEGER");
+                    b.Property<long>("Revision").HasColumnType("INTEGER");
+                    b.HasKey("ProfileId", "Day");
+                    b.ToTable("ProfileDays");
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.PersonalLimitEntity", b =>
+                {
+                    b.Property<Guid>("OwnerId").HasColumnType("TEXT");
+                    b.Property<string>("Scope").IsRequired().HasColumnType("TEXT");
+                    b.Property<Guid>("SubjectId").HasColumnType("TEXT");
+                    b.Property<long>("Stamp").HasColumnType("INTEGER");
+                    b.Property<string>("Settings").IsRequired().HasColumnType("TEXT");
+                    b.Property<long>("Baseline").HasColumnType("INTEGER");
+                    b.Property<int>("ResetDay").HasColumnType("INTEGER");
+                    b.HasKey("OwnerId", "Scope", "SubjectId");
+                    b.ToTable("PersonalTrafficRules");
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.TrafficGrantEntity", b =>
+                {
+                    b.Property<Guid>("OwnerId").HasColumnType("TEXT");
+                    b.Property<Guid>("ProfileId").HasColumnType("TEXT");
+                    b.Property<long>("Sequence").HasColumnType("INTEGER");
+                    b.Property<long>("Acknowledged").HasColumnType("INTEGER");
+                    b.Property<string>("Command").IsRequired().HasColumnType("TEXT");
+                    b.Property<string>("Confirmed").IsRequired().HasColumnType("TEXT");
+                    b.Property<long>("Report").HasColumnType("INTEGER");
+                    b.HasKey("OwnerId", "ProfileId");
+                    b.ToTable("TrafficGrants");
+                });
+
             modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayConfigurationEntity", b =>
                 {
+                    b.Property<long>("Upload").ValueGeneratedOnAdd().HasColumnType("INTEGER").HasDefaultValue(0L);
+                    b.Property<long>("Download").ValueGeneratedOnAdd().HasColumnType("INTEGER").HasDefaultValue(0L);
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("TEXT");
                     b.Property<Guid>("ClientId").HasColumnType("TEXT");
                     b.Property<Guid>("InterfaceId").HasColumnType("TEXT");

@@ -57,6 +57,7 @@ internal sealed record XrayClientCreate(
     string? ProviderEmail = null, bool AttachExisting = false)
 {
     internal bool RemoveAccount { get; init; }
+    internal Guid? PersonalBindingId { get; init; }
 }
 internal sealed record XrayClientIdentity(string PanelId, string Email, Guid Credential);
 internal sealed record XrayClientPolicy(

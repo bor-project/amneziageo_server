@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
+using AmneziaGeo.Server.Api.Traffic;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Awg.Device;
@@ -39,6 +40,63 @@ public sealed class ClientMeter : BackgroundService
     private readonly DatabaseVersion? _version;
 
     private readonly HashSet<long> _spent = [];
+    private readonly HashSet<long> _personalEndpoints = [];
+    private volatile IReadOnlyDictionary<long, ProfileRate> _rates = new Dictionary<long, ProfileRate>();
+
+    internal async Task<bool> ApplyPersonalAsync(
+        IReadOnlyDictionary<long, ProfileRate> rates,
+        CancellationToken ct)
+    {
+        await _turn.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_rates.Count == 0 && rates.Count == 0 && _personalEndpoints.Count == 0)
+            {
+                return true;
+            }
+
+            using var scope = _scopes.CreateScope();
+            var now = _time.GetUtcNow();
+            await LoadAsync(scope.ServiceProvider, now, ct).ConfigureAwait(false);
+            var changed = _clients.Where(c => rates.ContainsKey(c.Id) || _rates.ContainsKey(c.Id));
+            foreach (var client in changed)
+            {
+                _personalEndpoints.Add(client.ConfigId);
+            }
+            _rates = rates;
+            var blocks = rates.Where(r => r.Value.Blocked).Select(r => r.Key).ToHashSet();
+            _ledger.SetPersonalBlocks(blocks);
+            if (_runtime?.Running == false)
+            {
+                return false;
+            }
+
+            await ShapeAsync(ct).ConfigureAwait(false);
+            var failed = _endpoints.Where(e => _personalEndpoints.Contains(e.Id) && e.IsEnabled)
+                .Where(e => !_shaped.TryGetValue(e.Name, out var stamp) || !stamp.Result.IsDone)
+                .Select(e => e.Id).ToHashSet();
+            if (failed.Count > 0)
+            {
+                var closed = _clients.Where(c => failed.Contains(c.ConfigId) && rates.ContainsKey(c.Id))
+                    .Select(c => c.Id).ToHashSet();
+                closed.UnionWith(blocks);
+                _ledger.SetPersonalBlocks(closed);
+            }
+            await SettleAsync(_endpoints, _clients, ct).ConfigureAwait(false);
+            if (failed.Count > 0 || _personalEndpoints.Overlaps(_pending)
+                || _clients.Count(c => rates.ContainsKey(c.Id)) != rates.Count)
+            {
+                return false;
+            }
+
+            _personalEndpoints.Clear();
+            return true;
+        }
+        finally
+        {
+            _turn.Release();
+        }
+    }
 
     private readonly HashSet<long> _pending = [];
 
@@ -53,6 +111,10 @@ public sealed class ClientMeter : BackgroundService
     private readonly EndpointRuntime? _runtime;
 
     private readonly Dictionary<long, string> _generations = [];
+
+    private volatile IReadOnlyDictionary<long, AwgCounter> _counters = new Dictionary<long, AwgCounter>();
+
+    internal IReadOnlyDictionary<long, AwgCounter> Counters => _counters;
 
     private static readonly string Boot = File.Exists("/proc/sys/kernel/random/boot_id")
         ? File.ReadAllText("/proc/sys/kernel/random/boot_id").Trim() : Guid.NewGuid().ToString("N");
@@ -142,6 +204,11 @@ public sealed class ClientMeter : BackgroundService
             _ledger.Load(await services.GetRequiredService<TrafficStore>().LatestAsync(ct).ConfigureAwait(false));
             _ledger.LoadHistory(await services.GetRequiredService<TrafficStore>().HistoryAsync(ct).ConfigureAwait(false));
             _ledger.LoadPeriods(await services.GetRequiredService<TrafficPeriodStore>().ReadAsync(ct).ConfigureAwait(false));
+            var db = services.GetRequiredService<AppDbContext>();
+            var snapshot = await TrafficLimitSnapshot.ReadAsync(db, now, ct).ConfigureAwait(false);
+            _rates = snapshot.Awg;
+            var blocked = _rates.Where(r => r.Value.Blocked).Select(r => r.Key).ToHashSet();
+            _ledger.SetPersonalBlocks(blocked);
             _loaded = true;
             _written = now;
         }
@@ -246,14 +313,19 @@ public sealed class ClientMeter : BackgroundService
     {
         lock (_ledger.CounterGate)
         {
-            var readings = Read();
+            var observed = new Dictionary<long, AwgCounter>();
+            var readings = Read(now, observed);
             _ledger.Observe(_clients, readings, now, _generations);
+            _counters = observed;
         }
     }
 
-    private List<TrafficReading> Read()
+    private List<TrafficReading> Read(
+        DateTimeOffset now,
+        Dictionary<long, AwgCounter> observed)
     {
         var readings = new List<TrafficReading>();
+        _generations.Clear();
         _indexes.Clear();
         foreach (var endpoint in _endpoints)
         {
@@ -279,7 +351,9 @@ public sealed class ClientMeter : BackgroundService
                     matched.Add(peer.PublicKey);
                     var reading = new TrafficReading(client.Id, peer.RxBytes, peer.TxBytes);
                     readings.Add(reading);
-                    _generations[client.Id] = Generation(device.Index, client.PublicKey);
+                    var generation = Generation(device.Index, client.PublicKey);
+                    _generations[client.Id] = generation;
+                    observed[client.Id] = new AwgCounter(endpoint.Id, reading, generation, now);
                 }
             }
 
@@ -395,11 +469,20 @@ public sealed class ClientMeter : BackgroundService
         {
             foreach (var client in mine)
             {
-                if (client.IsEnabled && _ledger.Of(client).Limits is { } limits
-                    && (limits.UploadBitsPerSecond > 0 || limits.DownloadBitsPerSecond > 0))
+                if (!client.IsEnabled)
                 {
-                    var bandwidth = new ClientBandwidth(client.Id, client.Address,
-                        limits.UploadBitsPerSecond, limits.DownloadBitsPerSecond);
+                    continue;
+                }
+
+                var limits = _ledger.Of(client).Limits;
+                var personal = _rates.GetValueOrDefault(client.Id, ProfileRate.Unlimited);
+                var upload = limits?.UploadBitsPerSecond ?? 0;
+                var download = limits?.DownloadBitsPerSecond ?? 0;
+                upload = ProfileRate.Minimum(upload, personal.Upload);
+                download = ProfileRate.Minimum(download, personal.Download);
+                if (!personal.Blocked && (upload > 0 || download > 0))
+                {
+                    var bandwidth = new ClientBandwidth(client.Id, client.Address, upload, download);
                     shaped.Add(bandwidth);
                 }
             }
@@ -423,8 +506,13 @@ public sealed class ClientMeter : BackgroundService
         return sync;
     }
 
-    private static string Generation(uint index, string key) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{Boot}:{index}:{key}")));
+    private static string Generation(uint index, string key)
+    {
+        var identity = $"{Boot}:{index}:{key}";
+        var bytes = Encoding.UTF8.GetBytes(identity);
+        var digest = SHA256.HashData(bytes);
+        return Convert.ToHexString(digest);
+    }
 
     private sealed record ShapeStamp(
         ClientBandwidth[] Clients,

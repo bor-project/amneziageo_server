@@ -85,8 +85,9 @@ internal sealed partial class XraySettingsRecords
         var accounts = await db.XrayClients.AsNoTracking().Where(row => row.PanelId == core.PanelId)
             .ToDictionaryAsync(row => row.Id, ct).ConfigureAwait(false);
         var links = await db.XrayConfigurations.AsNoTracking().Where(row => row.Ready && row.Client.PanelId == core.PanelId)
-            .Select(row => new { row.ClientId, row.InterfaceId }).ToListAsync(ct).ConfigureAwait(false);
-        var memberships = links.ToLookup(row => row.ClientId, row => row.InterfaceId);
+            .Select(row => new { row.ClientId, row.InterfaceId, row.Id, row.Upload, row.Download })
+            .ToListAsync(ct).ConfigureAwait(false);
+        var memberships = links.ToLookup(row => row.ClientId);
         var policies = await db.XrayClientPolicies.AsNoTracking().OrderBy(row => row.Position).ToListAsync(ct).ConfigureAwait(false);
         var devices = await db.XrayDevices.AsNoTracking().OrderBy(row => row.Position).ToListAsync(ct).ConfigureAwait(false);
         var grants = await db.XrayHostGrants.AsNoTracking().OrderBy(row => row.Position).ToListAsync(ct).ConfigureAwait(false);
@@ -99,9 +100,16 @@ internal sealed partial class XraySettingsRecords
                 throw new XrayFailure("xray-settings");
             }
             var hosts = allowed[row.ClientId].ToArray();
-            var inboundIds = memberships[row.ClientId].Select(id => ids.GetValueOrDefault(id)).Order().ToList();
+            var linksForClient = memberships[row.ClientId];
+            var inboundIds = linksForClient.Select(link => ids.GetValueOrDefault(link.InterfaceId)).Order().ToList();
             var deviceHashes = hashes[row.ClientId].ToArray();
             var client = ReadClient(account, row, inboundIds, hosts, deviceHashes);
+            if (account.PersonalDeviceId.HasValue || account.DelegatedDeviceId.HasValue)
+            {
+                var counters = linksForClient.ToDictionary(link => ids[link.InterfaceId],
+                    link => new NativeXrayBinding(link.Id, link.Upload, link.Download));
+                client = client with { Bindings = counters };
+            }
             state.Clients.Add(client);
         }
         var assigned = policies.Select(policy => policy.ClientId).ToHashSet();

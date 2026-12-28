@@ -62,6 +62,7 @@ export function OwnerDetails({ view, data, owner, may, reload }: {
           {t(owner.published ? "personal.show" : "personal.paused")}
         </Visit>
         {deviceList}
+        <Visit title={t("traffic.title")} to={path + "/traffic"}>{t("personal.show")}</Visit>
         <div className={line}><span>{t("personal.limit")}</span><span>{limit || t("personal.unlimited")}</span></div>
       </section>
       <section className={group}>

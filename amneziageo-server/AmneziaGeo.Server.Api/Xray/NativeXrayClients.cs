@@ -188,10 +188,15 @@ internal sealed class NativeXrayClients : IXrayClients, IXrayClientPolicyWriter,
             }
             var policy = new XrayClientPolicy(true, 0, 0, 0, string.Empty, 0);
             var memberships = new List<int> { inbound.Id };
-            client = new NativeXrayClient(email, request.Credential, policy, memberships);
+            client = new NativeXrayClient(email, request.Credential, policy, memberships)
+            {
+                Bindings = request.PersonalBindingId.HasValue ? [] : null
+            };
             state.Clients.Add(client);
         }
-        else if (client.Credential != request.Credential)
+        else if (client.Credential != request.Credential
+            || request.PersonalBindingId.HasValue != (client.Bindings is not null)
+            || client.Bindings?.GetValueOrDefault(inbound.Id) is { } saved && saved.Id != request.PersonalBindingId)
         {
             return Conflict();
         }
@@ -202,6 +207,7 @@ internal sealed class NativeXrayClients : IXrayClients, IXrayClientPolicyWriter,
                 return Conflict();
             }
             client.InboundIds.Remove(inbound.Id);
+            client.Bindings?.Remove(inbound.Id);
             if (request.RemoveAccount)
             {
                 state.Clients.Remove(client);
@@ -210,6 +216,11 @@ internal sealed class NativeXrayClients : IXrayClients, IXrayClientPolicyWriter,
         else if (!client.InboundIds.Contains(inbound.Id))
         {
             client.InboundIds.Add(inbound.Id);
+        }
+        if (attach && request.PersonalBindingId is { } id && client.Bindings is { } bindings)
+        {
+            var link = new NativeXrayBinding(id);
+            bindings.TryAdd(inbound.Id, link);
         }
         return Recorded(client);
     }

@@ -24,6 +24,8 @@ public sealed record PersonalRequest(
     PersonalDownload? Download,
     PersonalConfirmation? Confirmation)
 {
+    public bool Usage { get; init; }
+
     public override string ToString() => nameof(PersonalRequest);
 }
 

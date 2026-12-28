@@ -482,6 +482,35 @@ public sealed class BandwidthTests
         Assert.Equal("2:2d", read[1].GetProperty("handle").GetString());
     }
 
+    [Theory]
+    [InlineData("1:", true)]
+    [InlineData("2:", false)]
+    public async Task FlatTcJsonRecognizesOnlyOurFlows(string parent, bool owned)
+    {
+        var tools = new Tools();
+        var client = Client(42, 0, 4_000_000);
+        var clients = new[] { client };
+        var host = new ClientBandwidthHost(tools);
+        var first = await host.ApplyAsync("awg0", clients, CancellationToken.None).ConfigureAwait(false);
+        Assert.True(first.IsDone, first.Message);
+        tools.ClassOutput["awg0"] = $$"""
+            [{"class":"htb","handle":"a804:1","root":true,"leaf":"0x1","rate":500000,"ceil":500000},
+             {"class":"fq_codel","handle":"{{parent}}55","parent":"{{parent}}"}]
+            """;
+        tools.Mutations.Clear();
+
+        var next = new ClientBandwidthHost(tools);
+        var repeat = await next.ApplyAsync("awg0", clients, CancellationToken.None).ConfigureAwait(false);
+        Assert.Equal(owned, repeat.IsDone);
+        Assert.Empty(tools.Mutations);
+        var release = await next.ApplyAsync("awg0", [], CancellationToken.None).ConfigureAwait(false);
+        Assert.Equal(owned, release.IsDone);
+        if (!owned)
+        {
+            Assert.Empty(tools.Mutations);
+        }
+    }
+
     [Fact]
     public void LegacyClassRatesUseTheUnitsOfTc()
     {

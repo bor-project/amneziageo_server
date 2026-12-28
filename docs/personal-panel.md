@@ -4,6 +4,20 @@ Open **Clients** to search owners by name or filter them by template. The blue A
 and green Xray badges count the interfaces each approved installation will receive.
 The device count includes approved installations. Pending requests have a separate count.
 
+## Traffic and limits
+
+Open **Clients → client → Traffic** to see upload, download and total bytes grouped by
+device or by assigned interface. The date range includes both dates in UTC. The history
+filter leaves the quota period unchanged. Set independent limits on the owner, a device
+or a profile. The assignment view groups the same usage across devices.
+
+`GET /api/personal/{ownerId}/traffic` accepts optional `from` and `to` dates.
+Reading requires state access. To edit, use client administration rights and send
+`scope` (`owner`, `device` or `profile`), `id`, the latest `stamp` and `limits` to
+`PUT` on the same path. Send just the first three fields to `POST .../traffic/reset`.
+Reload on a revision conflict. A reset changes the selected quota baseline and keeps
+the recorded history and other policies.
+
 ## Set up the first subscription
 
 1. Open **Clients → Templates** and choose **Servers and interfaces** on a template or the default row.

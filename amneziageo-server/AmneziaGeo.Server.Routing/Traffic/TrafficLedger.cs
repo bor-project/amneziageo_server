@@ -40,6 +40,15 @@ public sealed class TrafficLedger
     private readonly Dictionary<long, TrafficHistory> _history = [];
 
     private readonly Dictionary<long, TrafficLimits> _limits = [];
+    private IReadOnlySet<long> _personalBlocks = new HashSet<long>();
+
+    public void SetPersonalBlocks(IReadOnlySet<long> ids)
+    {
+        lock (_sync)
+        {
+            _personalBlocks = ids;
+        }
+    }
 
     private readonly Dictionary<long, (bool Applied, string Error)> _applications = [];
 
@@ -359,9 +368,9 @@ public sealed class TrafficLedger
     }
 
     private bool Blocked(TunnelClient client, ClientUsage used) =>
-        _limits.ContainsKey(client.Id)
+        _personalBlocks.Contains(client.Id) || (_limits.ContainsKey(client.Id)
             ? LimitStatus(client)?.IsBlocked == true
-            : client.DailyLimit > 0 && used.Total >= (ulong)client.DailyLimit;
+            : client.DailyLimit > 0 && used.Total >= (ulong)client.DailyLimit);
 
     private ClientLimitStatus? LimitStatus(TunnelClient client)
     {

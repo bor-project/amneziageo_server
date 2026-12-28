@@ -855,7 +855,11 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
     {
         var client = configuration.Client;
         var credential = ReadCredential(client);
-        return new XrayClientCreate(client.Id, inboundId, binding.Tag, credential, binding.PanelId, client.ProviderEmail, attachExisting);
+        var personal = client.PersonalDeviceId.HasValue || client.DelegatedDeviceId.HasValue;
+        return new XrayClientCreate(client.Id, inboundId, binding.Tag, credential, binding.PanelId, client.ProviderEmail, attachExisting)
+        {
+            PersonalBindingId = personal ? configuration.Id : null
+        };
     }
 
     private XrayClientEntity Account(Guid id, string panel, string email, string name, string subscription, Guid credential)

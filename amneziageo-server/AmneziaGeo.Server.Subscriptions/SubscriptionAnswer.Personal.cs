@@ -14,7 +14,7 @@ public static partial class SubscriptionAnswer
     private const string NameHeader = "X-AmneziaGeo-Device-Name";
     private const string VersionHeader = "X-AmneziaGeo-Version";
 
-    private sealed record PersonalRoute(Guid Subscription, PersonalDownload? Download = null, bool Applied = false);
+    private sealed record PersonalRoute(Guid Subscription, PersonalDownload? Download = null, bool Applied = false, bool Usage = false);
 
     public static bool IsPersonal(PathString path, SubscriptionSettings settings) =>
         PersonalPath(path, settings) is not null;
@@ -40,6 +40,11 @@ public static partial class SubscriptionAnswer
         if (parts.Length == 1)
         {
             return new PersonalRoute(id);
+        }
+
+        if (parts is [_, "usage"])
+        {
+            return new PersonalRoute(id, Usage: true);
         }
 
         if (parts is [_, "applied"])
@@ -77,7 +82,7 @@ public static partial class SubscriptionAnswer
             return;
         }
 
-        if (!route.Applied && route.Download is null && HttpMethods.IsHead(request.Method)
+        if (!route.Usage && !route.Applied && route.Download is null && HttpMethods.IsHead(request.Method)
             && request.Headers.IfNoneMatch.Count != 0 && FindChanges(scopes) is { } changes)
         {
             await changes.WatchAsync(context, ReadRevisionAsync).ConfigureAwait(false);
@@ -88,6 +93,13 @@ public static partial class SubscriptionAnswer
         response.StatusCode = result.Status;
         if (result.Body is not { } body)
         {
+            return;
+        }
+
+        if (route.Usage)
+        {
+            response.ContentType = "application/json; charset=utf-8";
+            await response.WriteAsync(body, context.RequestAborted).ConfigureAwait(false);
             return;
         }
 
@@ -140,7 +152,14 @@ public static partial class SubscriptionAnswer
 
         var name = default(string);
         var confirmation = default(PersonalConfirmation);
-        if (route.Applied)
+        if (route.Usage)
+        {
+            if (!HttpMethods.IsGet(request.Method))
+            {
+                return null;
+            }
+        }
+        else if (route.Applied)
         {
             var version = Single(headers[VersionHeader]);
             if (!HttpMethods.IsPost(request.Method)
@@ -172,7 +191,7 @@ public static partial class SubscriptionAnswer
         }
 
         var token = authorization[7..];
-        return new PersonalRequest(route.Subscription, host, token, hardware, installation, name, route.Download, confirmation);
+        return new PersonalRequest(route.Subscription, host, token, hardware, installation, name, route.Download, confirmation) { Usage = route.Usage };
     }
 
     private static string? Single(StringValues values) => values.Count == 1 ? values[0] : null;

@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Api.Clients;
+using AmneziaGeo.Server.Api.Traffic;
 using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Core.PersonalSubscriptions;
@@ -86,7 +87,7 @@ internal sealed class PersonalReceiver : IPersonalReceiver
             return new DelegationReply("ok", entries);
         }
 
-        if (request.Action is not ("file" or "create" or "update" or "revoke")
+        if (request.Action is not ("file" or "traffic" or "create" or "update" or "revoke")
             || request.Profile == Guid.Empty || request.Generation < 1
             || request.Protocol is not ("awg" or "xray") || request.InterfaceId is not { Length: > 0 and <= 36 }
             || request.Grant is not { } grant || grant == Guid.Empty)
@@ -105,7 +106,7 @@ internal sealed class PersonalReceiver : IPersonalReceiver
             return null;
         }
 
-        if (request.Action == "file")
+        if (request.Action is "file" or "traffic")
         {
             if (profile is not { Allowed: true, Provisioned: true, PendingAction: AssignmentAction.Keep }
                 || profile.Generation != request.Generation)
@@ -113,6 +114,14 @@ internal sealed class PersonalReceiver : IPersonalReceiver
                 return null;
             }
 
+            if (request.Action == "traffic")
+            {
+                if (request.Traffic is not { } pull)
+                {
+                    return null;
+                }
+                return await TrafficTransfer.ProvideAsync(_db, profile, pull, ct).ConfigureAwait(false);
+            }
             return await _host.ReadAsync(profile, ct).ConfigureAwait(false);
         }
 

@@ -122,6 +122,7 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
     {
         base.OnModelCreating(builder);
         PersonalModel.Configure(builder);
+        PersonalTrafficModel.Configure(builder);
         DelegationModel.Configure(builder);
 
         builder.Entity<AppUser>(entity =>
@@ -238,6 +239,8 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
 
         builder.Entity<XrayConfigurationEntity>(entity =>
         {
+            entity.Property(one => one.Upload).HasDefaultValue(0L);
+            entity.Property(one => one.Download).HasDefaultValue(0L);
             entity.HasIndex(one => new { one.ClientId, one.InterfaceId }).IsUnique();
             entity.HasOne(one => one.Client).WithMany().HasForeignKey(one => one.ClientId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<XrayInterfaceEntity>().WithMany().HasForeignKey(one => one.InterfaceId).OnDelete(DeleteBehavior.Restrict);
