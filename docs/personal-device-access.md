@@ -39,10 +39,11 @@ hello ticket remains scoped to its original configuration.
 `PersonalAccessPolicy` commits the access decision and pending assignments together.
 Approval checks the limit inside the write transaction. Only allowed devices count.
 A zero limit means unlimited devices. Publication can be paused independently of active tunnels.
-Disabling the owner revokes all local assignments while retaining individual approval decisions.
+Disabling the owner revokes local and remote assignments while retaining individual approval decisions.
 
 Each local operation uses a new scope. The server matches the assignment to its persistent
-federation identity. Assignments for other servers remain pending for the federation adapter.
+federation identity. A [separate queue](personal-federation.md) tracks operations on linked servers
+until the provider confirms them.
 `PendingLocal` counts only operations that still need confirmation from this server.
 
 - AmneziaWG allocates a separate client, address and keys per device and interface. The client

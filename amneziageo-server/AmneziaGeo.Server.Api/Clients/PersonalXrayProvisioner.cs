@@ -31,7 +31,7 @@ internal sealed class PersonalXrayProvisioner : IPersonalProvisioner
     {
         var (interfaceId, bindingId) = await CheckAsync(grant, true, ct).ConfigureAwait(false);
         var name = AccountName(grant);
-        await _configurations.EnsurePersonalAsync(interfaceId, bindingId, grant.DeviceId, name, ct)
+        await _configurations.EnsurePersonalAsync(interfaceId, bindingId, grant.DeviceId, name, ct, grant.Delegated)
             .ConfigureAwait(false);
         _routes.Changed();
     }
@@ -44,7 +44,7 @@ internal sealed class PersonalXrayProvisioner : IPersonalProvisioner
         }
 
         var (interfaceId, bindingId) = await CheckAsync(grant, false, ct).ConfigureAwait(false);
-        await _configurations.RemovePersonalAsync(interfaceId, bindingId, grant.DeviceId, ct)
+        await _configurations.RemovePersonalAsync(interfaceId, bindingId, grant.DeviceId, ct, grant.Delegated)
             .ConfigureAwait(false);
         _routes.Changed();
     }
@@ -60,12 +60,8 @@ internal sealed class PersonalXrayProvisioner : IPersonalProvisioner
             throw new XrayFailure("xray-client-request");
         }
 
-        var current = await _db.PersonalProfiles.AnyAsync(profile =>
-            profile.Id == grant.ProfileId && profile.DeviceId == grant.DeviceId && profile.ServerId == grant.ServerId
-            && profile.Protocol == AccessProtocol.Xray && profile.InterfaceId == grant.InterfaceId
-            && profile.BindingId == grant.BindingId && (profile.Allowed && !profile.Retiring) == allowed, ct)
-            .ConfigureAwait(false);
-        if (!current)
+        var current = await PersonalBindings.RequireAsync(_db, grant, Protocol, ct).ConfigureAwait(false);
+        if (current.BindingId != grant.BindingId || (current.Allowed && !current.Retiring) != allowed)
         {
             throw new DbUpdateConcurrencyException("Xray assignment changed.");
         }

@@ -2,6 +2,11 @@ using AmneziaGeo.Server.Dal;
 
 namespace AmneziaGeo.Server.Api.Federation;
 
+internal interface IFederationCatalogListener
+{
+    void Refresh(Guid peerId, string role);
+}
+
 internal sealed class FederationChangeWorker(IServiceScopeFactory scopes, FederationOperations operations,
     FederationChanges changes, TimeProvider time, ILogger<FederationChangeWorker> logger) : BackgroundService
 {
@@ -74,6 +79,15 @@ internal sealed class FederationChangeWorker(IServiceScopeFactory scopes, Federa
             if (!requests.Any(item => item.Pull))
             {
                 return;
+            }
+
+            var incoming = requests.Where(item => item.Pull).Select(item => item.Role).Distinct();
+            foreach (var listener in services.GetServices<IFederationCatalogListener>())
+            {
+                foreach (var role in incoming)
+                {
+                    listener.Refresh(id, role);
+                }
             }
 
             using var hold = await operations.HoldAsync(id, ct).ConfigureAwait(false);

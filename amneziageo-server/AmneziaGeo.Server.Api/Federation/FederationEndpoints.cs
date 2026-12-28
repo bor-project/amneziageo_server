@@ -169,6 +169,7 @@ internal static class FederationEndpoints
         if (updated is not null)
         {
             http.RequestServices.GetService<FederationChanges>()?.PolicyChanged(state, updated);
+            http.RequestServices.GetService<DelegationSignal>()?.Wake();
         }
 
         return updated is null ? Results.NotFound() : Results.Ok(sync.Answer(updated));
@@ -208,6 +209,7 @@ internal static class FederationEndpoints
         if (before is not null && state is not null)
         {
             http.RequestServices.GetService<FederationChanges>()?.PolicyChanged(before, state);
+            http.RequestServices.GetService<DelegationSignal>()?.Wake();
         }
 
         return state is null ? Results.NotFound() : Results.Ok(sync.Answer(state));
@@ -227,9 +229,18 @@ internal static class FederationEndpoints
     }
 
     private static async Task<IResult> RemoveAsync(
-        Guid serverId, DateTimeOffset? pairedAt, FederationStore store, CancellationToken ct)
+        Guid serverId,
+        DateTimeOffset? pairedAt,
+        FederationStore store,
+        HttpContext http,
+        CancellationToken ct)
     {
         var deleted = await store.RevokePeerAsync(serverId, ct, pairedAt).ConfigureAwait(false);
+        if (deleted)
+        {
+            http.RequestServices.GetService<DelegationSignal>()?.Wake();
+        }
+
         return !deleted && pairedAt.HasValue ? PolicyChanged() : Results.NoContent();
     }
 

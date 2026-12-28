@@ -6,7 +6,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AmneziaGeo.Server.Api.Subscriptions;
 
-internal sealed record PersonalPublisher(Guid Server, string Host, string Root, IReadOnlyList<string> Mirrors);
+internal sealed record PersonalPublisher(Guid Server, string Host, string Root, IReadOnlyList<string> Mirrors)
+{
+    internal DelegatedFiles.Snapshot? Remote { get; init; }
+}
 
 internal sealed class PersonalPublication
 {
@@ -91,9 +94,9 @@ internal sealed class PersonalPublication
                 continue;
             }
 
-            if (profile.Retiring)
+            if (profile.Retiring || profile.WithdrawnThrough.HasValue)
             {
-                var previous = checked(profile.Generation - 1);
+                var previous = profile.Retiring ? checked(profile.Generation - 1) : profile.WithdrawnThrough!.Value;
                 var withdrawal = new PersonalRevocation(profile.Id, previous);
                 revoked.Add(withdrawal);
             }
@@ -145,11 +148,17 @@ internal sealed class PersonalPublication
         CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (profile.ServerId != publisher.Server
-            || !profile.Allowed || profile.Retiring || !profile.Provisioned
+        if (!profile.Allowed || profile.Retiring || !profile.Provisioned
             || profile.PendingAction != AssignmentAction.Keep || profile.BindingId is null)
         {
             return null;
+        }
+
+        if (profile.ServerId != publisher.Server)
+        {
+            return publisher.Remote is { } files
+                ? await files.ReadAsync(profile, ct).ConfigureAwait(false)
+                : null;
         }
 
         var source = profile.Protocol switch

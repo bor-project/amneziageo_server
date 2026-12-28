@@ -5,6 +5,7 @@ using System.Text.Json;
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Api.Dns;
+using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Auth;
@@ -28,7 +29,8 @@ public sealed partial class PersonalAccessTests
 
     private static WebApplication PanelApplication(
         Bench bench,
-        CertificateVerdicts? verdicts = null)
+        CertificateVerdicts? verdicts = null,
+        Action<WebApplicationBuilder>? delegation = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
@@ -54,9 +56,14 @@ public sealed partial class PersonalAccessTests
             services.AddSingleton<SubscriptionCertificates>();
         }
 
+        delegation?.Invoke(builder);
         var app = builder.Build();
         app.UseBearer();
         app.MapPersonalPanel();
+        if (delegation is not null)
+        {
+            app.MapPersonalDelegation();
+        }
         return app;
 
         void Share<T>() where T : class

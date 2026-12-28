@@ -160,10 +160,11 @@ public sealed class ClientStore
     /// <summary>
     /// Проверяет доступ к hello по текущей привязке участника.
     /// </summary>
-    public Task<ClientHelloAccess> HelloAccessAsync(TunnelClient client, CancellationToken ct)
+    public async Task<ClientHelloAccess> HelloAccessAsync(TunnelClient client, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(client);
         var local = PersonalAwgBindings.Local(_db);
+        var delegated = PersonalAwgBindings.Delegated(_db);
         var target = client.ConfigId.ToString(CultureInfo.InvariantCulture);
         var permitted = from device in _db.PersonalDevices
                         join owner in _db.PersonalOwners on device.OwnerId equals owner.Id
@@ -174,12 +175,27 @@ public sealed class ClientStore
                          && member.IsEnabled && member.PublicKey == client.PublicKey
                      join binding in local on member.Id.ToString() equals binding.BindingId into bindings
                      from profile in bindings.DefaultIfEmpty()
-                     select profile == null ? ClientHelloAccess.Independent
-                         : profile.InterfaceId == target && profile.Allowed && profile.Provisioned && !profile.Retiring
-                             && profile.PendingAction == AssignmentAction.Keep && permitted.Contains(profile.DeviceId)
-                             ? ClientHelloAccess.Personal
-                             : ClientHelloAccess.Denied;
-        return access.SingleOrDefaultAsync(ct);
+                     join assignment in delegated on member.Id.ToString() equals assignment.BindingId into assignments
+                     from remote in assignments.DefaultIfEmpty()
+                     select new
+                     {
+                         Remote = remote,
+                         Local = profile == null ? ClientHelloAccess.Independent
+                             : profile.InterfaceId == target && profile.Allowed && profile.Provisioned && !profile.Retiring
+                                 && profile.PendingAction == AssignmentAction.Keep && permitted.Contains(profile.DeviceId)
+                                 ? ClientHelloAccess.Personal
+                                 : ClientHelloAccess.Denied,
+                     };
+        var current = await access.AsNoTracking().SingleOrDefaultAsync(ct).ConfigureAwait(false);
+        if (current?.Remote is not { } row)
+        {
+            return current?.Local ?? ClientHelloAccess.Denied;
+        }
+
+        var granted = current.Local == ClientHelloAccess.Independent && row.InterfaceId == target
+            && row.Allowed && row.Provisioned && !row.Retiring && row.PendingAction == AssignmentAction.Keep
+            && await DelegatedBindings.IsGrantedAsync(_db, row, ct).ConfigureAwait(false);
+        return granted ? ClientHelloAccess.Personal : ClientHelloAccess.Denied;
     }
 
     public async Task<IReadOnlyList<TunnelClient>> ListIndependentAsync(long? configId, CancellationToken ct)
@@ -228,7 +244,7 @@ public sealed class ClientStore
         var found = new Dictionary<long, TunnelClient>();
         foreach (var batch in ids.Distinct().Chunk(128))
         {
-            var rows = await _db.Clients.AsNoTracking().Where(client => batch.Contains(client.Id))
+            var rows = await PersonalAwgBindings.Independent(_db).AsNoTracking().Where(client => batch.Contains(client.Id))
                 .ToListAsync(ct).ConfigureAwait(false);
             foreach (var row in rows)
             {

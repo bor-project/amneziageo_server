@@ -16,6 +16,7 @@ import { EditorClose, useEditorExit } from "@/components/EditorExit"
 import { sectionTitle } from "@/components/peerDraft"
 import { usePeerEditor } from "@/components/usePeerEditor"
 import { FederationPolicyCard } from "@/components/FederationPolicyCard"
+import { FederationPersonalGrants } from "@/components/FederationPersonalGrants"
 import { FederationRecoveryCard } from "@/components/FederationRecoveryCard"
 import { FederationReplicationCard, ReplicaLinks } from "@/components/FederationReplicationCard"
 import { FederationXrayReplication } from "@/components/FederationXrayReplication"
@@ -64,8 +65,9 @@ export function FederationPeerPage() {
 function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: string, selected?: FederationRole }) {
   const t = useText()
   const language = useLanguage()
-  const canShare = holds(useAppSelector((state) => state.auth.user), scopes.manageClients)
-  const canRoute = holds(useAppSelector((state) => state.auth.user), scopes.manageRouting)
+  const user = useAppSelector((state) => state.auth.user)
+  const canShare = holds(user, scopes.manageClients)
+  const canRoute = holds(user, scopes.manageRouting)
   const navigate = useNavigate()
   const cache = useQueryClient()
   const installed = useFederationRoles().data ?? []
@@ -86,9 +88,12 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
         previous?.flatMap((item) => item.serverId === serverId && item.pairedAt === pairedAt ? updated ?? [] : item))
       if (updated !== null) {
         void cache.invalidateQueries({ queryKey: ["federation", "recovery", serverId] })
+        void cache.invalidateQueries({ queryKey: ["federation", "personal", serverId] })
       } else {
         cache.removeQueries({ queryKey: ["federation", "replication", serverId] })
         cache.removeQueries({ queryKey: ["federation", "recovery", serverId] })
+        cache.removeQueries({ queryKey: ["federation", "personal", serverId] })
+        void cache.invalidateQueries({ queryKey: ["personal"] })
         navigate(back, { replace: true })
       }
     },
@@ -100,6 +105,9 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
   })
   const mayExchange = state.allowed && peer.exchange?.enabled
   const services = peer.roles.filter((item) => !selected || item.role === selected)
+  const canManagePersonal = canShare && canRoute && holds(user, scopes.manageAccess)
+    && window.location.protocol === "https:" && installed.includes("amnezia")
+    && services.some((item) => item.role === "amnezia" && (item.direction === "send" || item.direction === "both"))
   const policy = peer.exchange?.enabled && state.canEnable ? peer.policy : undefined
 
   const editor = usePeerEditor(peer, services, installed, policy, canShare && !!mayExchange)
@@ -162,6 +170,7 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
       {policy && editor.edit && <FederationPolicyCard peer={peer} edit={editor.edit} services={services}
         canShare={canShare} locked={pending || editor.stale} setDraft={editor.setPolicy} />}
     </article>
+    {canManagePersonal && <FederationPersonalGrants peer={peer} locked={pending || editor.stale || editor.dirty} />}
     {canLinkXray && <PeerXrayOutbounds peer={serverId} canAdd={canRoute && !!mayExchange && !pending && !editor.dirty} />}
     {canShare && window.location.protocol === "https:" && mayExchange &&
       peer.policy?.roles.some((one) => (!selected || one.role === selected) && installed.includes(one.role) && one.own && one.allowRecovery && one.receiveReplicas) &&

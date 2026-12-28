@@ -1,4 +1,5 @@
 import type { AccessTemplate, Device, Directory, Endpoint, Owner, OwnerDraft, Profile, Selection, Target } from "@/api/personal"
+import type { PersonalGrants } from "@/api/personalGrants"
 
 export function targetKey({ serverId, protocol, interfaceId }: Target) {
   return `${serverId}:${protocol}:${interfaceId}`
@@ -80,6 +81,27 @@ export function choicesByServer(interfaces: Endpoint[], saved: Target[]) {
     else groups.set(entry.serverId, [entry])
   }
   return [...groups.values()]
+}
+
+export function grantPlan(saved: PersonalGrants, toggled: Set<string>) {
+  const local = saved.interfaces.filter((item) => item.local)
+  const choices = choicesByServer(local, saved.selected).flat()
+  const original = new Set(saved.selected.map(targetKey))
+  const rows = choices.map((item) => {
+    const key = targetKey(item)
+    const granted = original.has(key)
+    const allowed = granted || (saved.canGrant && item.available && item.local)
+    const checked = allowed && (granted !== toggled.has(key))
+    return { key, item, allowed, checked, granted }
+  })
+  const selected = rows.filter((row) => row.checked).map((row) => targetOf(row.item))
+
+  return {
+    rows,
+    added: rows.filter((row) => row.checked && !row.granted),
+    removed: rows.filter((row) => row.granted && !row.checked),
+    change: { pairedAt: saved.pairedAt, revision: saved.revision, selected },
+  }
 }
 
 export function pending(profile: Profile) {

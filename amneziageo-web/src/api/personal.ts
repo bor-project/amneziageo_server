@@ -134,6 +134,14 @@ export function useRetryProfiles() {
   return useWrite((id: string) => client.post(`${path}/${id}/retry`, null, { timeout: 120000 }))
 }
 
+export function useRefreshInterfaces() {
+  const cache = useQueryClient()
+  return useMutation({
+    mutationFn: () => client.post(path + "/refresh", null, { timeout: 120000 }),
+    onSuccess: () => cache.invalidateQueries({ queryKey: ["personal"] }),
+  })
+}
+
 export async function copyInvitation(id: string, signal: AbortSignal) {
   const { data } = await client.post<{ url: string }>(`${path}/${id}/invitation`, null, { signal })
   signal.throwIfAborted()

@@ -10,7 +10,10 @@ internal sealed record PersonalGrant(
     string? BindingId,
     string OwnerName,
     string DeviceName,
-    long? TemplateId);
+    long? TemplateId)
+{
+    public bool Delegated { get; init; }
+}
 
 internal interface IPersonalProvisioner
 {

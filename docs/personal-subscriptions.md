@@ -104,7 +104,9 @@ The JSON below illustrates the decoded payload. Placeholders stand for UUIDs, di
 - Certified additional subscription domains of this publisher can appear in the signed mirrors list.
   Refresh that list on each verified response. A peer in the federation, an arbitrary redirect target
   or a role in a legacy replica catalog grants no permission to receive installation secrets.
-  Assignments on other servers stay pending until the separate federation adapter supplies them.
+- [Linked servers](personal-federation.md) can provision profiles under explicit interface grants.
+  Their files use the same publisher paths and device checks. An unavailable provider leaves
+  only its affected items pending.
 - Personal AWG hello returns profile-specific settings with no group link or replica grants.
   Personal Xray links contain no legacy hello ticket. Standalone profiles and previously issued
   independent subscriptions retain their existing hello behavior.

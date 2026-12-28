@@ -13,4 +13,9 @@ internal interface IPersonalFileSource
         PersonalProfileEntity profile,
         string host,
         CancellationToken ct);
+
+    Task<PersonalFile?> ReadDelegatedAsync(
+        DelegatedProfileEntity profile,
+        string host,
+        CancellationToken ct);
 }

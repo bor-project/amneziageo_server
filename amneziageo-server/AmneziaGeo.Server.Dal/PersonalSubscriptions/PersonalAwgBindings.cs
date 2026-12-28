@@ -10,8 +10,14 @@ internal static class PersonalAwgBindings
         return db.PersonalProfiles.Where(p => p.Protocol == AccessProtocol.Awg && servers.Contains(p.ServerId));
     }
 
-    internal static IQueryable<string> Members(AppDbContext db) =>
-        Local(db).Where(p => p.BindingId != null).Select(p => p.BindingId!);
+    internal static IQueryable<DelegatedProfileEntity> Delegated(AppDbContext db) =>
+        db.Set<DelegatedProfileEntity>().Where(p => p.Protocol == AccessProtocol.Awg);
+
+    internal static IQueryable<string> Members(AppDbContext db)
+    {
+        var delegated = Delegated(db).Where(p => p.BindingId != null).Select(p => p.BindingId!);
+        return Local(db).Where(p => p.BindingId != null).Select(p => p.BindingId!).Concat(delegated);
+    }
 
     internal static IQueryable<ClientEntity> Independent(AppDbContext db)
     {

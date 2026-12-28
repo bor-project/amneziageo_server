@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using AmneziaGeo.Server.Api.Components;
+using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Api.Xray;
 using AmneziaGeo.Server.Core.Crypto;
@@ -19,6 +20,7 @@ internal sealed class PersonalPanelCatalog
     private readonly PanelStore _panel;
     private readonly XraySettingsRecords _settings;
     private readonly ILogger<PersonalPanelCatalog> _logger;
+    private readonly DelegationCatalog? _remote;
 
     /// <summary>
     /// ctor
@@ -29,7 +31,8 @@ internal sealed class PersonalPanelCatalog
         LocalComponents components,
         PanelStore panel,
         IDataProtectionProvider protection,
-        ILogger<PersonalPanelCatalog> logger)
+        ILogger<PersonalPanelCatalog> logger,
+        DelegationCatalog? remote = null)
     {
         _db = db;
         _servers = servers;
@@ -37,6 +40,7 @@ internal sealed class PersonalPanelCatalog
         _panel = panel;
         _settings = new XraySettingsRecords(protection);
         _logger = logger;
+        _remote = remote;
     }
 
     /// <summary>
@@ -52,21 +56,40 @@ internal sealed class PersonalPanelCatalog
             .Where(id => id != local && id != Guid.Empty).ToHashSetAsync(ct).ConfigureAwait(false);
         var active = new HashSet<Guid>();
         var signals = new AssignmentSignals(offline, active);
-        var interfaces = new List<PanelInterface>();
         if (!_components.Roles.Amnezia)
         {
             offline.Add(local);
-            return new PanelCatalog(local, interfaces, signals);
+            return new PanelCatalog(local, [], signals);
         }
 
+        var entries = await ReadLocalAsync(local, ct).ConfigureAwait(false);
+        if (_remote is not null)
+        {
+            var peers = await _servers.ListExchangeAsync(ct).ConfigureAwait(false);
+            foreach (var peer in peers)
+            {
+                _remote.Append(peer, entries, offline);
+            }
+        }
+
+        return new PanelCatalog(local, entries, signals);
+    }
+
+    internal async Task<List<PanelInterface>> ReadLocalAsync(Guid local, CancellationToken ct)
+    {
+        if (!_components.Roles.Amnezia)
+        {
+            return [];
+        }
+
+        var interfaces = new List<PanelInterface>();
         await ReadAwgAsync(local, interfaces, ct).ConfigureAwait(false);
         await ReadXrayAsync(local, interfaces, ct).ConfigureAwait(false);
         var settings = await _panel.ReadAsync(ct).ConfigureAwait(false);
         var server = settings.Domains.FirstOrDefault()
             ?? interfaces.FirstOrDefault(item => item.Available && item.Server.Length > 0)?.Server
             ?? local.ToString("N")[..8];
-        var entries = interfaces.Select(item => item with { Server = server }).ToArray();
-        return new PanelCatalog(local, entries, signals);
+        return interfaces.Select(item => item with { Server = server }).ToList();
     }
 
     private async Task ReadAwgAsync(

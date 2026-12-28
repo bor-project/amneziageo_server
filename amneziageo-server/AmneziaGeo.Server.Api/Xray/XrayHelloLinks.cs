@@ -59,8 +59,8 @@ internal static class XrayHelloLinks
         }
 
         var db = services.GetRequiredService<AppDbContext>();
-        var bindings = await db.XrayConfigurations.AsNoTracking()
-            .Where(row => ids.Contains(row.Id) && row.Ready && row.Client.PersonalDeviceId == null)
+        var bindings = await PersonalXrayBindings.IndependentConfigurations(db).AsNoTracking()
+            .Where(row => ids.Contains(row.Id) && row.Ready)
             .Select(row => new { row.Id, row.ClientId, row.InterfaceId, row.Client.SubscriptionId, row.Client.Credential })
             .ToDictionaryAsync(row => row.Id, ct).ConfigureAwait(false);
         var store = services.GetRequiredService<FederationStore>();

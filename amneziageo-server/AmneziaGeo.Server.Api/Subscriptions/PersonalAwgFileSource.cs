@@ -1,4 +1,5 @@
 using System.Globalization;
+using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Dal;
@@ -28,8 +29,22 @@ internal sealed class PersonalAwgFileSource : IPersonalFileSource
         _feed = feed;
     }
 
-    public async Task<PersonalFile?> ReadAsync(
+    public Task<PersonalFile?> ReadAsync(
         PersonalProfileEntity profile,
+        string host,
+        CancellationToken ct) => ReadBindingAsync(profile, host, ct);
+
+    public async Task<PersonalFile?> ReadDelegatedAsync(
+        DelegatedProfileEntity profile,
+        string host,
+        CancellationToken ct)
+    {
+        var granted = await DelegatedBindings.IsGrantedAsync(_db, profile, ct).ConfigureAwait(false);
+        return granted ? await ReadBindingAsync(profile, host, ct).ConfigureAwait(false) : null;
+    }
+
+    private async Task<PersonalFile?> ReadBindingAsync(
+        IProfileBinding profile,
         string host,
         CancellationToken ct)
     {
@@ -45,11 +60,8 @@ internal sealed class PersonalAwgFileSource : IPersonalFileSource
             return null;
         }
 
-        var available = await _db.PersonalProfiles.AnyAsync(p => p.Id == profile.Id && p.ServerId == local
-            && p.DeviceId == profile.DeviceId && p.Protocol == AccessProtocol.Awg && p.InterfaceId == profile.InterfaceId
-            && p.BindingId == profile.BindingId && p.Generation == profile.Generation
-            && p.Allowed && p.Provisioned && !p.Retiring && p.PendingAction == AssignmentAction.Keep, ct)
-            .ConfigureAwait(false);
+        var current = PersonalBindings.Available(_db, profile);
+        var available = await current.AnyAsync(ct).ConfigureAwait(false);
         if (!available)
         {
             return null;

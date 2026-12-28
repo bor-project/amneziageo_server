@@ -57,7 +57,7 @@ public sealed class PersonalOverrideEntity
     public int? Priority { get; set; }
 }
 
-public sealed class PersonalProfileEntity
+public sealed class PersonalProfileEntity : IProfileBinding
 {
     public Guid Id { get; set; }
     public Guid DeviceId { get; set; }
@@ -71,4 +71,6 @@ public sealed class PersonalProfileEntity
     public bool Provisioned { get; set; }
     public bool Retiring { get; set; }
     public string? BindingId { get; set; }
+    public Guid? RemoteGrantId { get; set; }
+    public long? WithdrawnThrough { get; set; }
 }
