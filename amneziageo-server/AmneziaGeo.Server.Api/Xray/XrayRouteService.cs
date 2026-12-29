@@ -129,12 +129,12 @@ internal sealed partial class XrayRouteService : IRouteWriteGuard
         }
     }
 
-    public async Task FollowAsync(CancellationToken ct)
+    public async Task<bool> FollowAsync(CancellationToken ct)
     {
         var stored = await _engine.ReadAsync(ct).ConfigureAwait(false);
         if (stored is not { RoutingEnabled: true })
         {
-            return;
+            return true;
         }
         await _writes.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -142,22 +142,27 @@ internal sealed partial class XrayRouteService : IRouteWriteGuard
             stored = await _engine.ReadAsync(ct).ConfigureAwait(false);
             if (stored is not { RoutingEnabled: true })
             {
-                return;
+                return true;
             }
             var candidate = await PrepareAsync(true, ct).ConfigureAwait(false);
             if (candidate.Preview.Inbounds.Count == 0)
             {
                 candidate = await PrepareAsync(false, ct).ConfigureAwait(false);
             }
-            if (candidate.Preview.CanApply && !JsonNode.DeepEquals(candidate.Template.Document, candidate.Change.Template))
+            if (!candidate.Preview.CanApply)
+            {
+                return false;
+            }
+            if (!JsonNode.DeepEquals(candidate.Template.Document, candidate.Change.Template))
             {
                 await WriteAsync(candidate, true, ct).ConfigureAwait(false);
             }
-            else if (candidate.Preview.CanApply)
+            else
             {
                 Publish(candidate);
                 _signal.FailedRevision = null;
             }
+            return true;
         }
         finally
         {

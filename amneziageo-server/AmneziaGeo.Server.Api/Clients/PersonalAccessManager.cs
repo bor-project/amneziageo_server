@@ -68,7 +68,20 @@ internal sealed class PersonalAccessManager : IDisposable
     {
         var change = new PersonalChange(ownerId, AccessChange.Reconcile);
         using var recovery = ct.Register(ResumePending);
-        return await ChangeAsync(change, ct).ConfigureAwait(false);
+        var result = await ChangeAsync(change, ct).ConfigureAwait(false);
+        if (_routes is not null && result.Outcome == AccessOutcome.Accepted)
+        {
+            var budget = TimeSpan.FromSeconds(5);
+            try
+            {
+                await _routes.PublicationAsync(ownerId).WaitAsync(budget, ct).ConfigureAwait(false);
+            }
+            catch (TimeoutException ex)
+            {
+                _logger.LogWarning(ex, "Xray routes for owner {OwnerId} are pending", ownerId);
+            }
+        }
+        return result;
 
         void ResumePending()
         {
@@ -224,10 +237,6 @@ internal sealed class PersonalAccessManager : IDisposable
             var local = services.GetRequiredService<PersonalLocalProfiles>();
             var provisioner = services.GetRequiredKeyedService<IPersonalProvisioner>(operation.Protocol);
             await local.ExecuteAsync(operation, provisioner, release, ct).ConfigureAwait(false);
-            if (operation.Protocol == AccessProtocol.Xray)
-            {
-                _routes?.Changed();
-            }
             _changes?.Published();
             return true;
         }

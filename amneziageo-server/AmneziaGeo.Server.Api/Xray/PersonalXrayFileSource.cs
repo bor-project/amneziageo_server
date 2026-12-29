@@ -16,6 +16,7 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
     private readonly FederationStore _servers;
     private readonly LocalComponents _components;
     private readonly IXrayCoreProcess _core;
+    private readonly XrayRouteSignal _routes;
     private readonly XraySettingsRecords _records;
     private readonly TimeProvider _clock;
     private readonly ILogger<PersonalXrayFileSource> _logger;
@@ -28,6 +29,7 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
         FederationStore servers,
         LocalComponents components,
         IXrayCoreProcess core,
+        XrayRouteSignal routes,
         IDataProtectionProvider protection,
         TimeProvider clock,
         ILogger<PersonalXrayFileSource> logger)
@@ -36,6 +38,7 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
         _servers = servers;
         _components = components;
         _core = core;
+        _routes = routes;
         _records = new XraySettingsRecords(protection);
         _clock = clock;
         _logger = logger;
@@ -47,7 +50,9 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
     public Task<PersonalFile?> ReadAsync(
         PersonalProfileEntity profile,
         string host,
-        CancellationToken ct) => PublishAsync(profile, ct);
+        CancellationToken ct) => _routes.Pending(profile.Id)
+            ? Task.FromResult<PersonalFile?>(null)
+            : PublishAsync(profile, ct);
 
     public async Task<PersonalFile?> ReadDelegatedAsync(
         DelegatedProfileEntity profile,

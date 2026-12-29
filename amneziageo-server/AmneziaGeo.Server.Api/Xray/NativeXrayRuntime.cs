@@ -470,12 +470,43 @@ internal sealed partial class NativeXrayRuntime : BackgroundService, IXrayActivi
         {
             await update.Updater.ReplaceRulesAsync(update.Next, ct).ConfigureAwait(false);
         }
-        else
+        else if (!await TryRemoveUserAsync(body, ct).ConfigureAwait(false))
         {
             _usage = NativeXrayUsage.Empty;
             await _core.RestartAsync(body, ct).ConfigureAwait(false);
         }
         _applied = body;
+    }
+
+    private async Task<bool> TryRemoveUserAsync(string? body, CancellationToken ct)
+    {
+        if (_core is not IXrayUserRemover remover || !_core.Running || _applied is null || body is null)
+        {
+            return false;
+        }
+        var removal = NativeXrayRemoval.Prepare(_applied, body);
+        if (removal is null)
+        {
+            return false;
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            var version = await _core.VersionAsync(timeout.Token).ConfigureAwait(false);
+            if (version != "26.12.22")
+            {
+                return false;
+            }
+            await remover.RemoveUserAsync(removal.Tag, removal.Email, timeout.Token).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (Recoverable(ex))
+        {
+            _logger.LogWarning(ex, "Reloading Xray after an unconfirmed user removal");
+            return false;
+        }
     }
 
     private async Task RestoreAsync(string? before, NativeXrayRuleUpdate? update)

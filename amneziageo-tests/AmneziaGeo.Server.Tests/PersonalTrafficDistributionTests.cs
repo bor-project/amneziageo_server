@@ -2,6 +2,7 @@ using System.Text.Json;
 using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Api.Traffic;
 using AmneziaGeo.Server.Awg.Client;
+using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Dal;
 
 namespace AmneziaGeo.Server.Tests;
@@ -31,8 +32,8 @@ public sealed class PersonalTrafficDistributionTests
         const long unit = 1L << 30;
         var owner = new PersonalOwnerEntity { Id = Guid.NewGuid(), Name = "Quota" };
         var first = TrafficHistory.Day(Now);
-        var a = Entry(6);
-        var b = Entry(4);
+        var a = Entry(owner.Id, first, 6);
+        var b = Entry(owner.Id, first, 4);
         var members = new[] { a.Target, b.Target };
         var grants = new Dictionary<Guid, TrafficGrantEntity>
         {
@@ -74,41 +75,126 @@ public sealed class PersonalTrafficDistributionTests
 
         var retiring = new PersonalProfileEntity
         {
-            InterfaceId = "1", RemoteGrantId = Guid.NewGuid(), Retiring = true, Provisioned = true
+            InterfaceId = "1",
+            BindingId = b.Target.Account.Id.ToString("D"),
+            RemoteGrantId = Guid.NewGuid(),
+            PendingAction = AssignmentAction.Revoke,
+            Retiring = true,
+            Provisioned = true
         };
         members[1] = b.Target with { Current = false, Profile = retiring };
         TrafficDistribution.Allocate(history, grants);
         var active = Slice(a.Grant);
         Assert.Equal(8 * unit, active.Ceiling);
         Assert.Equal(50000000, active.Normal.Upload);
+        retiring.Allowed = true;
+        retiring.PendingAction = AssignmentAction.Create;
         retiring.Provisioned = false;
+        TrafficDistribution.Allocate(history, grants);
+        var held = Slice(a.Grant);
+        Assert.Equal(8 * unit, held.Ceiling);
+        Assert.Equal(50000000, held.Normal.Upload);
+        Assert.Equal(before, a.Grant.Command);
+
+        retiring.Retiring = false;
+        retiring.RemoteGrantId = null;
+        retiring.BindingId = null;
         TrafficDistribution.Allocate(history, grants);
         var finished = Slice(a.Grant);
         Assert.Equal(9 * unit, finished.Ceiling);
         Assert.Equal(100000000, finished.Normal.Upload);
+    }
 
-        (TrafficTarget Target, TrafficGrantEntity Grant) Entry(int gib)
+    [Fact]
+    public void FullReturnAfterSixAndTwoGiBRequiresConfirmedRemoval()
+    {
+        const long unit = 1L << 30;
+        const long budget = 10 * unit;
+        const long spent = 8 * unit;
+        const long free = 2 * unit;
+        const long initial = 6 * unit;
+        const long final = initial + free;
+        var owner = new PersonalOwnerEntity { Id = Guid.NewGuid(), Name = "Quota" };
+        var first = TrafficHistory.Day(Now);
+        var a = Entry(owner.Id, first, 6);
+        var b = Entry(owner.Id, first, 4);
+        var remote = new PersonalProfileEntity
         {
-            var id = Guid.NewGuid();
-            var account = new ProfileTrafficEntity { Id = id, OwnerId = owner.Id, ServerId = Guid.NewGuid() };
-            var target = new TrafficTarget(account, true, null);
-            var rate = new ProfileRate(false, 50000000, 0);
-            var blocked = new ProfileRate(true, 0, 0);
-            var slice = new TrafficSlice("owner", first, first, gib * unit, rate, blocked);
-            var plan = new TrafficCommand(1, [slice]);
-            var saved = plan.Encode();
-            var grant = new TrafficGrantEntity
-            {
-                ProfileId = id, OwnerId = owner.Id, Sequence = 1, Acknowledged = 1, Command = saved, Confirmed = saved
-            };
-            return (target, grant);
-        }
+            InterfaceId = "1",
+            BindingId = b.Target.Account.Id.ToString("D"),
+            RemoteGrantId = Guid.NewGuid(),
+            PendingAction = AssignmentAction.Revoke,
+            Retiring = true,
+            Provisioned = true
+        };
+        var retiring = b.Target with { Current = false, Profile = remote };
+        var members = new[] { a.Target, retiring };
+        var grants = new Dictionary<Guid, TrafficGrantEntity>
+        {
+            [a.Target.Account.Id] = a.Grant,
+            [b.Target.Account.Id] = b.Grant
+        };
+        var readings = new[]
+        {
+            new ProfileDayEntity { ProfileId = a.Target.Account.Id, Day = first, Upload = initial },
+            new ProfileDayEntity { ProfileId = b.Target.Account.Id, Day = first, Download = 2 * unit }
+        };
+        var days = readings.ToLookup(d => d.ProfileId);
+        var key = new TrafficSubject("owner", owner.Id);
+        var limits = new TrafficLimits(true, 100_000_000, 0, budget, "day", QuotaAction: "block");
+        var settings = JsonSerializer.Serialize(limits);
+        var rule = new PersonalLimitEntity { Settings = settings };
+        var rules = new Dictionary<TrafficSubject, PersonalLimitEntity> { [key] = rule };
+        var history = new TrafficHistory(owner, [], members, days, rules, Now);
+        var window = history.Window(key, members);
+        Assert.Equal(spent, window.Used);
+        Assert.Equal(free, window.Remaining);
+        TrafficDistribution.Allocate(history, grants);
+        var waiting = Slice(a.Grant);
+        Assert.Equal(initial, waiting.Ceiling);
+        TrafficDistribution.Allocate(history, grants);
+        var retry = Slice(a.Grant);
+        Assert.Equal(initial, retry.Ceiling);
 
-        static TrafficSlice Slice(TrafficGrantEntity grant)
+        remote.Retiring = false;
+        remote.RemoteGrantId = null;
+        remote.BindingId = null;
+        remote.Provisioned = false;
+        TrafficDistribution.Allocate(history, grants);
+        var released = Slice(a.Grant);
+        Assert.Equal(final, released.Ceiling);
+        var command = a.Grant.Command;
+        a.Grant.Confirmed = command;
+        a.Grant.Acknowledged = a.Grant.Sequence;
+        TrafficDistribution.Allocate(history, grants);
+        Assert.Equal(command, a.Grant.Command);
+    }
+
+    private static (TrafficTarget Target, TrafficGrantEntity Grant) Entry(
+        Guid ownerId,
+        int first,
+        int gib)
+    {
+        const long unit = 1L << 30;
+        var id = Guid.NewGuid();
+        var account = new ProfileTrafficEntity { Id = id, OwnerId = ownerId, ServerId = Guid.NewGuid() };
+        var target = new TrafficTarget(account, true, null);
+        var rate = new ProfileRate(false, 50000000, 0);
+        var blocked = new ProfileRate(true, 0, 0);
+        var slice = new TrafficSlice("owner", first, first, gib * unit, rate, blocked);
+        var plan = new TrafficCommand(1, [slice]);
+        var saved = plan.Encode();
+        var grant = new TrafficGrantEntity
         {
-            var command = TrafficCommand.Read(grant.Command);
-            return Assert.Single(command.Slices);
-        }
+            ProfileId = id, OwnerId = ownerId, Sequence = 1, Acknowledged = 1, Command = saved, Confirmed = saved
+        };
+        return (target, grant);
+    }
+
+    private static TrafficSlice Slice(TrafficGrantEntity grant)
+    {
+        var command = TrafficCommand.Read(grant.Command);
+        return Assert.Single(command.Slices);
     }
 
     [Fact]

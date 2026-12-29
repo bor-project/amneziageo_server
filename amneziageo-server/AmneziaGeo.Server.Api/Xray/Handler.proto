@@ -1,0 +1,29 @@
+syntax = "proto3";
+package xray.app.proxyman.command;
+option csharp_namespace = "AmneziaGeo.Server.Api.Xray.Rpc";
+
+service HandlerService {
+  rpc AlterInbound(AlterInboundRequest) returns (AlterInboundResponse);
+  rpc GetInboundUsers(GetInboundUserRequest) returns (GetInboundUserResponse);
+}
+message AlterInboundRequest {
+  string tag = 1;
+  message Operation {
+    string type = 1;
+    bytes value = 2;
+  }
+  Operation operation = 2;
+}
+message AlterInboundResponse {}
+message RemoveUserOperation {
+  string email = 1;
+}
+message GetInboundUserRequest {
+  string tag = 1;
+}
+message GetInboundUserResponse {
+  message Member {
+    string email = 2;
+  }
+  repeated Member users = 1;
+}

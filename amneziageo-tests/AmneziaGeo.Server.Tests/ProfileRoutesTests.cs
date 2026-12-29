@@ -3,9 +3,11 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using AmneziaGeo.Server.Api.Clients;
+using AmneziaGeo.Server.Api.Dns;
 using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Subscriptions;
+using AmneziaGeo.Server.Api.Xray;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.Panel;
@@ -15,12 +17,127 @@ using AmneziaGeo.Server.Routing.Dns;
 using AmneziaGeo.Server.Subscriptions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace AmneziaGeo.Server.Tests;
 
 public sealed partial class PersonalAccessTests
 {
+    [Fact]
+    public async Task FailedOrOverlappingRoutePassCannotReleaseANewerProfile()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench(configure: FeedServices);
+        var template = new ClientTemplate
+        {
+            Name = TemplateDefaults.Name,
+            StandIns = true,
+            Entries = ["domain:example.test"]
+        };
+        var saved = await bench.Templates.ChangeDefaultAsync(template, null, ct).ConfigureAwait(false);
+        Assert.True(saved.IsOk, saved.Message);
+        var book = bench.Services.GetRequiredService<StandInBook>();
+        await book.RefreshAsync(bench.Services, ct).ConfigureAwait(false);
+        var signal = bench.Services.GetRequiredService<XrayRouteSignal>();
+        var owner = Guid.NewGuid();
+        var profile = Guid.NewGuid();
+        await signal.ConfirmProfileAsync(profile, owner, null, DuringCommitAsync).ConfigureAwait(false);
+        await signal.ApplyAsync(_ => Task.FromResult(false), ct).ConfigureAwait(false);
+        var pending = signal.Pending(profile);
+        Assert.True(pending);
+        await signal.ApplyAsync(ConfirmAgain, ct).ConfigureAwait(false);
+        var blocked = signal.Pending(profile);
+        Assert.True(blocked);
+        var completion = signal.PublicationAsync(owner);
+        Assert.False(completion.IsCompleted);
+        await signal.ApplyAsync(_ => Task.FromResult(true), ct).ConfigureAwait(false);
+        Assert.True(completion.IsCompletedSuccessfully);
+        var remaining = signal.Pending(profile);
+        Assert.False(remaining);
+        var failure = new DbUpdateConcurrencyException();
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(
+            () => signal.ConfirmProfileAsync(profile, owner, null, () => Task.FromException(failure))).ConfigureAwait(false);
+        var afterRollback = signal.Pending(profile);
+        Assert.False(afterRollback);
+
+        async Task DuringCommitAsync()
+        {
+            await signal.ApplyAsync(_ => Task.FromResult(true), ct).ConfigureAwait(false);
+            var held = signal.Pending(profile);
+            Assert.True(held);
+        }
+
+        async Task<bool> ConfirmAgain(CancellationToken token)
+        {
+            await signal.ConfirmProfileAsync(profile, owner, null, () => Task.CompletedTask).ConfigureAwait(false);
+            return true;
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FirstMixedIndexWaitsForXrayRoutesBeforePublication(bool enabled)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench(configure: RouteServices);
+        var owner = await CreateAsync(bench, 1, ct).ConfigureAwait(false);
+        var template = new ClientTemplate
+        {
+            Name = TemplateDefaults.Name,
+            StandIns = true,
+            Entries = ["domain:example.test"],
+            AllowedIps = ["192.0.2.0/24"]
+        };
+        var saved = await bench.Templates.ChangeDefaultAsync(template, null, ct).ConfigureAwait(false);
+        Assert.True(saved.IsOk, saved.Message);
+        await ConfigureAsync(bench, ct).ConfigureAwait(false);
+        var book = bench.Services.GetRequiredService<StandInBook>();
+        await book.RefreshAsync(bench.Services, ct).ConfigureAwait(false);
+        Assert.True(book.Holds);
+        var routes = bench.Services.GetRequiredService<XrayRouteService>();
+        var preview = await routes.PreviewAsync(enabled, ct).ConfigureAwait(false);
+        var apply = new XrayRouteApply(preview.Revision, enabled);
+        await routes.ApplyAsync(apply, ct).ConfigureAwait(false);
+
+        var reader = await PreparedReaderAsync(bench, owner, "tablet", ct).ConfigureAwait(false);
+        var signal = bench.Services.GetRequiredService<XrayRouteSignal>();
+        var enrolling = reader.IndexAsync(ct, true);
+        var limit = TimeSpan.FromSeconds(10);
+        var queued = signal.Changes.ReadAsync(ct).AsTask();
+        await queued.WaitAsync(limit, ct).ConfigureAwait(false);
+        Assert.False(enrolling.IsCompleted);
+        var during = await reader.IndexAsync(ct).ConfigureAwait(false);
+        var waiting = Assert.Single(during.Manifest.Items, item => item.Protocol == "xray");
+        Assert.Equal("pending", waiting.State);
+        Assert.Null(waiting.Url);
+        var neighbor = Assert.Single(during.Manifest.Items, item => item.Protocol == "awg");
+        Assert.Equal("ready", neighbor.State);
+
+        await signal.ApplyAsync(routes.FollowAsync, ct).ConfigureAwait(false);
+        var first = await enrolling.ConfigureAwait(false);
+        var ready = Assert.Single(first.Manifest.Items, item => item.Protocol == "xray");
+        Assert.Equal("ready", ready.State);
+        Assert.Equal(enabled, ready.Routes!.FakeDns);
+        var file = await reader.SendAsync(ct, ready.Url).ConfigureAwait(false);
+        Assert.Equal(200, file.Status);
+        var ack = await reader.ConfirmAsync(first, ct).ConfigureAwait(false);
+        Assert.Equal(204, ack.Status);
+        var repeated = await reader.IndexAsync(ct).ConfigureAwait(false);
+        Assert.Equal(first.Tag, repeated.Tag);
+
+        static void RouteServices(IServiceCollection services)
+        {
+            FeedServices(services);
+            services.AddSingleton<IConfiguration, ConfigurationManager>();
+            services.AddSingleton<XrayDnsAdapter>();
+            services.AddSingleton<XrayStandIns>();
+            services.AddSingleton<IXrayRouting, NativeXrayRouting>();
+            services.AddScoped<XrayRouteService>();
+        }
+    }
+
     [Fact]
     public async Task ProfileRoutesRemainBoundToTheDeviceAndTrackTemplateChanges()
     {

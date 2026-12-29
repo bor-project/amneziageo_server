@@ -22,7 +22,7 @@ internal interface IXrayCoreProcess : IAsyncDisposable
     Task<NativeXrayUsage> UsageAsync(bool withAddresses, CancellationToken ct);
 }
 
-internal sealed class NativeXrayCore : IXrayCoreProcess, IXrayRuleUpdater
+internal sealed class NativeXrayCore : IXrayCoreProcess, IXrayRuleUpdater, IXrayUserRemover
 {
     private readonly string _binary;
     private readonly ILogger<NativeXrayCore> _logger;
@@ -165,6 +165,32 @@ internal sealed class NativeXrayCore : IXrayCoreProcess, IXrayRuleUpdater
         finally
         {
             await TerminateAsync(tool).ConfigureAwait(false);
+        }
+    }
+
+    public async Task RemoveUserAsync(
+        string inboundTag,
+        string email,
+        CancellationToken ct)
+    {
+        var channel = _channel ?? throw new XrayFailure("xray-routing-core");
+        var handlers = new HandlerService.HandlerServiceClient(channel);
+        var remove = new RemoveUserOperation { Email = email };
+        var operation = new AlterInboundRequest.Types.Operation
+        {
+            Type = "xray.app.proxyman.command.RemoveUserOperation",
+            Value = remove.ToByteString()
+        };
+        var change = new AlterInboundRequest { Tag = inboundTag, Operation = operation };
+        var options = new CallOptions(cancellationToken: ct);
+        using var request = handlers.AlterInboundAsync(change, options);
+        await request.ResponseAsync.ConfigureAwait(false);
+        var query = new GetInboundUserRequest { Tag = inboundTag };
+        using var read = handlers.GetInboundUsersAsync(query, options);
+        var result = await read.ResponseAsync.ConfigureAwait(false);
+        if (result.Users.Any(user => string.Equals(user.Email, email, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new XrayFailure("xray-client-request");
         }
     }
 

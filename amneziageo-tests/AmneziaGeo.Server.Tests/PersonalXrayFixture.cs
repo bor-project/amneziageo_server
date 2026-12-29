@@ -74,14 +74,22 @@ internal static class PersonalXrayFixture
         public int Port => 26711;
         public Task<string> VersionAsync(CancellationToken ct) => Task.FromResult("fixture");
         public Task ValidateAsync(string config, CancellationToken ct) => Task.CompletedTask;
-        public Task<XrayRouteResult> TestAsync(XrayRouteQuestion question, CancellationToken ct) =>
-            throw new NotSupportedException();
+        private string? _document;
+
+        public Task<XrayRouteResult> TestAsync(XrayRouteQuestion question, CancellationToken ct)
+        {
+            var domain = "full:" + question.Host;
+            var matched = _document?.Contains(domain, StringComparison.Ordinal) == true;
+            var result = new XrayRouteResult(matched, XrayRouteBuilder.Probe, []);
+            return Task.FromResult(result);
+        }
 
         public Task<NativeXrayUsage> UsageAsync(bool withAddresses, CancellationToken ct) =>
             Task.FromResult(NativeXrayUsage.Empty);
 
         public Task RestartAsync(string? config, CancellationToken ct)
         {
+            _document = config;
             Running = config is not null;
             return Task.CompletedTask;
         }

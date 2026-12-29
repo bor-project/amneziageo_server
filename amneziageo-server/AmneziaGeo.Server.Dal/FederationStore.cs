@@ -15,6 +15,11 @@ public enum FederationAcceptResult
     PeerExists,
 }
 
+public interface IFederationAccessChanges
+{
+    Task ReconcileAsync(Guid peerId);
+}
+
 public sealed partial class FederationStore
 {
     private const int IdentityRowId = 1;
@@ -22,15 +27,20 @@ public sealed partial class FederationStore
     private const int TokenBytes = 32;
 
     private readonly AppDbContext _db;
+    private readonly IFederationAccessChanges? _access;
 
     private readonly TimeProvider _time;
 
     /// <summary>
     /// ctor
     /// </summary>
-    public FederationStore(AppDbContext db, TimeProvider? time = null)
+    public FederationStore(
+        AppDbContext db,
+        TimeProvider? time = null,
+        IFederationAccessChanges? access = null)
     {
         _db = db;
+        _access = access;
         _time = time ?? TimeProvider.System;
     }
 
@@ -154,8 +164,12 @@ public sealed partial class FederationStore
         return [.. peers.Select(View)];
     }
 
-    public Task<bool> RevokePeerAsync(Guid peerId, CancellationToken ct, DateTimeOffset? pairedAt = null) =>
-        _db.AloneAsync(
+    public async Task<bool> RevokePeerAsync(
+        Guid peerId,
+        CancellationToken ct,
+        DateTimeOffset? pairedAt = null)
+    {
+        var saved = await _db.AloneAsync(
             async () =>
             {
                 var peer = await FindPeerRowAsync(peerId, ct).ConfigureAwait(false);
@@ -177,7 +191,14 @@ public sealed partial class FederationStore
                     .ExecuteDeleteAsync(ct).ConfigureAwait(false);
                 return count != 0;
             },
-            ct);
+            ct).ConfigureAwait(false);
+        if (saved && _access is not null)
+        {
+            await _access.ReconcileAsync(peerId).ConfigureAwait(false);
+        }
+
+        return saved;
+    }
 
     private Task<Guid> ReadIdentityAsync(CancellationToken ct) =>
         _db.Set<FederationIdentityEntity>().Where(identity => identity.Id == IdentityRowId)

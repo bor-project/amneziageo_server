@@ -1,6 +1,7 @@
 using AmneziaGeo.Server.Awg.Device;
 using AmneziaGeo.Server.Api.Balancers;
 using AmneziaGeo.Server.Api.Rules;
+using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Balance;
 using AmneziaGeo.Server.Routing.Carrier;
 using AmneziaGeo.Server.Routing.Host;
@@ -51,6 +52,7 @@ public static class OutboundServices
         services.AddSingleton<ProbeRunner>();
         services.AddSingleton<ConnectionLoad>();
         services.AddSingleton<OutboundHost>();
+        services.TryAddSingleton<IFederationAccessChanges, LinkedOutboundAccess>();
         services.AddSingleton<RoutePlans>();
         services.AddSingleton<BalanceLive>();
         services.AddScoped<RouteApplier>();

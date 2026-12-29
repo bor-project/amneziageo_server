@@ -5,8 +5,14 @@ namespace AmneziaGeo.Server.Dal;
 
 public sealed partial class FederationStore
 {
-    public Task<bool> SetPeerPolicyAsync(Guid peerId, string linkId, FederationPeerPolicy requested, CancellationToken ct) =>
-        _db.AloneAsync(
+    public async Task<bool> SetPeerPolicyAsync(
+        Guid peerId,
+        string linkId,
+        FederationPeerPolicy requested,
+        CancellationToken ct)
+    {
+        var accessChanged = false;
+        var saved = await _db.AloneAsync(
             async () =>
             {
                 var link = _db.Set<FederationPeerEntity>().Where(row => row.Id == peerId && row.LinkId == linkId
@@ -29,6 +35,9 @@ public sealed partial class FederationStore
                 var changedRoles = policy.Roles.Where(role => !original.Roles.Any(item => item.Role == role.Role
                     && item.ReceiveCatalog == role.ReceiveCatalog && (role.ReceiveCatalog || item.SendCatalog == role.SendCatalog)))
                     .Select(role => role.Role).ToHashSet(StringComparer.Ordinal);
+                var receivedBefore = original.Roles.Any(role => role.Role == "amnezia" && role.ReceiveCatalog);
+                var receiving = policy.Roles.Any(role => role.Role == "amnezia" && role.ReceiveCatalog);
+                accessChanged = reset || receivedBefore != receiving;
                 var received = disabled ? null : peer.ReceivedJson;
                 var services = disabled ? null : peer.ServicesJson;
                 if (!disabled && changedRoles.Count > 0)
@@ -65,7 +74,14 @@ public sealed partial class FederationStore
                 await RetireGrantsAsync(peerId, linkId, original, policy, ct).ConfigureAwait(false);
                 return true;
             },
-            ct);
+            ct).ConfigureAwait(false);
+        if (saved && accessChanged && _access is not null)
+        {
+            await _access.ReconcileAsync(peerId).ConfigureAwait(false);
+        }
+
+        return saved;
+    }
 
     private static string? KeepIncoming(string? received, FederationPeerPolicy policy)
     {
