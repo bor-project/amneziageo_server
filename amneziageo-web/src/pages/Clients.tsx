@@ -10,6 +10,7 @@ import { findingsAbout, useDnsConflicts } from "@/api/dns"
 import { useFailure } from "@/api/failure"
 import { scopes } from "@/api/scopes"
 import { useTemplates } from "@/api/templates"
+import { AdoptionDialog } from "@/components/AdoptionDialog"
 import { Handshake, Speed, Traffic } from "@/components/ClientStats"
 import { trafficView } from "@/components/clientTraffic"
 import { DnsMark } from "@/components/DnsMark"
@@ -56,6 +57,7 @@ export function Clients() {
   )
   const names = new Map((templates.data ?? []).map((one): [number, string] => [one.id, one.name]))
   const view = `${picked}|${kind}|${find}|${online ? 1 : 0}`
+  const [assign, setAssign] = useState<number[] | null>(null)
   const [choice, setChoice] = useState({ view, keys: nothing })
   const [note, setNote] = useState({ view, told: quiet })
   const [trafficTotals, setTrafficTotals] = useState<ReadonlySet<number>>(new Set())
@@ -87,6 +89,7 @@ export function Clients() {
     return [
       { label: t("tab.info"), onPick: () => navigate(`/clients/${one.id}/info`) },
       ...(may ? [
+        { label: t("adoption.action"), onPick: () => setAssign([one.id]) },
         { label: t("action.export"), onPick: () => navigate(`/clients/${one.id}/export`) },
         { label: t("action.settings"), onPick: () => navigate(`/clients/${one.id}/settings`) },
       ] : []),
@@ -115,6 +118,8 @@ export function Clients() {
 
   return (
     <div className={`mt-4 ${card}`}>
+      {may && assign && <AdoptionDialog initial={assign.map((id) => ({ protocol: "awg", id: String(id) }))}
+        close={() => setAssign(null)} />}
       {clients.isPending && failed === null && (
         <div className="px-4 py-6 text-sm text-muted">{t("clients.loading")}</div>
       )}
@@ -161,6 +166,8 @@ export function Clients() {
                       >
                         {t("clients.turnOffChosen")}
                       </button>
+                      <button type="button" className={tool} disabled={turnMany.isPending || !ids.length}
+                        onClick={() => setAssign(ids)}>{t("adoption.action")}</button>
                       <button
                         type="button"
                         onClick={() => navigate(`/clients/delete?ids=${ids.join(",")}`)}

@@ -60,10 +60,17 @@ internal sealed class PersonalAccessManager : IDisposable
         return ChangeAsync(change, ct);
     }
 
-    internal Task<PersonalAccessResult> ReconcileAsync(Guid ownerId, CancellationToken ct)
+    internal async Task<PersonalAccessResult> ReconcileAsync(Guid ownerId, CancellationToken ct)
     {
         var change = new PersonalChange(ownerId, AccessChange.Reconcile);
-        return ChangeAsync(change, ct);
+        using var recovery = ct.Register(ResumePending);
+        return await ChangeAsync(change, ct).ConfigureAwait(false);
+
+        void ResumePending()
+        {
+            _retry.Writer.TryWrite(true);
+            _delegation?.Wake();
+        }
     }
 
     internal ValueTask<bool> WaitAsync(CancellationToken ct) => _retry.Reader.ReadAsync(ct);

@@ -12,6 +12,7 @@ internal sealed class PersonalSubscriptionLinks
     private readonly SubscriptionState _state;
     private readonly LocalComponents _components;
     private readonly PersonalOwnerRegistry _owners;
+    private readonly PersonalDeviceRegistry _devices;
     private readonly FederationStore _servers;
     private readonly PanelSettings _running;
     private readonly SubscriptionCertificates? _certificates;
@@ -23,6 +24,7 @@ internal sealed class PersonalSubscriptionLinks
         SubscriptionState state,
         LocalComponents components,
         PersonalOwnerRegistry owners,
+        PersonalDeviceRegistry devices,
         FederationStore servers,
         PanelSettings running,
         SubscriptionCertificates? certificates = null)
@@ -30,6 +32,7 @@ internal sealed class PersonalSubscriptionLinks
         _state = state;
         _components = components;
         _owners = owners;
+        _devices = devices;
         _servers = servers;
         _running = running;
         _certificates = certificates;
@@ -43,6 +46,7 @@ internal sealed class PersonalSubscriptionLinks
     /// </summary>
     internal async Task<string?> InvitationAsync(
         Guid ownerId,
+        Guid deviceId,
         string host,
         CancellationToken ct)
     {
@@ -68,7 +72,7 @@ internal sealed class PersonalSubscriptionLinks
 
         var identity = await _servers.GetSigningIdentityAsync(ct).ConfigureAwait(false);
         var key = FederationSignatures.PublicKey(identity);
-        var token = await _owners.ReadTokenAsync(owner.Id, owner.SubscriptionId, ct).ConfigureAwait(false);
+        var token = await _devices.ReadTokenAsync(owner.Id, deviceId, ct).ConfigureAwait(false);
         return token is not null && Current(settings)
             ? $"{address}#ag2.{identity.ServerId:D}.{key}.{token}"
             : null;

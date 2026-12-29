@@ -13,75 +13,6 @@ namespace AmneziaGeo.Server.Tests;
 public sealed partial class PersonalAccessTests
 {
     [Fact]
-    public async Task RepeatedEnrollmentUsesOneDeviceAndConcurrentApprovalsRespectLimit()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        using var bench = new Bench(configure: Services);
-        var owner = await CreateAsync(bench, 1, ct).ConfigureAwait(false);
-        var key = NewKey();
-        var other = NewKey();
-        var token = owner.Token;
-        var bad = NewKey();
-        var unknown = await RequestAsync(bench, bad, "phone", key, ct).ConfigureAwait(false);
-        Assert.Equal(AdmissionStatus.Denied, unknown.Status);
-        var malformed = await RequestAsync(bench, token, "phone,tablet", key, ct).ConfigureAwait(false);
-        Assert.Equal(AdmissionStatus.Denied, malformed.Status);
-        var invalid = await RequestAsync(bench, token, "phone", token, ct).ConfigureAwait(false);
-        Assert.Equal(AdmissionStatus.Denied, invalid.Status);
-        var requests = Enumerable.Range(0, 5).Select(_ => Task.Run(
-            () => RequestAsync(bench, token, " phone ", key, ct), ct)).ToArray();
-        var replies = await Task.WhenAll(requests).ConfigureAwait(false);
-        var unique = replies.Distinct();
-        var phone = Assert.Single(unique);
-        Assert.Equal(AdmissionStatus.Pending, phone.Status);
-        Assert.Equal(owner.Id, phone.OwnerId);
-        var count = await bench.Db.PersonalDevices.CountAsync(ct).ConfigureAwait(false);
-        Assert.Equal(1, count);
-        var spoofed = await RequestAsync(bench, token, "phone", other, ct).ConfigureAwait(false);
-        Assert.Equal(AdmissionStatus.Denied, spoofed.Status);
-        Assert.Null(spoofed.DeviceId);
-        var changed = await RequestAsync(bench, token, "laptop", key, ct).ConfigureAwait(false);
-        Assert.Equal(AdmissionStatus.Denied, changed.Status);
-        var laptop = await RequestAsync(bench, token, "laptop", other, ct).ConfigureAwait(false);
-        Assert.Equal(AdmissionStatus.Pending, laptop.Status);
-        var any = await bench.Db.PersonalProfiles.AnyAsync(ct).ConfigureAwait(false);
-        Assert.False(any);
-
-        var manager = bench.Services.GetRequiredService<PersonalAccessManager>();
-        var first = phone.DeviceId!.Value;
-        var second = laptop.DeviceId!.Value;
-        var stranger = await CreateAsync(bench, 0, ct).ConfigureAwait(false);
-        var rejected = await manager.SetDeviceAsync(stranger.Id, first, true, ct).ConfigureAwait(false);
-        Assert.Equal(AccessOutcome.NotFound, rejected.Outcome);
-        var shared = await RequestAsync(bench, stranger.Token, "phone", key, ct).ConfigureAwait(false);
-        Assert.Equal(AdmissionStatus.Pending, shared.Status);
-        Assert.NotEqual(first, shared.DeviceId);
-
-        var approveFirst = Task.Run(() => manager.SetDeviceAsync(owner.Id, first, true, ct), ct);
-        var approveSecond = Task.Run(() => manager.SetDeviceAsync(owner.Id, second, true, ct), ct);
-        var results = await Task.WhenAll(approveFirst, approveSecond).ConfigureAwait(false);
-        Assert.Single(results, item => item.Outcome == AccessOutcome.Accepted);
-        Assert.Single(results, item => item.Outcome == AccessOutcome.LimitReached);
-        var devices = await bench.Db.PersonalDevices.AsNoTracking().ToArrayAsync(ct).ConfigureAwait(false);
-        var approved = Assert.Single(devices, item => item.Allowed);
-        Assert.Equal(64, approved.HardwareHash.Length);
-        Assert.Equal(64, approved.InstallationHash!.Length);
-        Assert.NotEqual(key, approved.InstallationHash);
-        Assert.NotEqual(other, approved.InstallationHash);
-        Assert.NotNull(approved.LastSeenUtc);
-        var repeated = await manager.SetDeviceAsync(owner.Id, approved.Id, true, ct).ConfigureAwait(false);
-        Assert.Equal(AccessOutcome.Accepted, repeated.Outcome);
-        var extra = NewKey();
-        var limited = await RequestAsync(bench, token, "third", extra, ct).ConfigureAwait(false);
-        Assert.Equal(AdmissionStatus.LimitReached, limited.Status);
-        var revoked = await manager.SetDeviceAsync(owner.Id, approved.Id, false, ct).ConfigureAwait(false);
-        Assert.Equal(AccessOutcome.Accepted, revoked.Outcome);
-        var waiting = approved.Id == first ? second : first;
-        var available = await manager.SetDeviceAsync(owner.Id, waiting, true, ct).ConfigureAwait(false);
-        Assert.Equal(AccessOutcome.Accepted, available.Outcome);
-    }
-
-    [Fact]
     public async Task TwoInstallationsHaveIsolatedAccessAndKeepProfileIdsAcrossRevocation()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -90,8 +21,10 @@ public sealed partial class PersonalAccessTests
         await ConfigureAsync(bench, ct).ConfigureAwait(false);
         var key = NewKey();
         var second = NewKey();
-        var phone = await RequestAsync(bench, owner.Token, "phone", key, ct).ConfigureAwait(false);
-        var laptop = await RequestAsync(bench, owner.Token, "laptop", second, ct).ConfigureAwait(false);
+        var mobile = await ReserveDeviceAsync(bench, owner.Id, "One", ct).ConfigureAwait(false);
+        var computer = await ReserveDeviceAsync(bench, owner.Id, "Two", ct).ConfigureAwait(false);
+        var phone = await RequestAsync(bench, mobile.Token, "phone", key, ct).ConfigureAwait(false);
+        var laptop = await RequestAsync(bench, computer.Token, "laptop", second, ct).ConfigureAwait(false);
         var firstId = phone.DeviceId!.Value;
         var secondId = laptop.DeviceId!.Value;
         var manager = bench.Services.GetRequiredService<PersonalAccessManager>();
@@ -109,14 +42,14 @@ public sealed partial class PersonalAccessTests
         Assert.NotEqual(before.Address, neighbor.Address);
         Assert.NotEqual(before.XrayId, neighbor.XrayId);
         Assert.True(before.XrayCredential != neighbor.XrayCredential);
-        var enrolled = await RequestAsync(bench, owner.Token, "phone", key, ct).ConfigureAwait(false);
+        var enrolled = await RequestAsync(bench, mobile.Token, "phone", key, ct).ConfigureAwait(false);
         Assert.Equal(AdmissionStatus.Allowed, enrolled.Status);
         var published = await manager.SetPublishedAsync(owner.Id, false, ct).ConfigureAwait(false);
         Assert.Equal(AccessOutcome.Accepted, published.Outcome);
-        var paused = await RequestAsync(bench, owner.Token, "phone", key, ct).ConfigureAwait(false);
+        var paused = await RequestAsync(bench, mobile.Token, "phone", key, ct).ConfigureAwait(false);
         Assert.Equal(AdmissionStatus.Unpublished, paused.Status);
         var unknown = NewKey();
-        var missing = await RequestAsync(bench, owner.Token, "third", unknown, ct).ConfigureAwait(false);
+        var missing = await RequestAsync(bench, mobile.Token, "third", unknown, ct).ConfigureAwait(false);
         Assert.Equal(AdmissionStatus.Denied, missing.Status);
         var same = await SnapshotAsync(bench, firstId, ct).ConfigureAwait(false);
         Assert.True(before == same);
@@ -124,7 +57,7 @@ public sealed partial class PersonalAccessTests
 
         var revoked = await manager.SetDeviceAsync(owner.Id, firstId, false, ct).ConfigureAwait(false);
         Assert.Equal(0, revoked.PendingLocal);
-        var denied = await RequestAsync(bench, owner.Token, "phone", key, ct).ConfigureAwait(false);
+        var denied = await RequestAsync(bench, mobile.Token, "phone", key, ct).ConfigureAwait(false);
         Assert.Equal(AdmissionStatus.Revoked, denied.Status);
         var held = await bench.Db.PersonalProfiles.AsNoTracking().Where(p => p.DeviceId == firstId)
             .ToArrayAsync(ct).ConfigureAwait(false);
@@ -153,7 +86,7 @@ public sealed partial class PersonalAccessTests
 
         var disabled = await manager.SetEnabledAsync(owner.Id, false, ct).ConfigureAwait(false);
         Assert.Equal(0, disabled.PendingLocal);
-        var blocked = await RequestAsync(bench, owner.Token, "phone", key, ct).ConfigureAwait(false);
+        var blocked = await RequestAsync(bench, mobile.Token, "phone", key, ct).ConfigureAwait(false);
         Assert.Equal(AdmissionStatus.Blocked, blocked.Status);
         var forbidden = await manager.SetDeviceAsync(owner.Id, secondId, true, ct).ConfigureAwait(false);
         Assert.Equal(AccessOutcome.Blocked, forbidden.Outcome);
@@ -167,7 +100,7 @@ public sealed partial class PersonalAccessTests
         var reactivated = await SnapshotAsync(bench, firstId, ct).ConfigureAwait(false);
         Assert.NotEqual(after.AwgKey, reactivated.AwgKey);
         Assert.True(after.XrayCredential != reactivated.XrayCredential);
-        var revokedNeighbor = await RequestAsync(bench, owner.Token, "laptop", second, ct).ConfigureAwait(false);
+        var revokedNeighbor = await RequestAsync(bench, computer.Token, "laptop", second, ct).ConfigureAwait(false);
         Assert.Equal(AdmissionStatus.Revoked, revokedNeighbor.Status);
         var url = await bench.Db.PersonalSubscriptions.AsNoTracking().SingleAsync(ct).ConfigureAwait(false);
         Assert.Equal(owner.SubscriptionId, url.Id);
@@ -202,7 +135,8 @@ public sealed partial class PersonalAccessTests
         bench.Db.PersonalTemplateTargets.Add(extra);
         await bench.Db.SaveChangesAsync(ct).ConfigureAwait(false);
         var key = NewKey();
-        var reader = new Reader(bench, owner.SubscriptionId, owner.Token, "phone", key);
+        var mobile = await ReserveDeviceAsync(bench, owner.Id, "One", ct).ConfigureAwait(false);
+        var reader = new Reader(bench, owner.SubscriptionId, mobile.Token, "phone", key);
         var phone = await reader.IndexAsync(ct, true).ConfigureAwait(false);
         var device = phone.Manifest.Device;
         var manager = bench.Services.GetRequiredService<PersonalAccessManager>();
@@ -216,7 +150,7 @@ public sealed partial class PersonalAccessTests
         fault.Interface = extra.InterfaceId;
         var removed = await manager.SetDeviceAsync(owner.Id, device, false, ct).ConfigureAwait(false);
         Assert.Equal(1, removed.PendingLocal);
-        var access = await RequestAsync(bench, owner.Token, "phone", key, ct).ConfigureAwait(false);
+        var access = await RequestAsync(bench, mobile.Token, "phone", key, ct).ConfigureAwait(false);
         Assert.Equal(AdmissionStatus.Revoked, access.Status);
         var restored = await manager.SetDeviceAsync(owner.Id, device, true, ct).ConfigureAwait(false);
         Assert.Equal(2, restored.PendingLocal);
@@ -272,7 +206,8 @@ public sealed partial class PersonalAccessTests
         var network = bench.Services.GetRequiredService<Ledger>();
         network.Links.Clear();
         var key = NewKey();
-        var phone = await RequestAsync(bench, owner.Token, "phone", key, ct).ConfigureAwait(false);
+        var mobile = await ReserveDeviceAsync(bench, owner.Id, "One", ct).ConfigureAwait(false);
+        var phone = await RequestAsync(bench, mobile.Token, "phone", key, ct).ConfigureAwait(false);
         var device = phone.DeviceId!.Value;
         var manager = bench.Services.GetRequiredService<PersonalAccessManager>();
         var held = await manager.SetDeviceAsync(owner.Id, device, true, ct).ConfigureAwait(false);

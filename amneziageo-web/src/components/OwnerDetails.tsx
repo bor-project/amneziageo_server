@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { useInstallation } from "@/api/components"
 import { copyInvitation, useRetryProfiles } from "@/api/personal"
-import type { Device, Directory, Draft, Owner } from "@/api/personal"
+import type { Device, Directory, Draft, NamingTarget, Owner } from "@/api/personal"
 import { scopes } from "@/api/scopes"
 import { Knob } from "@/components/fields"
-import { deviceStatus, ownerDraft, pending, queuedProfiles, targetKey } from "@/components/personal"
+import { adoptedProfiles, deviceStatus, ownerDraft, pending, queuedProfiles, subscriptionTargets, targetKey } from "@/components/personal"
 import { Priority, ProfileRow, ProfileStatus, TemplateName, Visit } from "@/components/PersonalParts"
+import { AdoptionDialog } from "@/components/AdoptionDialog"
+import { PersonalNameDialog } from "@/components/PersonalNameDialog"
 import { PersonalReview } from "@/components/PersonalReview"
 import { RequestProblem } from "@/components/RequestProblem"
 import { card, primary, secondary, tool, toolRisky } from "@/components/styles"
@@ -31,10 +33,11 @@ export function OwnerDetails({ view, data, owner, may, reload }: {
   const [draft, setDraft] = useState<Draft | null>(null)
   const template = data.templates.find((entry) => entry.id === owner.templateId)
   const path = `/clients/personal/${owner.id}`
-  const profileCount = owner.effective.length
+  const adopted = adoptedProfiles(owner)
+  const profileCount = subscriptionTargets(owner).length
   const devices = owner.devices.filter((one) => one.allowed && !one.revoked).length
   const limit = owner.deviceLimit
-  const modified = owner.included.length + owner.excluded.length > 0
+  const modified = adopted.length > 0 || owner.included.length + owner.excluded.length > 0
   const deviceList = <Visit to={path + "/devices"} title={t("personal.devices")}>
     {limit > 0 ? t("clients.usedOf", { used: devices, limit }) : devices}
   </Visit>
@@ -57,7 +60,7 @@ export function OwnerDetails({ view, data, owner, may, reload }: {
           <TemplateName template={template} />
         </Visit>}
         <Visit title={t("personal.profiles")} detail={t(modified ? "personal.custom" : "personal.inherited")}
-          to={path + (may ? "/edit" : "/subscription")}>{profileCount} · {t("personal.show")}</Visit>
+          to={path + (may && !adopted.length ? "/edit" : "/subscription")}>{profileCount} · {t("personal.show")}</Visit>
         <Visit title={t("clients.subscription")} detail={owner.title} to={path + "/subscription"}>
           {t(owner.published ? "personal.show" : "personal.paused")}
         </Visit>
@@ -81,16 +84,21 @@ export function OwnerDetails({ view, data, owner, may, reload }: {
             onChange={(published) => setDraft({ ...ownerDraft(owner), published })} />
         </div>
         <div className={line}><span>{t("clients.name")}</span><strong className="min-w-0 wrap-anywhere">{owner.title}</strong></div>
-        {may && owner.published && owner.enabled && <Invitation ownerId={owner.id} />}
         {deviceList}
       </section>
-      <section className={group}>
+      {(owner.effective.length > 0 || !adopted.length) && <section className={group}>
         <h2 className={`${line} font-semibold`}>{t("personal.result")}</h2>
         {owner.effective.map((choice) => <ProfileRow key={targetKey(choice)} item={choice} interfaces={data.interfaces}>
           <Priority value={choice.priority} />
         </ProfileRow>)}
         {!profileCount && <p className={muted}>{t("personal.noProfiles")}</p>}
-      </section>
+      </section>}
+      {adopted.length > 0 && <section className={group}>
+        <h2 className={`${line} font-semibold`}>{t("adoption.assigned")}</h2>
+        {adopted.map(({ profile, device }) => <ProfileRow key={profile.id} item={profile} name={profile.name} interfaces={data.interfaces}>
+          <Link to={path + "/devices#" + device.id} className="min-w-0 wrap-anywhere text-brand-ink hover:underline">{device.name} ›</Link>
+        </ProfileRow>)}
+      </section>}
     </>}
     {view === "devices" && <Devices owner={owner} data={data} may={may} change={setDraft} />}
     {may && draft && <PersonalReview draft={draft} close={() => setDraft(null)}
@@ -98,14 +106,11 @@ export function OwnerDetails({ view, data, owner, may, reload }: {
   </>
 }
 
-function Invitation({ ownerId }: { ownerId: string }) {
+function Invitation({ ownerId, device }: { ownerId: string; device: Device }) {
   const t = useText()
   const [result, setResult] = useState<"copied" | "failed" | "pending" | null>(null)
   const [error, setError] = useState<unknown>(null)
   const active = useRef<AbortController | null>(null)
-  const mayConfigure = holds(useAppSelector((state) => state.auth.user), scopes.manageAccess)
-  const server = useInstallation()
-
   useEffect(() => () => active.current?.abort(), [])
 
   async function copy() {
@@ -115,7 +120,7 @@ function Invitation({ ownerId }: { ownerId: string }) {
     setResult("pending")
     setError(null)
     try {
-      const copied = await copyInvitation(ownerId, request.signal)
+      const copied = await copyInvitation(ownerId, device.id, request.signal)
       if (!request.signal.aborted) setResult(copied ? "copied" : "failed")
     } catch (failure) {
       if (!request.signal.aborted) {
@@ -127,17 +132,25 @@ function Invitation({ ownerId }: { ownerId: string }) {
 
   return <div className={line}>
     <span>{t("personal.link")}</span>
-    <button type="button" className={primary} onClick={() => void copy()} disabled={result === "pending"}>
+    <button type="button" className={primary} aria-label={`${t("personal.copy")} · ${device.name}`}
+      onClick={() => void copy()} disabled={result === "pending"}>
       {t("personal.copy")}
     </button>
     {result === "copied" && <div role="status" className="w-full text-good">{t("personal.copied")}</div>}
     {result === "failed" && <div role="alert" className="w-full text-alarm">{t("personal.copyFailed")}</div>}
     {!!error && <div className="w-full space-y-2">
       <div role="alert" className="text-alarm"><RequestProblem error={error} /></div>
-      {mayConfigure && server.installed("subscriptions") &&
-        <Link className="text-brand-ink hover:underline" to="/subscriptions">{t("components.subscriptions")} ›</Link>}
+      <SubscriptionSettings />
     </div>}
   </div>
+}
+
+function SubscriptionSettings() {
+  const t = useText()
+  const mayConfigure = holds(useAppSelector((state) => state.auth.user), scopes.manageAccess)
+  const server = useInstallation()
+  if (!mayConfigure || !server.installed("subscriptions")) return null
+  return <Link className="text-brand-ink hover:underline" to="/subscriptions">{t("components.subscriptions")} ›</Link>
 }
 
 function DeviceStatus({ item }: { item: Device }) {
@@ -152,12 +165,24 @@ function Devices({ data, owner, may, change }: {
 }) {
   const t = useText()
   const language = useLanguage()
+  const [target, setTarget] = useState<NamingTarget | null>(null)
+  const [assign, setAssign] = useState<string | null>(null)
+  const identity = { ownerId: owner.id, stamp: owner.stamp }
+  const count = owner.devices.filter((item) => item.allowed && !item.revoked).length
+  const atLimit = owner.deviceLimit > 0 && count >= owner.deviceLimit
 
   function decide(deviceId: string, allowed: boolean) {
     change({ kind: "device", ownerId: owner.id, stamp: owner.stamp, deviceId, allowed })
   }
 
   return <>
+    {may && <div className="flex flex-wrap gap-2">
+      <button type="button" className={primary} disabled={atLimit || !owner.enabled}
+        onClick={() => setTarget({ ...identity, kind: "new" })}>{t("personal.addDevice")}</button>
+      <button type="button" className={secondary} disabled={!owner.enabled}
+        onClick={() => setAssign("")}>{t("adoption.action")}</button>
+      {atLimit && <p role="status" className="w-full text-sm text-warn">{t("personal.atLimit")}</p>}
+    </div>}
     {owner.devices.map((device) => (
       <section key={device.id} id={device.id} className={`${group} scroll-mt-24`}>
         <div className={line}>
@@ -174,17 +199,35 @@ function Devices({ data, owner, may, change }: {
             </p>
           </div>
           {may && <div className="flex flex-wrap gap-2">
+            <button type="button" className={tool} aria-label={`${t("personal.renameDevice")} · ${device.name}`}
+              onClick={() => setTarget({ ...identity, kind: "device", deviceId: device.id, name: device.name })}>
+              {t("personal.rename")}
+            </button>
+            {device.allowed && !device.revoked && owner.enabled &&
+              <button type="button" className={tool} onClick={() => setAssign(device.id)}>{t("adoption.action")}</button>}
             {(!device.allowed || device.revoked) &&
               <button type="button" className={tool} disabled={!owner.enabled} onClick={() => decide(device.id, true)}>{t("personal.allow")}</button>}
             {!device.revoked &&
               <button type="button" className={toolRisky} onClick={() => decide(device.id, false)}>{t("personal.revoke")}</button>}
           </div>}
         </div>
-        {device.profiles.map((profile) => <ProfileRow key={profile.id} item={profile} interfaces={data.interfaces}>
+        {may && owner.enabled && owner.published && device.allowed && !device.revoked && device.invitable &&
+          <Invitation ownerId={owner.id} device={device} />}
+        {device.profiles.map((profile) => <ProfileRow key={profile.id} item={profile} interfaces={data.interfaces} name={profile.name}>
+          {profile.adopted && <span className="text-xs text-muted">{t("adoption.manual")}</span>}
           <ProfileStatus profile={profile} />
+          {may && !profile.retiring && profile.allowed &&
+            <button type="button" className={tool}
+              aria-label={`${t("personal.renameProfile")} · ${profile.name || profile.interfaceId}`}
+              onClick={() => setTarget({ ...identity, kind: "profile", deviceId: device.id, profileId: profile.id, name: profile.name ?? "" })}>
+              {t("personal.rename")}
+            </button>}
         </ProfileRow>)}
       </section>
     ))}
+    {may && target && <PersonalNameDialog target={target}
+      stale={"stamp" in target && target.stamp !== owner.stamp} close={() => setTarget(null)} />}
+    {may && assign !== null && <AdoptionDialog ownerId={owner.id} deviceId={assign} close={() => setAssign(null)} />}
     {!owner.devices.length && <div className={`${card} ${muted}`}>{t("personal.noDevices")}</div>}
     {owner.devices.some((one) => one.profiles.some(pending)) &&
       <Link to="/clients/queue" className="inline-block text-sm text-brand-ink hover:underline">{t("personal.queue")} ›</Link>}
@@ -214,7 +257,7 @@ export function ProfileQueue({ data, may }: { data: Directory; may: boolean }) {
         </div>
         {jobs.map(({ device, profile }) => <div key={profile.id}>
           <p className="px-4 pt-3 font-medium wrap-anywhere">{device.name}</p>
-          <ProfileRow item={profile} interfaces={data.interfaces}><ProfileStatus profile={profile} /></ProfileRow>
+          <ProfileRow item={profile} interfaces={data.interfaces} name={profile.name}><ProfileStatus profile={profile} /></ProfileRow>
         </div>)}
       </section>
     })}

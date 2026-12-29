@@ -22,6 +22,12 @@ export interface Session {
 }
 
 const complaints: Record<string, TextKey> = {
+  "personal-adoption-incomplete": "adoption.error.incomplete",
+  "personal-adoption-shared": "adoption.error.shared",
+  "personal-adoption-unavailable": "adoption.error.unavailable",
+  "personal-adoption-occupied": "adoption.error.occupied",
+  "personal-adoption-external": "adoption.error.external",
+  "personal-adoption-credentials": "adoption.error.credentials",
   "personal-changed": "personal.changed",
   "personal-duplicate": "personal.duplicate",
   "personal-stale": "personal.stale",

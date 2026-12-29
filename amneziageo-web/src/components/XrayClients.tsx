@@ -11,6 +11,8 @@ import type { XrayAccountDetails, XrayConfiguration, XrayPolicy } from "@/api/xr
 import { stringifyXrayJson } from "@/api/xrayJson"
 import { useXrayInterfaces } from "@/api/xrayInterfaces"
 import type { XrayInterface } from "@/api/xrayInterfaces"
+import { AdoptionDialog } from "@/components/AdoptionDialog"
+import { PersonalNameDialog } from "@/components/PersonalNameDialog"
 import { Dialog } from "@/components/Dialog"
 import { Line } from "@/components/fields"
 import { RequestProblem } from "@/components/RequestProblem"
@@ -179,6 +181,8 @@ function Account({ account, interfaces, refresh }: {
 function Binding({ configuration, refresh, legacy }: { configuration: XrayConfiguration; refresh: () => Promise<void>; legacy: boolean }) {
   const t = useText()
   const [confirm, setConfirm] = useState(false)
+  const [assign, setAssign] = useState(false)
+  const [rename, setRename] = useState<string | null>(null)
   const retry = useMutation({
     mutationFn: () => {
       const initial = configuration.id === configuration.clientId
@@ -198,6 +202,11 @@ function Binding({ configuration, refresh, legacy }: { configuration: XrayConfig
 
   return <>
     <div className="flex flex-wrap items-center gap-2">
+      <span className="min-w-0 grow font-medium wrap-anywhere">{configuration.name}</span>
+      {!legacy && configuration.ready && <>
+        <button type="button" className={secondary} onClick={() => setRename(configuration.name)}>{t("personal.rename")}</button>
+        <button type="button" className={secondary} onClick={() => setAssign(true)}>{t("adoption.action")}</button>
+      </>}
       {!legacy && !configuration.ready && <>
         <span>{t("xrayInterface.pending")}</span>
         <button type="button" className={secondary} onClick={() => retry.mutate()} disabled={retry.isPending}>{t("xrayInterface.retry")}</button>
@@ -205,6 +214,9 @@ function Binding({ configuration, refresh, legacy }: { configuration: XrayConfig
       <button type="button" className={danger} onClick={() => setConfirm(true)} disabled={retry.isPending}>{title}</button>
     </div>
     {retry.error && <RequestProblem error={retry.error} />}
+    {rename !== null && !legacy && <PersonalNameDialog target={{ kind: "xray", id: configuration.id, name: rename }}
+      stale={configuration.name !== rename} close={() => setRename(null)} />}
+    {assign && !legacy && <AdoptionDialog initial={[{ protocol: "xray", id: configuration.id }]} close={() => setAssign(false)} />}
     {confirm && <Dialog title={title} onClose={close} actions={<div className="grid w-full auto-rows-fr gap-2 min-[450px]:grid-cols-2">
       <button type="button" className={secondary} onClick={close} disabled={remove.isPending}>{t("configs.cancel")}</button>
       <button type="button" className={danger} onClick={() => remove.mutate()} disabled={remove.isPending}>{title}</button>

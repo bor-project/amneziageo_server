@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Api.Auth;
+using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Api.Web;
@@ -19,8 +20,19 @@ internal static partial class XrayEndpoints
         var size = new RequestSizeLimitAttribute(8192);
         clients.MapGet("/{id:guid}/configurations", ConfigurationsAsync);
         clients.MapPost("/{id:guid}/configurations", CreateConfigurationAsync).WithMetadata(size);
+        clients.MapPut("/configurations/{id:guid}/name", RenameConfigurationAsync).WithMetadata(size);
         clients.MapPut("/configurations/{id:guid}/subscription", ChangeSubscriptionAsync).WithMetadata(size);
         clients.MapDelete("/configurations/{id:guid}", RemoveConfigurationAsync);
+    }
+
+    private static async Task<IResult> RenameConfigurationAsync(
+        Guid id,
+        XrayConfigurationName draft,
+        XrayConfigurationService service,
+        CancellationToken ct)
+    {
+        var failure = await service.RenameAsync(id, draft, ct).ConfigureAwait(false);
+        return failure is null ? Results.NoContent() : failure.Result();
     }
 
     private static async Task<IResult> ConfigurationsAsync(

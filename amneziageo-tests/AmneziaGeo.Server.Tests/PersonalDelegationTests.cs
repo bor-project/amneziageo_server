@@ -284,7 +284,7 @@ public sealed partial class PersonalAccessTests
         await editor.ApplyAsync(confirmed, ct).ConfigureAwait(false);
 
         var owner = await CreateAsync(publisher, 1, ct).ConfigureAwait(false);
-        var reader = new Reader(publisher, owner.SubscriptionId, owner.Token, "federated-phone");
+        var reader = await PreparedReaderAsync(publisher, owner, "federated-phone", ct).ConfigureAwait(false);
         var pending = await reader.IndexAsync(ct, true).ConfigureAwait(false);
         var device = pending.Manifest.Device;
         var manager = publisher.Services.GetRequiredService<PersonalAccessManager>();

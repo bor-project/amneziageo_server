@@ -20,6 +20,7 @@ public sealed partial class PersonalAccessTests
         using var bench = new Bench(configure: FeedServices);
         var owner = await CreateAsync(bench, 1, ct).ConfigureAwait(false);
         await ConfigureAsync(bench, ct).ConfigureAwait(false);
+        var slot = await ReserveDeviceAsync(bench, owner.Id, "Phone", ct).ConfigureAwait(false);
         var now = DateTimeOffset.UtcNow;
         var start = now.AddMinutes(-1);
         var end = now.AddDays(1);
@@ -53,7 +54,7 @@ public sealed partial class PersonalAccessTests
         var edit = OwnerEdit(row) with { Published = false };
         var preview = await PreviewAsync(writer, edit, ct).ConfigureAwait(false);
         var approved = edit with { Confirmation = preview.Confirmation };
-        var invitation = $"{PanelPath}/{owner.Id}/invitation";
+        var invitation = $"{PanelPath}/{owner.Id}/devices/{slot.Id}/invitation";
         var retry = $"{PanelPath}/{owner.Id}/retry";
         await CheckDeniedAsync(anonymous, HttpStatusCode.Unauthorized).ConfigureAwait(false);
         await CheckDeniedAsync(reader, HttpStatusCode.Forbidden).ConfigureAwait(false);
@@ -66,7 +67,7 @@ public sealed partial class PersonalAccessTests
         var url = content.GetProperty("url").GetString();
         Assert.NotNull(url);
         var expected = $"https://sub.example.test:57432/custom/sub/personal/{owner.SubscriptionId:D}?format=mixed#ag2.";
-        var valid = url.StartsWith(expected, StringComparison.Ordinal) && url.EndsWith(owner.Token, StringComparison.Ordinal);
+        var valid = url.StartsWith(expected, StringComparison.Ordinal) && url.EndsWith(slot.Token, StringComparison.Ordinal);
         Assert.True(valid);
         await ApplyAsync(writer, edit, preview, ct).ConfigureAwait(false);
         using var paused = await writer.PostAsync(invitation, null, ct).ConfigureAwait(false);

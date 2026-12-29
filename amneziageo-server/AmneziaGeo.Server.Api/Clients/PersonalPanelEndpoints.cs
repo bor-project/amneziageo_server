@@ -25,11 +25,14 @@ internal sealed class PanelFault : Exception
         Status = status;
     }
 
+    internal static PanelFault Adoption(string reason) =>
+        new($"personal-adoption-{reason}", "Check the selected profiles and review the plan.");
+
     internal static PanelFault Missing() =>
         new("personal-missing", "Client or device not found.", StatusCodes.Status404NotFound);
 
     internal static PanelFault Changed() => new("personal-changed", "Settings changed. Reload the page.");
-    internal static PanelFault Duplicate() => new("personal-duplicate", "Choose a different client name.");
+    internal static PanelFault Duplicate() => new("personal-duplicate", "Choose a different name.");
     internal static PanelFault Stale() => new("personal-stale", "Review the updated assignments.");
     internal static PanelFault Blocked() => new("personal-blocked", "Device admission is blocked.");
     internal static PanelFault Limit() => new("personal-limit", "The device limit has been reached.");
@@ -60,6 +63,8 @@ internal static class PersonalPanelEndpoints
         services.AddScoped<PersonalPanelReader>();
         services.AddScoped<PersonalPanelPlanner>();
         services.AddScoped<PersonalPanelEditor>();
+        services.AddScoped<PersonalDeviceEditor>();
+        services.AddScoped<PersonalAdoption>();
     }
 
     internal static void MapPersonalPanel(this IEndpointRouteBuilder routes)
@@ -74,7 +79,13 @@ internal static class PersonalPanelEndpoints
         writing.MapPost("/{ownerId:guid}/traffic/reset", TrafficPanel.ResetAsync).NotifyPeers("amnezia");
         writing.MapPost("/preview", PreviewAsync);
         writing.MapPost("/apply", ApplyAsync).NotifyPeers("amnezia", "subscriptions");
-        writing.MapPost("/{ownerId:guid}/invitation", InvitationAsync);
+        writing.MapAdoption();
+        var devices = writing.MapGroup("/{ownerId:guid}/devices");
+        devices.MapPost("/", PrepareAsync).NotifyPeers("amnezia", "subscriptions");
+        devices.MapPut("/{deviceId:guid}", RenameDeviceAsync).NotifyPeers("amnezia", "subscriptions");
+        devices.MapPut("/{deviceId:guid}/profiles/{profileId:guid}", RenameProfileAsync)
+            .NotifyPeers("amnezia", "subscriptions");
+        devices.MapPost("/{deviceId:guid}/invitation", InvitationAsync);
         writing.MapPost("/{ownerId:guid}/retry", RetryAsync).NotifyPeers("amnezia", "subscriptions");
     }
 
@@ -132,8 +143,43 @@ internal static class PersonalPanelEndpoints
         return Results.NoContent();
     }
 
+    private static async Task<IResult> PrepareAsync(
+        Guid ownerId,
+        PanelName draft,
+        PersonalDeviceEditor editor,
+        CancellationToken ct)
+    {
+        var id = await editor.PrepareAsync(ownerId, draft, ct).ConfigureAwait(false);
+        var created = new { id };
+        return Results.Ok(created);
+    }
+
+    private static async Task<IResult> RenameDeviceAsync(
+        Guid ownerId,
+        Guid deviceId,
+        PanelName draft,
+        PersonalDeviceEditor editor,
+        CancellationToken ct)
+    {
+        await editor.RenameAsync(ownerId, deviceId, null, draft, ct).ConfigureAwait(false);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> RenameProfileAsync(
+        Guid ownerId,
+        Guid deviceId,
+        Guid profileId,
+        PanelName draft,
+        PersonalDeviceEditor editor,
+        CancellationToken ct)
+    {
+        await editor.RenameAsync(ownerId, deviceId, profileId, draft, ct).ConfigureAwait(false);
+        return Results.NoContent();
+    }
+
     private static async Task<IResult> InvitationAsync(
         Guid ownerId,
+        Guid deviceId,
         HttpContext context,
         AppDbContext db,
         PersonalSubscriptionLinks links,
@@ -141,7 +187,7 @@ internal static class PersonalPanelEndpoints
     {
         context.Response.Headers.CacheControl = "no-store";
         var host = context.Request.Host.Host;
-        var url = await db.AloneAsync(() => links.InvitationAsync(ownerId, host, ct), ct).ConfigureAwait(false);
+        var url = await db.AloneAsync(() => links.InvitationAsync(ownerId, deviceId, host, ct), ct).ConfigureAwait(false);
         if (url is null)
         {
             throw PanelFault.Unavailable();

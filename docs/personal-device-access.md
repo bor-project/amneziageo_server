@@ -3,27 +3,37 @@
 The server keeps one personal subscription per owner. The services below handle device admission
 and local membership. The [personal feed](personal-subscriptions.md) publishes a signed version
 for each device. Use the [personal client panel](personal-panel.md) for templates and device decisions.
-Existing [subscription URLs](subscriptions.md)
-keep their previous format and permissions.
+Upgrading the database preserves existing [subscription URLs](subscriptions.md).
+An administrator can explicitly [assign independent profiles](personal-panel.md#assign-existing-profiles)
+to a device. Check the effect on each previous URL in the review.
 
 ## Admission
 
-`PersonalDeviceRegistry.RequestAsync` takes the subscription token, the stable `X-Hwid` value,
-an installation key and a display name. The installation generates 32 random bytes once, stores
+Create and name the device in the panel before handing out a link.
+`PersonalDeviceRegistry.PrepareAsync` reserves an approved slot and generates a separate
+invitation token. The server stores its fingerprint and an encrypted copy scoped to that device.
+Automatic profile creation waits for the first successful import. Existing profiles can be
+assigned to the prepared device before that import.
+
+`PersonalDeviceRegistry.RequestAsync` takes the device token, the stable `X-Hwid` value,
+an installation key and, on explicit import, a display name. The installation generates 32 random bytes once, stores
 them in protected local storage and sends the lowercase hex representation only to the publisher
 over an authenticated encrypted connection. Keep the installation key out of URLs and logs.
 
-The server checks the token fingerprint and matches both the installation and the hardware
-fingerprints within the owner. It stores a device name and last contact time. Repeating the
-request keeps the original name and device ID. A different installation key for the same HWID,
-or a different HWID for a registered key, is rejected. A lost installation key requires a new
-enrolment decision. Automatic replacement is disabled.
+The first valid index request with a name binds the prepared device to the installation and
+hardware fingerprints. Concurrent claims for a single link have only one winner. The panel
+name takes precedence over the submitted name. Further requests must match both fingerprints.
+An installation key and a HWID can each belong to only one device of the same owner.
+Revocation keeps the binding, so a lost key cannot be replaced by reusing the invitation.
+
+The older owner token remains valid only for installations already bound with that token,
+including requests waiting for approval before the upgrade. A new installation cannot
+create a device or a pending request through either kind of link.
 
 | Result | Meaning |
 | --- | --- |
 | Denied | Invalid credentials, changed binding or registration unavailable |
-| Pending | A new installation awaits explicit approval |
-| LimitReached | The owner has no free device slots |
+| Pending | An earlier installation still awaits explicit approval |
 | Allowed | The installation has permission to request its own ready profiles |
 | Unpublished | The publisher has paused delivery |
 | Blocked | The owner is disabled |
@@ -37,7 +47,8 @@ hello ticket remains scoped to its original configuration.
 
 `PersonalAccessManager` serializes administrative changes in the server process.
 `PersonalAccessPolicy` commits the access decision and pending assignments together.
-Approval checks the limit inside the write transaction. Only allowed devices count.
+Preparation and approval check the limit inside the write transaction.
+Approved devices count immediately, including unused invitations. Revocation frees a slot.
 A zero limit means unlimited devices. Publication can be paused independently of active tunnels.
 Disabling the owner revokes local and remote assignments while retaining individual approval decisions.
 
@@ -54,9 +65,10 @@ until the provider confirms them.
 - A revocation immediately removes permission to deliver a profile. Its binding remains
   available for cleanup until the local engine confirms removal. Access already copied to a
   device may continue until the engine applies the change.
-- Reapproval preserves the profile ID. The server retires outstanding old bindings before
-  issuing replacements for the same device and protocol. A complete device revocation
-  followed by approval generates fresh VPN credentials.
+- Reapproval restores access for the same installation. For interfaces still selected by
+  the owner, the server reuses the profile ID and issues fresh VPN credentials after retiring
+  old bindings. A withdrawn assignment outside that selection stays withdrawn. Reapproval
+  never restores the old standalone link.
 - `PersonalAccessWorker` resumes pending local changes on startup. A failed operation signals
   the worker. Further attempts use increasing delays up to one minute.
 

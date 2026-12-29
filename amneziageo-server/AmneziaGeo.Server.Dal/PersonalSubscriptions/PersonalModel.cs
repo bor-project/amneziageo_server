@@ -6,6 +6,8 @@ internal static class PersonalModel
 {
     public static void Configure(ModelBuilder builder)
     {
+        PersonalAdoptionModel.Configure(builder);
+
         builder.Entity<PersonalOwnerEntity>(entity =>
         {
             entity.Property(o => o.Name).HasMaxLength(128);
@@ -28,6 +30,8 @@ internal static class PersonalModel
             entity.HasOne<PersonalOwnerEntity>().WithMany()
                 .HasForeignKey(d => d.OwnerId).OnDelete(DeleteBehavior.Restrict);
             entity.Property(d => d.HardwareHash).HasMaxLength(64);
+            entity.Property(d => d.TokenHash).HasMaxLength(64);
+            entity.HasIndex(d => d.TokenHash).IsUnique();
             entity.Property(d => d.InstallationHash).HasMaxLength(64);
             entity.Property(d => d.PublishedHash).HasMaxLength(64);
             entity.Property(d => d.PublishedSignature).HasMaxLength(86);
@@ -68,6 +72,7 @@ internal static class PersonalModel
             entity.HasIndex(p => new { p.DeviceId, p.ServerId, p.Protocol, p.InterfaceId }).IsUnique();
             entity.HasIndex(p => new { p.ServerId, p.Protocol, p.BindingId }).IsUnique();
             entity.Property(p => p.InterfaceId).HasMaxLength(36);
+            entity.Property(p => p.Name).HasMaxLength(128);
             entity.Property(p => p.Generation).IsConcurrencyToken();
             entity.Property(p => p.PendingAction).IsConcurrencyToken();
             entity.ToTable(t =>

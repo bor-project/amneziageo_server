@@ -90,6 +90,7 @@ internal sealed record TrafficHistory(
                 saved[profile.Id] = TrafficTarget.Describe(profile, ownerId, name);
             }
             saved[profile.Id].DeviceName = name;
+            saved[profile.Id].Name = profile.Name ?? saved[profile.Id].Name;
         }
 
         var targets = new List<TrafficTarget>();

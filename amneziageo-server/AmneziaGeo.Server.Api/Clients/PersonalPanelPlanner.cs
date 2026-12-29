@@ -149,7 +149,7 @@ internal sealed class PersonalPanelPlanner
 
         if (allowed)
         {
-            if (!owner.Enabled || snapshot.UnboundDevices.Contains(member.Id))
+            if (!owner.Enabled || !member.Bound && !member.Invitable)
             {
                 throw PanelFault.Blocked();
             }
@@ -180,14 +180,17 @@ internal sealed class PersonalPanelPlanner
         foreach (var member in owner.Devices)
         {
             var allowed = member.Allowed && !member.Revoked;
-            var device = new AccessDevice(member.Id, allowed);
+            var device = new AccessDevice(member.Id, allowed) { Prepared = !member.Bound && member.Invitable };
             devices.Add(device);
             foreach (var entry in member.Profiles)
             {
                 var action = Enum.Parse<AssignmentAction>(entry.Action, true);
                 var target = entry.Target();
                 var assignment = new CurrentAssignment(
-                    member.Id, target, entry.Priority, entry.Active, entry.Provisioned, entry.Allowed, action);
+                    member.Id, target, entry.Priority, entry.Active, entry.Provisioned, entry.Allowed, action)
+                {
+                    Adopted = entry.Adopted,
+                };
                 current.Add(assignment);
             }
         }
@@ -255,7 +258,7 @@ internal sealed class PersonalPanelPlanner
             {
                 owner.Id,
                 owner.Stamp,
-                devices = owner.Devices.Select(d => new { d.Id, d.Allowed, d.Revoked, d.Profiles }),
+                devices = owner.Devices.Select(d => new { d.Id, d.Allowed, d.Revoked, d.Bound, d.Invitable, d.Profiles }),
             }),
             active,
             effective,

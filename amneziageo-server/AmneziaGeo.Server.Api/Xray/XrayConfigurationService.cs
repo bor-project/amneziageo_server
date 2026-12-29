@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Subscriptions;
@@ -8,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AmneziaGeo.Server.Api.Xray;
 
+internal sealed record XrayConfigurationName(string Name, string PreviousName);
 internal sealed record XrayConfigurationRequest(Guid Id, string? Name, string? SubscriptionId, Guid? ClientId = null);
 internal sealed record XraySubscriptionRequest(string? SubscriptionId);
 internal sealed record XrayImportRequest(Guid InterfaceId, string Email);
@@ -78,6 +80,48 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         var credential = ReadCredential(client);
         return HasCredential(member, credential);
     }
+
+    internal Task<PanelFault?> RenameAsync(
+        Guid id,
+        XrayConfigurationName draft,
+        CancellationToken ct) => _db.AloneAsync<PanelFault?>(async () =>
+        {
+            var name = draft.Name?.Trim();
+            if (name is null || !ValidName(name) || draft.Name!.Any(char.IsControl))
+            {
+                return PanelFault.Invalid();
+            }
+
+            var configurations = PersonalXrayBindings.IndependentConfigurations(_db);
+            var row = await configurations.Include(c => c.Client)
+                .SingleOrDefaultAsync(c => c.Id == id, ct).ConfigureAwait(false);
+            if (row is null)
+            {
+                return PanelFault.Missing();
+            }
+
+            var previous = row.DisplayName ?? row.Client.Name;
+            if (previous != draft.PreviousName)
+            {
+                return PanelFault.Changed();
+            }
+
+            if (previous == name)
+            {
+                return null;
+            }
+
+            var siblings = await configurations.Where(c => c.ClientId == row.ClientId && c.Id != id)
+                .Select(c => c.DisplayName ?? c.Client.Name).ToArrayAsync(ct).ConfigureAwait(false);
+            if (siblings.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                return PanelFault.Duplicate();
+            }
+
+            row.DisplayName = name;
+            await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+            return null;
+        }, ct);
 
     public async Task<IReadOnlyList<XrayConfigurationView>> ListAsync(Guid interfaceId, CancellationToken ct)
     {
@@ -745,7 +789,8 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
                 }
             }
 
-            var variants = XrayPublication.Build(binding, row, hosts, panelHost, config.Client.Name, secret,
+            var name = config.DisplayName ?? config.Client.Name;
+            var variants = XrayPublication.Build(binding, row, hosts, panelHost, name, secret,
                 subscription, allowDirect, _interfaces.OwnsInbounds);
             if (variants.Length == 0)
             {
@@ -754,7 +799,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             var expiresAt = policy.ExpiryTime is > 0 and <= 253402300799999
                 ? DateTimeOffset.FromUnixTimeMilliseconds(policy.ExpiryTime)
                 : default(DateTimeOffset?);
-            return new XraySubscriptionMember(config.Id, config.Client.Name, variants, expiresAt)
+            return new XraySubscriptionMember(config.Id, name, variants, expiresAt)
             {
                 RequiresDevice = policy.LimitHwid > 0
             };
@@ -898,8 +943,9 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
     {
         var offered = links?.GetValueOrDefault(row.Id) ?? [];
         var subscription = current ? row.Client.SubscriptionId : string.Empty;
+        var name = row.DisplayName ?? row.Client.Name;
         return new XrayConfigurationView(row.Id, row.ClientId, row.InterfaceId, interfaceName,
-            row.Client.Name, subscription, row.Ready, offered);
+            name, subscription, row.Ready, offered);
     }
 
     private static bool ValidName(string name) =>

@@ -86,6 +86,7 @@ public sealed partial class PersonalAccessTests
         await MissingAsync(phone, enroll: true).ConfigureAwait(false);
         var enrolled = await bench.Db.PersonalDevices.AnyAsync(ct).ConfigureAwait(false);
         Assert.False(enrolled);
+        phone = await LegacyReaderAsync(bench, owner, "phone", ct, key).ConfigureAwait(false);
         var pending = await phone.IndexAsync(ct, true).ConfigureAwait(false);
         await MissingAsync(phone).ConfigureAwait(false);
         var manager = bench.Services.GetRequiredService<PersonalAccessManager>();
@@ -190,8 +191,8 @@ public sealed partial class PersonalAccessTests
     {
         var owner = await CreateAsync(bench, 2, ct).ConfigureAwait(false);
         await ConfigureAsync(bench, ct).ConfigureAwait(false);
-        var phone = new Reader(bench, owner.SubscriptionId, owner.Token, "phone");
-        var laptop = new Reader(bench, owner.SubscriptionId, owner.Token, "laptop");
+        var phone = await PreparedReaderAsync(bench, owner, "phone", ct).ConfigureAwait(false);
+        var laptop = await PreparedReaderAsync(bench, owner, "laptop", ct).ConfigureAwait(false);
         var first = await phone.IndexAsync(ct, true).ConfigureAwait(false);
         var second = await laptop.IndexAsync(ct, true).ConfigureAwait(false);
         var manager = bench.Services.GetRequiredService<PersonalAccessManager>();

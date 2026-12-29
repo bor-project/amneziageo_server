@@ -1,8 +1,9 @@
 # Personal clients in the panel
 
 Open **Clients** to search owners by name or filter them by template. The blue AmneziaWG
-and green Xray badges count the interfaces each approved installation will receive.
-The device count includes approved installations. Pending requests have a separate count.
+and green Xray badges count the interfaces selected for the owner. The device count
+includes prepared devices, even before their first import. Approval requests left over
+from previous releases have a separate count.
 
 ## Traffic and limits
 
@@ -29,16 +30,45 @@ the recorded history and other policies.
    Restoring the template removes all individual additions, priority overrides and exclusions.
 3. Save, review the resulting selection and confirm. Canceling the review leaves the stored
    template, owner and assignments unchanged.
-4. Open the client's **Subscription** and copy the link. Treat it as a credential. The
-   **Subscription server** section controls the service, addresses, port and certificates.
-   Copying requires an enabled client, published subscription and a valid HTTPS address.
-5. Approve the installation request in **Devices**. Check the per-device profile list, last contact,
-   version published by the server and version acknowledged by that installation.
+4. Open **Devices**, add a device and give it a unique name within this client.
+   Copy the link for this device and deliver it privately to its intended user. Each link
+   reserves one slot. Copying requires an approved device, enabled client, published
+   subscription and a valid HTTPS address. The **Subscription server** section controls
+   the service, addresses, port and certificates.
+5. Import the link on that device. The first successful import binds the installation
+   and applies its current selection. Check the profile list, last contact, published
+   version and version acknowledged by the installation. Add another device for each
+   additional installation.
 
 A change to a template applies to every owner using it. The review lists additions, updates and
 withdrawals for each installation. The same interface keeps its profile ID across priority changes.
-Changing the template of an existing AmneziaWG peer also applies its new template settings.
-The existing subscription link survives name and composition changes.
+Template-managed AmneziaWG peers also receive their new template settings.
+You can rename the client, a device or an individual profile independently. A profile
+rename updates the signed index while keeping the profile ID and VPN credentials.
+Existing device links survive name and composition changes.
+
+## Assign existing profiles
+
+Upgrading leaves independent profiles in place. To move them, select the local AmneziaWG
+and native Xray profiles, choose an existing client and device or create them in the same
+review. Check the interfaces, old links, traffic history and additional interfaces that the
+device will receive on import. Cancel to leave all records untouched.
+
+- The device can have one profile per interface. An occupied interface, a shared subscription
+  URL, an unavailable profile or ambiguous credentials block the assignment.
+- Move all inbounds of one native Xray account together. The destination device can have only
+  one Xray account on the local server. External panels and accounts with a HWID limit are excluded.
+  For several inbounds the review reports a restart of Xray. Confirm during a maintenance
+  window because the restart interrupts active connections on this node. A single inbound
+  keeps its existing counter identity and does not require this restart.
+- Confirmation preserves the VPN credentials and replaces each independent subscription URL
+  with access through the device link. The user must import that link to refresh the assigned
+  profiles. A previously bound installation can refresh its existing personal subscription.
+- Explicitly assigned profiles survive later template changes. Revoking the device withdraws
+  them together with the automatic profiles.
+- AmneziaWG retains daily traffic history. A single Xray inbound can carry the full account
+  total. When several inbounds share an account, only attributable traffic is assigned to
+  each profile. The remaining historical total stays with its original account record.
 
 ## Access and delivery
 
@@ -53,7 +83,7 @@ The existing subscription link survives name and composition changes.
   New selections require an available interface and an explicit grant for each remote target.
   Existing unavailable targets can be retained or removed. Active-profile reports require client support.
 - Independent records remain under **AmneziaWG** and **Xray**. Links to the old filtered
-  client list open the AmneziaWG tab. Existing [subscription formats](subscriptions.md)
+  client list open the AmneziaWG tab. Unassigned [subscriptions](subscriptions.md)
   keep their addresses and access checks.
 
 ## Panel API
@@ -63,10 +93,28 @@ The existing subscription link survives name and composition changes.
 | `GET /api/personal` | `state:read` | Templates, available and previously assigned interfaces, owners and device status |
 | `POST /api/personal/preview` | `clients:write` | Proposed selection, per-device differences and a confirmation bound to this review |
 | `POST /api/personal/apply` | `clients:write` | Same draft plus its confirmation. Returns 204 after the transaction |
-| `POST /api/personal/{ownerId}/invitation` | `clients:write` | A [personal invitation](personal-subscriptions.md) in a non-cacheable response |
+| `POST /api/personal/{ownerId}/devices` | `clients:write` | Reserve the named device and return its ID |
+| `PUT /api/personal/{ownerId}/devices/{deviceId}` | `clients:write` | Rename a device |
+| `PUT /api/personal/{ownerId}/devices/{deviceId}/profiles/{profileId}` | `clients:write` | Rename one personal profile |
+| `POST /api/personal/{ownerId}/devices/{deviceId}/invitation` | `clients:write` | A [device invitation](personal-subscriptions.md) in a non-cacheable response |
+| `GET /api/personal/adoption` | `clients:write` | Independent profiles and conflicts |
+| `POST /api/personal/adoption/preview` | `clients:write` | Review profile assignment and effects on previous access |
+| `POST /api/personal/adoption/apply` | `clients:write` | Confirm a reviewed assignment and return the owner and device IDs |
+| `PUT /api/interfaces/xray/configurations/{id}/name` | `clients:write` | Rename one standalone Xray configuration with `name` and `previousName` |
 | `POST /api/personal/{ownerId}/retry` | `clients:write` | Reconcile the owner's pending assignments |
 
-The panel uses a current settings stamp for edits, or an empty stamp and a new UUID for creation.
+Device creation and personal renames take `name` and the latest owner `stamp`.
+The directory reports `bound` for installations with a saved proof, `invitable` for devices
+with their own token, and `adopted` for profiles assigned from independent records.
+
+For assignment, send a `profiles` array with `protocol` and string `id` per record.
+Specify `ownerId` or `ownerName` and `deviceId` or `deviceName`. Each name creates a new
+record. Only an existing owner can reference an existing device. Send the reviewed request
+with its `confirmation` to apply. The preview includes `restartXray` when reporting the impact.
+Repeating the same confirmed request returns the saved IDs.
+
+For owner, template and admission changes, use the current settings stamp for edits, or an
+empty stamp and a new UUID for creation.
 A target combines server UUID, protocol and interface ID. The default template has a null ID.
 The draft kind selects the operation.
 

@@ -51,7 +51,12 @@ internal static class TrafficPanel
             var history = await TrafficHistory.ReadAsync(db, ownerId, now, ct).ConfigureAwait(false);
             var all = await catalog.ReadAsync(ct).ConfigureAwait(false);
             var rows = Rows(history, all, from, to);
-            var answer = new { rows };
+            var legacyXray = await db.Set<PersonalAdoptionEntity>().AsNoTracking()
+                .Where(r => r.OwnerId == ownerId && (r.LegacyUpload > 0 || r.LegacyDownload > 0))
+                .OrderBy(r => r.Confirmation)
+                .Select(r => new { Name = r.LegacyName, UploadBytes = r.LegacyUpload, DownloadBytes = r.LegacyDownload })
+                .ToArrayAsync(ct).ConfigureAwait(false);
+            var answer = new { rows, legacyXray };
             return Results.Ok(answer);
         }, ct).ConfigureAwait(false);
     }
@@ -79,7 +84,7 @@ internal static class TrafficPanel
                 var account = target.Account;
                 var profile = new TrafficSubject("profile", account.Id);
                 var key = (account.ServerId, account.Protocol, account.InterfaceId);
-                var title = names.GetValueOrDefault(key, account.Name);
+                var title = target.Profile?.Name ?? names.GetValueOrDefault(key, account.Name);
                 TrafficTarget[] one = [target];
                 Add(profile, title, one, account);
             }

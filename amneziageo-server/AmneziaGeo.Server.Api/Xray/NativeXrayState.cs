@@ -19,7 +19,7 @@ internal sealed record NativeXrayClient(
     public Dictionary<int, NativeXrayBinding>? Bindings { get; init; }
 
     internal string RuntimeEmail(int inboundId) =>
-        Bindings is null ? Email : NativeXrayBinding.EmailFor(Bindings[inboundId].Id);
+        Bindings is null ? Email : Bindings[inboundId].RuntimeEmail;
 }
 
 internal sealed class NativeXrayState

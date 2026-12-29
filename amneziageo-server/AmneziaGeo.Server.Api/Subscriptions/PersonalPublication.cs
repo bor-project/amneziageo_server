@@ -120,9 +120,10 @@ internal sealed class PersonalPublication
                 items.Count,
                 profile.Priority,
                 status,
-                file?.Name,
+                file is null ? null : profile.Name ?? file.Name,
                 revision,
-                url);
+                url,
+                LegacyMember: file is null ? null : profile.LegacyMember);
             items.Add(item);
         }
 

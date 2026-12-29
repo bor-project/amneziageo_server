@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Dal;
 using Microsoft.AspNetCore.DataProtection;
@@ -119,34 +118,10 @@ internal sealed class PersonalOwnerRegistry
         return query.SingleOrDefaultAsync(ct);
     }
 
-    internal async Task<string?> ReadTokenAsync(
-        Guid ownerId,
-        Guid subscriptionId,
-        CancellationToken ct)
-    {
-        var stored = await _db.PersonalSubscriptions.AsNoTracking()
-            .Where(s => s.OwnerId == ownerId && s.Id == subscriptionId && s.Published)
-            .Select(s => s.ProtectedToken).SingleOrDefaultAsync(ct).ConfigureAwait(false);
-        if (stored is null)
-        {
-            return null;
-        }
-
-        var purpose = subscriptionId.ToString("D");
-        var protector = _protector.CreateProtector(purpose);
-        return protector.Unprotect(stored);
-    }
-
     private PersonalSubscriptionEntity Issue(Guid ownerId, bool published)
     {
         var subscriptionId = Guid.NewGuid();
-        var purpose = subscriptionId.ToString("D");
-        var protector = _protector.CreateProtector(purpose);
-        var random = RandomNumberGenerator.GetBytes(32);
-        var token = Convert.ToHexStringLower(random);
-        var hash = RefreshTokenStore.Fingerprint(token);
-        var lookup = Convert.ToHexStringLower(hash);
-        var secret = protector.Protect(token);
+        var (lookup, secret) = PersonalTokens.Issue(_protector, subscriptionId);
         return new PersonalSubscriptionEntity
         {
             Id = subscriptionId,

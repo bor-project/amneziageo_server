@@ -14,7 +14,7 @@ internal interface IXrayActivity
 
 internal sealed record XrayActivity(string CoreState, int RunningInbounds);
 
-internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity, IXrayTrafficLimits
+internal sealed partial class NativeXrayRuntime : BackgroundService, IXrayActivity, IXrayTrafficLimits
 {
     private readonly IXrayCoreProcess _core;
     private readonly NativeXrayStore _store;
@@ -123,7 +123,7 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity, IXra
         try
         {
             var document = state.Build(_core.Port, now);
-            var body = next is null ? document : next.Build(document);
+            var body = next is null ? document : next.Build(document, state.Clients);
             var before = _applied;
             if (body != before && body is not null)
             {
@@ -276,7 +276,7 @@ internal sealed class NativeXrayRuntime : BackgroundService, IXrayActivity, IXra
     private string? Build(NativeXrayState state, long now, bool includeDisabled = false)
     {
         var document = state.Build(_core.Port, now, includeDisabled);
-        return _rates is null ? document : _rates.Build(document);
+        return _rates is null ? document : _rates.Build(document, state.Clients);
     }
 
     private async Task<NativeXrayState> CurrentAsync(CancellationToken ct)

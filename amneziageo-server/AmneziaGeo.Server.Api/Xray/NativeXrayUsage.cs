@@ -58,7 +58,7 @@ internal sealed record NativeXrayUsage(Dictionary<string, long> Traffic, Diction
         foreach (var inbound in client.InboundIds)
         {
             var binding = bindings[inbound];
-            var email = NativeXrayBinding.EmailFor(binding.Id);
+            var email = binding.RuntimeEmail;
             var (sent, received) = Count(email, previous);
             if (sent > 0 || received > 0)
             {

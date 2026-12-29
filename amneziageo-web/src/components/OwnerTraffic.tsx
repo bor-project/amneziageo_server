@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import type { Endpoint, Owner } from "@/api/personal"
 import { usePersonalTraffic } from "@/api/personalTraffic"
-import type { TrafficRow } from "@/api/personalTraffic"
+import type { LegacyXray, TrafficRow } from "@/api/personalTraffic"
 import { EndpointLabel, Protocol } from "@/components/PersonalParts"
 import { CurrentLimits, LimitsDialog } from "@/components/PersonalTrafficLimits"
 import type { EditLimits, TrafficDraft } from "@/components/PersonalTrafficLimits"
@@ -39,7 +39,7 @@ export function OwnerTraffic({ owner, interfaces, may }: {
   const [draft, setDraft] = useState<TrafficDraft | null>(null)
   const range = historyRange(period, today, from, to)
   const query = usePersonalTraffic(owner.id, range)
-  const current = draft && query.data?.find((row) => row.scope === draft.row.scope && row.id === draft.row.id)
+  const current = draft && query.data?.rows.find((row) => row.scope === draft.row.scope && row.id === draft.row.id)
 
   return <>
     <HeadActions>
@@ -77,13 +77,14 @@ export function OwnerTraffic({ owner, interfaces, may }: {
     {!range ? <p role="alert" className="text-sm text-alarm">{t("traffic.invalidRange")}</p>
       : query.isPending && <p role="status" className="text-sm text-muted">{t("page.loading")}</p>}
     {query.error && <div role="alert" className="text-sm text-alarm"><RequestProblem error={query.error} /></div>}
-    {query.data && <TrafficBreakdown grouping={grouping} rows={query.data} interfaces={interfaces} edit={may ? setDraft : undefined} />}
+    {query.data && <TrafficBreakdown grouping={grouping} rows={query.data.rows} legacyXray={query.data.legacyXray}
+      interfaces={interfaces} edit={may ? setDraft : undefined} />}
     {may && draft && <LimitsDialog ownerId={owner.id} current={current ?? undefined} draft={draft} close={() => setDraft(null)} />}
   </>
 }
 
-export function TrafficBreakdown({ grouping, rows, interfaces, edit }: {
-  grouping: Grouping; rows: TrafficRow[]; interfaces: Endpoint[]; edit?: EditLimits
+export function TrafficBreakdown({ grouping, rows, legacyXray, interfaces, edit }: {
+  grouping: Grouping; rows: TrafficRow[]; legacyXray?: LegacyXray[]; interfaces: Endpoint[]; edit?: EditLimits
 }) {
   const t = useText()
   const owner = rows.find((one) => one.scope === "owner")
@@ -114,7 +115,7 @@ export function TrafficBreakdown({ grouping, rows, interfaces, edit }: {
           const item = profileTarget(profile)
           const profileEndpoint = item && endpoints.get(targetKey(item))
           const deviceName = devices.get(profile.deviceId ?? "") ?? profile.deviceId ?? t("clientInfo.unavailable")
-          const profileName = profileEndpoint?.name || profile.name || profile.id
+          const profileName = profile.name || profileEndpoint?.name || profile.id
           return <Usage key={profile.id} row={profile} edit={edit}
             name={grouping === "devices" ? profileName : deviceName}
             context={[deviceName, profileEndpoint?.server, profileName].filter(Boolean).join(" / ")}
@@ -122,6 +123,13 @@ export function TrafficBreakdown({ grouping, rows, interfaces, edit }: {
         })}
       </section>
     })}
+    {!!legacyXray?.length && <section className={section}>
+      <h2 className="bg-hover px-4 py-3 font-semibold">{t("traffic.legacyXray")}</h2>
+      {legacyXray.map((account, index) => <div key={index} className="space-y-2 px-4 py-3">
+        <h3 className="font-medium wrap-anywhere">{account.name}</h3>
+        <Volumes uploadBytes={account.uploadBytes} downloadBytes={account.downloadBytes} missing={false} />
+      </div>)}
+    </section>}
     {!groups.length && <div className={`${card} p-4 text-sm text-muted`}>
       {t(grouping === "devices" ? "personal.noDevices" : "personal.noProfiles")}
     </div>}

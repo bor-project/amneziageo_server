@@ -126,6 +126,7 @@ internal sealed class PersonalLocalProfiles
             if (operation.Action != AssignmentAction.Revoke)
             {
                 profile.BindingId = null;
+                profile.LegacyMember = null;
                 profile.Retiring = false;
                 profile.Provisioned = false;
                 await _db.SaveChangesAsync(ct).ConfigureAwait(false);

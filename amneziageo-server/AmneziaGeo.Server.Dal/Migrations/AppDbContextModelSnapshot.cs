@@ -744,6 +744,20 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.ToTable("ProfileDays");
                 });
 
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.PersonalAdoptionEntity", b =>
+                {
+                    b.Property<string>("Confirmation").HasColumnType("TEXT");
+                    b.Property<string>("Request").IsRequired().HasColumnType("TEXT");
+                    b.Property<Guid>("OwnerId").HasColumnType("TEXT");
+                    b.Property<Guid>("DeviceId").HasColumnType("TEXT");
+                    b.Property<string>("LegacyName").IsRequired().HasColumnType("TEXT");
+                    b.Property<long>("LegacyUpload").HasColumnType("INTEGER");
+                    b.Property<long>("LegacyDownload").HasColumnType("INTEGER");
+                    b.HasKey("Confirmation");
+                    b.HasIndex("OwnerId");
+                    b.ToTable("PersonalAdoptions");
+                });
+
             modelBuilder.Entity("AmneziaGeo.Server.Dal.PersonalLimitEntity", b =>
                 {
                     b.Property<Guid>("OwnerId").HasColumnType("TEXT");
@@ -778,6 +792,10 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<Guid>("ClientId").HasColumnType("TEXT");
                     b.Property<Guid>("InterfaceId").HasColumnType("TEXT");
                     b.Property<bool>("Ready").HasColumnType("INTEGER");
+                    b.Property<bool>("PreserveProviderEmail").HasColumnType("INTEGER");
+
+                    b.Property<string>("DisplayName")
+                        .HasColumnType("TEXT");
 
                     b.HasKey("Id");
                     b.HasIndex("InterfaceId");
@@ -1810,6 +1828,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<Guid>("OwnerId")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ProtectedToken")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("PublishedHash")
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
@@ -1824,7 +1845,14 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<bool>("Revoked")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("TokenHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
 
                     b.HasIndex("OwnerId", "HardwareHash")
                         .IsUnique();
@@ -1949,6 +1977,13 @@ namespace AmneziaGeo.Server.Dal.Migrations
 
                     b.Property<long?>("WithdrawnThrough")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("LegacyMember")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
 
                     b.HasKey("Id");
 

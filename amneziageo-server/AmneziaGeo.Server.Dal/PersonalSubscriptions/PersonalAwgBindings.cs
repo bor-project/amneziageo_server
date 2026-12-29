@@ -2,7 +2,7 @@ using AmneziaGeo.Server.Core.PersonalSubscriptions;
 
 namespace AmneziaGeo.Server.Dal;
 
-internal static class PersonalAwgBindings
+public static class PersonalAwgBindings
 {
     internal static IQueryable<PersonalProfileEntity> Local(AppDbContext db)
     {
@@ -19,7 +19,7 @@ internal static class PersonalAwgBindings
         return Local(db).Where(p => p.BindingId != null).Select(p => p.BindingId!).Concat(delegated);
     }
 
-    internal static IQueryable<ClientEntity> Independent(AppDbContext db)
+    public static IQueryable<ClientEntity> Independent(AppDbContext db)
     {
         var personal = Members(db);
         return from client in db.Clients
