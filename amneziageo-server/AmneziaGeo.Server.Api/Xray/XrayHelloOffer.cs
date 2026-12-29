@@ -102,7 +102,10 @@ internal sealed class XrayHelloOffer
         var subscriptionUrl = SubscriptionAnswer.XrayAddress(settings, _panel, true, host, row.Client.SubscriptionId, _certificates);
         var published = Uri.TryCreate(subscriptionUrl, UriKind.Absolute, out var subscription)
             && subscription.Scheme == Uri.UriSchemeHttps && settings.IsEnabled;
-        if (!published && !ProfileRoutes.Requested(context))
+        var requested = ClientSettingsSnapshot.Requested(context);
+        var profileId = ticket.Profile.ToString("D");
+        var policy = requested ? PublishedSettings.For(issuer, profileId, "xray", row.ClientSettingsJson) : null;
+        if (!published && !ProfileRoutes.Requested(context) && policy is null)
         {
             return Reply("unpublished");
         }
@@ -131,8 +134,10 @@ internal sealed class XrayHelloOffer
                 return Reply("unpublished");
             }
 
-            var routes = await _features.RoutesAsync(context, row.Id, ct).ConfigureAwait(false);
-            if (routes is null)
+            var routes = ProfileRoutes.Requested(context)
+                ? await _features.RoutesAsync(context, row.Id, ct).ConfigureAwait(false)
+                : null;
+            if (routes is null && policy is null)
             {
                 return Reply("unpublished");
             }
@@ -142,7 +147,8 @@ internal sealed class XrayHelloOffer
             {
                 return Reply("revoked");
             }
-            if (confirmed is not { Ready: true } || !ReferenceEquals(_subscriptions.Current, settings))
+            if (confirmed is not { Ready: true } || !ReferenceEquals(_subscriptions.Current, settings)
+                || requested && confirmed.ClientSettingsJson != row.ClientSettingsJson)
             {
                 return Unavailable();
             }
@@ -150,6 +156,7 @@ internal sealed class XrayHelloOffer
             var standalone = new HelloOfferBuilder();
             standalone.Add("xrayProfile", profile);
             standalone.Add(ProfileRoutes.Feature, routes);
+            standalone.Add(ClientSettingsSnapshot.Feature, policy);
             var result = standalone.Build(row.Client.Name);
             return Reply("offered", result);
         }
@@ -168,6 +175,7 @@ internal sealed class XrayHelloOffer
         var source = new SubscriptionFeature(subscriptionUrl!, revision, "", ConfigurationRevision: configurationRevision);
         features.Add(FeatureNames.Subscription, source);
         features.Add("xrayProfile", profile);
+        features.Add(ClientSettingsSnapshot.Feature, policy);
 
         var current = await BindingAsync(ticket.Profile, ct).ConfigureAwait(false);
         if (!Matches(current, ticket, issuer))
@@ -175,7 +183,8 @@ internal sealed class XrayHelloOffer
             return Reply("revoked");
         }
 
-        if (current is not { Ready: true } || !ReferenceEquals(_subscriptions.Current, settings))
+        if (current is not { Ready: true } || !ReferenceEquals(_subscriptions.Current, settings)
+            || requested && current.ClientSettingsJson != row.ClientSettingsJson)
         {
             return Unavailable();
         }

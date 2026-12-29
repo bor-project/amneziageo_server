@@ -1,3 +1,4 @@
+import { ProfileSettingsButton } from "@/components/ProfileSettingsButton"
 import { FieldError } from "@/components/FormValidation"
 import { FormFooter } from "@/components/FormFooter"
 import type { Removal } from "@/components/FormFooter"
@@ -182,6 +183,9 @@ export function ClientForm({
     <div className="mt-4 flex flex-col gap-4">
       <EditorClose onClose={onClose} pending={pending} />
       {prompt}
+      {self !== undefined && <div>
+        <ProfileSettingsButton key={self} id={String(self)} protocol="awg" name={start.name} />
+      </div>}
       <Part title={t("clients.partMain")}>
         <div className="sm:col-span-2">
           <Switch

@@ -20,7 +20,8 @@ internal sealed record PersonalItem(
     string? Revision,
     string? Url,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LegacyMember = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProfileRoutes? Routes = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProfileRoutes? Routes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ClientSettingsSnapshot? ClientSettings = null);
 
 internal sealed record PersonalRevocation(Guid Id, long Generation);
 

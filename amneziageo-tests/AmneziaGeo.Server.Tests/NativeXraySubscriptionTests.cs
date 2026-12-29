@@ -228,6 +228,71 @@ public sealed class NativeXraySubscriptionTests
         Assert.NotNull(replica);
         Assert.Empty(replica.Members);
 
+#pragma warning disable xUnit1030
+        await VerifyProfileSettingsAsync().ConfigureAwait(false);
+
+        async Task VerifyProfileSettingsAsync()
+        {
+            const string mixed = "?format=mixed";
+            var previous = await GetAsync(mixed, "phone").ConfigureAwait(false);
+            var original = await GetAsync("?format=xray", "phone").ConfigureAwait(false);
+            var row = await bench.Db.XrayConfigurations.SingleAsync(item => item.Id == profile, ct).ConfigureAwait(false);
+            var mtu = new SettingValue("mtu", true, "1390");
+            var rules = new ProfileSettings(1, [mtu]);
+            row.ClientSettingsJson = rules.Encode();
+            await bench.Db.SaveChangesAsync(ct).ConfigureAwait(false);
+            var legacy = await GetAsync(mixed, "phone").ConfigureAwait(false);
+            Assert.Equal(previous, legacy);
+            var ignored = await GetAsync(mixed, "phone", version: "v2").ConfigureAwait(false);
+            Assert.Equal(previous, ignored);
+            var insecure = await GetAsync(mixed, "phone", version: "v1", secure: false).ConfigureAwait(false);
+            Assert.Equal(previous, insecure);
+            var text = await GetAsync("?format=xray-plain", "phone", version: "v1").ConfigureAwait(false);
+            Assert.Equal(plain, text);
+            var encoded = await GetAsync("?format=xray", "phone", version: "v1").ConfigureAwait(false);
+            Assert.Equal(original, encoded);
+            var file = await GetAsync(member, "phone", version: "v1").ConfigureAwait(false);
+            Assert.Equal(single, file);
+
+            var view = await GetAsync(mixed, "phone", version: "v1").ConfigureAwait(false);
+            Assert.Equal(200, view.Code);
+            Assert.NotEqual(legacy.Tag, view.Tag);
+            using var doc = JsonDocument.Parse(view.Body);
+            var entries = doc.RootElement.GetProperty("items").Deserialize<ConfigItem[]>(JsonSerializerOptions.Web);
+            var main = Assert.Single(entries!, item => item.ClientSettings is not null);
+            var peer = Assert.Single(entries!, item => item.ClientSettings is null);
+            Assert.NotEqual(main.Id, peer.Id);
+            var revision = SubscriptionAnswer.ConfigRevision(single.Body);
+            Assert.Equal(revision, main.Revision);
+            var policy = main.ClientSettings!;
+            var identity = bench.Services.GetRequiredService<FederationStore>();
+            var issuer = await identity.GetIdentityAsync(ct).ConfigureAwait(false);
+            var expected = profile.ToString("D");
+            Assert.Equal(issuer, policy.Issuer);
+            Assert.Equal(expected, policy.Profile);
+            Assert.Equal("xray", policy.Protocol);
+            var section = Assert.Single(policy.Sections);
+            Assert.True(section.Required);
+            Assert.Equal("1390", section.Value);
+
+            var same = await GetAsync(mixed, "phone", "GET", view.Tag, "v1").ConfigureAwait(false);
+            Assert.Equal(304, same.Code);
+            var rejected = await GetAsync(mixed, "tablet", "HEAD", view.Tag, "v1").ConfigureAwait(false);
+            Assert.Equal(404, rejected.Code);
+            Assert.Empty(rejected.Tag);
+            var cleared = new ProfileSettings(2, []);
+            row.ClientSettingsJson = cleared.Encode();
+            await bench.Db.SaveChangesAsync(ct).ConfigureAwait(false);
+            var change = await GetAsync(mixed, "phone", "HEAD", view.Tag, "v1").ConfigureAwait(false);
+            Assert.Equal(200, change.Code);
+            Assert.NotEqual(view.Tag, change.Tag);
+            Assert.Empty(change.Body);
+            var after = await GetAsync(mixed, "phone", version: "v1").ConfigureAwait(false);
+            Assert.Equal(change.Tag, after.Tag);
+            Assert.Contains("\"sections\":[]", after.Body);
+        }
+#pragma warning restore xUnit1030
+
         async Task<Guid> ImportAsync(XrayInterfaceEntity binding)
         {
             var request = new XrayImportRequest(binding.Id, binding.Name);
@@ -249,13 +314,19 @@ public sealed class NativeXraySubscriptionTests
             string path,
             string? device,
             string method = "GET",
-            string? tag = null)
+            string? tag = null,
+            string? version = null,
+            bool secure = true)
         {
             var context = new DefaultHttpContext { RequestServices = services, RequestAborted = ct };
             var address = new Uri($"https://{domain}{settings.Prefix}{subscription}{path}");
             context.Request.Host = new HostString(domain);
-            context.Request.Scheme = "https";
+            context.Request.Scheme = secure ? "https" : "http";
             context.Request.Method = method;
+            if (version is not null)
+            {
+                context.Request.Headers[ClientSettingsSnapshot.Header] = version;
+            }
             context.Request.Path = address.AbsolutePath;
             context.Request.QueryString = new QueryString(address.Query);
             if (device is not null)
@@ -273,6 +344,10 @@ public sealed class NativeXraySubscriptionTests
             var vary = headers.Vary.ToString();
             var cache = headers.CacheControl.ToString();
             Assert.Contains("X-Hwid", vary);
+            if (path == "?format=mixed")
+            {
+                Assert.Contains(ClientSettingsSnapshot.Header, vary);
+            }
             Assert.Equal("no-store", cache);
             var bytes = output.ToArray();
             var text = Encoding.UTF8.GetString(bytes);

@@ -1,6 +1,21 @@
 import type { Dictionary } from "./en"
 
 export const ru: Dictionary = {
+  "profileSettings.title": "Настройки профиля",
+  "profileSettings.server": "Конфигурация сервера",
+  "profileSettings.client": "Настройки клиента",
+  "profileSettings.mtu": "MTU",
+  "profileSettings.ipv6": "IPv6",
+  "profileSettings.routing": "Маршрутизация",
+  "profileSettings.hold": "Удерживать трафик при обрыве туннеля",
+  "profileSettings.inbound": "Входящие подключения из VPN",
+  "profileSettings.recommended": "Рекомендовано",
+  "profileSettings.required": "Обязательно",
+  "profileSettings.local": "Выбор клиента",
+  "profileSettings.manual": "Вручную",
+  "profileSettings.mtuRange": "Укажите MTU от 1280 до 1500",
+  "profileSettings.revision": "Ревизия {version}",
+  "profileSettings.value": "{name} · значение",
   "personal.addDevice": "Добавить устройство",
   "personal.rename": "Переименовать",
   "personal.renameDevice": "Переименовать устройство",

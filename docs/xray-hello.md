@@ -69,6 +69,10 @@ The response uses the same signed envelope. Require the anchored issuer and key,
 
 ## Services and policy
 
+Send `X-AG-Settings: v1` to request [per-profile client settings](client-settings.md).
+The signed response can carry them even when subscriptions and server routes are
+disabled. A native HTTPS subscription can also provide them in its mixed index.
+
 The authenticated offer uses the existing `subscription`, `sources`, `updates`, `presets` and `dns` feature shapes. The subscription URL uses the Xray view. `xraySources` lists any permitted mirrors. DNS values and preset defaults are recommendations. `presets.only` and each preset's `readOnly` field carry the existing mandatory routing semantics. Apply them only to the bound profile and retain the user's local choices separately.
 
 An operator can assign an existing template with `XrayHello:Profiles:<binding-guid>:TemplateId` in server configuration. Use the template ID from the panel, or `0` for the configured default template. Xray offers use that template's presets and DNS choices for explicit resolvers or network DNS. With an inherited DNS choice, the server's published DNS settings apply. AWG tunnel-specific resolver addresses stay with their respective AWG offers.

@@ -268,6 +268,7 @@ internal sealed class PersonalAdoption
                 ServerId = source.Target.ServerId,
                 Protocol = source.Target.Protocol,
                 InterfaceId = source.Target.InterfaceId,
+                ClientSettingsJson = source.Peer?.ClientSettingsJson ?? source.Link?.ClientSettingsJson,
                 LegacyMember = member,
                 BindingId = entry.Id,
                 Name = entry.Name,

@@ -1,3 +1,4 @@
+import { ProfileSettingsButton } from "@/components/ProfileSettingsButton"
 import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { useInstallation } from "@/api/components"
@@ -216,6 +217,8 @@ function Devices({ data, owner, may, change }: {
         {device.profiles.map((profile) => <ProfileRow key={profile.id} item={profile} interfaces={data.interfaces} name={profile.name}>
           {profile.adopted && <span className="text-xs text-muted">{t("adoption.manual")}</span>}
           <ProfileStatus profile={profile} />
+          {may && !profile.retiring && profile.allowed &&
+            <ProfileSettingsButton personal id={profile.id} protocol={profile.protocol} name={profile.name || profile.interfaceId} />}
           {may && !profile.retiring && profile.allowed &&
             <button type="button" className={tool}
               aria-label={`${t("personal.renameProfile")} · ${profile.name || profile.interfaceId}`}

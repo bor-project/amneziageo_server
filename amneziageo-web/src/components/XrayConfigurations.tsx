@@ -1,3 +1,4 @@
+import { ProfileSettingsButton } from "@/components/ProfileSettingsButton"
 import { useId, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "react-router-dom"
@@ -110,6 +111,7 @@ function Export({ config, refresh }: { config: Configuration; refresh: () => Pro
         {t("clients.save")}
       </button>
     </form>
+    <ProfileSettingsButton id={config.id} protocol="xray" name={config.name} />
     <button className={danger} type="button" onClick={() => setConfirm(true)}>{t("xrayInterface.revoke")}</button>
     {confirm && <Dialog title={t("xrayInterface.revoke")} onClose={() => { if (!remove.isPending) setConfirm(false) }}
       actions={<div className="grid w-full auto-rows-fr gap-2 min-[450px]:grid-cols-2">

@@ -1,3 +1,4 @@
+import { ProfileSettingsButton } from "@/components/ProfileSettingsButton"
 import { useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { v4 } from "uuid"
@@ -204,6 +205,7 @@ function Binding({ configuration, refresh, legacy }: { configuration: XrayConfig
     <div className="flex flex-wrap items-center gap-2">
       <span className="min-w-0 grow font-medium wrap-anywhere">{configuration.name}</span>
       {!legacy && configuration.ready && <>
+        <ProfileSettingsButton id={configuration.id} protocol="xray" name={configuration.name} />
         <button type="button" className={secondary} onClick={() => setRename(configuration.name)}>{t("personal.rename")}</button>
         <button type="button" className={secondary} onClick={() => setAssign(true)}>{t("adoption.action")}</button>
       </>}

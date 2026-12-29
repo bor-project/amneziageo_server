@@ -1,0 +1,43 @@
+{
+  "issuer": "7bd36178-61c7-4a69-8c81-015cededa354",
+  "profile": "awg/3/45",
+  "protocol": "awg",
+  "revision": 7,
+  "sections": [
+    {
+      "id": "hold",
+      "version": 1,
+      "required": true,
+      "hash": "bb1dbd83b18f2718b16a0b4017eb0906bf4f7f51b0685cf0dd717034c70dae2d",
+      "value": "1"
+    },
+    {
+      "id": "inbound",
+      "version": 1,
+      "required": true,
+      "hash": "a2b4da20ecf94d4ee33cff7ff521ebe74acc5a411107b8f56e4ffb562d7c600f",
+      "value": "0"
+    },
+    {
+      "id": "ipv6",
+      "version": 1,
+      "required": false,
+      "hash": "2f29e5cd18f44aaf802e53385adda6dee6e30aef73751ed96c5246f81882716e",
+      "value": "auto"
+    },
+    {
+      "id": "mtu",
+      "version": 1,
+      "required": false,
+      "hash": "077703665b2dc685e4b67e58d1b92b195b820ef10e38fc1efe5915c17defceed",
+      "value": "1350"
+    },
+    {
+      "id": "routing",
+      "version": 1,
+      "required": true,
+      "hash": "2c3ea428581319fbdcc180882bf72cc7e0f6c61dc8af639e4c11506d242c2f11",
+      "value": "0"
+    }
+  ]
+}

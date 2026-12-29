@@ -80,6 +80,7 @@ internal static class PersonalPanelEndpoints
         writing.MapPost("/preview", PreviewAsync);
         writing.MapPost("/apply", ApplyAsync).NotifyPeers("amnezia", "subscriptions");
         writing.MapAdoption();
+        writing.MapProfileSettings();
         var devices = writing.MapGroup("/{ownerId:guid}/devices");
         devices.MapPost("/", PrepareAsync).NotifyPeers("amnezia", "subscriptions");
         devices.MapPut("/{deviceId:guid}", RenameDeviceAsync).NotifyPeers("amnezia", "subscriptions");

@@ -263,6 +263,10 @@ An outbound of the `ws` kind proves its keys to the front of another AmneziaGeo 
 | `AmneziaGeo.Server.Api/Services/FrontRelay.cs` | the websocket handed to the front |
 | `AmneziaGeo.Server.Routing/Proxy/ProxyHost.cs` | the files and the service of a front |
 
+## Client settings
+
+See [per-profile client settings](client-settings.md) for recommendations, requirements, revisions and withdrawals.
+
 ## Server routes
 
 See [server routes for a profile](profile-routes.md) for delivery modes, DNS, version checks and refresh.
