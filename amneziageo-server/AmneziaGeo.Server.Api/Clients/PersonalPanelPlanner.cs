@@ -129,9 +129,10 @@ internal sealed class PersonalPanelPlanner
         }
 
         var changed = owner is not null && owner.TemplateId != template.Id;
+        var onDemand = draft.RoutesOnDemand ?? owner?.RoutesOnDemand ?? false;
         var next = new PanelOwner(
             id, name, template.Id, draft.Stamp, limit, enabled, published,
-            string.Empty, included, excluded, effective, members);
+            string.Empty, included, excluded, effective, members, onDemand);
         var plans = Calculate(next, snapshot.Signals, changed);
         var source = owner ?? next;
         var result = Describe(snapshot, draft, [source], plans, effective);

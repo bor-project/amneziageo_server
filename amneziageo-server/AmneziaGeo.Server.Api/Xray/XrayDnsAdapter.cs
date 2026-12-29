@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using AmneziaGeo.Server.Geo;
 using AmneziaGeo.Server.Routing.Dns;
 using AmneziaGeo.Server.Routing.Route;
 
@@ -144,7 +145,32 @@ internal sealed class XrayDnsAdapter : IDisposable, IAsyncDisposable
         && (rule.Clients.Count == 0 || rule.Clients.Any(clientSelectors.Contains))
         && (rule.Inbounds.Count == 0 || rule.Inbounds.Intersect(inbounds, StringComparer.OrdinalIgnoreCase).Any());
 
-    private static RoutePlan Project(RoutePlan plan, IReadOnlySet<string> clientSelectors)
+    internal static RoutePlan ProjectProfile(RoutePlan plan, XrayStandInProfile profile)
+    {
+        var client = XrayRouteBuilder.Selector(profile.Client);
+        var inbound = XrayRouteBuilder.Selector(profile.Interface);
+        var clients = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { client };
+        var source = plan with { Inbound = [inbound] };
+        return Project(source, clients, identified: true);
+    }
+
+    internal Session ForProfile(
+        RoutePlan plan,
+        XrayStandInProfile profile,
+        DnsStandIns addresses,
+        string scope)
+    {
+        var policy = ProjectProfile(plan, profile);
+        var settings = policy.Dns;
+        var port = _server.Port;
+        return new Session(policy, _sets, _state, _time, selected => Allowed(selected, settings, port),
+            addresses, profile.Names, scope);
+    }
+
+    private static RoutePlan Project(
+        RoutePlan plan,
+        IReadOnlySet<string> clientSelectors,
+        bool identified = false)
     {
         var legs = new List<RouteLeg>();
         foreach (var leg in plan.Legs)
@@ -155,7 +181,7 @@ internal sealed class XrayDnsAdapter : IDisposable, IAsyncDisposable
                 continue;
             }
 
-            var ambiguous = IsAmbiguous(rule, plan.Inbound, clientSelectors);
+            var ambiguous = !identified && IsAmbiguous(rule, plan.Inbound, clientSelectors);
             var scoped = rule with
             {
                 Clients = [],
@@ -267,7 +293,7 @@ internal sealed class XrayDnsAdapter : IDisposable, IAsyncDisposable
     private static IPAddress Normalize(IPAddress address) =>
         address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
 
-    private sealed class Session : IDisposable
+    internal sealed class Session : IDisposable
     {
         private readonly DnsRoutes _routes;
         private RoutePlan _plan;
@@ -280,7 +306,10 @@ internal sealed class XrayDnsAdapter : IDisposable, IAsyncDisposable
             DnsSets sets,
             DnsState state,
             TimeProvider time,
-            Func<DnsResolution, bool> allow)
+            Func<DnsResolution, bool> allow,
+            DnsStandIns? addresses = null,
+            DomainMatcher? names = null,
+            string scope = "")
         {
             _plan = plan;
             _routes = new DnsRoutes(() => Plan);
@@ -295,7 +324,10 @@ internal sealed class XrayDnsAdapter : IDisposable, IAsyncDisposable
                 state,
                 static _ => Task.CompletedTask,
                 routes: _routes,
-                allow: allow);
+                allow: allow,
+                standIns: addresses,
+                standing: _ => names,
+                standInScope: scope);
         }
 
         public RoutePlan Plan

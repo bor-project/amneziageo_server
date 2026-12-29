@@ -109,7 +109,7 @@ internal sealed class DelegatedFiles
                     if (answer is { Status: "ok", Body.Length: > 0 and <= 1048576, Name.Length: > 0 and <= 512 }
                         && !answer.Name.Any(char.IsControl))
                     {
-                        var content = new PersonalFile(answer.Name, answer.Body);
+                        var content = new PersonalFile(answer.Name, answer.Body) { Network = answer.Network };
                         files[profile.Id] = new Receipt(peer, profile, content);
                     }
                 }

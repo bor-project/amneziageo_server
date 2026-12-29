@@ -98,7 +98,8 @@ internal sealed class PersonalPanelEditor
         var subscription = await _db.PersonalSubscriptions.SingleAsync(row => row.OwnerId == next.Id, ct)
             .ConfigureAwait(false);
         var moved = owner.TemplateId != next.TemplateId;
-        if (owner.Name != next.Name || owner.Enabled != next.Enabled || subscription.Published != next.Published)
+        if (owner.Name != next.Name || owner.Enabled != next.Enabled || owner.RoutesOnDemand != next.RoutesOnDemand
+            || subscription.Published != next.Published)
         {
             var devices = next.Devices.Select(device => device.Id);
             changed.UnionWith(devices);
@@ -107,6 +108,7 @@ internal sealed class PersonalPanelEditor
         owner.Name = next.Name;
         owner.TemplateId = next.TemplateId;
         owner.DeviceLimit = next.DeviceLimit;
+        owner.RoutesOnDemand = next.RoutesOnDemand;
         owner.Enabled = next.Enabled;
         subscription.Published = next.Published;
         await ReplaceOverridesAsync(next, ct).ConfigureAwait(false);

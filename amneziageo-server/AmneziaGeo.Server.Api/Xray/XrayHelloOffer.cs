@@ -20,7 +20,7 @@ internal sealed record XrayOfferedProfile(
 internal sealed class XrayHelloOffer
 {
     private const string Purpose = "xray-hello-response-v1";
-    private const int MaxReplyBytes = 512 * 1024;
+    private const int MaxReplyBytes = 8 * 1024 * 1024;
     private readonly AppDbContext _db;
     private readonly FederationStore _store;
     private readonly FederationSignatures _signatures;
@@ -100,8 +100,9 @@ internal sealed class XrayHelloOffer
         var settings = _subscriptions.Current;
         var host = context.Request.Host.Host;
         var subscriptionUrl = SubscriptionAnswer.XrayAddress(settings, _panel, true, host, row.Client.SubscriptionId, _certificates);
-        if (!settings.IsEnabled || !Uri.TryCreate(subscriptionUrl, UriKind.Absolute, out var subscription)
-            || subscription.Scheme != Uri.UriSchemeHttps)
+        var published = Uri.TryCreate(subscriptionUrl, UriKind.Absolute, out var subscription)
+            && subscription.Scheme == Uri.UriSchemeHttps && settings.IsEnabled;
+        if (!published && !ProfileRoutes.Requested(context))
         {
             return Reply("unpublished");
         }
@@ -119,8 +120,42 @@ internal sealed class XrayHelloOffer
             return Reply("unpublished");
         }
 
+        var variants = member.Links.Select(XrayHelloLinks.Fingerprint).Distinct(StringComparer.Ordinal).ToArray();
+        var memberId = "xray-" + row.Id.ToString("D");
+        var profile = new XrayOfferedProfile(issuer, row.InterfaceId, row.Id, ticket.Subscription, memberId, variants);
+        if (!published)
+        {
+            if (member.ExpiresAt is { } expiry && expiry <= _clock.GetUtcNow()
+                || !variants.Contains(ticket.Fingerprint, StringComparer.Ordinal))
+            {
+                return Reply("unpublished");
+            }
+
+            var routes = await _features.RoutesAsync(context, row.Id, ct).ConfigureAwait(false);
+            if (routes is null)
+            {
+                return Reply("unpublished");
+            }
+
+            var confirmed = await BindingAsync(ticket.Profile, ct).ConfigureAwait(false);
+            if (!Matches(confirmed, ticket, issuer))
+            {
+                return Reply("revoked");
+            }
+            if (confirmed is not { Ready: true } || !ReferenceEquals(_subscriptions.Current, settings))
+            {
+                return Unavailable();
+            }
+
+            var standalone = new HelloOfferBuilder();
+            standalone.Add("xrayProfile", profile);
+            standalone.Add(ProfileRoutes.Feature, routes);
+            var result = standalone.Build(row.Client.Name);
+            return Reply("offered", result);
+        }
+
         var set = new SubscriptionSet(null, feed);
-        var body = SubscriptionAnswer.SetBody(set, "xray", subscription.AbsolutePath);
+        var body = SubscriptionAnswer.SetBody(set, "xray", subscription!.AbsolutePath);
         if (body is null)
         {
             return Reply("unpublished");
@@ -130,10 +165,7 @@ internal sealed class XrayHelloOffer
         var configurationRevision = SubscriptionAnswer.ConfigRevision(memberBody);
         var features = await _features.ReadAsync(context, row, identity, ticket.Subscription, now, member.RequiresDevice, ct)
             .ConfigureAwait(false);
-        var variants = member.Links.Select(XrayHelloLinks.Fingerprint).Distinct(StringComparer.Ordinal).ToArray();
-        var memberId = "xray-" + row.Id.ToString("D");
-        var source = new SubscriptionFeature(subscriptionUrl, revision, "", ConfigurationRevision: configurationRevision);
-        var profile = new XrayOfferedProfile(issuer, row.InterfaceId, row.Id, ticket.Subscription, memberId, variants);
+        var source = new SubscriptionFeature(subscriptionUrl!, revision, "", ConfigurationRevision: configurationRevision);
         features.Add(FeatureNames.Subscription, source);
         features.Add("xrayProfile", profile);
 

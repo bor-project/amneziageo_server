@@ -19,7 +19,8 @@ internal sealed record PersonalOwner(
     long? TemplateId,
     int DeviceLimit,
     bool Enabled,
-    bool Published)
+    bool Published,
+    bool RoutesOnDemand = false)
 {
     internal string Title(PanelSettings panel, string publisher) =>
         SubscriptionName.Fill(panel.SubscriptionNameTemplate, publisher, Name, Id);
@@ -96,7 +97,8 @@ internal sealed class PersonalOwnerRegistry
                 owner.TemplateId,
                 owner.DeviceLimit,
                 owner.Enabled,
-                subscription.Published);
+                subscription.Published,
+                owner.RoutesOnDemand);
         }
     }
 
@@ -113,7 +115,8 @@ internal sealed class PersonalOwnerRegistry
                 owner.TemplateId,
                 owner.DeviceLimit,
                 owner.Enabled,
-                subscription.Published);
+                subscription.Published,
+                owner.RoutesOnDemand);
 
         return query.SingleOrDefaultAsync(ct);
     }

@@ -26,7 +26,7 @@ public static partial class SubscriptionAnswer
     {
         var prefix = settings.Prefix + "personal/";
         if (path.Value is not { } value || !value.StartsWith(prefix, StringComparison.Ordinal)
-            || value.Length > prefix.Length + 160)
+            || value.Length > prefix.Length + 165)
         {
             return null;
         }
@@ -52,14 +52,15 @@ public static partial class SubscriptionAnswer
             return new PersonalRoute(id, Applied: true);
         }
 
-        if (parts.Length != 4 || !Guid.TryParseExact(parts[1], "D", out var profile) || profile == Guid.Empty
+        var routes = parts is [_, _, _, _, "routes"];
+        if ((!routes && parts.Length != 4) || !Guid.TryParseExact(parts[1], "D", out var profile) || profile == Guid.Empty
             || !long.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var generation)
             || generation < 1 || parts[3].Length != 64 || !parts[3].All(char.IsAsciiHexDigitLower))
         {
             return null;
         }
 
-        var download = new PersonalDownload(profile, generation, parts[3]);
+        var download = new PersonalDownload(profile, generation, parts[3]) { Routes = routes };
         return new PersonalRoute(id, download);
     }
 
@@ -100,6 +101,17 @@ public static partial class SubscriptionAnswer
         {
             response.ContentType = "application/json; charset=utf-8";
             await response.WriteAsync(body, context.RequestAborted).ConfigureAwait(false);
+            return;
+        }
+
+        if (route.Download is { Routes: true } download)
+        {
+            response.Headers.ETag = $"\"{download.Revision}\"";
+            response.ContentType = "application/json; charset=utf-8";
+            if (!HttpMethods.IsHead(request.Method))
+            {
+                await response.WriteAsync(body, context.RequestAborted).ConfigureAwait(false);
+            }
             return;
         }
 

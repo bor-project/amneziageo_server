@@ -57,7 +57,7 @@ internal sealed class PersonalPanelReader
             join subscription in _db.PersonalSubscriptions on owner.Id equals subscription.OwnerId
             orderby owner.Name, owner.Id
             select new { owner.Id, owner.Name, owner.TemplateId, owner.DeviceLimit, owner.Enabled,
-                owner.Revision, subscription.Published };
+                owner.Revision, owner.RoutesOnDemand, subscription.Published };
         var clients = await query.ToArrayAsync(ct).ConfigureAwait(false);
         var overrides = await _db.PersonalOverrides.AsNoTracking()
             .OrderBy(row => row.ServerId).ThenBy(row => row.Protocol).ThenBy(row => row.InterfaceId)
@@ -94,7 +94,8 @@ internal sealed class PersonalPanelReader
                 included,
                 excluded,
                 effective,
-                members);
+                members,
+                client.RoutesOnDemand);
             owners.Add(owner);
             CompleteCatalog(included);
             CompleteCatalog(excluded);

@@ -43,6 +43,7 @@ public sealed class ClientRoutingRevision
             template.Dns,
             template.DnsMode,
             template.StandIns,
+            template.RoutesOnDemand,
             template.RoutingDns,
             template.PresetsOnly,
             Presets = template.Presets.Select(id => lists.GetValueOrDefault(id)),

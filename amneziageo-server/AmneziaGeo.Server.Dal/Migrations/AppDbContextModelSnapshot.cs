@@ -1077,6 +1077,15 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.ToTable("Configs");
                 });
 
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.ProfileRouteVersion", b =>
+                {
+                    b.Property<string>("Id").HasColumnType("TEXT");
+                    b.Property<string>("Revision").IsRequired().HasColumnType("TEXT");
+                    b.Property<long>("Updated").HasColumnType("INTEGER");
+                    b.HasKey("Id");
+                    b.ToTable("ProfileRouteVersions");
+                });
+
             modelBuilder.Entity("AmneziaGeo.Server.Dal.DefaultTemplateEntity", b =>
                 {
                     b.Property<long>("Id")
@@ -1904,6 +1913,8 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<int>("DeviceLimit")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("RoutesOnDemand").HasColumnType("INTEGER");
+
                     b.Property<bool>("Enabled")
                         .HasColumnType("INTEGER");
 
@@ -2579,6 +2590,8 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<string>("RoutingDnsJson")
                         .IsRequired()
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("RoutesOnDemand").HasColumnType("INTEGER");
 
                     b.Property<bool>("StandIns")
                         .HasColumnType("INTEGER");

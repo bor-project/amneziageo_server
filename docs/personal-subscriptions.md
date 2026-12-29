@@ -43,6 +43,7 @@ original proof. See [device access](personal-device-access.md) for admission rul
 | `GET ?format=mixed` | Signed complete index, or 304 for a matching `If-None-Match` |
 | `HEAD ?format=mixed` | Current ETag, no body. A single quoted ETag in `If-None-Match` waits up to 25 seconds for a change |
 | `GET` or `HEAD` on the item's `url` | Current file or its headers after checking the device, permission, binding, generation and file digest |
+| `GET /<profile>/<generation>/<route-revision>/routes?format=mixed` | Current [server routes](profile-routes.md) for the authorized item and revision |
 | `POST /applied?format=mixed` | Empty body. Send the quoted index ETag in `If-Match` and the decimal applied version in `X-AmneziaGeo-Version`. A successful report returns 204 |
 
 ## Traffic usage
@@ -155,3 +156,7 @@ of the last contact time.
 Run the server tests matching `PersonalAccessTests`, `PersonalAwgFeedTests`, `PersonalXrayFeedTests`,
 `PersonalAwgHello`, `PersonalXrayHello` and `PersonalSubscriptionMigrationTests`. The real HTTPS
 test uses a loopback listener and a temporary trusted certificate authority.
+
+## Server routes
+
+See [server routes for a profile](profile-routes.md) for delivery modes, DNS, version checks and refresh.

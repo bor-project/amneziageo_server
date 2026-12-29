@@ -163,6 +163,34 @@ public sealed class DnsStandIns
     }
 
     /// <summary>
+    /// Finds a current destination in the requesting profile.
+    /// </summary>
+    public DnsStandIn? Find(IPAddress address, string scopePrefix)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        ArgumentException.ThrowIfNullOrEmpty(scopePrefix);
+        if (!Inside(address))
+        {
+            return null;
+        }
+        var slot = Number(address);
+        lock (_sync)
+        {
+            if (!_owners.TryGetValue(slot, out var key))
+            {
+                return null;
+            }
+            var held = _names[key];
+            if (!held.Scope.StartsWith(scopePrefix, StringComparison.Ordinal)
+                || held.Until <= _time.GetUtcNow() || held.Real is null)
+            {
+                return null;
+            }
+            return new DnsStandIn(held.Name, address, held.Real, held.Seen, held.Scope, held.Until);
+        }
+    }
+
+    /// <summary>
     /// Returns the names with their stand-in addresses.
     /// </summary>
     public IReadOnlyList<DnsStandIn> Held()

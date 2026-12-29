@@ -90,6 +90,7 @@ export const ru: Dictionary = {
   "personal.priority": "Приоритет для {name}",
   "personal.priorityConflict": "Выберите разные приоритеты для основных и резервных подключений.",
   "personal.profiles": "Конфигурации",
+  "personal.routesOnDemand": "Запрашивать маршруты с сервера",
   "personal.published": "Выдача конфигураций",
   "personal.publishedVersion": "Опубликовано",
   "personal.queue": "Операции в очереди",
@@ -1077,6 +1078,7 @@ export const ru: Dictionary = {
   "templates.presetsHint": "Списки, которые получают клиенты шаблона, пока маршрутизация идёт на клиенте",
   "templates.pickPresets": "Выберите пресеты",
   "templates.noPresets": "Пресетов нет: добавьте их во вкладке «Пресеты маршрутизации»",
+  "templates.routesOnDemand": "Запрашивать маршруты с сервера для отдельных конфигураций",
   "templates.standIns": "Fake DNS",
   "templates.presetsOnly": "Только списки сервера",
   "templates.presetsOnlyHint":

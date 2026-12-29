@@ -51,7 +51,7 @@ export function TargetEditor({ data, template, close, reload, may }: EditorProps
 function newOwner(): OwnerDraft {
   return {
     kind: "owner", ownerId: v4(), stamp: "", name: "", templateId: null, deviceLimit: 0,
-    enabled: true, published: true, included: [], excluded: [],
+    enabled: true, published: true, routesOnDemand: false, included: [], excluded: [],
   }
 }
 
@@ -111,6 +111,11 @@ export function PersonalEditor({ data, owner, close, saved, reload }: EditorProp
         <label className="flex items-center justify-between gap-3 text-sm">
           {t("personal.access")}
           <Knob value={draft.enabled} title={t("personal.access")} onChange={(enabled) => setDraft({ ...draft, enabled })} />
+        </label>
+        <label className="flex items-center justify-between gap-3 text-sm">
+          {t("personal.routesOnDemand")}
+          <Knob value={draft.routesOnDemand} title={t("personal.routesOnDemand")}
+            onChange={(routesOnDemand) => setDraft({ ...draft, routesOnDemand })} />
         </label>
         <label className="flex items-center justify-between gap-3 text-sm">
           {t("personal.published")}

@@ -445,6 +445,7 @@ public sealed partial class TemplateStore
         DnsMode = (DnsChoice)entity.DnsMode,
         Mtu = entity.Mtu,
         Keepalive = entity.Keepalive,
+        RoutesOnDemand = entity.RoutesOnDemand,
         StandIns = entity.StandIns,
         Presets = Numbers(entity.Presets),
         ProxyIds = Numbers(entity.ProxyIds),
@@ -470,6 +471,7 @@ public sealed partial class TemplateStore
         entity.DnsMode = (int)template.DnsMode;
         entity.Mtu = template.Mtu;
         entity.Keepalive = template.Keepalive;
+        entity.RoutesOnDemand = template.RoutesOnDemand;
         entity.StandIns = template.StandIns;
         entity.Presets = string.Join(", ", template.Presets);
         entity.ProxyIds = string.Join(", ", template.ProxyIds);

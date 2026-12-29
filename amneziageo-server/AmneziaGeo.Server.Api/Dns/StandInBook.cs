@@ -65,6 +65,8 @@ public sealed class StandInBook
         return Volatile.Read(ref _clients).GetValueOrDefault(key);
     }
 
+    internal DomainMatcher? ForTemplate(long id) => Volatile.Read(ref _matchers).GetValueOrDefault(id);
+
     internal void NotifyRefreshed() => Stirred?.Invoke();
 
     /// <summary>

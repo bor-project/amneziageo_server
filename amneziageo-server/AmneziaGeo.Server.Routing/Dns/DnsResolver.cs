@@ -27,6 +27,7 @@ public sealed class DnsResolver
     private readonly Action<IPAddress?, DnsMessage>? _heard;
 
     private readonly DnsStandIns? _standIns;
+    private readonly string _standInScope;
 
     private readonly Func<IPAddress, DomainMatcher?>? _standing;
 
@@ -55,7 +56,8 @@ public sealed class DnsResolver
         DnsStandIns? standIns = null,
         Func<IPAddress, DomainMatcher?>? standing = null,
         DnsRoutes? routes = null,
-        Func<DnsResolution, bool>? allow = null)
+        Func<DnsResolution, bool>? allow = null,
+        string standInScope = "")
     {
         _allow = allow;
         _routes = routes;
@@ -68,6 +70,7 @@ public sealed class DnsResolver
         _land = land;
         _heard = heard;
         _standIns = standIns;
+        _standInScope = standInScope;
         _standing = standing;
     }
 
@@ -113,7 +116,7 @@ public sealed class DnsResolver
         if (answer is null || read?.Code == DnsMessage.ServerFailure)
         {
             _state.Lost();
-            var reserve = _cache.Take(asked.Question, asked.Type, asked.Id, scope, onFailure: true);
+            var reserve = _standInScope.Length == 0 ? _cache.Take(asked.Question, asked.Type, asked.Id, scope, onFailure: true) : null;
             if (reserve is not null)
             {
                 return await TellAsync(question, stream, client, asked, reserve, DnsMessage.Read(reserve), ct, scope).ConfigureAwait(false);
@@ -203,7 +206,9 @@ public sealed class DnsResolver
             return null;
         }
 
-        var address = _standIns.Take(asked.Question, real, out waiting, scope, _settings.RouteLifetime(read.Lifetime));
+        var lifetime = _settings.RouteLifetime(read.Lifetime);
+        var key = _standInScope + scope;
+        var address = _standIns.Take(asked.Question, real, out waiting, key, lifetime);
 
         return DnsMessage.Single(question, address, StandInLife(read));
     }

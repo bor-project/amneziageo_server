@@ -143,6 +143,27 @@ public sealed partial class XrayHelloApiTests
         Assert.Equal("offered", accepted.Status);
         Assert.Equal(FeatureNames.Server, accepted.Offer!.Server);
         var alphaFeatures = accepted.Offer.Features;
+        Assert.DoesNotContain(ProfileRoutes.Feature, alphaFeatures.Keys);
+        client.DefaultRequestHeaders.Add(ProfileRoutes.Header, "v1");
+        var firstNonce = FederationSignatures.NewNonce();
+        var full = await AskAsync(alphaSigned, firstNonce).ConfigureAwait(false);
+        var withRoutes = Verify(full, alphaSigned, alphaTicket, alphaKey, firstNonce, 0);
+        var routes = Read<ProfileRoutes>(withRoutes.Offer!.Features, ProfileRoutes.Feature);
+        Assert.Equal("hello", routes.Source);
+        Assert.Equal("ready", routes.State);
+        var dnsAddress = Assert.Single(routes.Dns!);
+        Assert.Equal("9.9.9.9", dnsAddress);
+        client.DefaultRequestHeaders.Remove(ProfileRoutes.Header);
+        client.DefaultRequestHeaders.Add(ProfileRoutes.Header, routes.Revision);
+        var repeatNonce = FederationSignatures.NewNonce();
+        var repeat = await AskAsync(alphaSigned, repeatNonce).ConfigureAwait(false);
+        var unchanged = Verify(repeat, alphaSigned, alphaTicket, alphaKey, repeatNonce, 0);
+        var stamp = Read<ProfileRoutes>(unchanged.Offer!.Features, ProfileRoutes.Feature);
+        Assert.Null(stamp.Addresses);
+        Assert.Null(stamp.Dns);
+        Assert.Equal(routes.Updated, stamp.Updated);
+        Assert.Equal(routes.Revision, stamp.Revision);
+        client.DefaultRequestHeaders.Remove(ProfileRoutes.Header);
         var profile = Read<XrayOfferedProfile>(alphaFeatures, "xrayProfile");
         Assert.Equal("xray-" + first.Id.ToString("D"), profile.Member);
         Assert.Equal([alphaTicket.Fingerprint], profile.Variants);
@@ -173,6 +194,16 @@ public sealed partial class XrayHelloApiTests
         var unpublished = await AskAsync(unpublishedSigned, unpublishedNonce).ConfigureAwait(false);
         Assert.Equal("unpublished", Verify(unpublished, unpublishedSigned, unpublishedTicket, unpublishedKey,
             unpublishedNonce, accepted.Revision).Status);
+        client.DefaultRequestHeaders.Add(ProfileRoutes.Header, "v1");
+        var ownNonce = FederationSignatures.NewNonce();
+        var standalone = await AskAsync(unpublishedSigned, ownNonce).ConfigureAwait(false);
+        var authorized = Verify(standalone, unpublishedSigned, unpublishedTicket, unpublishedKey, ownNonce, 0);
+        Assert.Equal("offered", authorized.Status);
+        Assert.Equal(2, authorized.Offer!.Features.Count);
+        Assert.DoesNotContain(FeatureNames.Subscription, authorized.Offer.Features.Keys);
+        var network = Read<ProfileRoutes>(authorized.Offer.Features, ProfileRoutes.Feature);
+        Assert.Equal(routes, network);
+        client.DefaultRequestHeaders.Remove(ProfileRoutes.Header);
         subscriptions.Current = settings;
 
         var forged = alphaSigned with { Payload = betaSigned.Payload };

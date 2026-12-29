@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using AmneziaGeo.Server.Api.Services;
 using System.Buffers.Text;
 using System.Text.Json;
 using AmneziaGeo.Server.Api.Federation;
@@ -18,7 +19,8 @@ internal sealed record PersonalItem(
     string? Name,
     string? Revision,
     string? Url,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LegacyMember = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LegacyMember = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProfileRoutes? Routes = null);
 
 internal sealed record PersonalRevocation(Guid Id, long Generation);
 

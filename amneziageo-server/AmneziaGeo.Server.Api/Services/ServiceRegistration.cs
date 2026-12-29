@@ -66,6 +66,7 @@ public static class ServiceRegistration
         services.AddSingleton<IHelloFeature, InboundAccessOffer>();
         services.AddSingleton<IHelloFeature, DisconnectOffer>();
         services.AddSingleton<IHelloFeature, RoutingOffer>();
+        services.AddSingleton<IHelloFeature, ProfileRoutesOffer>();
         services.AddSingleton<IHelloFeature, SpeedOffer>();
         services.AddSingleton<IHelloFeature, InsideOffer>();
         services.AddSingleton<IHelloFeature, ServicesOffer>();

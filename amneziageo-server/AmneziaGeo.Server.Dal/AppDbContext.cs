@@ -87,6 +87,8 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
 
     public DbSet<PanelEntity> Panel => Set<PanelEntity>();
 
+    public DbSet<ProfileRouteVersion> ProfileRouteVersions => Set<ProfileRouteVersion>();
+
     public DbSet<TemplateEntity> Templates => Set<TemplateEntity>();
 
     public DbSet<DefaultTemplateEntity> DefaultTemplates => Set<DefaultTemplateEntity>();

@@ -47,7 +47,8 @@ internal static class XrayRouteBuilder
         IReadOnlyList<XrayRouteUser> clients,
         bool sharedNetwork,
         string? resolver,
-        bool enabled)
+        bool enabled,
+        IReadOnlyList<XrayStandInProfile>? profiles = null)
     {
         var after = (JsonObject)before.DeepClone();
         var routing = Object(after, "routing");
@@ -104,6 +105,19 @@ internal static class XrayRouteBuilder
             else
             {
                 XrayRouteDns.Bind(after, resolver);
+            }
+            if (profiles is { Count: > 0 })
+            {
+                EnsureBlock();
+                foreach (var profile in profiles)
+                {
+                    var alias = Pattern(profile.Email);
+                    var name = XrayStandIns.Marker + profile.Id.ToString("N");
+                    var intercept = Rule(name, [profile.Tag], [alias], null);
+                    intercept["ip"] = XrayStandIns.Destinations();
+                    intercept["outboundTag"] = Block;
+                    list.Add(intercept);
+                }
             }
             var settings = XrayRouteDns.Redirect(endpoint);
             var outbound = Freedom(Dns, settings);
@@ -201,6 +215,14 @@ internal static class XrayRouteBuilder
                         if (entry.HasTargets)
                         {
                             fields["domain"] = Values(names);
+                        }
+                        if (profiles is { Count: > 0 } && entry.Protocol == RouteProtocol.BitTorrent
+                            && entry.Action == RouteAction.Block && !entry.HasTargets)
+                        {
+                            var guard = fields.DeepClone().AsObject();
+                            guard["ruleTag"] = ruleKey + "-standguard";
+                            guard["ip"] = XrayStandIns.Destinations();
+                            list.Insert(0, guard);
                         }
                         list.Add(fields);
                     }

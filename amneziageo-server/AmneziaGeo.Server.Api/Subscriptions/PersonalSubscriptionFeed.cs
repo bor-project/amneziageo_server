@@ -121,7 +121,9 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
 
         var includeMirrors = request.Download is null && access.Status == AdmissionStatus.Allowed;
         var publisher = _links.Publisher(settings, identity.ServerId, owner.SubscriptionId, request.Host, includeMirrors);
-        publisher = publisher with { Remote = files };
+        var templates = new TemplateStore(_db, _clock);
+        var template = await templates.EffectiveAsync(owner.TemplateId, ct).ConfigureAwait(false);
+        publisher = publisher with { Remote = files, Template = template, OnDemand = owner.RoutesOnDemand };
         if (request.Download is { } download)
         {
             return await _publication.DownloadAsync(publisher, deviceId, download, ct).ConfigureAwait(false);

@@ -107,7 +107,8 @@ internal sealed record PanelOwner(
     IReadOnlyList<PanelSelection> Included,
     IReadOnlyList<PanelTarget> Excluded,
     IReadOnlyList<PanelSelection> Effective,
-    IReadOnlyList<PanelDevice> Devices);
+    IReadOnlyList<PanelDevice> Devices,
+    bool RoutesOnDemand = false);
 
 internal sealed record PersonalPanelState(
     IReadOnlyList<PanelInterface> Interfaces,
@@ -128,7 +129,8 @@ internal sealed record PanelDraft(
     PanelTarget[]? Excluded = null,
     Guid? DeviceId = null,
     bool? Allowed = null,
-    string? Confirmation = null);
+    string? Confirmation = null,
+    bool? RoutesOnDemand = null);
 
 internal sealed record PanelChange(
     Guid ServerId,

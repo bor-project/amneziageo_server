@@ -145,7 +145,7 @@ public sealed class SubscriptionFeed : ISubscriptionSource, ISubscriptionSetSour
         return await BuildAsync(endpoints, members, host, keep, ct, linksOnly).ConfigureAwait(false);
     }
 
-    internal async Task<ClientSheet?> PersonalAsync(
+    internal async Task<PersonalFile?> PersonalAsync(
         long endpointId,
         long memberId,
         string host,
@@ -166,8 +166,30 @@ public sealed class SubscriptionFeed : ISubscriptionSource, ISubscriptionSetSour
 
         var endpoints = new[] { endpoint };
         var members = new[] { member };
-        var feed = await BuildAsync(endpoints, members, host, keep: false, ct).ConfigureAwait(false);
-        return _ledger.IsSpent(member) ? null : feed.Sheets.SingleOrDefault();
+        var settings = await ReadProfileSettingsAsync(ct).ConfigureAwait(false);
+        var templateId = member.TemplateId ?? 0;
+        var template = settings.Templates.GetValueOrDefault(templateId);
+        if (template?.RoutesOnDemand == true)
+        {
+            var templates = new Dictionary<long, ClientTemplate>(settings.Templates);
+            template = template with { RoutesOnDemand = false };
+            templates[templateId] = template;
+            settings = settings with { Templates = templates };
+        }
+
+        var feed = await BuildAsync(endpoints, members, host, keep: false, ct, profileSettings: settings)
+            .ConfigureAwait(false);
+        var sheet = feed.Sheets.SingleOrDefault();
+        if (sheet is null || _ledger.IsSpent(member))
+        {
+            return null;
+        }
+
+        var names = DnsHandout.For(endpoint, settings.Handing, settings.KeptOut);
+        var offered = DnsHandout.For(endpoint, settings.Offering, settings.KeptOut);
+        var line = ClientText.Dns(endpoint, member, template, names, offered, settings.Files);
+        var routes = ProfileRoutesOffer.Network(endpoint, member, template, line, _resolver.IsRunning);
+        return new PersonalFile(sheet.Name, sheet.Link) { Network = routes };
     }
 
     internal Task<ClientFeed> ReplicaAsync(

@@ -73,7 +73,15 @@ public static class ClientText
         text.Append("\n[Peer]\n");
         Line(text, "PublicKey", config.PublicKey);
         Line(text, "PresharedKey", Preshared(config, client));
-        Line(text, "AllowedIPs", string.Join(", ", ranges));
+        if (template?.RoutesOnDemand == true)
+        {
+            text.Append("# ag-routes: hello\n");
+        }
+        else
+        {
+            var allowed = string.Join(", ", ranges);
+            Line(text, "AllowedIPs", allowed);
+        }
         Line(text, "Endpoint", Endpoint(config));
         if (keepalive > 0)
         {

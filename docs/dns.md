@@ -367,6 +367,29 @@ after they change and when it stops. An unused name keeps its slot for seven day
 real IP expires separately. On restart only unexpired mappings are installed, with their remaining lifetime.
 Older database rows without an expiry keep the slot until a fresh DNS lookup supplies a target.
 
+### Server-side FakeDNS for Xray
+
+An Xray configuration can use the template's **Route by name** option after the server has applied
+the routes to the running core. For a personal subscription the local server checks the owner,
+device, installation and provisioned configuration. For a standalone configuration the template
+comes from `XrayHello:Profiles:<configuration-guid>:TemplateId`. Set it to `0` for the default template.
+The server omits this capability for delegated profiles without a locally verified template, when
+the resolver is disabled, or when applicable rules require a source port, BitTorrent redirection
+or destination-specific BitTorrent detection.
+
+Route the resolver at `198.18.255.254/32` and the answer pool `198.19.128.0/17` through the same Xray
+configuration. Use one profile for both routes. A client with a local FakeDNS table must keep it
+separate. DNS over TCP and UDP uses the server resolver and the rules of the authenticated client
+and inbound. Matching names receive a synthetic IPv4 address. The resolver returns empty answers
+for their `AAAA` and `HTTPS` records. Other names use ordinary DNS.
+
+Xray forwards connections to these addresses to an authenticated loopback relay. It looks up the
+original destination within the configuration, asks the core to select an outbound using the real
+address, name, port, transport, inbound and user, and returns the stream or datagrams to that
+outbound. Unknown, expired, foreign and revoked mappings cannot open a connection. A core restart
+preserves the panel's in-memory mappings. A panel restart or a new assignment requires a fresh DNS
+query. A resolver failure never extends an expired mapping.
+
 ## Names read out of the connections
 
 An answer of the resolver is not the only place a name shows. A client that asks a name server of its own, or

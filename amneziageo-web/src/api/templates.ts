@@ -34,6 +34,7 @@ export interface Template {
   presets: number[]
   presetsOnly: boolean
   standIns: boolean
+  routesOnDemand: boolean
   routingDns?: Partial<TemplateRoutingDns> | null
   limits: TrafficLimits | null
   clients: number
@@ -55,6 +56,7 @@ export interface TemplateDraft {
   presets: number[]
   presetsOnly: boolean
   standIns: boolean
+  routesOnDemand: boolean
   routingDns: TemplateRoutingDns
   limits: TrafficLimits | null
   clients: number[]
@@ -161,6 +163,7 @@ export function draftOf(template: Template): TemplateDraft {
     presets: template.presets,
     presetsOnly: template.presetsOnly,
     standIns: template.standIns,
+    routesOnDemand: template.routesOnDemand,
     routingDns: {
       default: template.routingDns?.default ?? routingDns.default,
       overrides: template.routingDns?.overrides ?? routingDns.overrides,
@@ -182,6 +185,7 @@ export const freshTemplate: TemplateDraft = {
   presets: [],
   presetsOnly: false,
   standIns: true,
+  routesOnDemand: false,
   routingDns,
   limits: null,
   clients: [],

@@ -23,6 +23,8 @@ internal sealed partial class NativeXrayRuntime : BackgroundService, IXrayActivi
     private readonly ServiceChanges? _services;
     private readonly SubscriptionChanges? _subscriptions;
     private readonly XrayDnsAdapter? _resolver;
+    private readonly XrayStandIns? _standIns;
+    private XrayStandInRelay? _relay;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile NativeXrayState? _current;
     private NativeXrayUsage _usage = NativeXrayUsage.Empty;
@@ -49,7 +51,8 @@ internal sealed partial class NativeXrayRuntime : BackgroundService, IXrayActivi
         ILogger<NativeXrayRuntime> logger,
         ServiceChanges? services = null,
         SubscriptionChanges? subscriptions = null,
-        XrayDnsAdapter? resolver = null)
+        XrayDnsAdapter? resolver = null,
+        XrayStandIns? standIns = null)
     {
         _core = core;
         _store = store;
@@ -58,6 +61,7 @@ internal sealed partial class NativeXrayRuntime : BackgroundService, IXrayActivi
         _services = services;
         _subscriptions = subscriptions;
         _resolver = resolver;
+        _standIns = standIns;
     }
 
     public string CoreState => _core.State;
@@ -122,7 +126,7 @@ internal sealed partial class NativeXrayRuntime : BackgroundService, IXrayActivi
         var next = limits.Count == 0 ? null : new XrayRateRoutes(limits, _logger);
         try
         {
-            var document = state.Build(_core.Port, now);
+            var document = WithStandIns(state, now, false);
             var body = next is null ? document : next.Build(document, state.Clients);
             var before = _applied;
             if (body != before && body is not null)
@@ -275,8 +279,31 @@ internal sealed partial class NativeXrayRuntime : BackgroundService, IXrayActivi
 
     private string? Build(NativeXrayState state, long now, bool includeDisabled = false)
     {
-        var document = state.Build(_core.Port, now, includeDisabled);
+        var document = WithStandIns(state, now, includeDisabled);
         return _rates is null ? document : _rates.Build(document, state.Clients);
+    }
+
+    private string? WithStandIns(
+        NativeXrayState state,
+        long now,
+        bool includeDisabled)
+    {
+        var document = state.Build(_core.Port, now, includeDisabled);
+        if (_standIns is null || document is null)
+        {
+            return document;
+        }
+        if (_relay is null && document.Contains(XrayStandIns.Marker, StringComparison.Ordinal))
+        {
+            _relay = new XrayStandInRelay(_standIns, _logger, SelectAsync);
+        }
+        return _relay?.Build(document) ?? document;
+
+        Task<XrayRouteResult> SelectAsync(XrayRouteQuestion question, CancellationToken ct)
+        {
+            var panel = _current?.PanelId ?? throw new XrayFailure("xray-routing-core");
+            return TestAsync(panel, question, ct);
+        }
     }
 
     private async Task<NativeXrayState> CurrentAsync(CancellationToken ct)
@@ -572,6 +599,7 @@ internal sealed partial class NativeXrayRuntime : BackgroundService, IXrayActivi
     public override void Dispose()
     {
         base.Dispose();
+        _relay?.Dispose();
         ClearRates();
     }
 

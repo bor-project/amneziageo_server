@@ -59,6 +59,7 @@ export interface Owner {
   id: string
   name: string
   templateId: number | null
+  routesOnDemand: boolean
   stamp: string
   deviceLimit: number
   enabled: boolean

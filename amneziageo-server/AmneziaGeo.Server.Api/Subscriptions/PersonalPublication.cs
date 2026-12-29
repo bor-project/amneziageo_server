@@ -1,4 +1,9 @@
 using System.Globalization;
+using System.Text.Json;
+using AmneziaGeo.Server.Api.Federation;
+using AmneziaGeo.Server.Api.Services;
+using AmneziaGeo.Server.Api.Xray;
+using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Subscriptions;
@@ -8,6 +13,8 @@ namespace AmneziaGeo.Server.Api.Subscriptions;
 
 internal sealed record PersonalPublisher(Guid Server, string Host, string Root, IReadOnlyList<string> Mirrors)
 {
+    internal bool OnDemand { get; init; }
+    internal ClientTemplate? Template { get; init; }
     internal DelegatedFiles.Snapshot? Remote { get; init; }
 }
 
@@ -16,6 +23,7 @@ internal sealed class PersonalPublication
     private static readonly TimeSpan ReadBudget = TimeSpan.FromSeconds(5);
     private readonly AppDbContext _db;
     private readonly ILogger<PersonalPublication> _logger;
+    private readonly PersonalRouteDelivery _delivery;
     private readonly IPersonalFileSource _awg;
     private readonly IPersonalFileSource _xray;
 
@@ -26,8 +34,11 @@ internal sealed class PersonalPublication
         AppDbContext db,
         ILogger<PersonalPublication> logger,
         [FromKeyedServices(AccessProtocol.Awg)] IPersonalFileSource awg,
-        [FromKeyedServices(AccessProtocol.Xray)] IPersonalFileSource xray)
+        [FromKeyedServices(AccessProtocol.Xray)] IPersonalFileSource xray,
+        XrayStandIns? standIns = null,
+        TimeProvider? clock = null)
     {
+        _delivery = new PersonalRouteDelivery(db, standIns, clock);
         _db = db;
         _logger = logger;
         _awg = awg;
@@ -59,6 +70,16 @@ internal sealed class PersonalPublication
         if (file is null)
         {
             return new PersonalResponse(StatusCodes.Status503ServiceUnavailable);
+        }
+
+        if (download.Routes)
+        {
+            if (file.Routes is not { } routes || routes.Revision != download.Revision)
+            {
+                return new PersonalResponse(StatusCodes.Status412PreconditionFailed);
+            }
+            var json = JsonSerializer.Serialize(routes, FederationProtocol.Json);
+            return new PersonalResponse(StatusCodes.Status200OK, json);
         }
 
         var revision = SubscriptionAnswer.ConfigRevision(file.Body);
@@ -112,6 +133,9 @@ internal sealed class PersonalPublication
             var revision = file is null ? null : SubscriptionAnswer.ConfigRevision(file.Body);
             var url = revision is null ? null : string.Create(CultureInfo.InvariantCulture,
                 $"{publisher.Root}/{profile.Id:D}/{profile.Generation}/{revision}?format=mixed");
+            var routes = PersonalRouteDelivery.Manifest(file?.Routes);
+            var legacy = file is null ? null : profile.LegacyMember;
+            var display = file is null ? null : profile.Name ?? file.Name;
             var item = new PersonalItem(
                 profile.Id,
                 profile.ServerId,
@@ -120,10 +144,11 @@ internal sealed class PersonalPublication
                 items.Count,
                 profile.Priority,
                 status,
-                file is null ? null : profile.Name ?? file.Name,
+                display,
                 revision,
                 url,
-                LegacyMember: file is null ? null : profile.LegacyMember);
+                legacy,
+                routes);
             items.Add(item);
         }
 
@@ -144,6 +169,27 @@ internal sealed class PersonalPublication
     }
 
     private async Task<PersonalFile?> FileAsync(
+        PersonalPublisher publisher,
+        PersonalProfileEntity profile,
+        CancellationToken ct)
+    {
+        var file = await ReadFileAsync(publisher, profile, ct).ConfigureAwait(false);
+        if (file is null)
+        {
+            return null;
+        }
+        try
+        {
+            return await _delivery.ApplyAsync(publisher, profile, file, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or FormatException or JsonException or EndOfStreamException)
+        {
+            _logger.LogWarning(ex, "Invalid route data for personal profile {ProfileId}", profile.Id);
+            return null;
+        }
+    }
+
+    private async Task<PersonalFile?> ReadFileAsync(
         PersonalPublisher publisher,
         PersonalProfileEntity profile,
         CancellationToken ct)
