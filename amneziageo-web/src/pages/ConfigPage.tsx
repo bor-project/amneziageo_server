@@ -31,8 +31,11 @@ function NewConfig() {
   const configs = useConfigs()
   const fresh = useFreshConfig(configs.data !== undefined, nextName(configs.data))
   const add = useAddConfig()
+  const { state } = useLocation()
+  const user = useAppSelector((s) => s.auth.user)
+  const createClient = state?.createClient === "awg" && holds(user, scopes.manageClients)
   const [revision, restart] = useEditorRevision()
-  const back = useSpot("/interfaces")
+  const back = useSpot(createClient ? "/clients/awg" : "/interfaces")
 
   useTail([{ label: t("configs.newTitle") }])
 
@@ -49,7 +52,10 @@ function NewConfig() {
       key={revision}
       onSave={(draft, holding, leave) =>
         void add.mutateAsync({ ...draft, ...holding }).then(
-          (made) => leave(() => navigate(`/interfaces/${made.id}/edit`, { replace: true })),
+          (made) => {
+            const to = createClient ? `/clients/new?config=${made.id}` : `/interfaces/${made.id}/edit`
+            leave(() => navigate(to, { replace: true }))
+          },
           (error: unknown) => {
             const downed = downedOf(error)
             if (downed !== null) {
@@ -61,7 +67,7 @@ function NewConfig() {
         )
       }
       onCancel={() => { add.reset(); restart() }}
-      onClose={() => navigate(back)}
+      onClose={() => navigate(back, { replace: createClient })}
       importable
     />
   )
