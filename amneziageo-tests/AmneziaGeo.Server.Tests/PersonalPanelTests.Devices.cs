@@ -51,6 +51,28 @@ public sealed partial class PersonalAccessTests
         var complete = await reader.IndexAsync(ct).ConfigureAwait(false);
         Assert.Equal(2, complete.Manifest.Items.Count);
         Assert.All(complete.Manifest.Items, item => Assert.Equal("ready", item.State));
+
+        var online = await StateAsync(api, ct).ConfigureAwait(false);
+        var before = Assert.Single(online.Owners);
+        var awg = Assert.Single(before.Effective, item => item.Protocol == "awg");
+        var xray = Assert.Single(before.Effective, item => item.Protocol == "xray");
+        var first = xray with { Priority = 0 };
+        var second = awg with { Priority = 1 };
+        var swap = OwnerEdit(before) with { Included = [first, second] };
+        var promote = await PreviewAsync(api, swap, ct).ConfigureAwait(false);
+        await ApplyAsync(api, swap, promote, ct).ConfigureAwait(false);
+        await ExcludeAsync(true).ConfigureAwait(false);
+        var offline = await StateAsync(api, ct).ConfigureAwait(false);
+        var unavailable = Assert.Single(offline.Owners);
+        var fallback = OwnerEdit(unavailable) with { Included = [] };
+        var order = await PreviewAsync(api, fallback, ct).ConfigureAwait(false);
+        Assert.Contains(order.Changes, item => item.Protocol == "xray" && item.Priority == 1 && item.Queued);
+        await ApplyAsync(api, fallback, order, ct).ConfigureAwait(false);
+        var switched = await reader.IndexAsync(ct).ConfigureAwait(false);
+        Assert.Equal("awg", switched.Manifest.Items[0].Protocol);
+        Assert.Equal(0, switched.Manifest.Items[0].Priority);
+        Assert.Equal("ready", switched.Manifest.Items[0].State);
+        Assert.Empty(switched.Manifest.Revoked);
         await app.StopAsync(ct).ConfigureAwait(false);
 
         async Task ExcludeAsync(bool excluded)

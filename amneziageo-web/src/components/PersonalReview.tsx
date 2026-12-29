@@ -8,7 +8,7 @@ import { ProfileRow, Priority } from "@/components/PersonalParts"
 import { RequestProblem } from "@/components/RequestProblem"
 import { card, danger, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
-import { targetKey } from "@/components/personal"
+import { byPriority, targetKey } from "@/components/personal"
 
 export function PersonalReview({ draft, close, saved, reload }: {
   draft: Draft
@@ -74,6 +74,7 @@ function Impact({ draft, preview }: { draft: Draft; preview: Preview }) {
   const changes = preview.changes
   const owner = draft.kind !== "template" ? preview.owners.find((row) => row.id === draft.ownerId) : undefined
   const device = draft.kind === "device" ? owner?.devices.find((row) => row.id === draft.deviceId) : undefined
+  const manual = draft.kind === "owner" ? draft.adoptedPriorities ?? [] : []
 
   return <>
     <div className="space-y-1 wrap-anywhere">
@@ -115,13 +116,21 @@ function Impact({ draft, preview }: { draft: Draft; preview: Preview }) {
         </div>
       })}
     </div>}
-    {draft.kind !== "device" && <>
+    {draft.kind !== "device" && (preview.effective.length > 0 || !manual.length) && <>
       <h3 className="font-medium">{t("personal.result")}</h3>
       <div className={`divide-y divide-line ${card}`}>
-        {preview.effective.map((one) => <ProfileRow key={targetKey(one)} interfaces={preview.interfaces} item={one}>
+        {byPriority(preview.effective).map((one) => <ProfileRow key={targetKey(one)} interfaces={preview.interfaces} item={one}>
           <Priority value={one.priority} />
         </ProfileRow>)}
         {preview.effective.length === 0 && <div className="p-3 text-muted">{t("personal.noProfiles")}</div>}
+      </div>
+    </>}
+    {manual.length > 0 && <>
+      <h3 className="font-medium">{t("adoption.assigned")}</h3>
+      <div className={`divide-y divide-line ${card}`}>
+        {byPriority(manual).map((one) => <ProfileRow key={targetKey(one)} interfaces={preview.interfaces} item={one}>
+          <Priority value={one.priority} />
+        </ProfileRow>)}
       </div>
     </>}
   </>

@@ -90,6 +90,39 @@ public sealed class PersonalCompositionTests
     }
 
     [Fact]
+    public void AssignedPriorityStaysOnItsDeviceBeforeAndAfterEnrollment()
+    {
+        var prepared = Laptop with { Prepared = true };
+        var pinned = new CurrentAssignment(LaptopId, Office) { Adopted = true };
+        var ranked = Additional with { Priority = 2 };
+        var request = Sample() with
+        {
+            Devices = [prepared, Phone],
+            Current = [pinned],
+            AdoptedPriorities = [ranked],
+        };
+        var plan = Planner.Plan(request);
+        var extra = Assert.Single(plan, item => item.Target == Office);
+        Assert.Equal(LaptopId, extra.DeviceId);
+        Assert.Equal(2, extra.Priority);
+        Assert.Equal(AssignmentAction.Update, extra.Action);
+        var applied = pinned with { Priority = 2 };
+        var refresh = request with { Devices = [Laptop, Phone], Current = [applied], AdoptedPriorities = null };
+        var next = Planner.Plan(refresh);
+        var retained = Assert.Single(next, item => item.Target == Office);
+        Assert.Equal(AssignmentAction.Keep, retained.Action);
+        Assert.Equal(2, retained.Priority);
+        var conflict = ranked with { Priority = 0 };
+        var duplicate = refresh with { AdoptedPriorities = [conflict] };
+        Assert.Throws<ArgumentException>(() => Planner.Plan(duplicate));
+        var cleared = refresh with { AdoptedPriorities = [] };
+        var reset = Planner.Plan(cleared);
+        var neutral = Assert.Single(reset, item => item.Target == Office);
+        Assert.True(neutral.Allowed);
+        Assert.Null(neutral.Priority);
+    }
+
+    [Fact]
     public void OfflineServerPreservesExistingAccessAndQueuesOnlyChanges()
     {
         var current = new CurrentAssignment(Laptop.DeviceId, Office, Active: true);

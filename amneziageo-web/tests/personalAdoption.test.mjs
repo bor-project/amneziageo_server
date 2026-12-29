@@ -79,6 +79,7 @@ test("device management, assignment and credential-free preview use the server c
     globalThis.document = { baseURI: "http://localhost/" }
     globalThis.window = { location: new URL(document.baseURI), matchMedia: () => ({ matches: false }) }
     const { OwnerDetails } = await vite.ssrLoadModule("/src/components/OwnerDetails.tsx")
+    const { PersonalTargets } = await vite.ssrLoadModule("/src/components/PersonalTargets.tsx")
     const { PersonalNameDialog } = await vite.ssrLoadModule("/src/components/PersonalNameDialog.tsx")
     const { AdoptionDialog, AssignmentImpact } = await vite.ssrLoadModule("/src/components/AdoptionDialog.tsx")
     const { useSaveName, copyInvitation } = await vite.ssrLoadModule("/src/api/personal.ts")
@@ -107,6 +108,40 @@ test("device management, assignment and credential-free preview use the server c
         { ...owner, devices: [{ ...device, revoked: true }] }, { ...owner, devices: [{ ...device, invitable: false }] }]) {
         assert.doesNotMatch(view(current, true), /Скопировать ссылку/)
       }
+    })
+
+    await t.test("existing owners with assigned profiles can open priorities and add permitted backups", () => {
+      const current = { ...owner, devices: [{ ...device, profiles: [{ ...device.profiles[0], priority: 1 }] }] }
+      const details = (view, may) => render("ru", element(OwnerDetails, { owner: current, view, data, may }))
+      assert.match(details("owner", true), /href="\/clients\/personal\/owner\/edit"[^>]*>[^]*Конфигурации и приоритеты/)
+      assert.doesNotMatch(details("owner", false), /\/owner\/edit/)
+      assert.match(details("devices", false), /Резервный 1/)
+      assert.match(details("subscription", false), /Резервный 1/)
+      const target = { ...awg, serverId: "A", available: true, local: true, priority: 0 }
+      const next = { ...xray, serverId: "B", name: "Outside", available: true, local: false }
+      const manual = { ...target, interfaceId: "old", priority: 1 }
+      const props = { interfaces: [target, manual, next], original: [target], selection: [target],
+        assigned: [{ profile: manual, device }], manual: [manual] }
+      const html = render("ru", element(PersonalTargets, props))
+      assert.match(html, /Назначено устройствам/)
+      assert.match(html, /Phone/)
+      assert.match(html, /value="1" selected="">Резервный 1/)
+      assert.match(html, /value="0" selected="">Основной/)
+      assert.equal(html.match(/>Добавить в резерв</g)?.length, 1)
+      assert.match(render("en", element(PersonalTargets, props)), /Add as backup/)
+      assert.doesNotMatch(render("en", element(PersonalTargets, { ...props, readOnly: true })), /Add as backup/)
+    })
+
+    await t.test("an offline primary can yield its rank while new offline assignments stay blocked", () => {
+      const main = { ...awg, serverId: "A", available: false, local: false, priority: 0 }
+      const backup = { ...xray, serverId: "B", available: true, local: true, priority: 1 }
+      const offline = { ...main, interfaceId: "unassigned" }
+      const props = { interfaces: [main, backup, offline], original: [main, backup], selection: [main, backup] }
+      const html = render("ru", element(PersonalTargets, props))
+      assert.equal(html.match(/<select /g)?.length, 2)
+      assert.doesNotMatch(html, /<(?:select|option) [^>]* disabled=""/)
+      assert.match(html, /<input type="checkbox"[^>]* disabled=""/)
+      assert.doesNotMatch(html, /Добавить в резерв/)
     })
 
     await t.test("a stale rename remains visible with disabled submission", () => {

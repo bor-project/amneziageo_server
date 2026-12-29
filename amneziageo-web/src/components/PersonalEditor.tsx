@@ -4,7 +4,10 @@ import { v4 } from "uuid"
 import type { AccessTemplate, Directory, Draft, Owner, OwnerDraft } from "@/api/personal"
 import { useEditorExit } from "@/components/EditorExit"
 import { Knob } from "@/components/fields"
-import { combined, nameTaken, ownerDraft, replaceChoice, sameOptions, selected, selecting, targetKey, updateRank } from "@/components/personal"
+import {
+  adoptedProfiles, combined, nameTaken, ownerDraft, sameOptions, selected, selecting, targetKey,
+  updateOwnerRank, updateRank, withAdoptedPriorities,
+} from "@/components/personal"
 import { TemplateName } from "@/components/PersonalParts"
 import { PersonalReview } from "@/components/PersonalReview"
 import { PersonalTargets } from "@/components/PersonalTargets"
@@ -65,18 +68,22 @@ export function PersonalEditor({ data, owner, close, saved, reload }: EditorProp
   const [limit, setLimit] = useState(String(original.deviceLimit || ""))
   const template = data.templates.find((entry) => entry.id === draft.templateId)
   const selection = template ? combined(template, draft) : []
+  const assigned = owner ? adoptedProfiles(owner) : []
+  const profiles = assigned.map(({ profile }) => profile)
+  const choices = withAdoptedPriorities(draft, profiles, selection)
   const name = draft.name.trim()
   const value = Number(limit)
-  const change = { ...draft, name, deviceLimit: value }
+  const change = { ...choices, name, deviceLimit: value }
   const dirty = !same(change, original)
   const { leave, prompt } = useEditorExit(dirty && !review, false)
   const duplicate = nameTaken(data.owners, original, name)
-  const modified = draft.included.length + draft.excluded.length > 0
+  const modified = draft.included.length + draft.excluded.length > 0 ||
+    choices.adoptedPriorities?.some((item) => item.priority !== null)
   const allowed = owner?.devices.filter((one) => one.allowed && !one.revoked).length ?? 0
   const invalid = !Number.isInteger(value) || value < 0 || value > 2147483647
-  const unavailable = selection.some((one) => selected(owner?.effective ?? [], one)?.priority !== one.priority &&
+  const unavailable = selection.some((one) => !selected(owner?.effective ?? [], one) &&
     !data.interfaces.some((entry) => entry.available && targetKey(entry) === targetKey(one)))
-  const priorities = selection.filter((item) => item.priority !== null).map((item) => item.priority)
+  const priorities = [...selection, ...(choices.adoptedPriorities ?? [])].flatMap((item) => item.priority ?? [])
   const fault = !template ? t("personal.missing")
     : duplicate ? t("personal.duplicate")
     : invalid ? t("personal.badLimit")
@@ -127,11 +134,11 @@ export function PersonalEditor({ data, owner, close, saved, reload }: EditorProp
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <span className="min-w-0 wrap-anywhere">{t(modified ? "personal.custom" : "personal.inherited")} · <TemplateName template={template} /></span>
         <button type="button" className={tool} disabled={!modified}
-          onClick={() => setDraft({ ...draft, included: [], excluded: [] })}>{t("personal.inherit")}</button>
+          onClick={() => setDraft({ ...draft, included: [], excluded: [], adoptedPriorities: undefined })}>{t("personal.inherit")}</button>
       </div>
       <PersonalTargets interfaces={data.interfaces} original={owner?.effective ?? []} inherited={template.selection}
-        selection={selection} onChange={(item, rank) => setDraft(updateRank(draft, selection, item, rank,
-          (current, target, priority) => replaceChoice(current, template, target, priority)))} />
+        selection={selection} assigned={assigned} manual={choices.adoptedPriorities}
+        onChange={(item, rank, manual) => setDraft(updateOwnerRank(choices, template, item, rank, manual))} />
     </>}
     <EditorBar fault={fault} disabled={!dirty || !name || !!fault} cancel={() => leave(close)} next={() => setReview(change)} />
     {review && <PersonalReview draft={review} close={() => setReview(null)}

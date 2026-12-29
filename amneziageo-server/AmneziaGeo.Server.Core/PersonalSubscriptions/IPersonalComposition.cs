@@ -49,6 +49,7 @@ public sealed record CompositionRequest(
     IReadOnlySet<Guid> OfflineServers)
 {
     public bool TemplateChanged { get; init; }
+    public IReadOnlyList<InterfaceSelection>? AdoptedPriorities { get; init; }
 }
 
 public sealed record AssignmentPlan(
