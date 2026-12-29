@@ -8,7 +8,8 @@ internal sealed record PanelPlan(
     AssignmentSignals Signals,
     PersonalTemplatePreview? Template = null,
     PanelOwner? Owner = null,
-    PersonalChange? Device = null);
+    PersonalChange? Device = null,
+    InterfaceSelection[]? AdoptedPriorities = null);
 
 internal sealed class PersonalPanelPlanner
 {
@@ -32,6 +33,10 @@ internal sealed class PersonalPanelPlanner
     internal async Task<PanelPlan> PlanAsync(PanelDraft draft, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(draft.Stamp);
+        if (draft.AdoptedPriorities is not null && draft.Kind != "owner")
+        {
+            throw new ArgumentException("Only client edits can set assigned profile priorities.");
+        }
         var snapshot = await _reader.ReadAsync(string.Empty, ct).ConfigureAwait(false);
         var state = snapshot.State;
         if (draft.Kind == "template")
@@ -133,10 +138,13 @@ internal sealed class PersonalPanelPlanner
         var next = new PanelOwner(
             id, name, template.Id, draft.Stamp, limit, enabled, published,
             string.Empty, included, excluded, effective, members, onDemand);
-        var plans = Calculate(next, snapshot.Signals, changed);
+        var adopted = draft.AdoptedPriorities is null
+            ? null
+            : Validate(draft.AdoptedPriorities).Select(item => item.Selection()).ToArray();
+        var plans = Calculate(next, snapshot.Signals, changed, adopted);
         var source = owner ?? next;
         var result = Describe(snapshot, draft, [source], plans, effective);
-        return new PanelPlan(result, snapshot.Signals, Owner: next);
+        return new PanelPlan(result, snapshot.Signals, Owner: next, AdoptedPriorities: adopted);
     }
 
     private PanelPlan Device(PanelSnapshot snapshot, PanelDraft draft, PanelOwner owner)
@@ -174,7 +182,8 @@ internal sealed class PersonalPanelPlanner
     private IReadOnlyList<AssignmentPlan> Calculate(
         PanelOwner owner,
         AssignmentSignals signals,
-        bool templateChanged)
+        bool templateChanged,
+        InterfaceSelection[]? adoptedPriorities = null)
     {
         var devices = new List<AccessDevice>();
         var current = new List<CurrentAssignment>();
@@ -201,6 +210,7 @@ internal sealed class PersonalPanelPlanner
             owner.Id, owner.Enabled, devices, selection, [], [], current, signals.OfflineServers)
         {
             TemplateChanged = templateChanged,
+            AdoptedPriorities = adoptedPriorities,
         };
         return _composition.Plan(request);
     }
@@ -298,12 +308,12 @@ internal sealed class PersonalPanelPlanner
         IReadOnlyList<PanelSelection> selection,
         IReadOnlyList<PanelSelection> previous)
     {
-        var retained = previous.ToHashSet();
+        var retained = previous.Select(item => item.Target()).ToHashSet();
         var available = state.Interfaces.Where(item => item.Available).Select(item => item.Target()).ToHashSet();
         foreach (var entry in selection)
         {
             var target = entry.Target();
-            if (!available.Contains(target) && !retained.Contains(entry))
+            if (!available.Contains(target) && !retained.Contains(target))
             {
                 throw new ArgumentException("Unavailable interface.");
             }

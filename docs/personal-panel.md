@@ -47,6 +47,18 @@ You can rename the client, a device or an individual profile independently. A pr
 rename updates the signed index while keeping the profile ID and VPN credentials.
 Existing device links survive name and composition changes.
 
+## Change the primary or add a backup
+
+Open **Clients → client → Configurations and priorities**. Choose **Add as backup** to use
+the first free backup position. Promoting a backup to primary swaps their positions.
+Promoting a neutral profile moves the previous primary to the first free backup position.
+You can reassign the priority of a saved interface while its server is offline.
+Review the changes and apply them to update the existing subscription.
+
+The assigned profiles section lists the devices that already have a manually assigned
+interface. Change its priority there to keep that scope. Selecting the interface in the
+common list also assigns it to the client's other eligible devices.
+
 ## Assign existing profiles
 
 Upgrading leaves independent profiles in place. To move them, select the local AmneziaWG
@@ -120,7 +132,10 @@ The draft kind selects the operation.
 
 - `template` supplies the template ID and full selection.
 - `owner` supplies the owner ID, name, template ID, device limit, enabled and published flags,
-  inclusions and exclusions.
+  inclusions and exclusions. Optional `adoptedPriorities` contains the complete list of
+  priorities for independently assigned interfaces outside the effective selection.
+  Use the same target keys as in `included`. An empty list clears these recommendations.
+  Omitting the field preserves existing priorities that still fit the new selection.
 - `device` supplies the owner ID, device ID and admission decision.
 
 The server checks the draft and recalculates the review in the write transaction.

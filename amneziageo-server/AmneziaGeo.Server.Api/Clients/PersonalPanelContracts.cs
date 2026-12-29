@@ -130,7 +130,8 @@ internal sealed record PanelDraft(
     Guid? DeviceId = null,
     bool? Allowed = null,
     string? Confirmation = null,
-    bool? RoutesOnDemand = null);
+    bool? RoutesOnDemand = null,
+    PanelSelection[]? AdoptedPriorities = null);
 
 internal sealed record PanelChange(
     Guid ServerId,

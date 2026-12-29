@@ -143,7 +143,8 @@ public sealed class PersonalAssignmentStore
         Guid ownerId,
         AssignmentSignals signals,
         CancellationToken ct,
-        bool templateChanged = false)
+        bool templateChanged = false,
+        IReadOnlyList<InterfaceSelection>? adoptedPriorities = null)
     {
         await PrepareAsync(ct).ConfigureAwait(false);
         var owners = _db.PersonalOwners.Where(owner => owner.Id == ownerId);
@@ -153,7 +154,8 @@ public sealed class PersonalAssignmentStore
             .Where(item => item.TemplateId == templateId)
             .ToArrayAsync(ct).ConfigureAwait(false);
         var selection = targets.Select(Selection).ToArray();
-        var snapshot = await ReadAsync(owners, selection, signals, true, ct, templateChanged).ConfigureAwait(false);
+        var snapshot = await ReadAsync(owners, selection, signals, true, ct, templateChanged, adoptedPriorities)
+            .ConfigureAwait(false);
         return await StoreAsync(snapshot, ct).ConfigureAwait(false);
     }
 
@@ -238,6 +240,13 @@ public sealed class PersonalAssignmentStore
             var profile = item.ProfileId is { } id
                 ? snapshot.Profiles[id]
                 : Create(change);
+            if (change.Action == AssignmentAction.Update && profile.LegacyMember is not null)
+            {
+                profile.Priority = change.Priority;
+                result.Add(item);
+                continue;
+            }
+
             if (profile.Generation == 0 || profile.Allowed != change.Allowed
                 || profile.Priority != change.Priority || profile.PendingAction != change.Action)
             {
@@ -289,7 +298,8 @@ public sealed class PersonalAssignmentStore
         AssignmentSignals signals,
         bool track,
         CancellationToken ct,
-        bool templateChanged = false)
+        bool templateChanged = false,
+        IReadOnlyList<InterfaceSelection>? adoptedPriorities = null)
     {
         ArgumentNullException.ThrowIfNull(signals);
         ArgumentNullException.ThrowIfNull(signals.ActiveProfiles);
@@ -334,6 +344,7 @@ public sealed class PersonalAssignmentStore
                 signals.OfflineServers)
             {
                 TemplateChanged = templateChanged,
+                AdoptedPriorities = adoptedPriorities,
             };
 
             foreach (var plan in _composition.Plan(request))

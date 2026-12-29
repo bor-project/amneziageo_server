@@ -58,7 +58,7 @@ internal sealed class PersonalPanelEditor
         }
         else if (plan.Owner is { } owner)
         {
-            await SaveOwnerAsync(owner, plan.Signals, changed, ct).ConfigureAwait(false);
+            await SaveOwnerAsync(owner, plan, changed, ct).ConfigureAwait(false);
         }
         else if (plan.Device is { } decision)
         {
@@ -83,7 +83,7 @@ internal sealed class PersonalPanelEditor
 
     private async Task SaveOwnerAsync(
         PanelOwner next,
-        AssignmentSignals signals,
+        PanelPlan plan,
         HashSet<Guid> changed,
         CancellationToken ct)
     {
@@ -112,12 +112,13 @@ internal sealed class PersonalPanelEditor
         owner.Enabled = next.Enabled;
         subscription.Published = next.Published;
         await ReplaceOverridesAsync(next, ct).ConfigureAwait(false);
-        if (!creating && _db.ChangeTracker.HasChanges())
+        var reordered = plan.AdoptedPriorities is not null && changed.Count > 0;
+        if (!creating && (reordered || _db.ChangeTracker.HasChanges()))
         {
             owner.Revision = checked(owner.Revision + 1);
         }
 
-        await _store.ReconcileAsync(next.Id, signals, ct, moved).ConfigureAwait(false);
+        await _store.ReconcileAsync(next.Id, plan.Signals, ct, moved, plan.AdoptedPriorities).ConfigureAwait(false);
     }
 
     private async Task ReplaceOverridesAsync(PanelOwner owner, CancellationToken ct)

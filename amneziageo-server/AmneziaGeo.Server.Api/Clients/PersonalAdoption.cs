@@ -10,6 +10,7 @@ namespace AmneziaGeo.Server.Api.Clients;
 internal sealed record AdoptionPlan(
     AdoptionReview Review,
     AdoptionSource[] Sources,
+    IReadOnlyDictionary<AccessInterface, int?> Priorities,
     string Request);
 
 internal sealed class PersonalAdoption
@@ -208,7 +209,20 @@ internal sealed class PersonalAdoption
         var confirmation = PanelRevision.Of(plan);
         var additions = automatic.ToArray();
         var review = new AdoptionReview(confirmation, name, label, profiles, additions, restartXray);
-        return new AdoptionPlan(review, sources, hash);
+        var priorities = selection.ToDictionary(item => item.Target(), item => item.Priority);
+        if (owner is not null)
+        {
+            foreach (var profile in owner.Devices.SelectMany(member => member.Profiles))
+            {
+                if (profile is { Adopted: true, Provisioned: true, Allowed: true, Retiring: false, Priority: { } rank })
+                {
+                    var target = profile.Target();
+                    priorities.TryAdd(target, rank);
+                }
+            }
+        }
+
+        return new AdoptionPlan(review, sources, priorities, hash);
     }
 
     private async Task<AdoptionResult> SaveAsync(
@@ -261,6 +275,7 @@ internal sealed class PersonalAdoption
         {
             var entry = source.Candidate;
             var member = entry.Protocol == "awg" ? entry.Id : "xray-" + entry.Id;
+            var priority = plan.Priorities.GetValueOrDefault(source.Target);
             var profile = new PersonalProfileEntity
             {
                 Id = Guid.NewGuid(),
@@ -268,6 +283,7 @@ internal sealed class PersonalAdoption
                 ServerId = source.Target.ServerId,
                 Protocol = source.Target.Protocol,
                 InterfaceId = source.Target.InterfaceId,
+                Priority = priority,
                 ClientSettingsJson = source.Peer?.ClientSettingsJson ?? source.Link?.ClientSettingsJson,
                 LegacyMember = member,
                 BindingId = entry.Id,

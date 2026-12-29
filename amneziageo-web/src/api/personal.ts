@@ -77,7 +77,11 @@ export interface Directory {
   owners: Owner[]
 }
 
-export type OwnerDraft = Omit<Owner, "id" | "title" | "effective" | "devices"> & { kind: "owner"; ownerId: string }
+export type OwnerDraft = Omit<Owner, "id" | "title" | "effective" | "devices"> & {
+  kind: "owner"
+  ownerId: string
+  adoptedPriorities?: Selection[]
+}
 export type Draft = OwnerDraft
   | { kind: "template"; templateId: number | null; stamp: string; selection: Selection[] }
   | { kind: "device"; ownerId: string; stamp: string; deviceId: string; allowed: boolean }

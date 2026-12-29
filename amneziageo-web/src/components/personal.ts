@@ -42,7 +42,26 @@ export function replaceChoice(draft: OwnerDraft, template: AccessTemplate, item:
 
 export function ownerDraft(owner: Owner): OwnerDraft {
   const { id, name, templateId, stamp, deviceLimit, enabled, published, routesOnDemand, included, excluded } = owner
-  return { kind: "owner", ownerId: id, name, templateId, stamp, deviceLimit, enabled, published, routesOnDemand, included, excluded }
+  const draft: OwnerDraft = {
+    kind: "owner", ownerId: id, name, templateId, stamp, deviceLimit, enabled, published, routesOnDemand, included, excluded,
+  }
+  const manual = adoptedProfiles(owner).map(({ profile }) => profile)
+  return withAdoptedPriorities(draft, manual, owner.effective, manual)
+}
+
+export function withAdoptedPriorities(
+  draft: OwnerDraft,
+  profiles: Profile[],
+  effective: Selection[],
+  priorities = draft.adoptedPriorities ?? [],
+) {
+  const targets = new Map(profiles.filter((item) => item.provisioned).map((item) => [targetKey(item), item]))
+  if (!targets.size) return draft
+  for (const item of effective) targets.delete(targetKey(item))
+  const adoptedPriorities = [...targets.values()].map((item) => ({
+    ...targetOf(item), priority: selected(priorities, item)?.priority ?? null,
+  }))
+  return { ...draft, adoptedPriorities }
 }
 
 export function nameTaken(owners: Owner[], original: OwnerDraft, name: string) {
@@ -55,6 +74,17 @@ export function sameOptions(first: Selection[], second: Selection[]) {
   return first.length === second.length && first.every((one) => selected(second, one)?.priority === one.priority)
 }
 
+export function nextBackup(selection: Selection[]) {
+  const used = new Set(selection.map((item) => item.priority))
+  let rank = 1
+  while (used.has(rank)) rank++
+  return rank
+}
+
+export function byPriority(selection: Selection[]) {
+  return [...selection].sort((a, b) => (a.priority ?? Number.MAX_SAFE_INTEGER) - (b.priority ?? Number.MAX_SAFE_INTEGER))
+}
+
 export function updateRank<T>(
   draft: T,
   selection: Selection[],
@@ -64,9 +94,28 @@ export function updateRank<T>(
 ) {
   const other = rank == null ? undefined : selection.find((one) => one.priority === rank)
   if (other && targetKey(other) !== targetKey(item)) {
-    draft = change(draft, other, selected(selection, item)?.priority ?? null)
+    const previous = selected(selection, item)?.priority
+    const replacement = previous ?? (rank === 0 ? nextBackup(selection) : null)
+    draft = change(draft, other, replacement)
   }
   return change(draft, item, rank)
+}
+
+export function updateOwnerRank(
+  draft: OwnerDraft,
+  template: AccessTemplate,
+  item: Target,
+  rank: number | null | undefined,
+  manual = false,
+) {
+  const selection = combined(template, draft)
+  const assigned = draft.adoptedPriorities ?? []
+  return updateRank(draft, [...selection, ...assigned], item, rank, (current, target, priority) => {
+    if (selected(assigned, target) && (manual || targetKey(target) !== targetKey(item))) {
+      return { ...current, adoptedPriorities: selecting(current.adoptedPriorities ?? [], target, priority) }
+    }
+    return replaceChoice(current, template, target, priority)
+  })
 }
 
 export function choicesByServer(interfaces: Endpoint[], saved: Target[]) {

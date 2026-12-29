@@ -48,7 +48,7 @@ export function OwnerDetails({ view, data, owner, may, reload }: {
       <Link to={view === "owner" ? back : path} className="min-w-0 text-sm wrap-anywhere text-brand-ink hover:underline">
         ‹ {view === "owner" ? t("nav.clients") : owner.name}
       </Link>
-      {view === "owner" && may && <Link to={path + "/edit"} className={tool}>{t("personal.change")}</Link>}
+      {view !== "devices" && may && <Link to={path + "/edit"} className={tool}>{t("personal.change")}</Link>}
     </div>
     {view === "owner" && <>
       <section className={group}>
@@ -60,8 +60,8 @@ export function OwnerDetails({ view, data, owner, may, reload }: {
         {template && <Visit title={t("clients.template")} to={`/clients/templates/${owner.templateId ?? "default"}/interfaces`}>
           <TemplateName template={template} />
         </Visit>}
-        <Visit title={t("personal.profiles")} detail={t(modified ? "personal.custom" : "personal.inherited")}
-          to={path + (may && !adopted.length ? "/edit" : "/subscription")}>{profileCount} · {t("personal.show")}</Visit>
+        <Visit title={t("personal.priorities")} detail={t(modified ? "personal.custom" : "personal.inherited")}
+          to={path + (may ? "/edit" : "/subscription")}>{profileCount} · {t(may ? "personal.change" : "personal.show")}</Visit>
         <Visit title={t("clients.subscription")} detail={owner.title} to={path + "/subscription"}>
           {t(owner.published ? "personal.show" : "personal.paused")}
         </Visit>
@@ -97,6 +97,7 @@ export function OwnerDetails({ view, data, owner, may, reload }: {
       {adopted.length > 0 && <section className={group}>
         <h2 className={`${line} font-semibold`}>{t("adoption.assigned")}</h2>
         {adopted.map(({ profile, device }) => <ProfileRow key={profile.id} item={profile} name={profile.name} interfaces={data.interfaces}>
+          <Priority value={profile.priority} />
           <Link to={path + "/devices#" + device.id} className="min-w-0 wrap-anywhere text-brand-ink hover:underline">{device.name} ›</Link>
         </ProfileRow>)}
       </section>}
@@ -216,6 +217,7 @@ function Devices({ data, owner, may, change }: {
           <Invitation ownerId={owner.id} device={device} />}
         {device.profiles.map((profile) => <ProfileRow key={profile.id} item={profile} interfaces={data.interfaces} name={profile.name}>
           {profile.adopted && <span className="text-xs text-muted">{t("adoption.manual")}</span>}
+          {profile.allowed && !profile.retiring && <Priority value={profile.priority} />}
           <ProfileStatus profile={profile} />
           {may && !profile.retiring && profile.allowed &&
             <ProfileSettingsButton personal id={profile.id} protocol={profile.protocol} name={profile.name || profile.interfaceId} />}

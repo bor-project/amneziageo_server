@@ -22,6 +22,7 @@ public sealed class PersonalComposition : IPersonalComposition
         var targets = Resolve(request.Template, request.Included, request.Excluded);
         var devices = IndexDevices(request.Devices);
         var remaining = IndexAssignments(request.Current);
+        var adopted = AdoptedPriorities(request, targets);
         var prepared = request.Devices.Where(d => d.Prepared).Select(d => d.DeviceId).ToHashSet();
         var plans = new List<AssignmentPlan>();
         foreach (var (deviceId, allowed) in devices)
@@ -35,11 +36,10 @@ public sealed class PersonalComposition : IPersonalComposition
             {
                 var key = (deviceId, target);
                 remaining.Remove(key, out var current);
-                var assignedPriority = current?.Adopted == true ? null : priority;
                 var action = current is { Adopted: true, Allowed: true, Provisioned: true }
-                    ? AssignmentAction.Keep
-                    : ActionFor(current, assignedPriority, request.TemplateChanged);
-                var plan = Describe(request, deviceId, target, assignedPriority, action, current);
+                    ? PriorityChange(current, priority)
+                    : ActionFor(current, priority, request.TemplateChanged);
+                var plan = Describe(request, deviceId, target, priority, action, current);
                 plans.Add(plan);
             }
         }
@@ -49,7 +49,9 @@ public sealed class PersonalComposition : IPersonalComposition
             if (current.Adopted && current.Allowed && current.Provisioned && request.Enabled
                 && devices.GetValueOrDefault(current.DeviceId))
             {
-                var pinned = Describe(request, current.DeviceId, current.Target, null, AssignmentAction.Keep, current);
+                var priority = adopted.GetValueOrDefault(current.Target);
+                var action = PriorityChange(current, priority);
+                var pinned = Describe(request, current.DeviceId, current.Target, priority, action, current);
                 plans.Add(pinned);
             }
             else if (current.Allowed || current.Provisioned || current.PendingAction == AssignmentAction.Revoke)
@@ -66,6 +68,45 @@ public sealed class PersonalComposition : IPersonalComposition
             .ThenBy(item => item.Target.Protocol)
             .ThenBy(item => item.Target.InterfaceId, StringComparer.Ordinal)
             .ToArray();
+    }
+
+    private static AssignmentAction PriorityChange(CurrentAssignment current, int? priority) =>
+        current.Priority == priority ? AssignmentAction.Keep : AssignmentAction.Update;
+
+    private static Dictionary<AccessInterface, int?> AdoptedPriorities(
+        CompositionRequest request,
+        IReadOnlyList<InterfaceSelection> targets)
+    {
+        var assigned = targets.ToDictionary(item => item.Target, item => item.Priority);
+        var pinned = request.Current.Where(item => item.Adopted && item.Allowed && item.Provisioned)
+            .Where(item => !assigned.ContainsKey(item.Target)).ToArray();
+        if (request.AdoptedPriorities is { } entries)
+        {
+            var ranks = IndexSelections(entries);
+            var available = pinned.Select(item => item.Target).ToHashSet();
+            if (ranks.Keys.Any(target => !available.Contains(target)))
+            {
+                throw new ArgumentException("Expected an independently assigned interface.");
+            }
+
+            var priorities = assigned.Values.Concat(ranks.Values);
+            ValidatePriorities(priorities);
+            foreach (var target in available)
+            {
+                assigned[target] = ranks.GetValueOrDefault(target);
+            }
+        }
+        else
+        {
+            var occupied = assigned.Values.ToHashSet();
+            foreach (var profile in pinned)
+            {
+                var priority = occupied.Contains(profile.Priority) ? null : profile.Priority;
+                assigned.TryAdd(profile.Target, priority);
+            }
+        }
+
+        return assigned;
     }
 
     private static AssignmentAction ActionFor(

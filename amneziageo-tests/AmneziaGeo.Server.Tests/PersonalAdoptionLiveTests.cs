@@ -70,6 +70,21 @@ public sealed partial class PersonalAccessTests
         var confirmed = request with { Confirmation = plan.Confirmation };
         var result = await adoption.ApplyAsync(confirmed, ct).ConfigureAwait(false);
         Assert.Equal(starts, core.Starts);
+        using (var scope = bench.Scopes.CreateScope())
+        {
+            var panel = scope.ServiceProvider.GetRequiredService<PersonalPanelReader>();
+            var editor = scope.ServiceProvider.GetRequiredService<PersonalPanelEditor>();
+            var directory = await panel.ListAsync(string.Empty, ct).ConfigureAwait(false);
+            var owner = Assert.Single(directory.Owners);
+            var device = Assert.Single(owner.Devices);
+            var assigned = Assert.Single(device.Profiles);
+            var main = new PanelSelection(assigned.ServerId, assigned.Protocol, assigned.InterfaceId, 0);
+            var edit = OwnerEdit(owner) with { AdoptedPriorities = [main] };
+            var preview = await editor.PreviewAsync(edit, ct).ConfigureAwait(false);
+            var accepted = edit with { Confirmation = preview.Confirmation };
+            await editor.ApplyAsync(accepted, ct).ConfigureAwait(false);
+        }
+
         await outbound.WriteAsync(down, ct).ConfigureAwait(false);
         await inboundStream.ReadExactlyAsync(down, ct).ConfigureAwait(false);
         await inboundStream.WriteAsync(up, ct).ConfigureAwait(false);
@@ -80,6 +95,7 @@ public sealed partial class PersonalAccessTests
         Assert.Equal(down.Length, delta.Upload);
         Assert.Equal(up.Length, delta.Download);
         var profile = await bench.Db.PersonalProfiles.AsNoTracking().SingleAsync(ct).ConfigureAwait(false);
+        Assert.Equal(0, profile.Priority);
         var now = bench.Clock.Now;
         var reading = new PersonalMeterReading(profile.Id, result.DeviceId, null, null, profile.Generation,
             value, delta.Upload, delta.Download, now);

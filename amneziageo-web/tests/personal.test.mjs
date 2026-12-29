@@ -1,8 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {
-  choicesByServer, combined, deviceStatus, legacyFilters, nameTaken, ownerDraft, queuedProfiles,
-  replaceChoice, sameOptions, selecting, targetKey, templateCounts, updateRank,
+  byPriority, choicesByServer, combined, deviceStatus, legacyFilters, nameTaken, nextBackup, ownerDraft, queuedProfiles,
+  replaceChoice, sameOptions, selecting, targetKey, templateCounts, updateOwnerRank, updateRank, withAdoptedPriorities,
 } from "../src/components/personal.ts"
 
 const awg = { protocol: "awg", serverId: "A", interfaceId: "1", priority: 0 }
@@ -54,6 +54,47 @@ test("swapping primary and backup keeps unique priorities and the original templ
   assert.equal(sameOptions(combined(original, draft), swap), true)
   assert.equal(awg.priority, 0)
   assert.equal(xray.priority, 1)
+})
+
+test("an existing client can add two backups, reorder them and promote a new main without dropping the former one", () => {
+  const template = { ...original, selection: [awg] }
+  const customer = { ...basic, effective: template.selection }
+  let draft = ownerDraft(customer)
+  const selection = () => combined(template, draft)
+  for (const item of [xray, other]) draft = updateOwnerRank(draft, template, item, nextBackup(selection()))
+  draft = updateOwnerRank(draft, template, other, 1)
+  const ordered = byPriority(selection())
+  assert.deepEqual(ordered.map(targetKey), [awg, other, xray].map(targetKey))
+  assert.deepEqual(ordered.map((item) => item.priority), [0, 1, 2])
+  const linked = { ...xray, serverId: "B" }
+  draft = updateOwnerRank(draft, template, linked, null)
+  draft = updateOwnerRank(draft, template, linked, 0)
+  assert.deepEqual(byPriority(selection()).map(targetKey), [linked, other, xray, awg].map(targetKey))
+  assert.deepEqual(byPriority(selection()).map((item) => item.priority), [0, 1, 2, 3])
+  assert.deepEqual(combined(template, ownerDraft(customer)), [awg])
+  assert.deepEqual(combined(template, { ...draft, included: [], excluded: [] }), [awg])
+  assert.equal(nextBackup([awg, { ...xray, priority: 2 }]), 1)
+})
+
+test("manual priorities share one order with template profiles without enrolling other devices", () => {
+  const manual = { ...other, priority: 2, adopted: true, allowed: true, provisioned: true, name: "Old" }
+  const excluded = { ...manual, serverId: "T", retiring: true }
+  const profiles = [manual, { ...manual, name: "Tablet" }, excluded, { ...manual, serverId: "P", provisioned: false }]
+  const customer = { ...basic, devices: profiles.map((profile) => ({ profiles: [profile] })) }
+  const draft = ownerDraft(customer)
+  assert.deepEqual(draft.adoptedPriorities, [{ ...other, priority: 2 }])
+  const promoted = updateOwnerRank(draft, original, manual, 0, true)
+  assert.deepEqual(promoted.included, [{ ...awg, priority: 2 }])
+  assert.deepEqual(promoted.adoptedPriorities, [{ ...other, priority: 0 }])
+  assert.deepEqual(promoted.excluded, [])
+  const restored = updateOwnerRank(promoted, original, awg, 0)
+  assert.deepEqual(restored, draft)
+  const reset = withAdoptedPriorities({ ...promoted, adoptedPriorities: undefined }, [manual], original.selection)
+  assert.deepEqual(reset.adoptedPriorities, [other])
+  const enrolled = updateOwnerRank(draft, original, manual, 2)
+  const active = withAdoptedPriorities(enrolled, [manual], combined(original, enrolled))
+  assert.deepEqual(active.adoptedPriorities, [])
+  assert.deepEqual(active.included, [{ ...other, priority: 2 }])
 })
 
 test("unknown saved targets remain visible once for retirement", () => {
