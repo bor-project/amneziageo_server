@@ -92,6 +92,9 @@ public sealed partial class XrayHelloApiTests
         var account = Account();
         var first = Binding(bench.Db, firstId, account, "one");
         var second = Binding(bench.Db, secondId, account, "two");
+        var mtu = new SettingValue("mtu", true, "1390");
+        var sections = new ProfileSettings(3, [mtu]);
+        first.ClientSettingsJson = sections.Encode();
         bench.Db.XrayConfigurations.AddRange(first, second);
         await bench.Db.SaveChangesAsync(ct).ConfigureAwait(false);
         var preset = new RoutingPreset { Name = "Policy", Proxy = ["domain:example.test"], ReadOnly = true };
@@ -144,11 +147,22 @@ public sealed partial class XrayHelloApiTests
         Assert.Equal(FeatureNames.Server, accepted.Offer!.Server);
         var alphaFeatures = accepted.Offer.Features;
         Assert.DoesNotContain(ProfileRoutes.Feature, alphaFeatures.Keys);
+        Assert.DoesNotContain(ClientSettingsSnapshot.Feature, alphaFeatures.Keys);
+        client.DefaultRequestHeaders.Add(ClientSettingsSnapshot.Header, "v1");
         client.DefaultRequestHeaders.Add(ProfileRoutes.Header, "v1");
         var firstNonce = FederationSignatures.NewNonce();
         var full = await AskAsync(alphaSigned, firstNonce).ConfigureAwait(false);
         var withRoutes = Verify(full, alphaSigned, alphaTicket, alphaKey, firstNonce, 0);
         var routes = Read<ProfileRoutes>(withRoutes.Offer!.Features, ProfileRoutes.Feature);
+        var configuration = Read<ClientSettingsSnapshot>(withRoutes.Offer.Features, ClientSettingsSnapshot.Feature);
+        var profileKey = first.Id.ToString("D");
+        Assert.Equal(alphaSigned.SenderId, configuration.Issuer);
+        Assert.Equal(profileKey, configuration.Profile);
+        Assert.Equal("xray", configuration.Protocol);
+        Assert.Equal(3, configuration.Revision);
+        var section = Assert.Single(configuration.Sections);
+        Assert.True(section.Required);
+        Assert.Equal("1390", section.Value);
         Assert.Equal("hello", routes.Source);
         Assert.Equal("ready", routes.State);
         var dnsAddress = Assert.Single(routes.Dns!);
@@ -181,6 +195,8 @@ public sealed partial class XrayHelloApiTests
         var other = await AskAsync(betaSigned, betaNonce).ConfigureAwait(false);
         var offeredBeta = Verify(other, betaSigned, betaTicket, alphaKey, betaNonce, 0);
         Assert.DoesNotContain(FeatureNames.Presets, offeredBeta.Offer!.Features.Keys);
+        Assert.DoesNotContain(ClientSettingsSnapshot.Feature, offeredBeta.Offer.Features.Keys);
+        client.DefaultRequestHeaders.Remove(ClientSettingsSnapshot.Header);
         Assert.DoesNotContain(FeatureNames.Dns, offeredBeta.Offer.Features.Keys);
         Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Verify(initial, betaSigned, betaTicket, alphaKey, nonce, 0));
         Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Verify(initial, alphaSigned, alphaTicket, alphaKey, betaNonce, 0));
@@ -204,6 +220,16 @@ public sealed partial class XrayHelloApiTests
         var network = Read<ProfileRoutes>(authorized.Offer.Features, ProfileRoutes.Feature);
         Assert.Equal(routes, network);
         client.DefaultRequestHeaders.Remove(ProfileRoutes.Header);
+        client.DefaultRequestHeaders.Add(ClientSettingsSnapshot.Header, "v1");
+        var settingsNonce = FederationSignatures.NewNonce();
+        var reply = await AskAsync(unpublishedSigned, settingsNonce).ConfigureAwait(false);
+        var isolated = Verify(reply, unpublishedSigned, unpublishedTicket, unpublishedKey, settingsNonce, 0);
+        Assert.Equal("offered", isolated.Status);
+        Assert.DoesNotContain(FeatureNames.Subscription, isolated.Offer!.Features.Keys);
+        Assert.DoesNotContain(ProfileRoutes.Feature, isolated.Offer.Features.Keys);
+        var isolatedSettings = Read<ClientSettingsSnapshot>(isolated.Offer.Features, ClientSettingsSnapshot.Feature);
+        Assert.Equal(configuration.Sections, isolatedSettings.Sections);
+        client.DefaultRequestHeaders.Remove(ClientSettingsSnapshot.Header);
         subscriptions.Current = settings;
 
         var forged = alphaSigned with { Payload = betaSigned.Payload };

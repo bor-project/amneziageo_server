@@ -3,6 +3,7 @@ namespace AmneziaGeo.Server.Subscriptions;
 public sealed record XraySubscriptionQuery(string? Device, string? MemberId = null)
 {
     public Guid? RequiredProfile { get; init; }
+    public bool IncludeClientSettings { get; init; }
 }
 
 /// <summary>

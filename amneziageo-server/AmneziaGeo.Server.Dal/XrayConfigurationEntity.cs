@@ -1,7 +1,10 @@
 namespace AmneziaGeo.Server.Dal;
 
-public sealed class XrayConfigurationEntity
+public sealed class XrayConfigurationEntity : IClientSettingsRow
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ClientSettingsJson { get; set; }
+
     public Guid Id { get; set; }
     public Guid InterfaceId { get; set; }
     public Guid ClientId { get; set; }

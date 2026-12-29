@@ -263,6 +263,13 @@ public static partial class SubscriptionAnswer
         var host = request.Host.Host;
         var path = request.PathBase.Add(request.Path).ToUriComponent();
         var query = XrayQuery(request);
+        if (format == MixedFormat)
+        {
+            context.Response.Headers.Vary = DeviceVary + ", " + ClientSettingsSnapshot.Header;
+            var include = request.IsHttps && ClientSettingsSnapshot.Requested(context);
+            query = query with { IncludeClientSettings = include };
+        }
+
         if (format == MixedFormat && HttpMethods.IsHead(request.Method) && request.Headers.IfNoneMatch.Count > 0)
         {
             var changes = FindChanges(scopes);

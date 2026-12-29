@@ -82,7 +82,7 @@ internal sealed class AdoptionCatalog
             var history = used.Contains(peer.Id) ? "preserved" : "none";
             var candidate = new AdoptionCandidate("awg", id, id, peer.Name, item.Server, item.Name, endpoint,
                 conflict, effect, access, history);
-            var snapshot = new { peer.Id, peer.ConfigId, peer.PublicKey, peer.Address, peer.SubscriptionId, peer.UpdatedUtc };
+            var snapshot = new { peer.Id, peer.ConfigId, peer.PublicKey, peer.Address, peer.SubscriptionId, peer.UpdatedUtc, peer.ClientSettingsJson };
             var stamp = PanelRevision.Of(snapshot);
             var source = new AdoptionSource(candidate, target, stamp, Peer: peer);
             result.Add(source);
@@ -131,7 +131,7 @@ internal sealed class AdoptionCatalog
             var target = new AccessInterface(item?.ServerId ?? Guid.Empty, AccessProtocol.Xray, endpoint);
             var snapshot = new { client.Id, client.PanelId, client.SubscriptionId, client.Credential,
                 client.ProviderEmail, binding?.InboundId, policy?.TrafficLimit, policy?.IpLimit, policy?.ExpiryTime,
-                policy?.Group, policy?.LimitHwid, permissions };
+                policy?.Group, policy?.LimitHwid, permissions, link.ClientSettingsJson };
             var stamp = PanelRevision.Of(snapshot);
             var source = new AdoptionSource(candidate, target, stamp, Link: link, Inbound: binding?.InboundId, Policy: policy);
             result.Add(source);

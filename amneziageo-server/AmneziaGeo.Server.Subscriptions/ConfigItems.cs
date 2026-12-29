@@ -15,7 +15,11 @@ public sealed record ConfigItem(
     bool Default,
     bool Required,
     string Url,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Protocol = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Protocol = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ClientSettingsSnapshot? ClientSettings { get; init; }
+}
 
 /// <summary>
 /// Names files and revisions in the order of the subscription.
@@ -60,8 +64,12 @@ public static class ConfigItems
             {
                 var body = member.Body();
                 var revision = Mark(body);
-                items.Add(new ConfigItem(member.MemberId, member.Name, default, revision, false, false,
-                    root + "/" + member.MemberId, "xray"));
+                var url = root + "/" + member.MemberId;
+                var item = new ConfigItem(member.MemberId, member.Name, default, revision, false, false, url, "xray")
+                {
+                    ClientSettings = member.ClientSettings
+                };
+                items.Add(item);
             }
         }
 

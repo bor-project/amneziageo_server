@@ -203,7 +203,7 @@ public sealed class FederationPublicReplicaStoreTests
         const string previousPolicy = """[{"role":"subscriptions","sendCatalog":true,"receiveCatalog":true,"trusted":true,"receiveReplicas":true,"serveReplicas":true}]""";
         await db.Database.ExecuteSqlInterpolatedAsync(
             $"UPDATE FederationPeers SET PolicyJson = {previousPolicy} WHERE Id = {sender}", ct).ConfigureAwait(false);
-        var clients = await AddClientsAsync(db, 3, ct).ConfigureAwait(false);
+        var clients = await FederationLegacyData.ClientsAsync(db, 3, "source-subscription", ct).ConfigureAwait(false);
         var id = clients[2].Id;
 
         await migrations.MigrateAsync(cancellationToken: ct).ConfigureAwait(false);

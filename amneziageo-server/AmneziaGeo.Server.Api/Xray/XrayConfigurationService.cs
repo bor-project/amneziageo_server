@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using AmneziaGeo.Server.Api.Clients;
+using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Subscriptions;
@@ -31,6 +32,7 @@ internal sealed record XrayClientView(
 internal sealed class XrayConfigurationService : IXraySubscriptionSource
 {
     private readonly AppDbContext _db;
+    private readonly FederationStore _identity;
     private readonly IXrayInterfaceReader _interfaces;
     private readonly IXrayClients _clients;
     private readonly IXrayClientPolicyWriter _policies;
@@ -54,9 +56,11 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         IDataProtectionProvider protection,
         TimeProvider clock,
         XrayInterfaceGate gate,
-        ILogger<XrayConfigurationService> logger)
+        ILogger<XrayConfigurationService> logger,
+        FederationStore? identity = null)
     {
         _db = db;
+        _identity = identity ?? new FederationStore(db, clock);
         _interfaces = interfaces;
         _clients = clients;
         _policies = policies;
@@ -704,6 +708,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         var now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
         var result = new List<XraySubscriptionMember>();
         var permissions = new Dictionary<Guid, XraySubscriptionAccess>();
+        var issuer = Guid.Empty;
         var required = default(XraySubscriptionMember);
         if (query?.RequiredProfile is { } profile)
         {
@@ -799,9 +804,22 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             var expiresAt = policy.ExpiryTime is > 0 and <= 253402300799999
                 ? DateTimeOffset.FromUnixTimeMilliseconds(policy.ExpiryTime)
                 : default(DateTimeOffset?);
+            var settings = default(ClientSettingsSnapshot);
+            if (query?.IncludeClientSettings == true && config.ClientSettingsJson is not null)
+            {
+                if (issuer == Guid.Empty)
+                {
+                    issuer = await _identity.GetIdentityAsync(ct).ConfigureAwait(false);
+                }
+
+                var profileId = config.Id.ToString("D");
+                settings = PublishedSettings.For(issuer, profileId, "xray", config.ClientSettingsJson);
+            }
+
             return new XraySubscriptionMember(config.Id, name, variants, expiresAt)
             {
-                RequiresDevice = policy.LimitHwid > 0
+                RequiresDevice = policy.LimitHwid > 0,
+                ClientSettings = settings
             };
         }
     }

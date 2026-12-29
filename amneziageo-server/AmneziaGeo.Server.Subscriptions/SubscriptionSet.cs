@@ -15,6 +15,9 @@ public sealed record XraySubscriptionMember(
     [System.Text.Json.Serialization.JsonIgnore]
     public bool RequiresDevice { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ClientSettingsSnapshot? ClientSettings { get; init; }
+
     internal string MemberId => "xray-" + Id.ToString("D");
 
     internal string Body() => Body(Links, encode: false);

@@ -136,6 +136,8 @@ internal sealed class PersonalPublication
             var routes = PersonalRouteDelivery.Manifest(file?.Routes);
             var legacy = file is null ? null : profile.LegacyMember;
             var display = file is null ? null : profile.Name ?? file.Name;
+            var profileId = profile.Id.ToString("D");
+            var settings = file is null ? null : PublishedSettings.For(publisher.Server, profileId, protocol, profile.ClientSettingsJson);
             var item = new PersonalItem(
                 profile.Id,
                 profile.ServerId,
@@ -148,7 +150,8 @@ internal sealed class PersonalPublication
                 revision,
                 url,
                 legacy,
-                routes);
+                routes,
+                settings);
             items.Add(item);
         }
 

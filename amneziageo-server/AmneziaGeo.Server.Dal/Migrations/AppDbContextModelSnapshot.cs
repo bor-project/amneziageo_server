@@ -390,6 +390,7 @@ namespace AmneziaGeo.Server.Dal.Migrations
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.ClientEntity", b =>
                 {
+                    b.Property<string>("ClientSettingsJson").HasColumnType("TEXT");
                     b.Property<long>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
@@ -786,6 +787,7 @@ namespace AmneziaGeo.Server.Dal.Migrations
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayConfigurationEntity", b =>
                 {
+                    b.Property<string>("ClientSettingsJson").HasColumnType("TEXT");
                     b.Property<long>("Upload").ValueGeneratedOnAdd().HasColumnType("INTEGER").HasDefaultValue(0L);
                     b.Property<long>("Download").ValueGeneratedOnAdd().HasColumnType("INTEGER").HasDefaultValue(0L);
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("TEXT");
@@ -1942,6 +1944,7 @@ namespace AmneziaGeo.Server.Dal.Migrations
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.PersonalProfileEntity", b =>
                 {
+                    b.Property<string>("ClientSettingsJson").HasColumnType("TEXT");
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");

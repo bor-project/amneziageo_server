@@ -174,18 +174,14 @@ public sealed class FederationReplicaStoreTests
             INSERT INTO FederationPeers (Id, HttpsAddress, RolesJson, PairedUtc, LinkId, PeerKey)
             VALUES ({peer}, {Address}, {paired}, {Now.UtcDateTime}, 'previous', {key})
             """, ct).ConfigureAwait(false);
-        var config = new ConfigEntity { Name = "vpn" };
-        db.Configs.Add(config);
-        await db.SaveChangesAsync(ct).ConfigureAwait(false);
-        var member = new ClientEntity { ConfigId = config.Id, Name = "previous", PublicKey = "public-key", SubscriptionId = Token };
-        db.Clients.Add(member);
-        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        var legacy = await FederationLegacyData.ClientsAsync(db, 1, Token, ct).ConfigureAwait(false);
+        var memberId = legacy[0].Id;
         var original = RefreshTokenStore.Fingerprint("mirror-grant");
         var source = RefreshTokenStore.Fingerprint(Token);
         await db.Database.ExecuteSqlInterpolatedAsync(
             $"""
             INSERT INTO FederationReplicaGrants (PeerId, LinkId, ClientId, SourceTokenHash, TokenHash)
-            VALUES ({peer}, 'previous', {member.Id}, {source}, {original})
+            VALUES ({peer}, 'previous', {memberId}, {source}, {original})
             """, ct).ConfigureAwait(false);
         var hash = RefreshTokenStore.Fingerprint("source-feed");
         await db.Database.ExecuteSqlInterpolatedAsync(
@@ -202,7 +198,9 @@ public sealed class FederationReplicaStoreTests
         Assert.Null(await store.FindReplicaAsync(hash, Now, ct).ConfigureAwait(false));
         Assert.Equal(0, await db.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM FederationReplicas")
             .SingleAsync(ct).ConfigureAwait(false));
-        Assert.Equal(member.SubscriptionId, (await db.Clients.AsNoTracking().SingleAsync(ct).ConfigureAwait(false)).SubscriptionId);
+        var member = await db.Clients.AsNoTracking().SingleAsync(ct).ConfigureAwait(false);
+        Assert.Equal(Token, member.SubscriptionId);
+        Assert.Null(member.ClientSettingsJson);
     }
 
     [Fact]

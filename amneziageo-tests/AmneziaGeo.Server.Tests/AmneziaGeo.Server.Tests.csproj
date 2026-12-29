@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <EmbeddedResource Include="../../docs/examples/client-settings-v1.json" LogicalName="client-settings-v1.json" />
   </ItemGroup>
 
   <ItemGroup>

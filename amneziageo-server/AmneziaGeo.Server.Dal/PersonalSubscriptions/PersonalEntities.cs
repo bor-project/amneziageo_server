@@ -60,8 +60,11 @@ public sealed class PersonalOverrideEntity
     public int? Priority { get; set; }
 }
 
-public sealed class PersonalProfileEntity : IProfileBinding
+public sealed class PersonalProfileEntity : IProfileBinding, IClientSettingsRow
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ClientSettingsJson { get; set; }
+
     public Guid Id { get; set; }
     public Guid DeviceId { get; set; }
     public Guid ServerId { get; set; }

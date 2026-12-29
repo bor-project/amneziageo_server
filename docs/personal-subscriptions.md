@@ -157,6 +157,10 @@ Run the server tests matching `PersonalAccessTests`, `PersonalAwgFeedTests`, `Pe
 `PersonalAwgHello`, `PersonalXrayHello` and `PersonalSubscriptionMigrationTests`. The real HTTPS
 test uses a loopback listener and a temporary trusted certificate authority.
 
+## Client settings
+
+See [per-profile client settings](client-settings.md) for recommendations, requirements, revisions and withdrawals.
+
 ## Server routes
 
 See [server routes for a profile](profile-routes.md) for delivery modes, DNS, version checks and refresh.

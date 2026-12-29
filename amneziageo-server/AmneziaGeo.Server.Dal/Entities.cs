@@ -699,8 +699,11 @@ public sealed class BalancerEntity
 /// <summary>
 /// One client of an endpoint as the database holds it.
 /// </summary>
-public sealed class ClientEntity
+public sealed class ClientEntity : IClientSettingsRow
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ClientSettingsJson { get; set; }
+
     public long Id { get; set; }
 
     public long ConfigId { get; set; }
