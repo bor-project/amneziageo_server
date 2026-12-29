@@ -111,9 +111,22 @@ export function pending(profile: Profile) {
 export function deviceStatus(device: Device) {
   if (device.revoked) return "revoked"
   if (!device.allowed) return "requested"
+  if (device.bound === false) return "unbound"
   if (device.profiles.some((item) => item.allowed && !item.available && !pending(item))) return "offlineInput"
   if (device.awaitingPublication || !device.publishedRevision || device.profiles.some(pending)) return "waiting"
   return device.appliedRevision === device.publishedRevision ? "updated" : "awaitingAck"
+}
+
+export function adoptedProfiles(owner: Owner) {
+  return owner.devices.flatMap((device) =>
+    device.profiles.filter((item) => item.adopted && item.allowed && !item.retiring)
+      .map((profile) => ({ device, profile })))
+}
+
+export function subscriptionTargets(owner: Owner) {
+  const targets = new Map(owner.effective.map((target) => [targetKey(target), target]))
+  for (const { profile } of adoptedProfiles(owner)) targets.set(targetKey(profile), profile)
+  return [...targets.values()]
 }
 
 export function queuedProfiles(data: Directory) {

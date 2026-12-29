@@ -22,6 +22,8 @@ export interface TrafficRow {
   remainingBytes: number | null
 }
 
+export type LegacyXray = Pick<TrafficRow, "name" | "uploadBytes" | "downloadBytes">
+
 export type TrafficRange = { from?: string; to?: string }
 type TrafficWrite = { action: "reset"; row: TrafficRow } | { action: "save"; row: TrafficRow; limits: TrafficLimits }
 
@@ -33,8 +35,8 @@ export function usePersonalTraffic(ownerId: string, range: TrafficRange | null) 
   return useQuery({
     queryKey: ["personal", "traffic", ownerId, range],
     queryFn: async ({ signal }) => {
-      const result = await client.get<{ rows: TrafficRow[] }>(trafficPath(ownerId), { signal, params: range })
-      return result.data.rows
+      const result = await client.get<{ rows: TrafficRow[]; legacyXray?: LegacyXray[] }>(trafficPath(ownerId), { signal, params: range })
+      return result.data
     },
     enabled: range !== null,
     refetchOnWindowFocus: true,

@@ -1,21 +1,21 @@
 # Personal subscriptions · mixed v2
 
-The subscription publisher serves one owner URL and an independent snapshot per approved installation.
-Existing [subscription formats](subscriptions.md#subscription-formats) keep their URLs, response formats
-and access checks. The new route uses the configured subscription prefix, the existing service and panel
-listeners, and native AmneziaGeo storage.
+Each owner has one subscription path. Each prepared device has its own invitation token
+and signed snapshot. Existing [subscription formats](subscriptions.md#subscription-formats)
+retain their URLs and response formats unless the administrator explicitly assigns a profile
+to a device. The personal route uses the configured subscription prefix and existing listeners.
 
 ## Invitation and request
 
 The internal panel service `PersonalSubscriptionLinks.InvitationAsync` returns the following shape for
-an enabled owner with a published subscription and a valid server certificate.
+an approved device of an enabled owner with a published subscription and a valid server certificate.
 
 ```text
 https://publisher.example/sub/personal/<subscription>?format=mixed#ag2.<issuer>.<signingKey>.<token>
 ```
 
 The two IDs are UUIDs in D format. The signing key is Base64url-encoded DER SubjectPublicKeyInfo.
-The token is 32 random bytes encoded as lowercase hex. The agent imports the fragment into protected
+The device token is 32 random bytes encoded as lowercase hex. The agent imports the fragment into protected
 storage and removes it before the HTTP request. Keep the entire invitation out of telemetry, browser
 logs, exported profiles and diagnostics. The [personal client panel](personal-panel.md) requests the
 invitation only when an administrator asks to copy the link.
@@ -30,10 +30,12 @@ prefix `/sub/`. Include `?format=mixed` on every request. Send each header once.
 | `X-AmneziaGeo-Installation` | Independent random 32-byte installation key in lowercase hex, stored locally |
 | `X-AmneziaGeo-Device-Name` | On explicit enrollment only, Base64url without padding of the UTF-8 display name, up to 128 characters |
 
-Only an index GET with a display name can register a pending installation. After the first successful
-registration retain the device UUID from the verified reply and omit the name. A changed HWID or
-installation key cannot replace an existing binding. The same invitation on another installation
-creates an independent approval request. The device limit is enforced again at approval.
+Only an index GET with a display name can bind a prepared device. Retain the device UUID
+from the verified reply and omit the name on refresh. The administrator chooses the stored
+device name. A changed HWID or installation key cannot replace the original binding. Reusing the
+invitation on another installation returns 404. The panel checks the device limit when reserving
+a slot. An owner token from a previous release can refresh an existing installation with its
+original proof. See [device access](personal-device-access.md) for admission rules.
 
 | Request under `/sub/personal/<subscription>` | Result |
 |---|---|
@@ -104,11 +106,17 @@ The JSON below illustrates the decoded payload. Placeholders stand for UUIDs, di
 - The index ETag is the quoted first 32 lowercase hex digits of SHA-256 of the UTF-8 envelope.
   The publisher persists the content digest, version and signature together. The same content
   produces the same envelope on retries. Enrollment, publication and confirmation use a transaction.
-- `pending` at the top level means approval is pending. `unpublished` pauses delivery.
+- `pending` at the top level means an earlier installation awaits approval. `unpublished` pauses delivery.
   Neither state grants files. `blocked` disables the owner and `revoked` withdraws this device.
   Process explicit withdrawals even when downloads are unavailable.
 - Each item has a stable ID. A lower order comes first. Priority 0 means primary, positive priorities
   indicate ordered backups and null means neutral. Respect local priority overrides.
+- A ready item can carry a signed `legacyMember` when the administrator assigned an existing
+  profile. It is the previous decimal AmneziaWG member ID or `xray-<configuration-uuid>`.
+  Verify the issuer, device, server, protocol and VPN credentials before matching an existing
+  card. Keep its local settings. A matching name or address alone is insufficient.
+- A server-side profile rename updates `name` and the index version. The profile ID, generation
+  and file digest remain stable. Preserve any local display name override.
 - A `pending` item has no file. Keep the previous working version subject to explicit revocations.
   When reapproval overlaps cleanup, a withdrawal through the previous generation and a pending
   replacement with a greater generation may share a profile ID.
@@ -128,7 +136,7 @@ The JSON below illustrates the decoded payload. Placeholders stand for UUIDs, di
   only its affected items pending.
 - Personal AWG hello returns profile-specific settings with no group link or replica grants.
   Personal Xray links contain no legacy hello ticket. Standalone profiles and previously issued
-  independent subscriptions retain their existing hello behavior.
+  independent subscriptions retain their existing hello behavior until an explicit assignment.
 
 ## Retries and confirmations
 
@@ -140,7 +148,7 @@ of the last contact time.
 | HTTP status | Agent action |
 |---|---|
 | 404 | Check the publisher and installation binding. Do not infer revocation |
-| 409 | Enrollment limit reached or the version cannot be confirmed yet |
+| 409 | The version cannot be confirmed yet |
 | 412 | Fetch a fresh index before retrying an obsolete file or report |
 | 429 or 503 | Keep verified data and retry later |
 

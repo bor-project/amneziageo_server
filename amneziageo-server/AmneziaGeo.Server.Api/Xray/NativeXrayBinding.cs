@@ -20,7 +20,7 @@ internal sealed record XrayCounter(NativeXrayBinding Binding, DateTimeOffset Sam
 
             foreach (var binding in bindings.Values)
             {
-                var name = NativeXrayBinding.EmailFor(binding.Id);
+                var name = binding.RuntimeEmail;
                 var up = $"user>>>{name}>>>traffic>>>uplink";
                 var down = $"user>>>{name}>>>traffic>>>downlink";
                 if (sample.Traffic.ContainsKey(up) || sample.Traffic.ContainsKey(down))
@@ -36,6 +36,10 @@ internal sealed record XrayCounter(NativeXrayBinding Binding, DateTimeOffset Sam
 
 internal sealed record NativeXrayBinding(Guid Id, long Upload = 0, long Download = 0)
 {
+    public string? OriginalEmail { get; init; }
+
+    internal string RuntimeEmail => OriginalEmail ?? EmailFor(Id);
+
     internal static string EmailFor(Guid id) => $"ag-profile-{id:N}";
 
     internal static XrayRouteQuestion ResolveProbe(NativeXrayState state, XrayRouteQuestion question)
@@ -71,7 +75,7 @@ internal sealed record NativeXrayBinding(Guid Id, long Upload = 0, long Download
                 continue;
             }
 
-            var names = bindings.Values.Select(binding => EmailFor(binding.Id)).ToArray();
+            var names = bindings.Values.Select(binding => binding.RuntimeEmail).ToArray();
             users[client.Email] = names;
             var pattern = XrayRouteBuilder.Pattern(client.Email);
             users[pattern] = names.Select(XrayRouteBuilder.Pattern).ToArray();

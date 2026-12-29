@@ -211,7 +211,7 @@ public sealed class PersonalXrayRateTests
 
     private static int Port(TcpListener listener) => ((IPEndPoint)listener.LocalEndpoint).Port;
 
-    private sealed class LocalTransport : IXrayCoreProcess
+    internal sealed class LocalTransport : IXrayCoreProcess
     {
         private readonly NativeXrayCore _core;
         private readonly int _target;

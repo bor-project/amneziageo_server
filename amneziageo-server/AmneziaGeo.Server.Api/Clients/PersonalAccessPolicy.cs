@@ -102,7 +102,7 @@ internal sealed class PersonalAccessPolicy
 
         if (change.Enabled)
         {
-            if (!owner.Enabled || device.InstallationHash is null)
+            if (!owner.Enabled || device.InstallationHash is null && device.TokenHash is null)
             {
                 return AccessOutcome.Blocked;
             }

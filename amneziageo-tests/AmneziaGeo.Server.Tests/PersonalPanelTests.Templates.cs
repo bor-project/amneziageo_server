@@ -151,7 +151,7 @@ public sealed partial class PersonalAccessTests
         (Guid Id, Guid SubscriptionId, string Token) owner,
         CancellationToken ct)
     {
-        var reader = new Reader(bench, owner.SubscriptionId, owner.Token, "panel-device");
+        var reader = await PreparedReaderAsync(bench, owner, "panel-device", ct).ConfigureAwait(false);
         var pending = await reader.IndexAsync(ct, true).ConfigureAwait(false);
         var id = pending.Manifest.Device;
         var admitted = await manager.SetDeviceAsync(owner.Id, id, true, ct).ConfigureAwait(false);

@@ -200,6 +200,7 @@ public sealed class PersonalAssignmentStore
         {
             profile.Retiring = false;
             profile.BindingId = null;
+            profile.LegacyMember = null;
             profile.RemoteGrantId = null;
             profile.Provisioned = false;
         }
@@ -313,7 +314,10 @@ public sealed class PersonalAssignmentStore
 
         foreach (var owner in owners)
         {
-            var members = byOwner[owner.Id].Select(device => new AccessDevice(device.Id, device.Allowed && !device.Revoked)).ToArray();
+            var members = byOwner[owner.Id].Select(device => new AccessDevice(device.Id, device.Allowed && !device.Revoked)
+            {
+                Prepared = device.InstallationHash is null && device.TokenHash is not null,
+            }).ToArray();
             var included = overrides[owner.Id].Where(item => !item.Excluded).Select(Selection).ToArray();
             var excluded = overrides[owner.Id].Where(item => item.Excluded).Select(Target).ToArray();
             var assigned = members.SelectMany(device => byDevice[device.DeviceId]).ToArray();
@@ -356,7 +360,10 @@ public sealed class PersonalAssignmentStore
                 active,
                 item.Provisioned,
                 item.Allowed,
-                item.PendingAction);
+                item.PendingAction)
+            {
+                Adopted = item.LegacyMember is not null,
+            };
         }
     }
 

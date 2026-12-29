@@ -22,10 +22,11 @@ public sealed class PersonalComposition : IPersonalComposition
         var targets = Resolve(request.Template, request.Included, request.Excluded);
         var devices = IndexDevices(request.Devices);
         var remaining = IndexAssignments(request.Current);
+        var prepared = request.Devices.Where(d => d.Prepared).Select(d => d.DeviceId).ToHashSet();
         var plans = new List<AssignmentPlan>();
         foreach (var (deviceId, allowed) in devices)
         {
-            if (!request.Enabled || !allowed)
+            if (!request.Enabled || !allowed || prepared.Contains(deviceId))
             {
                 continue;
             }
@@ -34,15 +35,24 @@ public sealed class PersonalComposition : IPersonalComposition
             {
                 var key = (deviceId, target);
                 remaining.Remove(key, out var current);
-                var action = ActionFor(current, priority, request.TemplateChanged);
-                var plan = Describe(request, deviceId, target, priority, action, current);
+                var assignedPriority = current?.Adopted == true ? null : priority;
+                var action = current is { Adopted: true, Allowed: true, Provisioned: true }
+                    ? AssignmentAction.Keep
+                    : ActionFor(current, assignedPriority, request.TemplateChanged);
+                var plan = Describe(request, deviceId, target, assignedPriority, action, current);
                 plans.Add(plan);
             }
         }
 
         foreach (var current in remaining.Values)
         {
-            if (current.Allowed || current.Provisioned || current.PendingAction == AssignmentAction.Revoke)
+            if (current.Adopted && current.Allowed && current.Provisioned && request.Enabled
+                && devices.GetValueOrDefault(current.DeviceId))
+            {
+                var pinned = Describe(request, current.DeviceId, current.Target, null, AssignmentAction.Keep, current);
+                plans.Add(pinned);
+            }
+            else if (current.Allowed || current.Provisioned || current.PendingAction == AssignmentAction.Revoke)
             {
                 var plan = Describe(request, current.DeviceId, current.Target, current.Priority, AssignmentAction.Revoke, current);
                 plans.Add(plan);

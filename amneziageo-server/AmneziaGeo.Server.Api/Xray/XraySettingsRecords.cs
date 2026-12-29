@@ -85,7 +85,7 @@ internal sealed partial class XraySettingsRecords
         var accounts = await db.XrayClients.AsNoTracking().Where(row => row.PanelId == core.PanelId)
             .ToDictionaryAsync(row => row.Id, ct).ConfigureAwait(false);
         var links = await db.XrayConfigurations.AsNoTracking().Where(row => row.Ready && row.Client.PanelId == core.PanelId)
-            .Select(row => new { row.ClientId, row.InterfaceId, row.Id, row.Upload, row.Download })
+            .Select(row => new { row.ClientId, row.InterfaceId, row.Id, row.Upload, row.Download, row.PreserveProviderEmail })
             .ToListAsync(ct).ConfigureAwait(false);
         var memberships = links.ToLookup(row => row.ClientId);
         var policies = await db.XrayClientPolicies.AsNoTracking().OrderBy(row => row.Position).ToListAsync(ct).ConfigureAwait(false);
@@ -107,7 +107,10 @@ internal sealed partial class XraySettingsRecords
             if (account.PersonalDeviceId.HasValue || account.DelegatedDeviceId.HasValue)
             {
                 var counters = linksForClient.ToDictionary(link => ids[link.InterfaceId],
-                    link => new NativeXrayBinding(link.Id, link.Upload, link.Download));
+                    link => new NativeXrayBinding(link.Id, link.Upload, link.Download)
+                    {
+                        OriginalEmail = link.PreserveProviderEmail ? account.ProviderEmail : null,
+                    });
                 client = client with { Bindings = counters };
             }
             state.Clients.Add(client);

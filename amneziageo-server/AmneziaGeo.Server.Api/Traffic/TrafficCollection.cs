@@ -80,7 +80,8 @@ internal static class TrafficCollection
             return;
         }
 
-        var renewed = account.Source != reading.CounterGeneration;
+        var renewed = account.Source != reading.CounterGeneration
+            && (account.Source.Length > 0 || account.SeenUpload == 0 && account.SeenDownload == 0);
         var up = renewed || reading.Upload < account.SeenUpload ? reading.Upload : reading.Upload - account.SeenUpload;
         var down = renewed || reading.Download < account.SeenDownload ? reading.Download : reading.Download - account.SeenDownload;
         if (up == 0 && down == 0 && !renewed && instant - account.Updated < 30000 && row.Revision > 0)

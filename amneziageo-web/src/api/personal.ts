@@ -31,6 +31,8 @@ type ChangeAction = "create" | "update" | "revoke"
 
 export interface Profile extends Selection {
   id: string
+  name: string | null
+  adopted: boolean
   available: boolean
   action: ChangeAction | "keep"
   allowed: boolean
@@ -41,6 +43,8 @@ export interface Profile extends Selection {
 
 export interface Device {
   id: string
+  bound: boolean
+  invitable: boolean
   name: string
   allowed: boolean
   revoked: boolean
@@ -113,25 +117,25 @@ export function previewChange(draft: Draft, signal: AbortSignal) {
     .then(({ data }) => data)
 }
 
-function useWrite<T>(operation: (value: T) => Promise<unknown>) {
+export function usePersonalWrite<T, TResult>(operation: (value: T) => Promise<TResult>) {
   const cache = useQueryClient()
 
   return useMutation({
     mutationFn: operation,
     onSettled: async () => {
-      await Promise.all(["personal", "clients", "templates", "xray", "configs"]
+      await Promise.all(["personal", "clients", "client-config", "templates", "xray", "configs"]
         .map((key) => cache.invalidateQueries({ queryKey: [key] })))
     },
   })
 }
 
 export function useApplyChange() {
-  return useWrite(({ draft, confirmation }: { draft: Draft; confirmation: string }) =>
+  return usePersonalWrite(({ draft, confirmation }: { draft: Draft; confirmation: string }) =>
     client.post(path + "/apply", { ...draft, confirmation }, { timeout: 120000 }))
 }
 
 export function useRetryProfiles() {
-  return useWrite((id: string) => client.post(`${path}/${id}/retry`, null, { timeout: 120000 }))
+  return usePersonalWrite((id: string) => client.post(`${path}/${id}/retry`, null, { timeout: 120000 }))
 }
 
 export function useRefreshInterfaces() {
@@ -142,8 +146,39 @@ export function useRefreshInterfaces() {
   })
 }
 
-export async function copyInvitation(id: string, signal: AbortSignal) {
-  const { data } = await client.post<{ url: string }>(`${path}/${id}/invitation`, null, { signal })
+type DeviceName = { ownerId: string; stamp: string }
+export type NamingTarget =
+  | (DeviceName & { kind: "new" })
+  | (DeviceName & { kind: "device"; deviceId: string; name: string })
+  | (DeviceName & { kind: "profile"; deviceId: string; profileId: string; name: string })
+  | { kind: "xray"; id: string; name: string }
+
+function devices(ownerId: string) {
+  return `${path}/${encodeURIComponent(ownerId)}/devices`
+}
+
+export function useSaveName() {
+  return usePersonalWrite(async ({ target, name }: { target: NamingTarget; name: string }) => {
+    if (target.kind === "xray") {
+      const url = `/interfaces/xray/configurations/${encodeURIComponent(target.id)}/name`
+      await client.put(url, { name, previousName: target.name })
+      return
+    }
+    const value = { name, stamp: target.stamp }
+    const collection = devices(target.ownerId)
+    if (target.kind === "new") {
+      await client.post(collection, value)
+      return
+    }
+    const device = collection + "/" + encodeURIComponent(target.deviceId)
+    const suffix = target.kind === "profile" ? "/profiles/" + encodeURIComponent(target.profileId) : ""
+    await client.put(device + suffix, value)
+  })
+}
+
+export async function copyInvitation(ownerId: string, deviceId: string, signal: AbortSignal) {
+  const url = `${devices(ownerId)}/${encodeURIComponent(deviceId)}/invitation`
+  const { data } = await client.post<{ url: string }>(url, null, { signal })
   signal.throwIfAborted()
   return copyText(data.url)
 }

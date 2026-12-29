@@ -168,7 +168,10 @@ public sealed class ClientStore
         var target = client.ConfigId.ToString(CultureInfo.InvariantCulture);
         var permitted = from device in _db.PersonalDevices
                         join owner in _db.PersonalOwners on device.OwnerId equals owner.Id
-                        where owner.Enabled && device.Allowed && !device.Revoked && device.InstallationHash != null
+                        where owner.Enabled && device.Allowed && !device.Revoked
+                            && (device.InstallationHash != null || device.TokenHash != null
+                                && local.Any(profile => profile.DeviceId == device.Id
+                                    && profile.LegacyMember != null && profile.BindingId == client.Id.ToString()))
                         select device.Id;
         var access = from member in _db.Clients
                      where member.Id == client.Id && member.ConfigId == client.ConfigId

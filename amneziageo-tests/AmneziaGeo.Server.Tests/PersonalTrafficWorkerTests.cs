@@ -24,7 +24,7 @@ public sealed partial class PersonalAccessTests
         using var bench = new Bench(now: now, configure: Register);
         var owner = await CreateAsync(bench, 1, ct).ConfigureAwait(false);
         await ConfigureAsync(bench, ct).ConfigureAwait(false);
-        var reader = new Reader(bench, owner.SubscriptionId, owner.Token, "phone");
+        var reader = await PreparedReaderAsync(bench, owner, "phone", ct).ConfigureAwait(false);
         var pending = await reader.IndexAsync(ct, true).ConfigureAwait(false);
         var manager = bench.Services.GetRequiredService<PersonalAccessManager>();
         await manager.SetDeviceAsync(owner.Id, pending.Manifest.Device, true, ct).ConfigureAwait(false);

@@ -24,7 +24,7 @@ public sealed partial class PersonalAccessTests
         using var bench = new Bench(configure: Register);
         var owner = await CreateAsync(bench, 1, ct).ConfigureAwait(false);
         await ConfigureAsync(bench, ct).ConfigureAwait(false);
-        var reader = new Reader(bench, owner.SubscriptionId, owner.Token, "tablet");
+        var reader = await PreparedReaderAsync(bench, owner, "tablet", ct).ConfigureAwait(false);
         var pending = await reader.IndexAsync(ct, true).ConfigureAwait(false);
         var manager = bench.Services.GetRequiredService<PersonalAccessManager>();
         await manager.SetDeviceAsync(owner.Id, pending.Manifest.Device, true, ct).ConfigureAwait(false);
@@ -104,7 +104,7 @@ public sealed partial class PersonalAccessTests
         var ct = TestContext.Current.CancellationToken;
         using var bench = new Bench(configure: FeedServices);
         var owner = await CreateAsync(bench, 1, ct).ConfigureAwait(false);
-        var phone = new Reader(bench, owner.SubscriptionId, owner.Token, "tablet");
+        var phone = await PreparedReaderAsync(bench, owner, "tablet", ct).ConfigureAwait(false);
         const string fail = """
             CREATE TRIGGER FailPersonalPublication
             BEFORE UPDATE OF PublishedRevision ON PersonalDevices
@@ -113,7 +113,7 @@ public sealed partial class PersonalAccessTests
         const string resume = "DROP TRIGGER FailPersonalPublication;";
         await bench.Db.Database.ExecuteSqlRawAsync(fail, ct).ConfigureAwait(false);
         await Assert.ThrowsAsync<DbUpdateException>(() => phone.SendAsync(ct, enroll: true)).ConfigureAwait(false);
-        var count = await bench.Db.PersonalDevices.CountAsync(ct).ConfigureAwait(false);
+        var count = await bench.Db.PersonalDevices.CountAsync(d => d.InstallationHash != null, ct).ConfigureAwait(false);
         Assert.Equal(0, count);
         await bench.Db.Database.ExecuteSqlRawAsync(resume, ct).ConfigureAwait(false);
         var first = await phone.IndexAsync(ct, true).ConfigureAwait(false);
@@ -133,8 +133,8 @@ public sealed partial class PersonalAccessTests
         using var bench = new Bench(configure: FeedServices);
         var owner = await CreateAsync(bench, 2, ct).ConfigureAwait(false);
         await ConfigureAsync(bench, ct).ConfigureAwait(false);
-        var phone = new Reader(bench, owner.SubscriptionId, owner.Token, "phone");
-        var other = new Reader(bench, owner.SubscriptionId, owner.Token, "laptop");
+        var phone = await LegacyReaderAsync(bench, owner, "phone", ct).ConfigureAwait(false);
+        var other = await LegacyReaderAsync(bench, owner, "laptop", ct).ConfigureAwait(false);
         var pending = await phone.IndexAsync(ct, true).ConfigureAwait(false);
         Assert.Equal("pending", pending.Manifest.State);
         Assert.Empty(pending.Manifest.Items);
@@ -217,7 +217,7 @@ public sealed partial class PersonalAccessTests
         using var bench = new Bench(configure: FeedServices);
         var owner = await CreateAsync(bench, 1, ct).ConfigureAwait(false);
         await ConfigureAsync(bench, ct).ConfigureAwait(false);
-        var reader = new Reader(bench, owner.SubscriptionId, owner.Token, "phone");
+        var reader = await PreparedReaderAsync(bench, owner, "phone", ct).ConfigureAwait(false);
         var manager = bench.Services.GetRequiredService<PersonalAccessManager>();
         var first = await reader.IndexAsync(ct, true).ConfigureAwait(false);
         var id = first.Manifest.Device;
@@ -296,8 +296,11 @@ public sealed partial class PersonalAccessTests
         var legacy = reader.Root + "?format=xray";
         var fallback = await reader.SendAsync(ct, legacy, enroll: true).ConfigureAwait(false);
         Assert.Equal(404, fallback.Status);
+        var old = await reader.SendAsync(ct, enroll: true).ConfigureAwait(false);
+        Assert.Equal(404, old.Status);
         var registered = await bench.Db.PersonalDevices.CountAsync(ct).ConfigureAwait(false);
         Assert.Equal(0, registered);
+        reader = await LegacyReaderAsync(bench, owner, "phone", ct).ConfigureAwait(false);
         var current = await reader.IndexAsync(ct, true).ConfigureAwait(false);
         var spoofed = new Reader(bench, owner.SubscriptionId, owner.Token, "phone");
         var forged = await spoofed.SendAsync(ct, tag: current.Tag, enroll: true).ConfigureAwait(false);
@@ -316,7 +319,7 @@ public sealed partial class PersonalAccessTests
         using var bench = new Bench(configure: FeedServices);
         var owner = await CreateAsync(bench, 1, ct).ConfigureAwait(false);
         await ConfigureAsync(bench, ct).ConfigureAwait(false);
-        var reader = new Reader(bench, owner.SubscriptionId, owner.Token, "phone");
+        var reader = await PreparedReaderAsync(bench, owner, "phone", ct).ConfigureAwait(false);
         var first = await reader.IndexAsync(ct, true).ConfigureAwait(false);
         var manager = bench.Services.GetRequiredService<PersonalAccessManager>();
         var id = first.Manifest.Device;

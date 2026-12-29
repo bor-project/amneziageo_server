@@ -21,7 +21,10 @@ public sealed record AccessInterface(
 
 public sealed record InterfaceSelection(AccessInterface Target, int? Priority = null);
 
-public sealed record AccessDevice(Guid DeviceId, bool Allowed);
+public sealed record AccessDevice(Guid DeviceId, bool Allowed)
+{
+    public bool Prepared { get; init; }
+}
 
 public sealed record CurrentAssignment(
     Guid DeviceId,
@@ -30,7 +33,10 @@ public sealed record CurrentAssignment(
     bool Active = false,
     bool Provisioned = true,
     bool Allowed = true,
-    AssignmentAction PendingAction = AssignmentAction.Keep);
+    AssignmentAction PendingAction = AssignmentAction.Keep)
+{
+    public bool Adopted { get; init; }
+}
 
 public sealed record CompositionRequest(
     Guid OwnerId,

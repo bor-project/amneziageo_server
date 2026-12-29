@@ -80,11 +80,12 @@ public sealed partial class PersonalAccessTests
             SslOptions = { CertificateChainPolicy = policy },
         };
         using var http = new HttpClient(handler);
+        var slot = await ReserveDeviceAsync(bench, owner.Id, "Ноутбук", ct).ConfigureAwait(false);
         var installation = NewKey();
         var bytes = Encoding.UTF8.GetBytes("Ноутбук");
         var name = Base64Url.EncodeToString(bytes);
         var headers = http.DefaultRequestHeaders;
-        headers.Authorization = new AuthenticationHeaderValue("Bearer", owner.Token);
+        headers.Authorization = new AuthenticationHeaderValue("Bearer", slot.Token);
         headers.Add("X-Hwid", hardware);
         headers.Add("X-AmneziaGeo-Device-Name", name);
         headers.Add("X-AmneziaGeo-Installation", installation);
@@ -92,34 +93,32 @@ public sealed partial class PersonalAccessTests
         var foreign = $"https://unlisted.feed.test:{port}{path}";
         using var refused = await http.GetAsync(foreign, ct).ConfigureAwait(false);
         Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
-        var registered = await bench.Db.PersonalDevices.AnyAsync(ct).ConfigureAwait(false);
+        var registered = await bench.Db.PersonalDevices.AnyAsync(d => d.InstallationHash != null, ct).ConfigureAwait(false);
         Assert.False(registered);
 
         var primary = $"https://{publisher}:{port}{path}";
         var invitations = bench.Services.GetRequiredService<PersonalSubscriptionLinks>();
-        var invitation = await invitations.InvitationAsync(owner.Id, publisher, ct).ConfigureAwait(false);
-        var expectedLink = $"{primary}#ag2.{identity.ServerId:D}.{signingKey}.{owner.Token}";
+        var invitation = await invitations.InvitationAsync(owner.Id, slot.Id, publisher, ct).ConfigureAwait(false);
+        var expectedLink = $"{primary}#ag2.{identity.ServerId:D}.{signingKey}.{slot.Token}";
         Assert.True(expectedLink == invitation);
-        var (pending, first) = await GetManifestAsync(primary).ConfigureAwait(false);
-        Assert.Equal("pending", pending.State);
-        Assert.Empty(pending.Items);
-        Assert.Empty(pending.Mirrors);
+        var (initial, first) = await GetManifestAsync(primary).ConfigureAwait(false);
+        Assert.Equal("allowed", initial.State);
+        Assert.Equal(2, initial.Items.Count);
+        Assert.Equal(slot.Id, initial.Device);
         var device = await bench.Db.PersonalDevices.AsNoTracking().SingleAsync(ct).ConfigureAwait(false);
         Assert.Equal("Ноутбук", device.Name);
-        Assert.Equal(device.Id, pending.Device);
+        Assert.Equal(device.Id, initial.Device);
 
         var manager = bench.Services.GetRequiredService<PersonalAccessManager>();
-        var decision = await manager.SetDeviceAsync(owner.Id, pending.Device, true, ct).ConfigureAwait(false);
-        Assert.Equal(AccessOutcome.Accepted, decision.Outcome);
         headers.Remove("X-AmneziaGeo-Device-Name");
         var (allowed, current) = await GetManifestAsync(primary).ConfigureAwait(false);
         Assert.Equal("allowed", allowed.State);
         Assert.Equal(2, allowed.Items.Count);
-        var stable = await invitations.InvitationAsync(owner.Id, publisher, ct).ConfigureAwait(false);
+        var stable = await invitations.InvitationAsync(owner.Id, slot.Id, publisher, ct).ConfigureAwait(false);
         Assert.True(stable == invitation);
-        Assert.Equal(pending.Device, allowed.Device);
-        Assert.True(allowed.Version > pending.Version);
-        Assert.NotEqual(first, current);
+        Assert.Equal(initial.Device, allowed.Device);
+        Assert.Equal(initial.Version, allowed.Version);
+        Assert.Equal(first, current);
         Assert.Equal(2, allowed.Mirrors.Count);
         Assert.Equal(primary, allowed.Mirrors[0]);
         var alias = allowed.Mirrors[1];
@@ -152,12 +151,12 @@ public sealed partial class PersonalAccessTests
         using var cached = await http.GetAsync(alias, ct).ConfigureAwait(false);
         Assert.Equal(HttpStatusCode.NotModified, cached.StatusCode);
         await manager.SetPublishedAsync(owner.Id, false, ct).ConfigureAwait(false);
-        var paused = await invitations.InvitationAsync(owner.Id, publisher, ct).ConfigureAwait(false);
+        var paused = await invitations.InvitationAsync(owner.Id, slot.Id, publisher, ct).ConfigureAwait(false);
         Assert.Null(paused);
 
         var entries = journal.Latest();
         Assert.Contains(entries, e => e.Category.EndsWith(nameof(SubscriptionServer), StringComparison.Ordinal));
-        var secrets = new[] { owner.Token, hardware, installation };
+        var secrets = new[] { slot.Token, hardware, installation };
         var leaked = entries.Any(e => secrets.Any(secret => e.Message.Contains(secret, StringComparison.Ordinal)
             || e.Fault.Contains(secret, StringComparison.Ordinal)));
         Assert.False(leaked);

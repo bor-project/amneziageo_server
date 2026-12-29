@@ -48,11 +48,11 @@ export function TemplateName({ template }: { template: AccessTemplate }) {
   return <>{template.id === null ? t("clients.noTemplate") : template.name}</>
 }
 
-export function EndpointLabel({ item, withServer = true }: { item: Endpoint; withServer?: boolean }) {
+export function EndpointLabel({ item, withServer = true, name }: { item: Endpoint; withServer?: boolean; name?: string | null }) {
   return <span className="min-w-0 grow wrap-anywhere">
-    <strong className="font-medium text-ink">{item.name}</strong>
+    <strong className="font-medium text-ink">{name || item.name}</strong>
     <span className="mt-0.5 block text-xs text-muted">
-      {[withServer && item.server, item.transport].filter(Boolean).join(" · ")}
+      {[withServer && item.server, name && name !== item.name && item.name, item.transport].filter(Boolean).join(" · ")}
     </span>
   </span>
 }
@@ -62,13 +62,13 @@ export function Priority({ value }: { value: number | null }) {
   return <>{value === null ? t("personal.neutral") : value === 0 ? t("personal.main") : t("personal.backup", { number: value })}</>
 }
 
-export function ProfileRow({ interfaces, item, children }: {
-  interfaces: Directory["interfaces"]; item: Target; children?: ReactNode
+export function ProfileRow({ interfaces, item, name, children }: {
+  interfaces: Directory["interfaces"]; item: Target; name?: string | null; children?: ReactNode
 }) {
   const endpoint = endpointOf(interfaces, item)
   return <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 text-sm">
     <div className="flex min-w-0 grow basis-44 items-center gap-2">
-      <EndpointLabel item={endpoint} />
+      <EndpointLabel item={endpoint} name={name} />
       <Protocol protocol={item.protocol} />
     </div>
     {children}

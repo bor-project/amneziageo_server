@@ -8,7 +8,7 @@ import { useTail } from "@/components/crumbs"
 import { HeadActions } from "@/components/Section"
 import { RequestProblem } from "@/components/RequestProblem"
 import { Arrow, ProfileTypes, TemplateName, Visit } from "@/components/PersonalParts"
-import { queuedProfiles } from "@/components/personal"
+import { queuedProfiles, subscriptionTargets } from "@/components/personal"
 import { card, fieldBox, tool } from "@/components/styles"
 import { PersonalEditor, TargetEditor } from "@/components/PersonalEditor"
 import { OwnerTraffic } from "@/components/OwnerTraffic"
@@ -98,7 +98,7 @@ function People({ data, query }: { data: Directory; query: DirectoryQuery }) {
           <span className="col-start-1 row-start-2 text-xs wrap-anywhere text-muted sm:col-auto sm:row-auto sm:text-sm sm:text-body">
             {template && <TemplateName template={template} />}
           </span>
-          <span className="row-span-2 max-w-24 sm:row-auto sm:max-w-none"><ProfileTypes items={owner.effective} /></span>
+          <span className="row-span-2 max-w-24 sm:row-auto sm:max-w-none"><ProfileTypes items={subscriptionTargets(owner)} /></span>
           <span className="row-span-2 sm:row-auto"><Arrow /></span>
         </Link>
       })}

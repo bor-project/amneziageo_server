@@ -15,7 +15,7 @@ public sealed partial class PersonalAccessTests
         using var bench = new Bench(configure: FeedServices);
         await ConfigureAsync(bench, ct).ConfigureAwait(false);
         var owner = await CreateAsync(bench, 2, ct).ConfigureAwait(false);
-        var reader = new Reader(bench, owner.SubscriptionId, owner.Token, "stand");
+        var reader = await LegacyReaderAsync(bench, owner, "stand", ct).ConfigureAwait(false);
         var request = await reader.IndexAsync(ct, true).ConfigureAwait(false);
         var deviceId = request.Manifest.Device;
         var app = PanelApplication(bench);
@@ -78,10 +78,10 @@ public sealed partial class PersonalAccessTests
         await ConfigureAsync(bench, ct).ConfigureAwait(false);
         var owner = await CreateAsync(bench, 1, ct).ConfigureAwait(false);
         var key = NewKey();
-        var reader = new Reader(bench, owner.SubscriptionId, owner.Token, hardware, key);
+        var reader = await LegacyReaderAsync(bench, owner, hardware, ct, key).ConfigureAwait(false);
         var pending = await reader.IndexAsync(ct, true).ConfigureAwait(false);
         var id = pending.Manifest.Device;
-        var extra = new Reader(bench, owner.SubscriptionId, owner.Token, "second-panel-test-installation");
+        var extra = await LegacyReaderAsync(bench, owner, "second-panel-test-installation", ct).ConfigureAwait(false);
         var other = await extra.IndexAsync(ct, true).ConfigureAwait(false);
         var app = PanelApplication(bench);
         await using var disposal = app.ConfigureAwait(false);

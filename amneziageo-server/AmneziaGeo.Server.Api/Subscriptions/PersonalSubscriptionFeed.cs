@@ -12,6 +12,7 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
     private static readonly PersonalResponse Missing = new(StatusCodes.Status404NotFound);
     private readonly AppDbContext _db;
     private readonly PersonalDeviceRegistry _devices;
+    private readonly PersonalAccessManager _manager;
     private readonly PersonalOwnerRegistry _owners;
     private readonly FederationStore _servers;
     private readonly PanelStore _panels;
@@ -26,6 +27,7 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
     public PersonalSubscriptionFeed(
         AppDbContext db,
         PersonalDeviceRegistry devices,
+        PersonalAccessManager manager,
         PersonalOwnerRegistry owners,
         FederationStore servers,
         PanelStore panels,
@@ -36,6 +38,7 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
     {
         _db = db;
         _devices = devices;
+        _manager = manager;
         _owners = owners;
         _servers = servers;
         _panels = panels;
@@ -57,32 +60,41 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
         }
 
         var files = request.Usage || _remote is null ? null : await _remote.FetchAsync(request, ct).ConfigureAwait(false);
-        var response = await _db.AloneAsync(() => ReadSnapshotAsync(request, settings, files, ct), ct)
-            .ConfigureAwait(false);
+        var (response, activation) = await _db.AloneAsync(ReadAuthorizedAsync, ct).ConfigureAwait(false);
+        if (activation is { } ownerId)
+        {
+            await _manager.ReconcileAsync(ownerId, ct).ConfigureAwait(false);
+            var refresh = request with { Name = null };
+            return await ReadAsync(refresh, settings, ct).ConfigureAwait(false);
+        }
+
         return _links.Current(settings) ? response : Missing;
+
+        async Task<(PersonalResponse, Guid?)> ReadAuthorizedAsync()
+        {
+            var access = await _devices.RequestAsync(
+                request.Token,
+                request.Hardware,
+                request.Installation,
+                request.Name,
+                ct,
+                request.Subscription,
+                lookupOnly: request.Usage).ConfigureAwait(false);
+            var result = await ReadSnapshotAsync(request, access, settings, files, ct).ConfigureAwait(false);
+            return (result, access.BoundNow ? access.OwnerId : null);
+        }
     }
 
     private async Task<PersonalResponse> ReadSnapshotAsync(
         PersonalRequest request,
+        PersonalAdmission access,
         SubscriptionSettings settings,
         DelegatedFiles.Snapshot? files,
         CancellationToken ct)
     {
-        var access = await _devices.RequestAsync(
-            request.Token,
-            request.Hardware,
-            request.Installation,
-            request.Name,
-            ct,
-            request.Subscription,
-            lookupOnly: request.Usage).ConfigureAwait(false);
         if (request.Usage && access.Status != AdmissionStatus.Allowed)
         {
             return Missing;
-        }
-        if (access.Status == AdmissionStatus.LimitReached)
-        {
-            return new PersonalResponse(StatusCodes.Status409Conflict);
         }
 
         if (access.DeviceId is not { } deviceId || access.OwnerId is not { } ownerId
@@ -134,6 +146,7 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
             ? Confirm(device, manifest, body, confirmation)
             : new PersonalResponse(StatusCodes.Status200OK, body);
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+        _db.Entry(device).State = EntityState.Detached;
         return result;
     }
 

@@ -40,9 +40,11 @@ public sealed partial class PersonalAccessTests
         var owner = await CreateAsync(origin, 1, ct).ConfigureAwait(false);
         var local = await CreateAsync(independent, 1, ct).ConfigureAwait(false);
         await ConfigureAsync(origin, ct).ConfigureAwait(false);
+        var issued = await ReserveDeviceAsync(origin, owner.Id, "Phone", ct).ConfigureAwait(false);
+        var regionSlot = await ReserveDeviceAsync(independent, local.Id, "Phone", ct).ConfigureAwait(false);
         var key = NewKey();
-        var request = await RequestAsync(origin, owner.Token, hardware, key, ct).ConfigureAwait(false);
-        var other = await RequestAsync(independent, local.Token, hardware, key, ct).ConfigureAwait(false);
+        var request = await RequestAsync(origin, issued.Token, hardware, key, ct).ConfigureAwait(false);
+        var other = await RequestAsync(independent, regionSlot.Token, hardware, key, ct).ConfigureAwait(false);
         Assert.NotNull(request.DeviceId);
         Assert.NotNull(other.DeviceId);
         var manager = origin.Services.GetRequiredService<PersonalAccessManager>();
@@ -87,7 +89,7 @@ public sealed partial class PersonalAccessTests
         using var http = new HttpClient(handler);
         var headers = http.DefaultRequestHeaders;
         headers.ConnectionClose = true;
-        headers.Authorization = new AuthenticationHeaderValue("Bearer", owner.Token);
+        headers.Authorization = new AuthenticationHeaderValue("Bearer", issued.Token);
         headers.Add("X-Hwid", hardware);
         headers.Add("X-AmneziaGeo-Installation", key);
         var primary = new Uri($"https://{main}:{port}/sub/personal/{owner.SubscriptionId:D}?format=mixed");
@@ -136,10 +138,10 @@ public sealed partial class PersonalAccessTests
             await AssertUnavailableAsync(file).ConfigureAwait(false);
         }
         var localAddress = new Uri($"https://{alias}:{port}/sub/personal/{local.SubscriptionId:D}?format=mixed");
-        headers.Authorization = new AuthenticationHeaderValue("Bearer", local.Token);
+        headers.Authorization = new AuthenticationHeaderValue("Bearer", regionSlot.Token);
         using var recognized = await http.GetAsync(localAddress, ct).ConfigureAwait(false);
         Assert.Equal(HttpStatusCode.OK, recognized.StatusCode);
-        headers.Authorization = new AuthenticationHeaderValue("Bearer", owner.Token);
+        headers.Authorization = new AuthenticationHeaderValue("Bearer", issued.Token);
         var enrolled = await independent.Db.PersonalDevices.AsNoTracking().SingleAsync(ct).ConfigureAwait(false);
         Assert.Equal(other.DeviceId, enrolled.Id);
 

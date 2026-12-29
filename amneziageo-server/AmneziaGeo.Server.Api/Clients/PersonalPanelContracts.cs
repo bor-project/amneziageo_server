@@ -78,7 +78,9 @@ internal sealed record PanelProfile(
     bool Provisioned,
     bool Retiring,
     bool Available,
-    bool Active) : PanelSelection(ServerId, Protocol, InterfaceId, Priority);
+    bool Active,
+    string? Name,
+    bool Adopted) : PanelSelection(ServerId, Protocol, InterfaceId, Priority);
 
 internal sealed record PanelDevice(
     Guid Id,
@@ -89,7 +91,9 @@ internal sealed record PanelDevice(
     long PublishedRevision,
     long AppliedRevision,
     bool AwaitingPublication,
-    IReadOnlyList<PanelProfile> Profiles);
+    IReadOnlyList<PanelProfile> Profiles,
+    bool Bound,
+    bool Invitable);
 
 internal sealed record PanelOwner(
     Guid Id,

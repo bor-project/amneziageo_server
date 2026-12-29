@@ -7,10 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AmneziaGeo.Server.Api.Clients;
 
-internal sealed record PanelSnapshot(
-    PersonalPanelState State,
-    AssignmentSignals Signals,
-    IReadOnlySet<Guid> UnboundDevices);
+internal sealed record PanelSnapshot(PersonalPanelState State, AssignmentSignals Signals);
 
 internal sealed class PersonalPanelReader
 {
@@ -66,8 +63,7 @@ internal sealed class PersonalPanelReader
             .OrderBy(row => row.ServerId).ThenBy(row => row.Protocol).ThenBy(row => row.InterfaceId)
             .ToArrayAsync(ct).ConfigureAwait(false);
         var exceptions = overrides.ToLookup(row => row.OwnerId);
-        var unbound = new HashSet<Guid>();
-        var devices = await DevicesAsync(catalog, unbound, ct).ConfigureAwait(false);
+        var devices = await DevicesAsync(catalog, ct).ConfigureAwait(false);
 
         foreach (var template in templates)
         {
@@ -110,7 +106,7 @@ internal sealed class PersonalPanelReader
 
         var endpoints = interfaces.Values.ToArray();
         var state = new PersonalPanelState(endpoints, templates, owners);
-        return new PanelSnapshot(state, catalog.Signals, unbound);
+        return new PanelSnapshot(state, catalog.Signals);
 
         void CompleteCatalog(IEnumerable<PanelTarget> targets)
         {
@@ -176,7 +172,6 @@ internal sealed class PersonalPanelReader
 
     private async Task<ILookup<Guid, PanelDevice>> DevicesAsync(
         PanelCatalog catalog,
-        HashSet<Guid> unbound,
         CancellationToken ct)
     {
         var devices = await _db.PersonalDevices.AsNoTracking().OrderBy(row => row.Name).ThenBy(row => row.Id)
@@ -185,14 +180,16 @@ internal sealed class PersonalPanelReader
                 row.OwnerId, row.Id, row.Name, row.Allowed, row.Revoked, row.LastSeenUtc,
                 row.PublishedRevision, row.AppliedRevision,
                 Waiting = row.PublishedHash == null,
-                Unbound = row.InstallationHash == null,
+                Bound = row.InstallationHash != null,
+                Invitable = row.TokenHash != null,
             }).ToArrayAsync(ct).ConfigureAwait(false);
         var profiles = await _db.PersonalProfiles.AsNoTracking()
             .OrderBy(row => row.Priority == null).ThenBy(row => row.Priority).ThenBy(row => row.Id)
             .Select(row => new
             {
                 row.DeviceId, row.ServerId, row.Protocol, row.InterfaceId, row.Priority, row.Id,
-                row.Generation, row.PendingAction, row.Allowed, row.Provisioned, row.Retiring,
+                row.Generation, row.PendingAction, row.Allowed, row.Provisioned, row.Retiring, row.Name,
+                Adopted = row.LegacyMember != null,
             }).ToArrayAsync(ct).ConfigureAwait(false);
         var available = catalog.Interfaces.Where(item => item.Available).Select(item => item.Target()).ToHashSet();
         var byDevice = profiles.ToLookup(row => row.DeviceId, row =>
@@ -204,20 +201,15 @@ internal sealed class PersonalPanelReader
             var action = row.PendingAction.ToString().ToLowerInvariant();
             return new PanelProfile(
                 row.ServerId, protocol, row.InterfaceId, row.Priority, row.Id, row.Generation,
-                action, row.Allowed, row.Provisioned, row.Retiring, ready, active);
+                action, row.Allowed, row.Provisioned, row.Retiring, ready, active, row.Name, row.Adopted);
         });
         return devices.ToLookup(row => row.OwnerId, row =>
         {
-            if (row.Unbound)
-            {
-                unbound.Add(row.Id);
-            }
-
             var seen = row.LastSeenUtc is { } time ? DateTime.SpecifyKind(time, DateTimeKind.Utc) : default(DateTime?);
             var items = byDevice[row.Id].ToArray();
             return new PanelDevice(
                 row.Id, row.Name, row.Allowed, row.Revoked, seen,
-                row.PublishedRevision, row.AppliedRevision, row.Waiting, items);
+                row.PublishedRevision, row.AppliedRevision, row.Waiting, items, row.Bound, row.Invitable);
         });
     }
 

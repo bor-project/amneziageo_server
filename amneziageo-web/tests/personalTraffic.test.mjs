@@ -81,7 +81,7 @@ test("an editor tolerates traffic changes but rejects an outdated policy and acc
 test("personal traffic uses the live components and REST client", async (t) => {
   const vite = await createServer({
     root: fileURLToPath(new URL("../", import.meta.url)),
-    server: { middlewareMode: true, hmr: false, watch: null },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
   })
   const cache = new QueryClient()
@@ -113,6 +113,16 @@ test("personal traffic uses the live components and REST client", async (t) => {
       assert.ok(!html.includes("<button"))
       const edit = render("en", element(TrafficBreakdown, { ...props, edit() {} }))
       assert.equal(edit.match(/<button /g).length, 5)
+    })
+
+    await t.test("legacy Xray account totals stay outside profile sums and quota controls", () => {
+      const legacyXray = [{ name: "Shared", uploadBytes: 12 * gib, downloadBytes: 5 * gib }]
+      for (const grouping of ["devices", "targets"]) {
+        const html = render("en", element(TrafficBreakdown, { rows, legacyXray, interfaces: [], grouping, edit() {} }))
+        assert.ok(html.includes("Shared") && html.includes("17.00 GB"))
+        assert.ok(html.includes("6.00 GB") && !html.includes("23.00 GB"))
+        assert.ok(!html.slice(html.indexOf("Shared")).includes("<button"))
+      }
     })
 
     await t.test("missing data differs from zero and failed application is visible", () => {
@@ -148,7 +158,7 @@ test("personal traffic uses the live components and REST client", async (t) => {
         return null
       }
       render("en", element(Consumer))
-      assert.deepEqual((await request.refetch()).data, rows)
+      assert.deepEqual((await request.refetch()).data, { rows })
       await write.mutateAsync({ action: "save", row: first, limits: owner.limits })
       await write.mutateAsync({ action: "reset", row: owner })
       const path = "/personal/c/traffic"

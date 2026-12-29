@@ -88,7 +88,9 @@ internal sealed class XrayRateRoutes : IDisposable
         return source with { Tag = Return, Email = path.Email };
     }
 
-    internal string? Build(string? body)
+    internal string? Build(
+        string? body,
+        IReadOnlyList<NativeXrayClient>? clients = null)
     {
         if (body is null || _lanes.Count == 0)
         {
@@ -113,7 +115,7 @@ internal sealed class XrayRateRoutes : IDisposable
         var forward = new List<JsonObject>();
         var accounts = new JsonArray();
         var registered = new HashSet<string>();
-        var paths = Profiles(incoming);
+        var paths = Profiles(incoming, clients);
         if (paths.Count == 0)
         {
             return body;
@@ -198,10 +200,27 @@ internal sealed class XrayRateRoutes : IDisposable
         }
     }
 
-    private Dictionary<string, (Guid Id, string Tag)> Profiles(JsonArray inbounds)
+    private Dictionary<string, (Guid Id, string Tag)> Profiles(
+        JsonArray inbounds,
+        IReadOnlyList<NativeXrayClient>? clients)
     {
         var result = new Dictionary<string, (Guid Id, string Tag)>(StringComparer.OrdinalIgnoreCase);
         var names = _lanes.Keys.ToDictionary(NativeXrayBinding.EmailFor);
+        foreach (var client in clients ?? [])
+        {
+            if (client.Bindings is not { } bindings)
+            {
+                continue;
+            }
+
+            foreach (var binding in bindings.Values)
+            {
+                if (binding.OriginalEmail is { } email && _lanes.ContainsKey(binding.Id))
+                {
+                    names[email] = binding.Id;
+                }
+            }
+        }
         foreach (var inbound in inbounds)
         {
             var tag = XrayRouteBuilder.Property(inbound, "tag");
