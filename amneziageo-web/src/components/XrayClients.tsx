@@ -1,8 +1,7 @@
-import { ProfileSettingsButton } from "@/components/ProfileSettingsButton"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { v4 } from "uuid"
-import { Link, useSearchParams } from "react-router-dom"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { complaintCode, reason } from "@/api/auth"
 import {
   issueXrayConfiguration, listXrayAccounts,
@@ -14,7 +13,9 @@ import { useXrayInterfaces } from "@/api/xrayInterfaces"
 import type { XrayInterface } from "@/api/xrayInterfaces"
 import { AdoptionDialog } from "@/components/AdoptionDialog"
 import { PersonalNameDialog } from "@/components/PersonalNameDialog"
+import { ClientActions } from "@/components/ClientActions"
 import { Dialog } from "@/components/Dialog"
+import { ProfileSettingsButton } from "@/components/ProfileSettingsButton"
 import { Line } from "@/components/fields"
 import { RequestProblem } from "@/components/RequestProblem"
 import { card, danger, field, label, primary, secondary } from "@/components/styles"
@@ -26,16 +27,37 @@ export function XrayClients() {
   const t = useText()
   const cache = useQueryClient()
   const [params, setParams] = useSearchParams()
-  const selected = params.get("id") ?? ""
-  const select = (id: string) => setParams(id ? { id } : {})
-  const [creating, setCreating] = useState(false)
+  const location = useLocation()
+  const navigate = useNavigate()
+  const returned: string | undefined = location.state?.clientInbound
+  const [creating, setCreating] = useState<string | null>(returned ?? null)
   const accounts = useQuery({
     queryKey: ["xray", "accounts"],
     queryFn: ({ signal }) => listXrayAccounts(signal),
   })
   const inventory = useXrayInterfaces()
-  const interfaces = (inventory.data?.items ?? []).filter((row) =>
+  const clients = accounts.data ?? []
+  const requested = params.get("id")
+  const selected = requested || (clients.length === 1 ? clients[0].id : "")
+  const listed = clients.some((client) => client.id === selected)
+  const showPicker = clients.length > 1 || (clients.length === 1 && !listed)
+  const list = inventory.data
+  const interfaces = inventory.error || list?.problem ? [] : (list?.items ?? []).filter((row) =>
     row.mode === "managed" && row.inboundId !== null && row.protocol !== null && !row.pendingAction)
+  const canCreate = !!list?.panelId && list.canCreate && list.coreState !== "missing"
+  const problem = accounts.error ?? inventory.error
+  const loading = !problem && (accounts.isPending || inventory.isPending)
+  const unavailable = !!list && !problem && !list.problem && !canCreate && interfaces.length === 0
+  const failed = !!problem || !!list?.problem || unavailable
+  const missing = !!returned && !interfaces.some((row) => row.id === returned)
+  const ready = !loading && !failed && !missing
+
+  useEffect(() => {
+    if (returned && ready) {
+      void navigate(location.pathname + location.search, { replace: true, preventScrollReset: true })
+    }
+  }, [returned, ready, location.pathname, location.search, navigate])
+
   const details = useQuery({
     queryKey: ["xray", "account", selected],
     queryFn: ({ signal }) => readXrayAccount(selected, signal),
@@ -45,40 +67,52 @@ export function XrayClients() {
   })
   const refresh = async () => { await cache.invalidateQueries({ queryKey: ["xray"] }) }
 
+  function select(id: string) {
+    setCreating(null)
+    setParams(id ? { id } : {}, { replace: !!returned })
+  }
+
   return <section className="mt-4 space-y-4">
     <div className={"space-y-3 p-4 " + card}>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={primary} disabled={interfaces.length === 0} onClick={() => setCreating(true)}>{t("xrayClient.create")}</button>
-        <button type="button" className={secondary} onClick={() => void refresh()} disabled={accounts.isFetching || details.isFetching}>
-          {t("xrayClient.refresh")}
+      {!loading && <ClientActions target={{ protocol: "xray", open: () => setCreating(interfaces[0].id) }}
+        hasClients={clients.length > 0} hasInterface={interfaces.length > 0} canCreateInterface={canCreate}
+        failed={failed || missing} refreshing={accounts.isFetching || inventory.isFetching || details.isFetching}
+        refresh={() => void refresh()} />}
+      {(loading || details.isFetching) && <div role="status">{t("clients.loading")}</div>}
+      {problem && <RequestProblem error={problem} />}
+      {list?.problem && <RequestProblem word={reason(list.problem)} />}
+      {unavailable && <RequestProblem word={list.coreState === "missing" ? "xray.error.missing" : "xrayInterface.error.readOnly"} />}
+      {missing && !loading && !failed && !inventory.isFetching && <div className="flex flex-wrap items-center gap-2">
+        <RequestProblem word="xrayInterface.error.missing" />
+        <button type="button" className={secondary} onClick={() => select(requested ?? "")}>
+          {t("configs.cancel")}
         </button>
-      </div>
-      {(accounts.isPending || details.isFetching) && <div role="status">{t("clients.loading")}</div>}
-      {accounts.error && <RequestProblem error={accounts.error} />}
-      {inventory.error && <RequestProblem error={inventory.error} />}
-      {inventory.data?.problem && <RequestProblem word={reason(inventory.data.problem)} />}
-      {inventory.isSuccess && !inventory.data.problem && interfaces.length === 0 &&
-        <Link className={secondary} to="/interfaces">{t("xrayClient.noInbounds")}</Link>}
-      <label className={label} htmlFor="xray-account">{t("xrayClient.select")}</label>
-      <select id="xray-account" className={field} value={selected} onChange={(event) => select(event.target.value)}>
-        <option value="">{t("xrayClient.select")}</option>
-        {(accounts.data ?? []).map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
-      </select>
+      </div>}
+      {showPicker && (
+        <select id="xray-account" aria-label={t("xrayClient.select")} className={field} value={listed ? selected : ""}
+          onChange={(event) => select(event.target.value)}>
+          <option value="">{t("xrayClient.select")}</option>
+          {clients.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+        </select>
+      )}
     </div>
     {details.error && <RequestProblem error={details.error} />}
     {details.data && <Account key={details.data.id} account={details.data} interfaces={interfaces} refresh={refresh} />}
-    {creating && <AccountDialog interfaces={interfaces} close={() => setCreating(false)}
-      saved={async (id) => { select(id); setCreating(false); await refresh() }} refresh={refresh} />}
+    {creating && (!returned || ready) && <AccountDialog interfaces={interfaces} initial={creating}
+      close={() => setCreating(null)} saved={async (id) => {
+        select(id)
+        await refresh()
+      }} refresh={refresh} />}
   </section>
 }
 
-function AccountDialog({ interfaces, close, saved, refresh }: {
-  interfaces: XrayInterface[]; close: () => void
+function AccountDialog({ interfaces, initial, close, saved, refresh }: {
+  interfaces: XrayInterface[]; initial: string; close: () => void
   saved: (id: string) => Promise<void>; refresh: () => Promise<void>
 }) {
   const t = useText()
   const [id] = useState(() => v4())
-  const [inbound, setInbound] = useState(interfaces[0]?.id ?? "")
+  const [inbound, setInbound] = useState(initial)
   const [name, setName] = useState("")
   const [subscription, setSubscription] = useState("")
   const mutation = useMutation({
@@ -102,6 +136,12 @@ function AccountDialog({ interfaces, close, saved, refresh }: {
       if (valid && !mutation.isPending) mutation.mutate()
     }}>
       <InboundPicker id="xray-account-inbound" value={inbound} rows={interfaces} disabled={mutation.isPending} select={setInbound} />
+      {interfaces.length === 0 && <div className="flex flex-wrap items-center gap-2" role="alert">
+        <RequestProblem word="xrayInterface.error.missing" />
+        <button type="button" className={secondary} disabled={mutation.isPending} onClick={() => void refresh()}>
+          {t("xrayClient.refresh")}
+        </button>
+      </div>}
       <Line id="xray-account-name" caption={t("clients.name")} value={name} onChange={setName} disabled={mutation.isPending} />
       <Line id="xray-account-subscription" caption={t("xrayInterface.subscriptionId")} value={subscription} password
         placeholder={t("xrayInterface.newSubscription")} onChange={setSubscription} disabled={mutation.isPending} />

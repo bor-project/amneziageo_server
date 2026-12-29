@@ -1,26 +1,30 @@
-import { RequestProblem } from "@/components/RequestProblem"
 import { useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { complaint } from "@/api/auth"
 import { tunnelFault } from "@/api/tunnelAddressConflict"
 import { useClients, useSwitchClient, useSwitchClients } from "@/api/clients"
 import type { Client } from "@/api/clients"
+import { useComponents } from "@/api/components"
 import { useConfigs } from "@/api/configs"
 import { findingsAbout, useDnsConflicts } from "@/api/dns"
 import { useFailure } from "@/api/failure"
 import { scopes } from "@/api/scopes"
 import { useTemplates } from "@/api/templates"
 import { AdoptionDialog } from "@/components/AdoptionDialog"
+import { ClientActions } from "@/components/ClientActions"
+import { ClientInfo } from "@/components/ClientInfo"
 import { Handshake, Speed, Traffic } from "@/components/ClientStats"
 import { trafficView } from "@/components/clientTraffic"
 import { DnsMark } from "@/components/DnsMark"
+import { RequestProblem } from "@/components/RequestProblem"
 import { RowActions } from "@/components/RowActions"
 import type { RowAction } from "@/components/RowActions"
 import { Rows } from "@/components/Rows"
 import { summary } from "@/components/batch"
 import type { Summary } from "@/components/batch"
 import { Find, Knob, Switch } from "@/components/fields"
-import { alarmBar, alarmLine, card, fieldBox, tool, toolRisky } from "@/components/styles"
+import { card, fieldBox, tool, toolRisky } from "@/components/styles"
 import { useText } from "@/i18n"
 import { holds } from "@/store/authSlice"
 import { useAppSelector } from "@/store/hooks"
@@ -34,6 +38,8 @@ export function Clients() {
   const navigate = useNavigate()
   const user = useAppSelector((s) => s.auth.user)
   const [params, setParams] = useSearchParams()
+  const cache = useQueryClient()
+  const components = useComponents()
   const configs = useConfigs()
   const clients = useClients()
   const failed = useFailure(clients)
@@ -48,6 +54,11 @@ export function Clients() {
   const find = params.get("find") ?? ""
   const online = params.get("online") === "1"
   const all = clients.data ?? []
+  const interfaces = configs.data ?? []
+  const preferred = interfaces.find((one) => one.id === picked) ?? (interfaces.length === 1 ? interfaces[0] : undefined)
+  const installed = components.data?.amnezia?.installed === true
+  const loadError = failed ?? configs.error ?? components.error
+  const loading = !loadError && (clients.isPending || configs.isPending || components.isPending)
   const shown = all.filter(
     (one) =>
       (picked === 0 || one.configId === picked) &&
@@ -64,6 +75,15 @@ export function Clients() {
   const chosen = choice.view === view ? choice.keys : nothing
   const ids = shown.filter((one) => chosen.has(one.id)).map((one) => one.id)
   const told = note.view === view ? note.told : quiet
+
+  function refresh() {
+    void clients.refetch()
+    void configs.refetch()
+    void components.refetch()
+    if (all.length === 1) {
+      void cache.invalidateQueries({ queryKey: ["client-info", all[0].id] })
+    }
+  }
 
   function put(key: string, value: string) {
     const kept = new URLSearchParams(params)
@@ -117,26 +137,25 @@ export function Clients() {
   }
 
   return (
-    <div className={`mt-4 ${card}`}>
+    <section className="mt-4 space-y-4">
       {may && assign && <AdoptionDialog initial={assign.map((id) => ({ protocol: "awg", id: String(id) }))}
         close={() => setAssign(null)} />}
-      {clients.isPending && failed === null && (
-        <div className="px-4 py-6 text-sm text-muted">{t("clients.loading")}</div>
-      )}
-      {failed !== null && (
-        <div className={all.length === 0 ? alarmLine : alarmBar}><RequestProblem error={failed} /></div>
-      )}
-      {clients.isSuccess && all.length === 0 && (
-        <div className="px-4 py-6 text-sm text-muted">{t("clients.empty")}</div>
-      )}
-
+      <div className={`space-y-3 p-4 ${card}`}>
+        {loading ? <div role="status">{t("clients.loading")}</div> : (
+          <ClientActions target={{ protocol: "awg", configId: preferred?.id }}
+            hasClients={all.length > 0} hasInterface={installed && interfaces.length > 0}
+            canCreateInterface={installed} failed={!!loadError}
+            refreshing={clients.isFetching || configs.isFetching || components.isFetching} refresh={refresh} />
+        )}
+        {loadError && <div role="alert"><RequestProblem error={loadError} /></div>}
+      </div>
       {told.text.length > 0 && (
-        <div className="border-b border-line px-4 py-2.5 text-sm text-warn" title={told.title || undefined}>
+        <div className="px-4 py-2.5 text-sm text-warn" title={told.title || undefined}>
           {told.text}
         </div>
       )}
 
-      {all.length > 0 && (
+      {all.length > 0 && <div className={card}>
         <Rows
           name="client"
           items={shown}
@@ -342,8 +361,9 @@ export function Clients() {
             },
           ]}
         />
-      )}
-    </div>
+      </div>}
+      {all.length === 1 && shown.length === 1 && <ClientInfo key={all[0].id} id={all[0].id} />}
+    </section>
   )
 }
 

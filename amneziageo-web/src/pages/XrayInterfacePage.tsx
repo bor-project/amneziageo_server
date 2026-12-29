@@ -20,6 +20,7 @@ import { useText } from "@/i18n"
 import type { TextKey } from "@/i18n"
 import { holds } from "@/store/authSlice"
 import { useAppSelector } from "@/store/hooks"
+import { useSpot } from "@/store/spots"
 
 type Proposal = { request: XrayInterfaceRequest; impact: XrayInterfacePreview }
 
@@ -104,6 +105,8 @@ function InterfaceEditor({ inboundId }: { inboundId?: string }) {
   const [initial] = useState(newFields)
   const [proposed, propose] = useState<Proposal | null>(null)
   const location = useLocation()
+  const createClient = location.state?.createClient === "xray" && holds(user, scopes.manageClients)
+  const clients = useSpot("/clients/xray")
   const installation = useInstallation()
   const [outcome, setOutcome] = useState<"saved" | "recorded" | "pending" | null>(() =>
     (location.state as { xrayOutcome?: "saved" | "recorded" | "pending" } | null)?.xrayOutcome ?? null)
@@ -156,6 +159,10 @@ function InterfaceEditor({ inboundId }: { inboundId?: string }) {
     }
   }
 
+  function openClient(id: string) {
+    leave(() => navigate(clients, { replace: true, state: { clientInbound: id } }))
+  }
+
   function commit(proposal: Proposal) {
     apply.mutate({ ...proposal.request, revision: proposal.impact.revision }, {
       onSuccess: (result) => {
@@ -164,8 +171,11 @@ function InterfaceEditor({ inboundId }: { inboundId?: string }) {
         setOutcome(result.state)
         if (proposal.request.action === "detach" || proposal.request.action === "delete") {
           leave(() => navigate("/interfaces", { replace: true }))
+        } else if (createClient && proposal.request.action === "create" && result.state === "recorded") {
+          openClient(result.id)
         } else if (inboundId === undefined) {
-          leave(() => navigate("/interfaces/xray/" + result.id, { replace: true, state: { xrayOutcome: result.state } }))
+          const state = { xrayOutcome: result.state, createClient: createClient ? "xray" : undefined }
+          leave(() => navigate("/interfaces/xray/" + result.id, { replace: true, state }))
         } else if (proposal.request.action === "edit" || !dirty) {
           resetEditor()
         }
@@ -206,6 +216,7 @@ function InterfaceEditor({ inboundId }: { inboundId?: string }) {
         <button type="button" className={"mt-3 " + secondary} disabled={busy || dirty} onClick={() => retry.mutate(held.id, {
           onSuccess: (result) => {
             if (held.pendingAction === "delete" && result.state === "recorded") leave(() => navigate("/interfaces", { replace: true }))
+            else if (createClient && held.pendingAction === "create" && result.state === "recorded") openClient(result.id)
             else { setOutcome(result.state); resetEditor() }
           },
         })}>{t("xrayInterface.retry")}</button>

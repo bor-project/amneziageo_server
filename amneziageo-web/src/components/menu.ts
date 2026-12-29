@@ -48,7 +48,6 @@ export const clients: Item[] = [
     label: "configs.amnezia",
     icon: "devices",
     scope: scopes.readState,
-    add: { to: "/clients/new", scope: scopes.manageClients },
   },
   {
     to: "/clients/xray",
