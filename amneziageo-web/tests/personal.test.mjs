@@ -15,8 +15,10 @@ const basic = { id: "amy", name: "Amy", stamp: "v1", enabled: true, published: t
 test("client draft sends current settings and keeps server-only state out", () => {
   const draft = ownerDraft(basic)
   assert.deepEqual(Object.keys(draft).sort(), [
-    "deviceLimit", "enabled", "excluded", "included", "kind", "name", "ownerId", "published", "stamp", "templateId",
+    "deviceLimit", "enabled", "excluded", "included", "kind", "name", "ownerId", "published", "routesOnDemand", "stamp", "templateId",
   ])
+  assert.equal(ownerDraft({ ...basic, routesOnDemand: true }).routesOnDemand, true)
+  assert.equal(ownerDraft({ ...basic, routesOnDemand: false }).routesOnDemand, false)
   assert.equal(draft.ownerId, "amy")
   assert.equal(draft.templateId, null)
   assert.equal(draft.stamp, "v1")

@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using AmneziaGeo.Server.Api.Traffic;
+using AmneziaGeo.Server.Api.Services;
 
 namespace AmneziaGeo.Server.Api.Federation;
 
@@ -32,6 +33,9 @@ internal sealed record DelegationReply(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TrafficReport? Traffic { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RouteSet? Network { get; init; }
 
     public override string ToString() => Status;
 }

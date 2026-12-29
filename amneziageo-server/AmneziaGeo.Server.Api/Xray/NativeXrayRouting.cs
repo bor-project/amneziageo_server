@@ -11,7 +11,10 @@ internal sealed record XrayRouteQuestion(
     int Port,
     string Network,
     string Email,
-    int SourcePort = 0);
+    int SourcePort = 0)
+{
+    internal string? Domain { get; init; }
+}
 internal sealed record XrayRouteResult(bool Matched, string Outbound, string[] Balancers)
 {
     internal IReadOnlyList<IPAddress> Addresses { get; init; } = [];

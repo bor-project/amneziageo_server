@@ -292,7 +292,8 @@ public sealed class ServiceDesk
         name is FeatureNames.WebSocket or FeatureNames.Proxies or "proxiesV2" or FeatureNames.Inbound
             or "inboundAccess" or FeatureNames.Disconnect or FeatureNames.Routing or FeatureNames.Speed
             or FeatureNames.Inside or FeatureNames.Services or FeatureNames.Sources or FeatureNames.Presets
-            or FeatureNames.Dns or FeatureNames.Updates or FeatureNames.Default or FeatureNames.Update;
+            or FeatureNames.Dns or FeatureNames.Updates or FeatureNames.Default or FeatureNames.Update
+            or ProfileRoutes.Feature;
 
     // Keeps whether the application of a client takes the signal to disconnect, as its hello says.
     private async Task<TunnelClient> HeardAsync(Said? words, Proven proven, CancellationToken ct)

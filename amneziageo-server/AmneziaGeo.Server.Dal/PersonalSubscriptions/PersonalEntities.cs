@@ -8,6 +8,7 @@ public sealed class PersonalOwnerEntity
     public required string Name { get; set; }
     public long? TemplateId { get; set; }
     public bool Enabled { get; set; } = true;
+    public bool RoutesOnDemand { get; set; }
     public int DeviceLimit { get; set; }
     public long Revision { get; set; }
 }

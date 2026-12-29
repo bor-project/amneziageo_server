@@ -59,6 +59,8 @@ public sealed record ClientTemplate
     /// </summary>
     public bool StandIns { get; init; }
 
+    public bool RoutesOnDemand { get; init; }
+
     /// <summary>
     /// Tells whether the template routes domain names.
     /// </summary>

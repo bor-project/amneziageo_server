@@ -28,7 +28,8 @@ public sealed record TemplateResponse(
     IReadOnlyList<long>? ProxyIds = null,
     TrafficLimits? Limits = null,
     bool ProxyFailover = false,
-    TemplateRoutingDns? RoutingDns = null);
+    TemplateRoutingDns? RoutingDns = null,
+    bool RoutesOnDemand = false);
 
 /// <summary>
 /// The settings a client template is added or changed with.
@@ -47,7 +48,8 @@ public sealed record TemplateRequest(
     IReadOnlyList<long>? ProxyIds = null,
     TrafficLimits? Limits = null,
     bool? ProxyFailover = null,
-    TemplateRoutingDns? RoutingDns = null);
+    TemplateRoutingDns? RoutingDns = null,
+    bool? RoutesOnDemand = null);
 
 /// <summary>
 /// The entries the panel asks what they come out as.
@@ -132,7 +134,8 @@ public static class TemplateAnswers
             template.ProxyIds,
             template.Limits,
             template.ProxyFailover,
-            template.RoutingDns);
+            template.RoutingDns,
+            template.RoutesOnDemand);
     }
 
     /// <summary>
@@ -177,6 +180,7 @@ public static class TemplateAnswers
             ProxyIds = [.. (request.ProxyIds ?? []).Distinct()],
             ProxyFailover = request.ProxyFailover ?? false,
             PresetsOnly = request.PresetsOnly ?? false,
+            RoutesOnDemand = request.RoutesOnDemand ?? false,
             StandIns = request.StandIns ?? TemplateDefaults.RouteByName,
             Limits = request.Limits,
             RoutingDns = request.RoutingDns,
@@ -201,6 +205,7 @@ public static class TemplateAnswers
                 ? held.DnsSnapshot : held.DnsSnapshot with { LegacyRanges = [] },
             AllowedIps = sameEntries ? held.AllowedIps : [],
             RefreshedUtc = sameEntries ? held.RefreshedUtc : null,
+            RoutesOnDemand = request.RoutesOnDemand ?? held.RoutesOnDemand,
             StandIns = request.StandIns ?? held.StandIns,
             Limits = request.Limits ?? held.Limits,
             RoutingDns = request.RoutingDns ?? held.RoutingDns,

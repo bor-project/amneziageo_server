@@ -269,3 +269,6 @@ preset loses the mark. The hello says it in `only` of `presets`. The utility lis
 clients, presets and the mark, `amneziageo-server template list`, and sets the mark,
 `amneziageo-server template set <name> --presets-only on|off`.
 
+## Server routes
+
+See [server routes for a profile](profile-routes.md) for delivery modes, DNS, version checks and refresh.

@@ -40,7 +40,7 @@ internal sealed class DelegatedBindingsHost
         }
 
         var file = await source.ReadDelegatedAsync(profile, host, ct).ConfigureAwait(false);
-        return file is null ? new DelegationReply("pending") : new DelegationReply("ok", null, file.Name, file.Body);
+        return file is null ? new DelegationReply("pending") : new DelegationReply("ok", null, file.Name, file.Body) { Network = file.Network };
     }
 
     internal async Task ApplyAsync(DelegatedProfileEntity profile, CancellationToken ct)

@@ -43,6 +43,16 @@ internal sealed class XrayHelloFeatures
         }
 
         var template = await TemplateAsync(row.Id, ct).ConfigureAwait(false);
+        if (ProfileRoutes.Requested(context))
+        {
+            var routes = await XrayProfileRoutes.HelloAsync(_services, row.Id, template, ct).ConfigureAwait(false);
+            if (routes is not null)
+            {
+                var response = routes.Conditional(context);
+                features.Add(ProfileRoutes.Feature, response);
+            }
+        }
+
         if (template is not null && template.Presets.Count > 0)
         {
             var store = _services.GetRequiredService<PresetStore>();
@@ -75,10 +85,19 @@ internal sealed class XrayHelloFeatures
         return features;
     }
 
+    internal async Task<ProfileRoutes?> RoutesAsync(
+        HttpContext context,
+        Guid profile,
+        CancellationToken ct)
+    {
+        var template = await TemplateAsync(profile, ct).ConfigureAwait(false);
+        var routes = await XrayProfileRoutes.HelloAsync(_services, profile, template, ct).ConfigureAwait(false);
+        return routes?.Conditional(context);
+    }
+
     private async Task<ClientTemplate?> TemplateAsync(Guid profile, CancellationToken ct)
     {
-        var key = $"XrayHello:Profiles:{profile:D}:TemplateId";
-        if (!long.TryParse(_configuration[key], out var template) || template < 0)
+        if (XrayProfileTemplate.TemplateId(_configuration, profile) is not { } template)
         {
             return null;
         }

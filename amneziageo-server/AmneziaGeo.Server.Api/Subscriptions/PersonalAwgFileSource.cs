@@ -67,8 +67,7 @@ internal sealed class PersonalAwgFileSource : IPersonalFileSource
             return null;
         }
 
-        var sheet = await _feed.PersonalAsync(endpoint, member, host, ct).ConfigureAwait(false);
-        return sheet is null ? null : new PersonalFile(sheet.Name, sheet.Link);
+        return await _feed.PersonalAsync(endpoint, member, host, ct).ConfigureAwait(false);
     }
 
     private static bool Number(string? value, out long id) =>

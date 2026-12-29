@@ -80,6 +80,7 @@ function Impact({ draft, preview }: { draft: Draft; preview: Preview }) {
       {draft.kind === "owner" && <>
         <div className="font-semibold">{draft.name}</div>
         <div>{t("personal.access")} · {t(draft.enabled ? "personal.on" : "personal.off")}</div>
+        <div>{t("personal.routesOnDemand")} · {t(draft.routesOnDemand ? "personal.on" : "personal.off")}</div>
         <div>{t("personal.published")} · {t(draft.published ? "personal.on" : "personal.off")}</div>
         <div>{t("personal.limit")} · {draft.deviceLimit || t("personal.unlimited")}</div>
       </>}

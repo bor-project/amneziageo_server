@@ -41,8 +41,8 @@ export function replaceChoice(draft: OwnerDraft, template: AccessTemplate, item:
 }
 
 export function ownerDraft(owner: Owner): OwnerDraft {
-  const { id, name, templateId, stamp, deviceLimit, enabled, published, included, excluded } = owner
-  return { kind: "owner", ownerId: id, name, templateId, stamp, deviceLimit, enabled, published, included, excluded }
+  const { id, name, templateId, stamp, deviceLimit, enabled, published, routesOnDemand, included, excluded } = owner
+  return { kind: "owner", ownerId: id, name, templateId, stamp, deviceLimit, enabled, published, routesOnDemand, included, excluded }
 }
 
 export function nameTaken(owners: Owner[], original: OwnerDraft, name: string) {

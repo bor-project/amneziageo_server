@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using AmneziaGeo.Server.Api.Dns;
 using AmneziaGeo.Server.Api.Rules;
 using AmneziaGeo.Server.Routing.Dns;
 
@@ -20,6 +21,7 @@ internal sealed class XrayRouteWatch : BackgroundService
     private readonly IServiceScopeFactory _scopes;
     private readonly RoutePlans _plans;
     private readonly DnsState _dns;
+    private readonly StandInBook? _book;
     private readonly XrayRouteSignal _signal;
     private readonly ILogger<XrayRouteWatch> _logger;
 
@@ -31,11 +33,13 @@ internal sealed class XrayRouteWatch : BackgroundService
         RoutePlans plans,
         DnsState dns,
         XrayRouteSignal signal,
-        ILogger<XrayRouteWatch> logger)
+        ILogger<XrayRouteWatch> logger,
+        StandInBook? book = null)
     {
         _scopes = scopes;
         _plans = plans;
         _dns = dns;
+        _book = book;
         _signal = signal;
         _logger = logger;
     }
@@ -44,6 +48,10 @@ internal sealed class XrayRouteWatch : BackgroundService
     {
         _plans.Kept += _signal.Changed;
         _dns.Changed += _signal.Changed;
+        if (_book is not null)
+        {
+            _book.Stirred += _signal.Changed;
+        }
         _signal.Changed();
         try
         {
@@ -72,6 +80,10 @@ internal sealed class XrayRouteWatch : BackgroundService
         {
             _plans.Kept -= _signal.Changed;
             _dns.Changed -= _signal.Changed;
+            if (_book is not null)
+            {
+                _book.Stirred -= _signal.Changed;
+            }
         }
     }
 

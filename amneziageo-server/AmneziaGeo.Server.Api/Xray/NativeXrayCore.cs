@@ -226,6 +226,10 @@ internal sealed class NativeXrayCore : IXrayCoreProcess, IXrayRuleUpdater
             var bytes = address.GetAddressBytes();
             var value = ByteString.CopyFrom(bytes);
             context.Addresses.Add(value);
+            if (question.Domain is { } domain)
+            {
+                context.Domain = domain;
+            }
         }
         else
         {

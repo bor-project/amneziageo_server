@@ -80,3 +80,7 @@ The issuer offers mirrors with a current federation link, permission to publish 
 Send the envelope as `pass` and a fresh `nonce` to the mirror's HTTPS source route. Use the key anchored in the issuer's verified offer to check the signed `xray-hello-source-response-v1` response. Match issuer, server, link, role, node, profile, subscription, view and nonce. Check the pass expiry and response age. Reject a replica revision lower than the last verified revision from the same link and view. A full subscription mirror supplies the ordered Xray members and their stable IDs. A full configuration mirror supplies the selected Xray member. A public mirror supplies only the selected binding's host, port, transport, security and expiry. All use the original subscription identity.
 
 Use mirrors as sources for an existing profile. Unavailable, expired or withdrawn mirror data can be skipped while other authorized sources remain available. Release updates, subscription delivery and VPN route selection have separate roles.
+
+## Server routes
+
+See [server routes for a profile](profile-routes.md) for delivery modes, DNS, version checks and refresh.

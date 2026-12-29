@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using AmneziaGeo.Server.Api.Federation;
+using AmneziaGeo.Server.Api.Xray;
 using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Subscriptions;
 using Microsoft.Extensions.DependencyInjection;
@@ -14,6 +15,7 @@ internal sealed class PersonalAccessManager : IDisposable
     private readonly ILogger<PersonalAccessManager> _logger;
     private readonly SubscriptionChanges? _changes;
     private readonly DelegationSignal? _delegation;
+    private readonly XrayRouteSignal? _routes;
     private readonly SemaphoreSlim _writes = new(1, 1);
     private readonly Channel<bool> _retry = Channel.CreateBounded<bool>(1);
 
@@ -24,12 +26,14 @@ internal sealed class PersonalAccessManager : IDisposable
         IServiceScopeFactory scopes,
         ILogger<PersonalAccessManager> logger,
         SubscriptionChanges? changes = null,
-        DelegationSignal? delegation = null)
+        DelegationSignal? delegation = null,
+        XrayRouteSignal? routes = null)
     {
         _scopes = scopes;
         _logger = logger;
         _changes = changes;
         _delegation = delegation;
+        _routes = routes;
     }
 
     internal Task<PersonalAccessResult> SetDeviceAsync(
@@ -87,6 +91,10 @@ internal sealed class PersonalAccessManager : IDisposable
         try
         {
             var owners = await persist(ct).ConfigureAwait(false);
+            if (owners.Length > 0)
+            {
+                _routes?.Changed();
+            }
             _delegation?.Wake();
             retry = true;
             _changes?.Published();
@@ -216,6 +224,10 @@ internal sealed class PersonalAccessManager : IDisposable
             var local = services.GetRequiredService<PersonalLocalProfiles>();
             var provisioner = services.GetRequiredKeyedService<IPersonalProvisioner>(operation.Protocol);
             await local.ExecuteAsync(operation, provisioner, release, ct).ConfigureAwait(false);
+            if (operation.Protocol == AccessProtocol.Xray)
+            {
+                _routes?.Changed();
+            }
             _changes?.Published();
             return true;
         }

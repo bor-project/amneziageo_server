@@ -15,7 +15,7 @@ namespace AmneziaGeo.Server.Awg.Client;
 /// <summary>
 /// Writes the vpn:// link the configuration of a client travels in.
 /// </summary>
-public static class ClientLink
+public static partial class ClientLink
 {
     private const string Scheme = "vpn://";
 

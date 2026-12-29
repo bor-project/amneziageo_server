@@ -859,6 +859,8 @@ public sealed class TemplateEntity
 
     public int? Keepalive { get; set; }
 
+    public bool RoutesOnDemand { get; set; }
+
     public bool StandIns { get; set; }
 
     public int DnsMode { get; set; }

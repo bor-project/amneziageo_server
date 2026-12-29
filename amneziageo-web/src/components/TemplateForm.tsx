@@ -282,6 +282,11 @@ export function TemplateForm({
         )}
 
         <div className="sm:col-span-2">
+          <Switch id="template-routes-on-demand" caption={t("templates.routesOnDemand")}
+            value={draft.routesOnDemand} onChange={(routesOnDemand) => put({ routesOnDemand })} />
+        </div>
+
+        <div className="sm:col-span-2">
           <Switch
             id="template-stand-ins"
             caption={<Hinted caption={t("templates.standIns")} text={t("templates.standInsHint")} />}

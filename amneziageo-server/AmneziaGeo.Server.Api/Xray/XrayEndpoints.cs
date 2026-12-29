@@ -1,3 +1,4 @@
+using AmneziaGeo.Server.Api.Dns;
 using AmneziaGeo.Server.Api.Rules;
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Api.Federation;
@@ -30,6 +31,10 @@ internal static partial class XrayEndpoints
         builder.Services.AddSingleton<IXrayRouting, NativeXrayRouting>();
         builder.Services.AddSingleton<XrayRouteSignal>();
         builder.Services.AddSingleton<XrayDnsAdapter>();
+        if (builder.Services.Any(service => service.ServiceType == typeof(StandInBook)))
+        {
+            builder.Services.AddSingleton<XrayStandIns>();
+        }
         builder.Services.AddScoped<XrayRouteService>();
         builder.Services.AddScoped<IRouteWriteGuard>(services => services.GetRequiredService<XrayRouteService>());
         builder.Services.AddHostedService<XrayRouteWatch>();

@@ -48,6 +48,7 @@ internal sealed partial class XrayRouteService : IRouteWriteGuard
     private readonly XrayConfigurationService _clients;
     private readonly RouteApplier _routes;
     private readonly XrayDnsAdapter _dns;
+    private readonly XrayStandIns? _standIns;
     private readonly SemaphoreSlim _writes;
     private readonly ILogger<XrayRouteService> _logger;
     private readonly XrayRouteSignal _signal;
@@ -64,7 +65,8 @@ internal sealed partial class XrayRouteService : IRouteWriteGuard
         XrayDnsAdapter dns,
         XrayInterfaceGate gate,
         XrayRouteSignal signal,
-        ILogger<XrayRouteService> logger)
+        ILogger<XrayRouteService> logger,
+        XrayStandIns? standIns = null)
     {
         _db = db;
         _engine = engine;
@@ -72,6 +74,7 @@ internal sealed partial class XrayRouteService : IRouteWriteGuard
         _clients = clients;
         _routes = routes;
         _dns = dns;
+        _standIns = standIns;
         _writes = gate.Writes;
         _signal = signal;
         _logger = logger;
@@ -152,7 +155,7 @@ internal sealed partial class XrayRouteService : IRouteWriteGuard
             }
             else if (candidate.Preview.CanApply)
             {
-                _dns.Publish(candidate.Resolver, candidate.Plan, candidate.ClientKeys);
+                Publish(candidate);
                 _signal.FailedRevision = null;
             }
         }
@@ -235,7 +238,11 @@ internal sealed partial class XrayRouteService : IRouteWriteGuard
         var local = true;
         var plan = await _routes.BuildForXrayAsync(inboundKeys, clientKeys, local, ct).ConfigureAwait(false);
         var resolver = enabled && inbounds.Length > 0 && plan.Dns.IsEnabled ? _dns.Endpoint : null;
-        var change = XrayRouteBuilder.Build(template.Document, plan, inbounds, clients, local, resolver, enabled);
+        var available = resolver is not null && _standIns is not null
+            ? await _standIns.ProfilesAsync(_db, inbounds, clients, ct).ConfigureAwait(false)
+            : [];
+        var profiles = available.Where(profile => XrayStandIns.Supported(plan, profile)).ToArray();
+        var change = XrayRouteBuilder.Build(template.Document, plan, inbounds, clients, local, resolver, enabled, profiles);
         var issues = change.Issues.ToList();
         if (resolver is not null)
         {
@@ -270,7 +277,7 @@ internal sealed partial class XrayRouteService : IRouteWriteGuard
             change.Changed,
             syncState);
         var probeInbound = inbounds.FirstOrDefault()?.Tag;
-        return new Candidate(template, change, preview, probeInbound, plan, resolver, clientKeys);
+        return new Candidate(template, change, preview, probeInbound, plan, resolver, clientKeys, profiles);
     }
 
     private async Task<ActiveInbound[]> ActiveAsync(XrayInterfaceInventory inventory, CancellationToken ct)
@@ -360,7 +367,7 @@ internal sealed partial class XrayRouteService : IRouteWriteGuard
         {
             await _engine.ReplaceAsync(candidate.Template, candidate.Change, enabled, candidate.ProbeInbound, ct)
                 .ConfigureAwait(false);
-            _dns.Publish(candidate.Resolver, candidate.Plan, candidate.ClientKeys);
+            Publish(candidate);
             _signal.FailedRevision = null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -369,6 +376,12 @@ internal sealed partial class XrayRouteService : IRouteWriteGuard
             _logger.LogWarning(ex, "Could not apply Xray revision {Revision}", candidate.Change.Revision);
             throw;
         }
+    }
+
+    private void Publish(Candidate candidate)
+    {
+        _dns.Publish(candidate.Resolver, candidate.Plan, candidate.ClientKeys);
+        _standIns?.Publish(candidate.Plan, candidate.Profiles);
     }
 
     private static void EnsurePanel(XrayRouteTemplate settings, string panelId)
@@ -393,5 +406,6 @@ internal sealed partial class XrayRouteService : IRouteWriteGuard
         string? ProbeInbound,
         RoutePlan Plan,
         string? Resolver,
-        IReadOnlySet<string> ClientKeys);
+        IReadOnlySet<string> ClientKeys,
+        IReadOnlyList<XrayStandInProfile> Profiles);
 }

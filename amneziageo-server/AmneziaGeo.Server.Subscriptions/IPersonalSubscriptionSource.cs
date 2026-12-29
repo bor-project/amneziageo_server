@@ -10,7 +10,10 @@ public interface IPersonalSubscriptionSource
         CancellationToken ct);
 }
 
-public sealed record PersonalDownload(Guid Profile, long Generation, string Revision);
+public sealed record PersonalDownload(Guid Profile, long Generation, string Revision)
+{
+    public bool Routes { get; init; }
+}
 
 public sealed record PersonalConfirmation(long Version, string ETag);
 

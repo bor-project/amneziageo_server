@@ -88,6 +88,7 @@ export const en = {
   "personal.priority": "Priority for {name}",
   "personal.priorityConflict": "Choose unique priorities for primary and backup connections.",
   "personal.profiles": "Configurations",
+  "personal.routesOnDemand": "Fetch routes from the server",
   "personal.published": "Configuration delivery",
   "personal.publishedVersion": "Published",
   "personal.queue": "Queued operations",
@@ -1076,6 +1077,7 @@ export const en = {
   "templates.presetsHint": "The lists the clients of the template get, while they route on the client",
   "templates.pickPresets": "Pick presets",
   "templates.noPresets": "No presets: add them in the tab Routing presets",
+  "templates.routesOnDemand": "Fetch routes from the server for standalone profiles",
   "templates.standIns": "Fake DNS",
   "templates.presetsOnly": "Server lists only",
   "templates.presetsOnlyHint":
