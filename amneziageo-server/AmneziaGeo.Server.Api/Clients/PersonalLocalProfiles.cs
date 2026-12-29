@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Api.Components;
+using AmneziaGeo.Server.Api.Xray;
 using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Dal;
 using Microsoft.EntityFrameworkCore;
@@ -19,6 +20,7 @@ internal sealed class PersonalLocalProfiles
     private readonly PersonalAssignmentStore _store;
     private readonly FederationStore _servers;
     private readonly LocalComponents _components;
+    private readonly XrayRouteSignal? _routes;
 
     /// <summary>
     /// ctor
@@ -27,12 +29,14 @@ internal sealed class PersonalLocalProfiles
         AppDbContext db,
         PersonalAssignmentStore store,
         FederationStore servers,
-        LocalComponents components)
+        LocalComponents components,
+        XrayRouteSignal? routes = null)
     {
         _db = db;
         _store = store;
         _servers = servers;
         _components = components;
+        _routes = routes;
     }
 
     internal async Task<Guid[]> PendingOwnersAsync(CancellationToken ct)
@@ -138,7 +142,16 @@ internal sealed class PersonalLocalProfiles
             await provisioner.EnsureAsync(grant, ct).ConfigureAwait(false);
         }
 
-        await _db.AloneAsync(ConfirmAsync, ct).ConfigureAwait(false);
+        if (!release && operation.Protocol == AccessProtocol.Xray && _routes is not null)
+        {
+            await _routes.ConfirmProfileAsync(profile.Id, owner.Id, owner.TemplateId, CommitAsync).ConfigureAwait(false);
+        }
+        else
+        {
+            await CommitAsync().ConfigureAwait(false);
+        }
+
+        Task CommitAsync() => _db.AloneAsync(ConfirmAsync, ct);
 
         async Task ConfirmAsync()
         {

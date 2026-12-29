@@ -33,7 +33,10 @@ internal sealed class PersonalXrayProvisioner : IPersonalProvisioner
         var name = AccountName(grant);
         await _configurations.EnsurePersonalAsync(interfaceId, bindingId, grant.DeviceId, name, ct, grant.Delegated)
             .ConfigureAwait(false);
-        _routes.Changed();
+        if (grant.Delegated)
+        {
+            _routes.Changed();
+        }
     }
 
     public async Task RevokeAsync(PersonalGrant grant, CancellationToken ct)

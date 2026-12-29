@@ -19,6 +19,7 @@ internal sealed class XrayStandInRelay : IDisposable
     private readonly Func<XrayRouteQuestion, CancellationToken, Task<XrayRouteResult>> _route;
     private readonly XrayStandInRoutes _routes;
     private readonly int _returnPort;
+    private int _disposed;
 
     /// <summary>
     /// ctor
@@ -217,6 +218,12 @@ internal sealed class XrayStandInRelay : IDisposable
 
     public void Dispose()
     {
+        var disposed = Interlocked.Exchange(ref _disposed, 1);
+        if (disposed != 0)
+        {
+            return;
+        }
+
         _stop.Cancel();
         _listener.Stop();
         _stop.Dispose();

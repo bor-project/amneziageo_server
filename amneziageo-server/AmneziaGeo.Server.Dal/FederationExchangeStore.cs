@@ -96,13 +96,24 @@ public sealed partial class FederationStore
         return changed == 1;
     }
 
-    public Task RecordExchangeAttemptAsync(
-        Guid peerId, string linkId, DateTimeOffset attempt, string? error, CancellationToken ct, long? policyRevision = null) =>
-        Link(peerId, linkId, policyRevision).ExecuteUpdateAsync(setters => setters.SetProperty(row => row.LastAttemptUtc, attempt.UtcDateTime)
+    public async Task RecordExchangeAttemptAsync(
+        Guid peerId,
+        string linkId,
+        DateTimeOffset attempt,
+        string? error,
+        CancellationToken ct,
+        long? policyRevision = null)
+    {
+        var changed = await Link(peerId, linkId, policyRevision).ExecuteUpdateAsync(setters => setters.SetProperty(row => row.LastAttemptUtc, attempt.UtcDateTime)
             .SetProperty(row => row.ExchangeError, row => error == "invalid" && row.LastSuccessUtc > attempt.UtcDateTime
                 ? row.ExchangeError : error)
             .SetProperty(row => row.ReceivedJson, row => error == "unauthorized" && row.LastSuccessUtc <= attempt.UtcDateTime
-                ? null : row.ReceivedJson), ct);
+                ? null : row.ReceivedJson), ct).ConfigureAwait(false);
+        if (changed > 0 && error == "unauthorized" && _access is not null)
+        {
+            await _access.ReconcileAsync(peerId).ConfigureAwait(false);
+        }
+    }
 
     private Task<FederationIdentityEntity> SigningIdentityAsync(CancellationToken ct) =>
         _db.Set<FederationIdentityEntity>().AsNoTracking().SingleAsync(row => row.Id == IdentityRowId, ct);

@@ -53,8 +53,14 @@ public sealed partial class FederationStore
         return retired is null ? null : (retired.PeerKey, "revoked");
     }
 
-    public Task<bool> SetEnabledAsync(Guid peerId, DateTimeOffset pairedAt, bool enabled, CancellationToken ct) =>
-        _db.AloneAsync(async () =>
+    public async Task<bool> SetEnabledAsync(
+        Guid peerId,
+        DateTimeOffset pairedAt,
+        bool enabled,
+        CancellationToken ct)
+    {
+        var accessChanged = false;
+        var saved = await _db.AloneAsync(async () =>
         {
             var peer = await FindPeerRowAsync(peerId, ct).ConfigureAwait(false);
             if (peer is null || peer.PairedUtc != pairedAt.UtcDateTime || peer.RemoteBlock == "revoked")
@@ -76,12 +82,26 @@ public sealed partial class FederationStore
                 .SetProperty(row => row.Disabled, !enabled)
                 .SetProperty(row => row.CheckResult, (string?)null)
                 .SetProperty(row => row.CheckedUtc, (DateTime?)null), ct).ConfigureAwait(false);
+            accessChanged = true;
             await ResetLinkDataAsync(peerId, peer.LinkId, ct).ConfigureAwait(false);
             return true;
-        }, ct);
+        }, ct).ConfigureAwait(false);
+        if (saved && accessChanged && _access is not null)
+        {
+            await _access.ReconcileAsync(peerId).ConfigureAwait(false);
+        }
 
-    public Task<bool> SaveCheckAsync(FederationProbeTarget target, string result, DateTimeOffset started, CancellationToken ct) =>
-        _db.AloneAsync(async () =>
+        return saved;
+    }
+
+    public async Task<bool> SaveCheckAsync(
+        FederationProbeTarget target,
+        string result,
+        DateTimeOffset started,
+        CancellationToken ct)
+    {
+        var accessChanged = false;
+        var saved = await _db.AloneAsync(async () =>
         {
             var peer = await FindPeerRowAsync(target.PeerId, ct).ConfigureAwait(false);
             if (peer is null || peer.Disabled || peer.RemoteBlock == "revoked" || peer.LinkId != target.Credentials.LinkId
@@ -104,11 +124,19 @@ public sealed partial class FederationStore
                     .SetProperty(row => row.RemoteBlock, block), ct).ConfigureAwait(false);
             if (block != peer.RemoteBlock)
             {
+                accessChanged = true;
                 await ResetLinkDataAsync(peer.Id, peer.LinkId, ct).ConfigureAwait(false);
             }
 
             return true;
-        }, ct);
+        }, ct).ConfigureAwait(false);
+        if (saved && accessChanged && _access is not null)
+        {
+            await _access.ReconcileAsync(target.PeerId).ConfigureAwait(false);
+        }
+
+        return saved;
+    }
 
     private async Task ResetLinkDataAsync(Guid peerId, string? linkId, CancellationToken ct)
     {

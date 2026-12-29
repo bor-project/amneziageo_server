@@ -17,7 +17,7 @@ public sealed class PersonalXrayCollection
 }
 
 [Collection("Xray personal devices")]
-public sealed class PersonalXrayProvisionerTests
+public sealed partial class PersonalXrayProvisionerTests
 {
     [Fact]
     public async Task NativeCoreAppliesTheMembershipAndRemainsAvailableAfterOneRevocation()

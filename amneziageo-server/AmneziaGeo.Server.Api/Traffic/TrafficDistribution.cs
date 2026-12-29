@@ -105,8 +105,8 @@ internal static class TrafficDistribution
                 continue;
             }
 
-            var group = members.Where(t => t.Current || t.Profile is { Provisioned: true, RemoteGrantId: not null }
-                    && grants.ContainsKey(t.Account.Id))
+            var group = members.Where(t => t.Current || t.Profile is { RemoteGrantId: not null } remote
+                    && (remote.Provisioned || remote.Retiring) && grants.ContainsKey(t.Account.Id))
                 .OrderByDescending(t => t.Current).ThenBy(t => t.Account.Id).ToArray();
             var count = group.Count(t => t.Current);
             var ids = group.Select(t => t.Account.Id).ToArray();

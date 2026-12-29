@@ -28,6 +28,26 @@ public sealed class XrayStandInTests
     private const string Input = "test-in";
 
     [Fact]
+    public async Task RepeatedShutdownReleasesTheRelayOnce()
+    {
+        var clock = TimeProvider.System;
+        var book = new StandInBook(clock);
+        var options = new ConfigurationManager();
+        var core = new NativeXrayCore(options, NullLogger<NativeXrayCore>.Instance);
+        await using var release = core.ConfigureAwait(false);
+        var state = new DnsState();
+        var ledger = new Ledger();
+        var sets = new DnsSets(ledger);
+        using var dns = new XrayDnsAdapter(sets, state, clock, NullLogger<XrayDnsAdapter>.Instance);
+        var signal = new XrayRouteSignal();
+        using var names = new XrayStandIns(book, dns, core, options, clock, signal);
+        using var relay = new XrayStandInRelay(names, NullLogger.Instance, core.TestAsync);
+
+        relay.Dispose();
+        relay.Dispose();
+    }
+
+    [Fact]
     public void ExpiredOrForeignAnswersHaveNoDestination()
     {
         var clock = new Clock(DateTimeOffset.UtcNow);

@@ -86,7 +86,7 @@ internal sealed class NativeXrayState
         {
             ["tag"] = "api",
             ["listen"] = $"127.0.0.1:{apiPort}",
-            ["services"] = new JsonArray("StatsService", "RoutingService")
+            ["services"] = new JsonArray("StatsService", "RoutingService", "HandlerService")
         };
         document["stats"] = new JsonObject();
         var level = new JsonObject
