@@ -35,6 +35,15 @@ with status `1` and explain the refusal on standard error. Keep the database and
 Check which release last used the file, then use a matching server release or restore a verified
 backup. Leave the migration history intact.
 
+The standalone Configs and Subscriptions services keep link state in `federation/exchange.db`
+under their own data directories. If that file has an incompatible schema or unsafe permissions,
+the service exits with status `1` before listening. The `federation list` command reports the same
+failure on standard error. On Linux, check the service account and use mode `0700` for the
+`federation` directory and `0600` for the file. For a schema mismatch, keep the full directory
+and keys together and use the matching service release or restore a verified backup.
+Keep [local publications and federation data](configurations.md#replicate-with-linked-servers)
+in their separate stores.
+
 ## Restoring a backup
 
 1. Preserve the input archive and the existing server data directory, including its keys. Use the
@@ -65,9 +74,12 @@ Keep the baseline in `AmneziaGeo.Server.Dal/Schema` and the historical library f
 EF Core migrations to `AmneziaGeo.Server.Dal/Migrations` after the baseline and update the
 model snapshot. Both entry paths converge at the same migration ID. Keep changes to existing rows
 in the migration that introduces the corresponding feature. Place application initialization in the
-normal startup code. Include a test with an archive from before the change. Before dropping or renaming an object
-from the baseline, align the restore check in DatabaseSchema.ValidateStructure with the final schema
-and test a restored copy and a fresh installation.
+normal startup code. Include a test with an archive from before the change.
+
+`DatabaseStructure.Reference` builds an in-memory reference from the current EF Core migrations.
+`DatabaseStructure.Validate` checks the database against that reference. Before dropping or renaming
+an object, verify that the upgrade and restore checks apply the reference for the intended schema.
+Test both a restored copy and a fresh installation.
 
 `DatabaseSchemaTests` compares the initial SQL with a complete historical run, including indexes,
 triggers, constraints, route seeds and migration IDs. The historical comparison completes the one-time

@@ -13,7 +13,11 @@ internal static class StandaloneFederationCommands
     {
         try
         {
-            await app.PrepareStandaloneFederationAsync(ct).ConfigureAwait(false);
+            if (!await app.TryPrepareStandaloneFederationAsync(ct).ConfigureAwait(false))
+            {
+                return 1;
+            }
+
             var scope = app.Services.CreateAsyncScope();
             await using (scope.ConfigureAwait(false))
             {
@@ -27,7 +31,7 @@ internal static class StandaloneFederationCommands
                 return result;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SqliteException or JsonException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or SqliteException or JsonException)
         {
             app.Logger.LogWarning(ex, "Could not read or update federation state");
             return 1;
