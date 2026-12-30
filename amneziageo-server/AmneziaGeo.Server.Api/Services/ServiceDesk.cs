@@ -204,9 +204,20 @@ public sealed class ServiceDesk
         }
 
         var words = Says(request, proven.Shared);
+        var admission = await AdmissionAsync(proven.Client!, words, ct).ConfigureAwait(false);
+        if (admission is { Restricted: true } && words is { Connect: true, VpnTransport: null }
+            && (admission.Error is not null || admission.Secret is null))
+        {
+            var decision = new HelloOfferBuilder();
+            var detail = AdmissionFeature(admission, true);
+            decision.Add("admission", detail);
+            await ReplyAsync(decision).ConfigureAwait(false);
+            return;
+        }
+
         if (words?.VpnTransport is { } transport)
         {
-            if (proven.Personal)
+            if (proven.Personal || admission is { Restricted: true })
             {
                 var denied = new HelloFailure("vpn-unavailable", "VPN node unavailable");
                 await RefuseAsync(context, StatusCodes.Status403Forbidden, denied).ConfigureAwait(false);
@@ -233,6 +244,13 @@ public sealed class ServiceDesk
         var client = await HeardAsync(words, proven, ct).ConfigureAwait(false);
         var peer = new HelloPeer(client, proven.Endpoint!, proven.Template, context);
         var offered = new HelloOfferBuilder();
+        if (admission is { Restricted: true })
+        {
+            var connect = words?.Connect == true;
+            var feature = AdmissionFeature(admission, connect);
+            offered.Add("admission", feature);
+        }
+
         foreach (var feature in _features)
         {
             if (proven.Personal && !PersonalFeature(feature.Name))
@@ -244,6 +262,14 @@ public sealed class ServiceDesk
             {
                 if (arguments is LinkedOffers linked)
                 {
+                    if (admission is { Restricted: true })
+                    {
+                        var nodes = linked.Catalog.Nodes.Where(node => node.Role is "updates" or "proxy").ToArray();
+                        var catalog = linked.Catalog with { Nodes = nodes };
+                        offered.Add(feature.Name, catalog);
+                        continue;
+                    }
+
                     offered.Add(feature.Name, linked.Catalog);
                     if (linked.Vpn.Entries.Length > 0)
                     {
@@ -286,6 +312,40 @@ public sealed class ServiceDesk
             context.Response.Headers.CacheControl = "no-store";
             return WriteAsync(context, StatusCodes.Status200OK, answer);
         }
+    }
+
+    private async Task<AdmissionResult?> AdmissionAsync(
+        TunnelClient client,
+        Said? words,
+        CancellationToken ct)
+    {
+        using var scope = _scopes.CreateScope();
+        var access = scope.ServiceProvider.GetService<ProfileAdmission>();
+        if (access is null)
+        {
+            return null;
+        }
+
+        var id = client.Id.ToString(CultureInfo.InvariantCulture);
+        if (words is not { Connect: true, VpnTransport: null })
+        {
+            return await access.ReadAsync("awg", id, ct).ConfigureAwait(false);
+        }
+
+        var native = words.Client == "AmneziaGeo";
+        return await access.AdmitAsync("awg", id, words.Hwid, native, true, ct).ConfigureAwait(false);
+    }
+
+    private static object AdmissionFeature(AdmissionResult decision, bool connect)
+    {
+        var error = connect ? decision.Error : null;
+        var credential = connect && error is null ? decision.Secret : null;
+        if (connect && credential is null)
+        {
+            error ??= "access-unavailable";
+        }
+
+        return new { decision.BindDevice, decision.AmneziaGeoOnly, error, credential };
     }
 
     private static bool PersonalFeature(string name) =>
@@ -903,7 +963,13 @@ public sealed class ServiceDesk
     }
 
     // What an application says about itself with its hello.
-    private sealed record Said(bool? Disconnect, bool TakesRoutingSignal, VpnTransportRequest? VpnTransport = null);
+    private sealed record Said(
+        bool? Disconnect,
+        bool TakesRoutingSignal,
+        VpnTransportRequest? VpnTransport = null,
+        bool Connect = false,
+        string? Hwid = null,
+        string? Client = null);
 
     // The client behind a token and what it shares with its endpoint, or why the token was refused.
     private sealed record Proven(

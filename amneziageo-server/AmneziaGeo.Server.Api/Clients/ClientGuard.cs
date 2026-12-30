@@ -295,7 +295,8 @@ public sealed class ClientGuard : BackgroundService
             var counterGate = _ledger?.CounterGate ?? _counterSync;
             lock (counterGate)
             {
-                if (_ledger?.CanCarry(cut.Peer.PublicKey) == false)
+                if (_ledger?.CanCarry(cut.Peer.PublicKey) == false
+                    || _devices is InterfaceReads source && !source.IsCurrent(cut.Interface, cut.Peer))
                 {
                     return;
                 }

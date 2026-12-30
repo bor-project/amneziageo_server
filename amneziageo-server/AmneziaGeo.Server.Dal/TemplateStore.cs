@@ -220,8 +220,11 @@ public sealed partial class TemplateStore
         var now = _time.GetUtcNow();
         Write(entity, wanted);
         entity.UpdatedUtc = now;
-        await HandAsync(id, clients, now, ct).ConfigureAwait(false);
-        await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+        await _db.AloneAsync(async () =>
+        {
+            await HandAsync(id, clients, now, ct).ConfigureAwait(false);
+            await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
 
         return TemplateResult.Done(Read(entity));
     }
@@ -290,7 +293,12 @@ public sealed partial class TemplateStore
             client.UpdatedUtc = now;
         }
 
-        await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+        var ids = moved.Select(client => client.Id).ToArray();
+        await _db.AloneAsync(async () =>
+        {
+            await ProfileAdmissionRules.MoveClientsAsync(_db, ids, null, ct).ConfigureAwait(false);
+            await _db.SaveChangesAsync(ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
 
         return null;
     }
@@ -420,6 +428,10 @@ public sealed partial class TemplateStore
             .Where(client => client.TemplateId == id || wanted.Contains(client.Id))
             .ToListAsync(ct)
             .ConfigureAwait(false);
+        var moves = touched.Where(client => client.TemplateId != id).Select(client => client.Id).ToArray();
+        var freed = touched.Where(client => !wanted.Contains(client.Id)).Select(client => client.Id).ToArray();
+        await ProfileAdmissionRules.MoveClientsAsync(_db, moves, id, ct).ConfigureAwait(false);
+        await ProfileAdmissionRules.MoveClientsAsync(_db, freed, null, ct).ConfigureAwait(false);
         foreach (var client in touched)
         {
             var takes = wanted.Contains(client.Id) ? id : (long?)null;

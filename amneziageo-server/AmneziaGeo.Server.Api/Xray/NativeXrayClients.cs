@@ -59,10 +59,11 @@ internal sealed class NativeXrayClients : IXrayClients, IXrayClientPolicyWriter,
     public async Task<XraySubscriptionAccess> ReadAccessAsync(
         XrayClientIdentity identity,
         string? device,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool preview = false)
     {
         var state = await _runtime.ReadAsync(ct).ConfigureAwait(false);
-        var access = Access(state, identity, device, register: false);
+        var access = Access(state, identity, device, register: false, preview);
         if (access is { Allowed: false })
         {
             return access;
@@ -91,7 +92,8 @@ internal sealed class NativeXrayClients : IXrayClients, IXrayClientPolicyWriter,
         NativeXrayState state,
         XrayClientIdentity identity,
         string? device,
-        bool register)
+        bool register,
+        bool preview = false)
     {
         CheckPanel(state, identity.PanelId);
         var client = Find(state, identity.Email);
@@ -101,7 +103,7 @@ internal sealed class NativeXrayClients : IXrayClients, IXrayClientPolicyWriter,
         {
             return new XraySubscriptionAccess(false, null);
         }
-        return NativeXrayAccess.Check(state, client, device, register);
+        return NativeXrayAccess.Check(state, client, device, register, preview);
     }
 
     internal static bool IsActive(NativeXrayClient client, long now)

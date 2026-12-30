@@ -7,6 +7,9 @@ a client hands out the new file at once, because the file is built when it is as
 A fresh database starts with the built-in Default configuration. A template no client takes can be removed, a
 template a client takes is refused with `template-in-use` (409).
 
+Use [connection access](connection-access.md) on a saved template to set the device binding
+and AmneziaGeo requirements. Each local profile can override these settings independently.
+
 The panel holds the templates in the tab `Templates` of `Clients`, next to the tab `Configs` with the clients
 themselves. The list starts with the row `Default` for the clients without a template and names each template and
 how many clients take it; the number leads to the list of those clients, the name and the menu of the row lead into

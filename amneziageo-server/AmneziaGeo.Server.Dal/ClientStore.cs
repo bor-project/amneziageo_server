@@ -666,6 +666,12 @@ public sealed class ClientStore
 
         var old = entity.Name;
         var now = _time.GetUtcNow();
+        if (wanted.TemplateId != entity.TemplateId)
+        {
+            var ids = new[] { entity.Id };
+            await ProfileAdmissionRules.MoveClientsAsync(_db, ids, wanted.TemplateId, ct).ConfigureAwait(false);
+        }
+
         Write(entity, wanted);
         entity.ConfigId = wanted.ConfigId;
         entity.UpdatedUtc = now;

@@ -29,6 +29,18 @@ internal sealed class NativeXrayStore
         _logger = logger;
     }
 
+    internal Task PrepareAdmissionsAsync(
+        XrayAdmissionMap admissions,
+        NativeXrayState before,
+        NativeXrayState after,
+        CancellationToken ct) => admissions.PrepareAsync(before, after, _scopes, ct);
+
+    internal async Task<XrayAdmissionMap> ReadAdmissionsAsync(CancellationToken ct)
+    {
+        using var scope = _scopes.CreateScope();
+        return await XrayAdmissionMap.ReadAsync(scope.ServiceProvider, ct).ConfigureAwait(false);
+    }
+
     internal async Task<IReadOnlyDictionary<Guid, ProfileRate>> ReadLimitsAsync(
         DateTimeOffset now,
         CancellationToken ct)

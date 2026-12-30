@@ -45,6 +45,26 @@ test("profile controls render in both languages and omit incompatible fields", a
     globalThis.document = { baseURI: "http://localhost/" }
     globalThis.window = { location: new URL(document.baseURI), matchMedia: () => ({ matches: false }) }
     const { SettingsFields } = await vite.ssrLoadModule("/src/components/ProfileSettingsButton.tsx")
+    const { AccessFields } = await vite.ssrLoadModule("/src/components/ProfileAccessButton.tsx")
+    function access(language, template, bindDevice, amneziaGeoOnly, bound = false) {
+      const store = configureStore({ reducer: () => ({ ui: { language } }) })
+      const current = { bindDevice, amneziaGeoOnly, templateBindDevice: true, templateAmneziaGeoOnly: false, bound }
+      const fields = element(AccessFields, { current, fields: current, template, disabled: false, change() {} })
+      return renderToStaticMarkup(element(Provider, { store }, fields))
+    }
+    const defaults = access("ru", true, false, false)
+    assert.match(defaults, /Только AmneziaGeo/)
+    assert.match(defaults, /Привязать к устройству/)
+    assert.doesNotMatch(defaults, /По шаблону/)
+    assert.equal(defaults.match(/aria-checked="false"/g).length, 2)
+    const inherited = access("en", false, null, null, true)
+    assert.match(inherited, /Device bound/)
+    assert.match(inherited, /Use template/)
+    assert.equal(inherited.match(/aria-checked="true"/g).length, 1)
+    assert.equal(inherited.match(/ checked=""/g).length, 2)
+    const override = access("en", false, false, true)
+    assert.doesNotMatch(override, / checked=""/)
+    assert.ok(override.indexOf('aria-checked="false"') < override.indexOf('aria-checked="true"'))
     const sections = [
       { id: "mtu", required: false, value: "1420" },
       { id: "hold", required: true, value: "1" },

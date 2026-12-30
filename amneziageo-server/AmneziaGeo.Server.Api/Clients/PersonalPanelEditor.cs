@@ -35,7 +35,7 @@ internal sealed class PersonalPanelEditor
     internal Task<PanelPreview> PreviewAsync(PanelDraft draft, CancellationToken ct) =>
         _db.AloneAsync(async () =>
         {
-            var plan = await _planner.PlanAsync(draft, ct).ConfigureAwait(false);
+            var plan = await PlanAsync(draft, ct).ConfigureAwait(false);
             return plan.Preview;
         }, ct);
 
@@ -43,9 +43,36 @@ internal sealed class PersonalPanelEditor
         _manager.ApplyBatchAsync(
             token => _db.AloneAsync(() => SaveAsync(draft, token), token), ct);
 
-    private async Task<Guid[]> SaveAsync(PanelDraft draft, CancellationToken ct)
+    private async Task<PanelPlan> PlanAsync(PanelDraft draft, CancellationToken ct)
     {
         var plan = await _planner.PlanAsync(draft, ct).ConfigureAwait(false);
+        if (plan.Device is null)
+        {
+            var template = ProfileAdmissionRules.Template(_db, draft.TemplateId);
+            var restricted = await template.AnyAsync(row => row.BindDevice == true || row.AmneziaGeoOnly == true, ct)
+                .ConfigureAwait(false);
+            if (restricted)
+            {
+                var server = await ProfileAdmissionEntity.LocalServers(_db).SingleOrDefaultAsync(ct).ConfigureAwait(false);
+                if (plan.Preview.Effective.Any(item => item.ServerId != server))
+                {
+                    throw PanelFault.RemoteAdmission();
+                }
+
+                if (plan.Owner is { } next)
+                {
+                    var moving = _db.PersonalOwners.Where(row => row.Id == next.Id && row.TemplateId != next.TemplateId);
+                    await AdmissionTarget.RequireRemoteReleaseAsync(_db, moving, ct).ConfigureAwait(false);
+                }
+            }
+        }
+
+        return plan;
+    }
+
+    private async Task<Guid[]> SaveAsync(PanelDraft draft, CancellationToken ct)
+    {
+        var plan = await PlanAsync(draft, ct).ConfigureAwait(false);
         if (draft.Confirmation != plan.Preview.Confirmation)
         {
             throw PanelFault.Stale();
@@ -98,6 +125,11 @@ internal sealed class PersonalPanelEditor
         var subscription = await _db.PersonalSubscriptions.SingleAsync(row => row.OwnerId == next.Id, ct)
             .ConfigureAwait(false);
         var moved = owner.TemplateId != next.TemplateId;
+        if (moved)
+        {
+            await ProfileAdmissionRules.MoveOwnerAsync(_db, owner.Id, next.TemplateId, ct).ConfigureAwait(false);
+        }
+
         if (owner.Name != next.Name || owner.Enabled != next.Enabled || owner.RoutesOnDemand != next.RoutesOnDemand
             || subscription.Published != next.Published)
         {

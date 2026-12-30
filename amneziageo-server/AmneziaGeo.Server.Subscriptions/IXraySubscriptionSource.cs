@@ -4,6 +4,12 @@ public sealed record XraySubscriptionQuery(string? Device, string? MemberId = nu
 {
     public Guid? RequiredProfile { get; init; }
     public bool IncludeClientSettings { get; init; }
+    public bool AmneziaGeo { get; init; }
+    public bool DeviceDownload { get; init; }
+    public bool DevicePreview { get; init; }
+    public bool Connect { get; init; }
+    public string? Host { get; init; }
+    public Action<string>? Deny { get; init; }
 }
 
 /// <summary>

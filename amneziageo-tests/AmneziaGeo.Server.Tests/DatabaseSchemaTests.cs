@@ -104,6 +104,7 @@ public sealed class DatabaseSchemaTests
     [InlineData("20261124140354_PendingInterfaceChanges")]
     [InlineData("20261219130000_LinkedUpdatesOnly")]
     [InlineData("20261229130000_ClientSettings")]
+    [InlineData("20261230090000_ManualAssignments")]
     public async Task ExistingDatabaseKeepsItsDataAndBackupAcrossRestarts(string previous)
     {
         var ct = TestContext.Current.CancellationToken;

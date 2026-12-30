@@ -69,7 +69,7 @@ public static class DatabaseSchema
     {
         var migrator = db.GetService<IMigrator>();
         var script = migrator.GenerateScript(
-            Migration.InitialDatabase, Initial.Id, MigrationsSqlGenerationOptions.NoTransactions);
+            Migration.InitialDatabase, null, MigrationsSqlGenerationOptions.NoTransactions);
         using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
         command.Transaction = transaction;

@@ -206,6 +206,7 @@ internal sealed partial class NativeXrayRuntime : BackgroundService, IXrayActivi
 
             ct.ThrowIfCancellationRequested();
             using var finish = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await _store.PrepareAdmissionsAsync(_admissions!, state, next, finish.Token).ConfigureAwait(false);
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var validation = Build(next, now, includeDisabled: true);
             if (validation is not null)
@@ -288,7 +289,8 @@ internal sealed partial class NativeXrayRuntime : BackgroundService, IXrayActivi
         long now,
         bool includeDisabled)
     {
-        var document = state.Build(_core.Port, now, includeDisabled);
+        var admissions = _admissions ?? throw new XrayFailure("xray-settings");
+        var document = state.Build(_core.Port, now, includeDisabled, admissions);
         if (_standIns is null || document is null)
         {
             return document;
@@ -317,7 +319,9 @@ internal sealed partial class NativeXrayRuntime : BackgroundService, IXrayActivi
                 XrayRouteDns.Bind(state.Template, resolver);
             }
             _current = state;
+            _admissions = null;
         }
+        _admissions ??= await _store.ReadAdmissionsAsync(ct).ConfigureAwait(false);
         if (!_initializedRates && _local.Roles.Amnezia)
         {
             if (_current.Clients.Any(row => row.Bindings is { Count: > 0 }))

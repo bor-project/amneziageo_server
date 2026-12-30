@@ -54,7 +54,8 @@ internal static class NativeXrayAccess
         NativeXrayState state,
         NativeXrayClient client,
         string? device,
-        bool register)
+        bool register,
+        bool preview = false)
     {
         var hosts = AllowedHosts(state, client);
         if (hosts is { Count: 0 })
@@ -62,7 +63,7 @@ internal static class NativeXrayAccess
             return Denied;
         }
         var limit = client.Policy.LimitHwid ?? 0;
-        if (limit == 0)
+        if (limit == 0 || preview && device is null)
         {
             return new XraySubscriptionAccess(true, hosts);
         }
@@ -71,16 +72,17 @@ internal static class NativeXrayAccess
             return Denied;
         }
 
-        var key = client.Credential.ToByteArray();
-        var bytes = Encoding.UTF8.GetBytes(device);
-        var hash = HMACSHA256.HashData(key, bytes);
-        var fingerprint = Convert.ToHexStringLower(hash);
+        var fingerprint = Fingerprint(client.Credential, device);
         var saved = client.DeviceHashes ?? [];
         if (!saved.Contains(fingerprint, StringComparer.Ordinal))
         {
             if (saved.Length >= limit)
             {
                 return Denied;
+            }
+            if (preview)
+            {
+                return new XraySubscriptionAccess(true, hosts);
             }
             if (!register)
             {
@@ -90,6 +92,14 @@ internal static class NativeXrayAccess
             state.Clients[index] = client with { DeviceHashes = [.. saved, fingerprint] };
         }
         return new XraySubscriptionAccess(true, hosts);
+    }
+
+    internal static string Fingerprint(Guid credential, string device)
+    {
+        var key = credential.ToByteArray();
+        var bytes = Encoding.UTF8.GetBytes(device);
+        var hash = HMACSHA256.HashData(key, bytes);
+        return Convert.ToHexStringLower(hash);
     }
 
     internal static bool HasPublication(

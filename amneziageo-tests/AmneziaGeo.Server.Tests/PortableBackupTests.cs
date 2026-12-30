@@ -10,6 +10,8 @@ using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Api.Xray;
 using AmneziaGeo.Server.Auth;
+using AmneziaGeo.Server.Awg.Client;
+using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Dal;
 using Microsoft.AspNetCore.Builder;
@@ -219,6 +221,45 @@ public sealed class PortableBackupTests : IDisposable
         Assert.Equal("edge", published.Id);
         Assert.Equal(_client, client.Credential);
         Assert.Equal(state.PanelId, restored.PanelId);
+    }
+
+    [Fact]
+    public async Task ProfileAdmissionRetainsDeviceAndProtectedSessionOnTransfer()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench();
+        var source = new EphemeralDataProtectionProvider();
+        var target = new EphemeralDataProtectionProvider();
+        var endpoint = ConfigDefaults.Fresh("awg42");
+        var config = await bench.Configs.AddAsync(endpoint, ct).ConfigureAwait(false);
+        Assert.NotNull(config.Record);
+        var draft = ClientDefaults.Fresh(config.Record.Id, "handset");
+        var client = await bench.Clients.AddAsync(draft, ct).ConfigureAwait(false);
+        Assert.NotNull(client.Record);
+        var id = client.Record.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var access = new ProfileAdmission(bench.Db, source, bench.Scopes);
+        var initial = await access.SettingsAsync("awg", id, ct).ConfigureAwait(false);
+        var locked = new ProfileAccessDraft(initial.Stamp, true, true);
+        await access.SaveAsync("awg", id, locked, false, ct).ConfigureAwait(false);
+        var granted = await access.AdmitAsync("awg", id, "phone", true, true, ct).ConfigureAwait(false);
+        Assert.NotNull(granted.Secret);
+        var copy = await CopyAsync(bench.Db, ct).ConfigureAwait(false);
+        var newest = DatabaseCheck.Newest();
+        var mismatch = DatabaseCheck.JudgeRestore(copy, newest, target);
+        Assert.Equal(PortableBackup.KeysUnavailable, mismatch.Code);
+        var export = PortableBackup.Export(copy, Password, source, ct);
+        Assert.True(export.IsSound, export.Message);
+        var transfer = await RestorePreparation.PrepareAsync(copy, target, Password, ct).ConfigureAwait(false);
+        Assert.True(transfer.IsSound, transfer.Message);
+        var settings = $"Data Source={copy};Pooling=False";
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(settings).Options;
+        using var db = new AppDbContext(options);
+        var restored = new ProfileAdmission(db, target, bench.Scopes);
+        var same = await restored.AdmitAsync("awg", id, "phone", true, true, ct).ConfigureAwait(false);
+        var retained = granted.Secret == same.Secret;
+        Assert.True(retained);
+        var rejected = await restored.AdmitAsync("awg", id, "unknown", true, true, ct).ConfigureAwait(false);
+        Assert.Equal("device-mismatch", rejected.Error);
     }
 
     [Fact]

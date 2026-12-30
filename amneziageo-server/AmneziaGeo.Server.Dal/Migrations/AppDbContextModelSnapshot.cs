@@ -772,6 +772,37 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.ToTable("PersonalTrafficRules");
                 });
 
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.ProfileAdmissionEntity", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("TEXT");
+                    b.Property<long?>("TemplateId").HasColumnType("INTEGER");
+                    b.Property<int?>("DefaultSlot").HasColumnType("INTEGER");
+                    b.Property<long?>("ClientId").HasColumnType("INTEGER");
+                    b.Property<Guid?>("XrayId").HasColumnType("TEXT");
+                    b.Property<Guid?>("PersonalId").HasColumnType("TEXT");
+                    b.Property<bool?>("BindDevice").HasColumnType("INTEGER");
+                    b.Property<bool?>("AmneziaGeoOnly").HasColumnType("INTEGER");
+                    b.Property<Guid>("Revision").HasColumnType("TEXT");
+                    b.Property<string>("DeviceHash").HasColumnType("TEXT");
+                    b.Property<string>("XrayDeviceHash").HasColumnType("TEXT");
+                    b.Property<string>("ProtectedSecret").HasColumnType("TEXT");
+                    b.Property<int>("ActiveFlags").HasColumnType("INTEGER");
+                    b.Property<bool>("Pending").HasColumnType("INTEGER");
+                    b.HasKey("Id");
+                    b.HasIndex("TemplateId").IsUnique();
+                    b.HasIndex("DefaultSlot").IsUnique();
+                    b.HasIndex("ClientId").IsUnique();
+                    b.HasIndex("XrayId").IsUnique();
+                    b.HasIndex("PersonalId").IsUnique();
+                    b.ToTable("ProfileAdmissions", t =>
+                    {
+                        t.HasCheckConstraint("CK_ProfileAdmission_Target", """
+                            ("TemplateId" IS NOT NULL) + ("DefaultSlot" IS NOT NULL) + ("ClientId" IS NOT NULL) +
+                            ("XrayId" IS NOT NULL) + ("PersonalId" IS NOT NULL) = 1 AND ("DefaultSlot" IS NULL OR "DefaultSlot" = 1)
+                            """);
+                    });
+                });
+
             modelBuilder.Entity("AmneziaGeo.Server.Dal.TrafficGrantEntity", b =>
                 {
                     b.Property<Guid>("OwnerId").HasColumnType("TEXT");
@@ -3070,6 +3101,26 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .WithMany()
                         .HasForeignKey("PersonalDeviceId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.ProfileAdmissionEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.TemplateEntity", null)
+                        .WithMany()
+                        .HasForeignKey("TemplateId")
+                        .OnDelete(DeleteBehavior.Cascade);
+                    b.HasOne("AmneziaGeo.Server.Dal.ClientEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ClientId")
+                        .OnDelete(DeleteBehavior.Cascade);
+                    b.HasOne("AmneziaGeo.Server.Dal.XrayConfigurationEntity", null)
+                        .WithMany()
+                        .HasForeignKey("XrayId")
+                        .OnDelete(DeleteBehavior.Cascade);
+                    b.HasOne("AmneziaGeo.Server.Dal.PersonalProfileEntity", null)
+                        .WithMany()
+                        .HasForeignKey("PersonalId")
+                        .OnDelete(DeleteBehavior.Cascade);
                 });
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.XrayConfigurationEntity", b =>
