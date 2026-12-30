@@ -19,7 +19,7 @@ public sealed class DnsBlocksTests : IDisposable
     public async Task AResolverSavedWithTheSwitchesKeepsItsSettingsWithoutThem()
     {
         var database = Path.Combine(_folder.FullName, "server.db");
-        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={database}").Options);
+        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={database}", DatabaseSchema.UseLegacy).Options);
         await using (db)
         {
             await db.GetService<IMigrator>().MigrateAsync("AddConfigDefault");
@@ -47,7 +47,7 @@ public sealed class DnsBlocksTests : IDisposable
     public async Task AResolverSavedBeforeTheGuardsWereDroppedComesThroughEveryStep()
     {
         var database = Path.Combine(_folder.FullName, "server.db");
-        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={database}").Options);
+        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={database}", DatabaseSchema.UseLegacy).Options);
         await using (db)
         {
             await db.GetService<IMigrator>().MigrateAsync("ClientDisconnect");

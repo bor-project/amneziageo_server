@@ -195,7 +195,8 @@ public sealed class InboundAccessTests
             clients.Add((await bench.Clients.AddAsync(ClientDefaults.Fresh(endpoint.Id, mode.ToString()) with { Inbound = mode }, default).ConfigureAwait(false)).Record!);
         }
 
-        var migrator = bench.Db.GetService<IMigrator>();
+        using var historical = LegacyDatabase.Open(bench.Db);
+        var migrator = historical.GetService<IMigrator>();
         await migrator.MigrateAsync("20261203170000_CertificateCatalog").ConfigureAwait(false);
         await migrator.MigrateAsync().ConfigureAwait(false);
         await migrator.MigrateAsync().ConfigureAwait(false);

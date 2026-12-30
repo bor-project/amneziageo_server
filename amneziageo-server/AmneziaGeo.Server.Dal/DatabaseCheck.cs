@@ -111,6 +111,10 @@ public static class DatabaseCheck
             using var connection = new SqliteConnection(settings);
             connection.Open();
 
+            using var trust = connection.CreateCommand();
+            trust.CommandText = "PRAGMA trusted_schema = OFF";
+            trust.ExecuteNonQuery();
+
             using var names = connection.CreateCommand();
             names.CommandText = "select name from sqlite_master where type = 'table'";
             var tables = Column(names);
@@ -133,6 +137,16 @@ public static class DatabaseCheck
             if (string.CompareOrdinal(mine, newest) > 0)
             {
                 return new DatabaseVerdict(Newer, "the backup comes from a newer release of the panel, update the panel first");
+            }
+
+            if (restore)
+            {
+                using var relations = connection.CreateCommand();
+                relations.CommandText = "PRAGMA foreign_key_check";
+                if (relations.ExecuteScalar() is not null)
+                {
+                    return Broken();
+                }
             }
 
             var fault = restore ? BackupCertificates.Fault(connection, mine, tables) : null;

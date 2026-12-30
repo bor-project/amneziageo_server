@@ -11,16 +11,18 @@ public static class BackupCommands
     /// <summary>
     /// Runs one backup command and returns the exit code.
     /// </summary>
-    public static int Run(Arguments args)
+    public static async Task<int> RunAsync(Arguments args, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(args);
 
         var restore = args.Has("restore");
         var snapshot = args.Has("snapshot");
+        var raw = args.Has("database");
         return args.At(1) switch
         {
             "check" when args.At(2) is { Length: > 0 } file => Check(file, restore),
-            "prepare" when args.At(2) is { Length: > 0 } file => Prepare(file, snapshot),
+            "prepare" when args.At(2) is { Length: > 0 } file =>
+                await PrepareAsync(file, snapshot, raw, ct).ConfigureAwait(false),
             _ => Usage(),
         };
     }
@@ -39,7 +41,11 @@ public static class BackupCommands
         return said == DatabaseCheck.Sound ? 0 : 1;
     }
 
-    private static int Prepare(string file, bool snapshot)
+    private static async Task<int> PrepareAsync(
+        string file,
+        bool snapshot,
+        bool raw,
+        CancellationToken ct)
     {
         var database = ServerDatabase.DefaultPath();
         var folder = Path.GetDirectoryName(database);
@@ -50,19 +56,19 @@ public static class BackupCommands
             return Usage();
         }
 
-        if (snapshot)
+        if (snapshot && !Consolidate(file))
         {
-            return Snapshot(file);
+            return 1;
         }
 
-        var password = Terminal.AskSecret(string.Empty);
-        var provider = PortableBackup.Keys(database, readOnly: false);
-        var result = PortableBackup.Prepare(file, password, provider, CancellationToken.None);
+        var password = snapshot || raw ? null : Terminal.AskSecret(string.Empty);
+        var provider = PortableBackup.Keys(database, readOnly: password is null);
+        var result = await RestorePreparation.PrepareAsync(file, provider, password, ct).ConfigureAwait(false);
         Terminal.Say(result.Message);
         return result.IsSound ? 0 : 1;
     }
 
-    private static int Snapshot(string file)
+    private static bool Consolidate(string file)
     {
         var settings = new SqliteConnectionStringBuilder
         {
@@ -74,22 +80,24 @@ public static class BackupCommands
             using var connection = new SqliteConnection(connectionString);
             connection.Open();
             using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA trusted_schema = OFF";
+            command.ExecuteNonQuery();
             command.CommandText = "PRAGMA journal_mode = DELETE";
             var mode = command.ExecuteScalar() as string;
             if (mode != "delete")
             {
                 Terminal.Fail("Could not consolidate the snapshot journal.");
-                return 1;
+                return false;
             }
         }
         catch (SqliteException ex)
         {
             System.Diagnostics.Trace.TraceError("{0}", ex);
             Terminal.Fail("Could not read the snapshot and its journal.");
-            return 1;
+            return false;
         }
 
-        return Check(file, restore: true);
+        return true;
     }
 
     private static int Usage()

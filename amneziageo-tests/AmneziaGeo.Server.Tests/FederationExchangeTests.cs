@@ -57,7 +57,7 @@ public sealed class FederationExchangeTests
     {
         using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync().ConfigureAwait(false);
-        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection, DatabaseSchema.UseLegacy).Options;
         using var db = new AppDbContext(options);
         var migrations = db.GetService<IMigrator>();
         var ct = TestContext.Current.CancellationToken;
@@ -108,7 +108,7 @@ public sealed class FederationExchangeTests
     {
         using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync().ConfigureAwait(false);
-        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection, DatabaseSchema.UseLegacy).Options;
         using var db = new AppDbContext(options);
         var ct = TestContext.Current.CancellationToken;
         await db.Database.MigrateAsync(ct).ConfigureAwait(false);

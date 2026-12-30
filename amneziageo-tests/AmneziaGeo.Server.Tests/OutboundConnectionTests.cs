@@ -109,7 +109,7 @@ public sealed class OutboundConnectionTests
     {
         using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync().ConfigureAwait(false);
-        using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
+        using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection, DatabaseSchema.UseLegacy).Options);
         var migrator = db.GetService<IMigrator>();
         await migrator.MigrateAsync("20261128151000_BalanceStrategies").ConfigureAwait(false);
         await db.Database.ExecuteSqlRawAsync("""

@@ -45,7 +45,9 @@ public static class BackupEndpoints
     /// Puts a backup the panel took in and left beside the database in its place before anything opens the database,
     /// the database it replaces set aside in the backup directory.
     /// </summary>
-    public static WebApplicationBuilder RestoreDatabase(this WebApplicationBuilder builder)
+    public static async Task RestoreDatabaseAsync(
+        this WebApplicationBuilder builder,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(builder);
 
@@ -53,19 +55,18 @@ public static class BackupEndpoints
         var staged = DatabaseRestore.Staged(path);
         if (!File.Exists(staged))
         {
-            return builder;
+            return;
         }
 
         var rejected = $"{staged}.{Guid.NewGuid():N}.rejected";
         try
         {
-            var newest = DatabaseCheck.Newest();
-            var verdict = DatabaseCheck.JudgeRestore(staged, newest);
+            var verdict = await RestorePreparation.PrepareStagedAsync(path, ct).ConfigureAwait(false);
             if (!verdict.IsSound)
             {
                 File.Move(staged, rejected);
                 Console.Error.WriteLine($"Backup rejected before restart ({verdict.Code}). The previous database remains active.");
-                return builder;
+                return;
             }
 
             var now = DateTimeOffset.UtcNow;
@@ -87,8 +88,6 @@ public static class BackupEndpoints
             }
             Console.Error.WriteLine("Backup installation failed. The previous database remains active.");
         }
-
-        return builder;
     }
 
     private static Task<IResult> TakeAsync(
@@ -233,7 +232,7 @@ public static class BackupEndpoints
         try
         {
             var key = portable ? password : null;
-            var rejected = Refusal(file, options, provider, key, ct);
+            var rejected = await RefusalAsync(file, options, provider, key, ct).ConfigureAwait(false);
             if (rejected is not null)
             {
                 return rejected;
@@ -264,7 +263,7 @@ public static class BackupEndpoints
 
     private static IResult NeedHttps() => Refuse("backup-https", "Open the panel over HTTPS.");
 
-    private static IResult? Refusal(
+    private static async Task<IResult?> RefusalAsync(
         string file,
         WebOptions options,
         IDataProtectionProvider provider,
@@ -276,10 +275,7 @@ public static class BackupEndpoints
             return Refuse("backup-empty", "the backup is empty");
         }
 
-        var newest = DatabaseCheck.Newest();
-        var verdict = password is null
-            ? DatabaseCheck.JudgeRestore(file, newest, provider)
-            : PortableBackup.Prepare(file, password, provider, ct);
+        var verdict = await RestorePreparation.PrepareAsync(file, provider, password, ct).ConfigureAwait(false);
         if (!verdict.IsSound)
         {
             return Refuse(verdict.Code, verdict.Message);

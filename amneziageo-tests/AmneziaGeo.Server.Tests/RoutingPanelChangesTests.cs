@@ -20,7 +20,7 @@ public sealed class RoutingPanelChangesTests
     {
         using var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync().ConfigureAwait(false);
-        using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
+        using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection, DatabaseSchema.UseLegacy).Options);
         var migrator = db.GetService<IMigrator>();
         await migrator.MigrateAsync("20261127153000_RoutingRows").ConfigureAwait(false);
         await db.Database.ExecuteSqlRawAsync("""

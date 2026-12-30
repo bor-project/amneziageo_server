@@ -6,9 +6,11 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Api.Backup;
+using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Api.Xray;
 using AmneziaGeo.Server.Auth;
+using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Dal;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
@@ -134,7 +136,7 @@ public sealed class PortableBackupTests : IDisposable
         var before = File.ReadAllBytes(path);
         var builder = WebApplication.CreateSlimBuilder([]);
         builder.Configuration["Database:Path"] = path;
-        builder.RestoreDatabase();
+        await builder.RestoreDatabaseAsync(ct).ConfigureAwait(false);
         var after = File.ReadAllBytes(path);
         var pending = File.Exists(staged);
         Assert.Equal(before, after);
@@ -195,10 +197,11 @@ public sealed class PortableBackupTests : IDisposable
         Assert.Equal("previous", unchanged);
         var correct = Password + "\n";
         var accepted = await MenuQuestionsTests.RunAsync(command, correct).ConfigureAwait(false);
-        Assert.Equal(0, accepted.Exit);
-        Assert.Contains("started", accepted.Told, StringComparison.Ordinal);
         Assert.DoesNotContain(Password, accepted.Told, StringComparison.Ordinal);
         Assert.DoesNotContain(Password, accepted.Said, StringComparison.Ordinal);
+        var restoredSuccessfully = accepted.Exit == 0;
+        Assert.True(restoredSuccessfully, accepted.Said);
+        Assert.Contains("started", accepted.Told, StringComparison.Ordinal);
 
         var keys = PortableBackup.Keys(target, true);
         var services = new ServiceCollection();
@@ -216,6 +219,97 @@ public sealed class PortableBackupTests : IDisposable
         Assert.Equal("edge", published.Id);
         Assert.Equal(_client, client.Credential);
         Assert.Equal(state.PanelId, restored.PanelId);
+    }
+
+    [Fact]
+    public async Task PreparedDeviceLinksWorkAfterTransferToNewServerKeys()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench();
+        var source = new EphemeralDataProtectionProvider();
+        var target = new EphemeralDataProtectionProvider();
+        var ownerId = Guid.NewGuid();
+        var owners = new PersonalOwnerRegistry(bench.Db, source);
+        var draft = new PersonalOwnerDraft(ownerId, "owner", null, 3, true);
+        var owner = await owners.RegisterAsync(draft, ct).ConfigureAwait(false);
+        var composition = bench.Services.GetRequiredService<IPersonalComposition>();
+        var sourceAssignments = new PersonalAssignmentStore(bench.Db, composition);
+        var clock = TimeProvider.System;
+        var devices = new PersonalDeviceRegistry(bench.Db, clock, source, sourceAssignments);
+        var phone = await devices.PrepareAsync(ownerId, "phone", ct).ConfigureAwait(false);
+        var original = await devices.ReadTokenAsync(ownerId, phone.Id, ct).ConfigureAwait(false);
+        Assert.NotNull(original);
+        var legacy = new PersonalDeviceEntity
+        {
+            Id = Guid.NewGuid(),
+            OwnerId = ownerId,
+            Name = "old",
+            HardwareHash = new string('b', 64),
+            Allowed = true
+        };
+        bench.Db.PersonalDevices.Add(legacy);
+        await bench.Db.SaveChangesAsync(ct).ConfigureAwait(false);
+
+        var copy = await CopyAsync(bench.Db, ct).ConfigureAwait(false);
+        var newest = DatabaseCheck.Newest();
+        var mismatch = DatabaseCheck.JudgeRestore(copy, newest, target);
+        Assert.Equal(PortableBackup.KeysUnavailable, mismatch.Code);
+        var export = PortableBackup.Export(copy, Password, source, ct);
+        Assert.True(export.IsSound, export.Message);
+        var transfer = await RestorePreparation.PrepareAsync(copy, target, Password, ct).ConfigureAwait(false);
+        Assert.True(transfer.IsSound, transfer.Message);
+
+        var settings = $"Data Source={copy};Pooling=False";
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(settings).Options;
+        using var db = new AppDbContext(options);
+        var assignments = new PersonalAssignmentStore(db, composition);
+        var registry = new PersonalDeviceRegistry(db, clock, target, assignments);
+        var absent = await registry.ReadTokenAsync(ownerId, legacy.Id, ct).ConfigureAwait(false);
+        Assert.Null(absent);
+        var restored = await registry.ReadTokenAsync(ownerId, phone.Id, ct).ConfigureAwait(false);
+        var retained = restored == original;
+        Assert.True(retained);
+        var installation = new string('a', 64);
+        var admission = await registry.RequestAsync(original, "phone-hwid", installation, "phone", ct, owner.SubscriptionId)
+            .ConfigureAwait(false);
+        Assert.Equal(AdmissionStatus.Allowed, admission.Status);
+        Assert.Equal(phone.Id, admission.DeviceId);
+        Assert.True(admission.BoundNow);
+    }
+
+    [Theory]
+    [InlineData("UPDATE PersonalDevices SET TokenHash = NULL")]
+    [InlineData("UPDATE PersonalDevices SET ProtectedToken = NULL")]
+    [InlineData("UPDATE PersonalDevices SET TokenHash = lower(hex(randomblob(32)))")]
+    public async Task IncompleteOrMismatchedDeviceLinksCannotBeExported(string change)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench();
+        var source = new EphemeralDataProtectionProvider();
+        var ownerId = Guid.NewGuid();
+        var owners = new PersonalOwnerRegistry(bench.Db, source);
+        var draft = new PersonalOwnerDraft(ownerId, "owner", null, 1, true);
+        await owners.RegisterAsync(draft, ct).ConfigureAwait(false);
+        var assignments = bench.Services.GetRequiredService<PersonalAssignmentStore>();
+        var clock = TimeProvider.System;
+        var devices = new PersonalDeviceRegistry(bench.Db, clock, source, assignments);
+        await devices.PrepareAsync(ownerId, "phone", ct).ConfigureAwait(false);
+        var copy = await CopyAsync(bench.Db, ct).ConfigureAwait(false);
+        using (var db = Open(copy))
+        {
+            using var command = db.CreateCommand();
+            command.CommandText = change;
+            command.ExecuteNonQuery();
+        }
+
+        var newest = DatabaseCheck.Newest();
+        var check = DatabaseCheck.JudgeRestore(copy, newest, source);
+        Assert.Equal(PortableBackup.KeysUnavailable, check.Code);
+        var before = File.ReadAllBytes(copy);
+        var export = PortableBackup.Export(copy, Password, source, ct);
+        Assert.Equal(PortableBackup.KeysUnavailable, export.Code);
+        var after = File.ReadAllBytes(copy);
+        Assert.Equal(before, after);
     }
 
     [Fact]
@@ -294,6 +388,22 @@ public sealed class PortableBackupTests : IDisposable
         command.ExecuteNonQuery();
         var broken = DatabaseCheck.JudgeRestore(file, newest);
         Assert.Equal(PortableBackup.KeysUnavailable, broken.Code);
+    }
+
+    private async Task<string> CopyAsync(AppDbContext source, CancellationToken ct)
+    {
+        var path = Database("transfer");
+        var backup = new DatabaseBackup(source);
+        var copy = await backup.CopyAsync(ct).ConfigureAwait(false);
+        try
+        {
+            File.Move(copy, path);
+            return path;
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
     }
 
     private string Database(string name)

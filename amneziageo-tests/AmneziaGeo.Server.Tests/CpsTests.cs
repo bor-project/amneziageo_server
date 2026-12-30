@@ -336,7 +336,8 @@ public class CpsTests
         };
         var outbound = await bench.Outbounds.AddAsync(route, default).ConfigureAwait(false);
         Assert.True(outbound.IsOk, outbound.Message);
-        var migrator = bench.Db.GetService<IMigrator>();
+        using var historical = LegacyDatabase.Open(bench.Db);
+        var migrator = historical.GetService<IMigrator>();
         await migrator.MigrateAsync("20261203123000_TemplateRoutingDns").ConfigureAwait(false);
         await bench.Db.Database.ExecuteSqlRawAsync("UPDATE Configs SET I2 = '<r 17>'; UPDATE Outbounds SET I2 = '<r 17>';")
             .ConfigureAwait(false);

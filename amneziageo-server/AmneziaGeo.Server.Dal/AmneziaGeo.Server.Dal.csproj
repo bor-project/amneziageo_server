@@ -27,7 +27,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Remove="Migrations/20261126083234_AutomaticInterfaceIpv6*.cs" />
     <EmbeddedResource Include="Schema/*.sql" />
+    <EmbeddedResource Include="Schema/History.txt" />
+    <InternalsVisibleTo Include="AmneziaGeo.Server.Tests" />
   </ItemGroup>
 
 </Project>

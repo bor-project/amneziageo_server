@@ -240,7 +240,7 @@ public sealed class FederationPolicyStoreTests
     }
 
     private static AppDbContext CreateContext(SqliteConnection connection) =>
-        new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
+        new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection, DatabaseSchema.UseLegacy).Options);
 
     private static Task<long> CountReplicasAsync(AppDbContext db, CancellationToken ct) =>
         db.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM FederationReplicas").SingleAsync(ct);
