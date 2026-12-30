@@ -1992,6 +1992,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<long?>("WithdrawnThrough")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("Adopted")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("LegacyMember")
                         .HasColumnType("TEXT");
 

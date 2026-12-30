@@ -240,7 +240,7 @@ public sealed class PersonalAssignmentStore
             var profile = item.ProfileId is { } id
                 ? snapshot.Profiles[id]
                 : Create(change);
-            if (change.Action == AssignmentAction.Update && profile.LegacyMember is not null)
+            if (change.Action == AssignmentAction.Update && profile.Adopted)
             {
                 profile.Priority = change.Priority;
                 result.Add(item);
@@ -373,7 +373,7 @@ public sealed class PersonalAssignmentStore
                 item.Allowed,
                 item.PendingAction)
             {
-                Adopted = item.LegacyMember is not null,
+                Adopted = item.Adopted,
             };
         }
     }

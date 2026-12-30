@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Api.Components;
+using AmneziaGeo.Server.Api.Traffic;
 using AmneziaGeo.Server.Api.Xray;
 using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Dal;
@@ -127,6 +128,7 @@ internal sealed class PersonalLocalProfiles
         if (release)
         {
             await provisioner.RevokeAsync(grant, ct).ConfigureAwait(false);
+            await TrafficTransfer.SuspendAsync(_db, profile.Id, ct).ConfigureAwait(false);
             if (operation.Action != AssignmentAction.Revoke)
             {
                 profile.BindingId = null;

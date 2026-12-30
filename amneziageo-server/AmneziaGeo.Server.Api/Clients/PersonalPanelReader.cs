@@ -190,7 +190,7 @@ internal sealed class PersonalPanelReader
             {
                 row.DeviceId, row.ServerId, row.Protocol, row.InterfaceId, row.Priority, row.Id,
                 row.Generation, row.PendingAction, row.Allowed, row.Provisioned, row.Retiring, row.Name,
-                Adopted = row.LegacyMember != null,
+                row.Adopted,
             }).ToArrayAsync(ct).ConfigureAwait(false);
         var available = catalog.Interfaces.Where(item => item.Available).Select(item => item.Target()).ToHashSet();
         var byDevice = profiles.ToLookup(row => row.DeviceId, row =>

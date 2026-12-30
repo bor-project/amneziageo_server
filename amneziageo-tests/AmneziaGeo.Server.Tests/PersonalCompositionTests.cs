@@ -123,6 +123,64 @@ public sealed class PersonalCompositionTests
     }
 
     [Fact]
+    public void ReapprovalRespectsEnrollmentAndDoesNotGrantRemovedTemplateProfiles()
+    {
+        var manual = new CurrentAssignment(LaptopId, Office, 1, Provisioned: false, Allowed: false)
+        {
+            Adopted = true,
+        };
+        var removed = new CurrentAssignment(LaptopId, Proxy, Provisioned: false, Allowed: false);
+        var prepared = Laptop with { Prepared = true };
+        var request = Sample() with
+        {
+            Template = [],
+            Devices = [prepared, Phone],
+            Current = [manual, removed],
+        };
+        var waiting = Planner.Plan(request);
+        Assert.Empty(waiting);
+        var disabled = request with { Enabled = false, Devices = [Laptop, Phone] };
+        var blocked = Planner.Plan(disabled);
+        Assert.Empty(blocked);
+        var denied = Laptop with { Allowed = false };
+        var revoked = request with { Devices = [denied, Phone] };
+        var unchanged = Planner.Plan(revoked);
+        Assert.Empty(unchanged);
+        var offline = new HashSet<Guid> { Remote };
+        var restored = request with { Devices = [Laptop, Phone], OfflineServers = offline };
+        var plans = Planner.Plan(restored);
+        var plan = Assert.Single(plans);
+        Assert.Equal(LaptopId, plan.DeviceId);
+        Assert.Equal(Office, plan.Target);
+        Assert.Equal(1, plan.Priority);
+        Assert.True(plan.Queued);
+        Assert.Equal(AssignmentAction.Create, plan.Action);
+    }
+
+    [Fact]
+    public void ReapprovalPreservesTheCurrentPriorityWhenAnOldRankWasReused()
+    {
+        var previous = new CurrentAssignment(LaptopId, Office, 0, Provisioned: false, Allowed: false)
+        {
+            Adopted = true,
+        };
+        var active = new CurrentAssignment(PhoneId, Proxy, 0) { Adopted = true };
+        var request = Sample() with
+        {
+            Template = [],
+            Devices = [Laptop, Phone],
+            Current = [previous, active],
+        };
+        var plans = Planner.Plan(request);
+        var restored = Assert.Single(plans, item => item.DeviceId == LaptopId);
+        Assert.Equal(AssignmentAction.Create, restored.Action);
+        Assert.Null(restored.Priority);
+        var unchanged = Assert.Single(plans, item => item.DeviceId == PhoneId);
+        Assert.Equal(AssignmentAction.Keep, unchanged.Action);
+        Assert.Equal(0, unchanged.Priority);
+    }
+
+    [Fact]
     public void OfflineServerPreservesExistingAccessAndQueuesOnlyChanges()
     {
         var current = new CurrentAssignment(Laptop.DeviceId, Office, Active: true);

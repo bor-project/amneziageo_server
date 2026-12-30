@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Dal;
 
@@ -27,13 +28,34 @@ internal sealed record TrafficCommand(long Sequence, TrafficSlice[] Slices)
 {
     internal static readonly TrafficCommand Empty = new(0, []);
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Suspended { get; init; }
+
     internal string Encode() => JsonSerializer.Serialize(this);
 
     internal static TrafficCommand Read(string text) =>
         text.Length == 0 ? Empty : JsonSerializer.Deserialize<TrafficCommand>(text)!;
 
+    internal static void Suspend(ProfileTrafficEntity account)
+    {
+        var command = Read(account.Plan);
+        if (command.Suspended || command.Slices.Length == 0)
+        {
+            return;
+        }
+
+        var suspended = command with { Suspended = true };
+        account.Plan = suspended.Encode();
+        account.Applied = 0;
+    }
+
     internal ProfileRate Effective(int day, IEnumerable<ProfileDayEntity> days)
     {
+        if (Suspended)
+        {
+            return new ProfileRate(true, 0, 0);
+        }
+
         var rate = ProfileRate.Unlimited;
         foreach (var slice in Slices)
         {
@@ -83,6 +105,15 @@ internal static class TrafficDistribution
         TrafficHistory history,
         IReadOnlyDictionary<Guid, TrafficGrantEntity> grants)
     {
+        foreach (var target in history.Targets)
+        {
+            if (!target.Current && !Retained(target) && grants.TryGetValue(target.Account.Id, out var released))
+            {
+                released.Command = string.Empty;
+                released.Confirmed = string.Empty;
+            }
+        }
+
         var active = history.Targets.Where(t => t.Current).OrderBy(t => t.Account.Id).ToArray();
         var next = active.ToDictionary(t => t.Account.Id, _ => new List<TrafficSlice>());
         var current = grants.ToDictionary(pair => pair.Key, pair => TrafficCommand.Read(pair.Value.Command));
@@ -105,8 +136,7 @@ internal static class TrafficDistribution
                 continue;
             }
 
-            var group = members.Where(t => t.Current || t.Profile is { RemoteGrantId: not null } remote
-                    && (remote.Provisioned || remote.Retiring) && grants.ContainsKey(t.Account.Id))
+            var group = members.Where(t => t.Current || Retained(t) && grants.ContainsKey(t.Account.Id))
                 .OrderByDescending(t => t.Current).ThenBy(t => t.Account.Id).ToArray();
             var count = group.Count(t => t.Current);
             var ids = group.Select(t => t.Account.Id).ToArray();
@@ -169,7 +199,8 @@ internal static class TrafficDistribution
         foreach (var (id, slices) in next)
         {
             var grant = grants[id];
-            if (grant.Sequence != grant.Acknowledged || current[id].Slices.SequenceEqual(slices))
+            var returning = grant.Sequence > 0 && grant.Command.Length == 0;
+            if (!returning && (grant.Sequence != grant.Acknowledged || current[id].Slices.SequenceEqual(slices)))
             {
                 continue;
             }
@@ -179,6 +210,9 @@ internal static class TrafficDistribution
             grant.Command = command.Encode();
         }
     }
+
+    private static bool Retained(TrafficTarget target) =>
+        target.Profile is { Provisioned: true } or { Retiring: true };
 
     private static long[] ShareSpeed(
         long available,
