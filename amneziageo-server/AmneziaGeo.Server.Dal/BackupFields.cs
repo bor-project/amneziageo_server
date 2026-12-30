@@ -15,7 +15,8 @@ internal static class BackupFields
         string Purpose,
         Func<SqliteDataReader, string[]>? Scope = null,
         string Key = "rowid",
-        bool Required = false);
+        bool Required = false,
+        string? HashColumn = null);
 
     private const string Replica = "AmneziaGeo.Federation.Replica.v1";
 
@@ -35,7 +36,8 @@ internal static class BackupFields
         new("FederationPublicReplicas", "TransportProofs", Replica, ReplicaScope),
         new("FederationPublicationGrants", "PublicationId", Replica, row => ["publication:" + row["TokenHash"]], "TokenHash", Required: true),
         new("FederationPublicPublicationGrants", "PublicationId", Replica, row => ["public-publication:" + row["TokenHash"]], "TokenHash", Required: true),
-        new("ClientUpdates", "ReleaseSyncJson", "AmneziaGeo.ReleaseSource.Token.v1")
+        new("ClientUpdates", "ReleaseSyncJson", "AmneziaGeo.ReleaseSource.Token.v1"),
+        new("PersonalDevices", "ProtectedToken", "AmneziaGeo.PersonalDevice.v1", DeviceScope, HashColumn: "TokenHash")
     ];
 
     internal static void Visit(
@@ -50,29 +52,59 @@ internal static class BackupFields
             ct.ThrowIfCancellationRequested();
             using var exists = connection.CreateCommand();
             exists.Transaction = transaction;
-            exists.CommandText = "SELECT 1 FROM pragma_table_info($table) WHERE name = $column";
+            exists.CommandText = "SELECT COUNT(*) FROM pragma_table_info($table) WHERE name IN ($column, $lookup)";
+            var lookup = field.HashColumn ?? field.Column;
             exists.Parameters.AddWithValue("$table", field.Table);
             exists.Parameters.AddWithValue("$column", field.Column);
-            if (exists.ExecuteScalar() is null)
+            exists.Parameters.AddWithValue("$lookup", lookup);
+            var count = (long)exists.ExecuteScalar()!;
+            if (count == 0)
             {
                 continue;
+            }
+
+            if (field.HashColumn is not null && count != 2)
+            {
+                throw new InvalidDataException("A protected setting is missing its lookup column.");
             }
 
             var root = provider.CreateProtector(field.Purpose);
             using var query = connection.CreateCommand();
             query.Transaction = transaction;
-            var condition = field.Required ? string.Empty : $"WHERE {field.Column} <> ''";
+            var condition = field.HashColumn is { } hash
+                ? $"WHERE {field.Column} IS NOT NULL OR {hash} IS NOT NULL"
+                : field.Required ? string.Empty : $"WHERE {field.Column} <> ''";
             query.CommandText = $"SELECT {field.Key}, * FROM {field.Table} {condition} ORDER BY {field.Key}";
             using var rows = query.ExecuteReader();
             while (rows.Read())
             {
                 ct.ThrowIfCancellationRequested();
-                var stored = (string)rows[field.Column];
+                if (rows[field.Column] is not string stored)
+                {
+                    throw new InvalidDataException("A protected setting is missing.");
+                }
+
                 var scope = field.Scope?.Invoke(rows) ?? [];
                 var protector = scope.Length > 0 ? root.CreateProtector(scope) : root;
                 var value = field.Column == "ReleaseSyncJson"
                     ? UpdateTokens(stored, protector, transfer)
                     : transfer(protector, stored);
+                if (field.HashColumn is { } paired)
+                {
+                    if (rows[paired] is not string expected)
+                    {
+                        throw new InvalidDataException("A token lookup is missing.");
+                    }
+
+                    var token = protector.Unprotect(value);
+                    var fingerprint = RefreshTokenStore.Fingerprint(token);
+                    var actual = Convert.ToHexStringLower(fingerprint);
+                    if (actual != expected)
+                    {
+                        throw new InvalidDataException("A protected token does not match its lookup.");
+                    }
+                }
+
                 if (transaction is null || value == stored)
                 {
                     continue;
@@ -100,6 +132,12 @@ internal static class BackupFields
         var text = (string)row[column];
         var id = Guid.Parse(text);
         return id.ToString(format);
+    }
+
+    private static string[] DeviceScope(SqliteDataReader row)
+    {
+        var scope = GuidText(row, "Id", "D");
+        return [scope];
     }
 
     private static string[] ReplicaScope(SqliteDataReader row)

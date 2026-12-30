@@ -1747,6 +1747,7 @@ export const en = {
   "error.backupEmpty": "The file is empty. Choose another backup.",
   "error.backupNotDatabase": "This file does not contain a database. Choose a panel backup.",
   "error.backupForeign": "This database belongs to another application. Choose a panel backup.",
+  "error.backupUpgrade": "The backup could not be upgraded. The current database is unchanged. Choose another backup or ask your administrator to check the server log.",
   "error.backupDamaged": "This backup is damaged. Upload it again or choose another one.",
   "error.backupNewer": "The backup comes from a newer release of the panel, update the panel first",
   "error.backupElsewhere": "The panel cannot restore this backup on this server. Send the details to the administrator.",

@@ -16,7 +16,7 @@ public sealed class LocalComponentMigrationTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync().ConfigureAwait(false);
-        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection, DatabaseSchema.UseLegacy).Options;
         await using var db = new AppDbContext(options);
         var migrations = db.GetService<IMigrator>();
         var panel = new PanelStore(db);

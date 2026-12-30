@@ -19,7 +19,7 @@ public sealed class RoutingFlagDropTests : IDisposable
     public async Task ATemplateThatForbadeRoutingIsKeptWithoutTheFlag()
     {
         var database = Path.Combine(_folder.FullName, "server.db");
-        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={database}").Options);
+        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={database}", DatabaseSchema.UseLegacy).Options);
         await using (db)
         {
             await db.GetService<IMigrator>().MigrateAsync("PresetIdentity");

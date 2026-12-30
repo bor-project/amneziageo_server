@@ -164,7 +164,7 @@ public sealed class DnsExpiryTests
     [Fact]
     public async Task UpgradeRetainsTheStandInSlotWithoutTrustingLegacyAddresses()
     {
-        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite("Data Source=:memory:").Options);
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite("Data Source=:memory:", DatabaseSchema.UseLegacy).Options);
         await db.Database.OpenConnectionAsync().ConfigureAwait(false);
         var migrator = db.GetService<IMigrator>();
         await migrator.MigrateAsync("20261213090000_FederationServiceResults").ConfigureAwait(false);

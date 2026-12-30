@@ -4669,7 +4669,7 @@ restore_copy() (
     said=$(printf '%s\n' "$secret" | cli_in backup prepare "$check" | tr -d '\r') || rejected=1
     unset secret
   else
-    said=$(cli backup check "$check" --restore | tr -d '\r') || rejected=1
+    said=$(cli backup prepare "$check" --database | tr -d '\r') || rejected=1
   fi
   if [ -n "$rejected" ] || [ "$said" != ok ]; then
     bad "$file: ${said:-the backup could not be checked}"

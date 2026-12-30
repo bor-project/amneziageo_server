@@ -208,7 +208,8 @@ public sealed class RouteUpgradeTests
             using var services = collection.BuildServiceProvider();
             using (var scope = services.CreateScope())
             {
-                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                var current = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                using var db = LegacyDatabase.Open(current);
                 var migrations = db.Database.GetMigrations().ToArray();
                 var previous = migrations.TakeWhile(name => !name.EndsWith("_RoutingTable", StringComparison.Ordinal)).Last();
                 await db.GetService<IMigrator>().MigrateAsync(previous).ConfigureAwait(false);

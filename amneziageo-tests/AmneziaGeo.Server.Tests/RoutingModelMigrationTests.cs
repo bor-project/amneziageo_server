@@ -395,7 +395,7 @@ public sealed partial class RoutingModelMigrationTests
 
         public PriorDatabase(DbCommandInterceptor? interceptor = null)
         {
-            var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={_path}");
+            var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={_path}", DatabaseSchema.UseLegacy);
             if (interceptor is not null)
             {
                 options.AddInterceptors(interceptor);

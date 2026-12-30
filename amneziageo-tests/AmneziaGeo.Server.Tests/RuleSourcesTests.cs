@@ -29,7 +29,8 @@ public sealed class RuleSourcesTests : IDisposable
         await using var provider = Provider(heard);
         using (var scope = provider.CreateScope())
         {
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var current = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            using var db = LegacyDatabase.Open(current);
             await db.GetService<IMigrator>().MigrateAsync("DropRuleHold");
             await db.Database.OpenConnectionAsync();
             await db.Database.ExecuteSqlRawAsync("PRAGMA foreign_keys = OFF");

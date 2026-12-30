@@ -88,7 +88,7 @@ public sealed class DnsFilesMigrationTests : IDisposable
     }
 
     private AppDbContext Open() =>
-        new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={Path.Combine(_folder.FullName, "server.db")}").Options);
+        new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={Path.Combine(_folder.FullName, "server.db")}", DatabaseSchema.UseLegacy).Options);
 
     // Two endpoints with the choices given, four clients at the first, three at the second: one with no template, one with
     // a template that leaves the choice above, one with a template of its own servers, one with its own servers.

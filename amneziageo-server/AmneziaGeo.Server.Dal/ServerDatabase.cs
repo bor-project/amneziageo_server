@@ -113,16 +113,7 @@ public static class ServerDatabase
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var database = db.Database;
         var loggers = scope.ServiceProvider.GetRequiredService<ILoggerFactory>();
-        var existed = File.Exists(database.GetDbConnection().DataSource);
-        var pending = await database.GetPendingMigrationsAsync(ct).ConfigureAwait(false);
-        if (pending.Any(name => (name.EndsWith("_RoutingTable", StringComparison.Ordinal) || name.EndsWith("_DnsRouting", StringComparison.Ordinal) || name.EndsWith("_RoutingModel", StringComparison.Ordinal) || name.EndsWith("_RoutingRows", StringComparison.Ordinal)))
-            && existed)
-        {
-            var backup = await scope.ServiceProvider.GetRequiredService<DatabaseBackup>().CopyAsync(ct).ConfigureAwait(false);
-            loggers.CreateLogger(typeof(ServerDatabase).FullName!).LogInformation("routing upgrade backup: {Path}", backup);
-        }
-
-        await database.MigrateAsync(ct).ConfigureAwait(false);
+        var created = await DatabaseSchema.PrepareAsync(db, ct).ConfigureAwait(false);
         var moves = await db.AloneAsync(() => RuleSources.MoveAsync(db, ct), ct).ConfigureAwait(false);
         DatabaseFiles.Hide(database.GetDbConnection().DataSource, loggers.CreateLogger(typeof(DatabaseFiles).FullName!));
         var roles = scope.ServiceProvider.GetRequiredService<RoleManager<AppRole>>();
@@ -139,7 +130,7 @@ public static class ServerDatabase
                 await templates.SeedAsync(ct).ConfigureAwait(false);
                 await PersonalAwgBindings.QueueMismatchedTemplatesAsync(db, ct).ConfigureAwait(false);
                 var routes = new RouteStore(db);
-                if (!existed)
+                if (created)
                 {
                     await routes.AddDefaultsAsync(ct).ConfigureAwait(false);
                 }

@@ -110,7 +110,7 @@ public sealed class ClientUpdateTests : IDisposable
     public async Task TheSettingsAreKeptInTheDatabase()
     {
         var database = Path.Combine(_folder.FullName, "server.db");
-        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={database}").Options);
+        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={database}", DatabaseSchema.UseLegacy).Options);
         await using (db)
         {
             await db.Database.MigrateAsync();
@@ -317,7 +317,7 @@ public sealed class ClientUpdateTests : IDisposable
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync().ConfigureAwait(false);
-        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection, DatabaseSchema.UseLegacy).Options;
         await using var db = new AppDbContext(options);
         var migrations = db.GetService<IMigrator>();
         await migrations.MigrateAsync("20261204172000_LocalComponents").ConfigureAwait(false);

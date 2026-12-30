@@ -325,7 +325,7 @@ public sealed class FederationReplicaStoreTests
     }
 
     private static AppDbContext CreateContext(SqliteConnection connection) =>
-        new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
+        new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection, DatabaseSchema.UseLegacy).Options);
 
     private static async Task<Guid> AddPeerAsync(FederationStore store, string roles, string linkId, CancellationToken ct)
     {

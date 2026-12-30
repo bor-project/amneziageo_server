@@ -170,7 +170,7 @@ public sealed class FederationStoreTests : IDisposable
     private AppDbContext OpenDatabase()
     {
         var file = Path.Combine(_folder.FullName, "server.db");
-        return new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={file}").Options);
+        return new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={file}", DatabaseSchema.UseLegacy).Options);
     }
 
     private Task<FederationAcceptResult> AcceptAsync(FederationStore store, string token, Guid peer) =>

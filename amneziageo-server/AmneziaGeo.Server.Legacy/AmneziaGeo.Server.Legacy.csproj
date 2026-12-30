@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="../AmneziaGeo.Server.Dal/AmneziaGeo.Server.Dal.csproj" />
+    <Compile Include="../AmneziaGeo.Server.Dal/Migrations/AppDbContextModelSnapshot.cs" Link="Migrations/AppDbContextModelSnapshot.cs" />
+  </ItemGroup>
+
+</Project>

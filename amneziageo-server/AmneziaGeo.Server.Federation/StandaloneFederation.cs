@@ -47,7 +47,7 @@ internal static class StandaloneFederation
         var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(options.ConnectionString).Options);
         await using (db.ConfigureAwait(false))
         {
-            await db.Database.MigrateAsync(ct).ConfigureAwait(false);
+            await DatabaseSchema.PrepareAsync(db, ct).ConfigureAwait(false);
             var store = new ClientUpdateStore(db);
             var settings = await store.ReadAsync(ct).ConfigureAwait(false);
             releases.SetDownloadTokenHash(settings.DownloadTokenHash);
@@ -125,7 +125,8 @@ internal static class StandaloneFederation
         var scope = app.Services.CreateAsyncScope();
         await using (scope.ConfigureAwait(false))
         {
-            await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync(ct).ConfigureAwait(false);
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await DatabaseSchema.PrepareAsync(db, ct).ConfigureAwait(false);
             if (scope.ServiceProvider.GetService<StandaloneFederationGrants>() is { } grants)
             {
                 await grants.PrepareAsync(ct).ConfigureAwait(false);

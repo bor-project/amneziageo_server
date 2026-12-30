@@ -202,5 +202,5 @@ public sealed class FederationRecoveryStoreTests
     private static string ConnectionString() => $"Data Source=recovery-{Guid.NewGuid():N};Mode=Memory;Cache=Shared;Foreign Keys=True";
 
     private static AppDbContext CreateContext(string connectionString) =>
-        new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connectionString).Options);
+        new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connectionString, DatabaseSchema.UseLegacy).Options);
 }

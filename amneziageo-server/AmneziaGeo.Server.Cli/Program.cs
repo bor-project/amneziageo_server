@@ -11,7 +11,7 @@ if (arguments.At(0) is null)
 
 if (arguments.At(0) == "backup")
 {
-    return BackupCommands.Run(arguments);
+    return await BackupCommands.RunAsync(arguments, ct).ConfigureAwait(false);
 }
 
 if (arguments.At(0) == "family")

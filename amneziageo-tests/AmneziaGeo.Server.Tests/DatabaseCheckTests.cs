@@ -133,7 +133,10 @@ public sealed class DatabaseCheckTests : IDisposable
     [InlineData("bad-san", true, "backup-certificate-unavailable")]
     [InlineData("bad-key", true, "backup-certificate-unavailable")]
     [InlineData("missing", false, "")]
-    public void RestoreChecksTheCertificateAndKeyForAssignmentsOnly(string material, bool assigned, string expected)
+    public async Task RestoreChecksTheCertificateAndKeyForAssignmentsOnly(
+        string material,
+        bool assigned,
+        string expected)
     {
         var newest = DatabaseCheck.Newest();
         var file = Database("catalog.db", newest);
@@ -171,7 +174,12 @@ public sealed class DatabaseCheckTests : IDisposable
         Assert.Equal(expected, verdict.Code);
         Assert.Equal(DatabaseCheck.Sound, DatabaseCheck.Inspect(file, newest));
         Assert.DoesNotContain(_folder.FullName, verdict.Message, StringComparison.Ordinal);
-        Assert.Equal(expected.Length == 0 ? 0 : 1, BackupCommands.Run(new Arguments(["backup", "check", file, "--restore"])));
+        var words = new[] { "backup", "check", file, "--restore" };
+        var arguments = new Arguments(words);
+        var ct = TestContext.Current.CancellationToken;
+        var exit = await BackupCommands.RunAsync(arguments, ct).ConfigureAwait(false);
+        var expectedExit = expected.Length == 0 ? 0 : 1;
+        Assert.Equal(expectedExit, exit);
     }
 
     [Fact]

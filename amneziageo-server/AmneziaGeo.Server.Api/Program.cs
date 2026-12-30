@@ -30,7 +30,7 @@ if (args is [HandoverCommand.Name, ..])
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.RestoreDatabase();
+await builder.RestoreDatabaseAsync(CancellationToken.None).ConfigureAwait(false);
 builder.Services.AddSystemd();
 builder.AddJournal();
 builder.AddListening();

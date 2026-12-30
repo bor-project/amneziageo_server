@@ -9,6 +9,8 @@ This page puts the panel on as a package. The same panel goes on as a container,
 A guide in Russian that takes a bare Debian 12 to a running panel, step by step, is
 [ru/install-debian12.md](ru/install-debian12.md).
 
+See [Server database upgrades](database-upgrades.md) for supported histories and recovery after an interrupted upgrade.
+
 ## The menu
 
 Every release carries `amneziageo-server`, a script that puts the panel on a bare Debian or Ubuntu host and

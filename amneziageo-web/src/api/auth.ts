@@ -432,6 +432,7 @@ const complaints: Record<string, TextKey> = {
   "backup-not-database": "error.backupNotDatabase",
   "backup-foreign": "error.backupForeign",
   "backup-damaged": "error.backupDamaged",
+  "backup-upgrade": "error.backupUpgrade",
   "backup-newer": "error.backupNewer",
   "backup-elsewhere": "error.backupElsewhere",
   "backup-large": "error.backupLarge",

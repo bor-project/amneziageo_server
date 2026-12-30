@@ -2,6 +2,7 @@
   <Folder Name="/Server/">
     <Project Path="amneziageo-server/AmneziaGeo.Server.Core/AmneziaGeo.Server.Core.csproj" />
     <Project Path="amneziageo-server/AmneziaGeo.Server.Dal/AmneziaGeo.Server.Dal.csproj" />
+    <Project Path="amneziageo-server/AmneziaGeo.Server.Legacy/AmneziaGeo.Server.Legacy.csproj" />
     <Project Path="amneziageo-server/AmneziaGeo.Server.Awg/AmneziaGeo.Server.Awg.csproj" />
     <Project Path="amneziageo-server/AmneziaGeo.Server.Auth/AmneziaGeo.Server.Auth.csproj" />
     <Project Path="amneziageo-server/AmneziaGeo.Server.Geo/AmneziaGeo.Server.Geo.csproj" />

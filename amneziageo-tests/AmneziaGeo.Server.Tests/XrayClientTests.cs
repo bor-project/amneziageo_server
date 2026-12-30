@@ -22,7 +22,8 @@ public sealed class XrayClientTests
         var ct = TestContext.Current.CancellationToken;
         using var bench = new Bench();
         var db = bench.Db;
-        var migration = db.GetService<IMigrator>();
+        using var historical = LegacyDatabase.Open(db);
+        var migration = historical.GetService<IMigrator>();
         var id = Guid.NewGuid();
         var inbound = Guid.NewGuid();
         var row = new XrayInterfaceEntity { Id = inbound, PanelId = "test-panel", Tag = "test-inbound", Managed = true };

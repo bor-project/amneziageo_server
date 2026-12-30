@@ -18,7 +18,15 @@ internal sealed class LegacyDatabase : IAsyncDisposable
     {
         DatabasePath = Path.Combine(Path.GetTempPath(), $"legacy-{Guid.NewGuid():N}.db");
         _connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = DatabasePath, Pooling = false }.ToString());
-        Db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+        Db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection, DatabaseSchema.UseLegacy).Options);
+    }
+
+    internal static AppDbContext Open(AppDbContext source)
+    {
+        var connection = source.Database.GetDbConnection();
+        var builder = new DbContextOptionsBuilder<AppDbContext>();
+        builder.UseSqlite(connection, DatabaseSchema.UseLegacy);
+        return new AppDbContext(builder.Options);
     }
 
     public AppDbContext Db { get; }

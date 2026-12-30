@@ -136,7 +136,7 @@ public sealed class CertificateCatalogTests
                 DataSource = Path.Combine(_folder, "catalog.db"),
                 Pooling = false,
             };
-            Db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection.ToString()).Options);
+            Db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection.ToString(), DatabaseSchema.UseLegacy).Options);
             Catalog = new CertificateCatalogStore(Db, NullLogger<CertificateCatalogStore>.Instance);
         }
 

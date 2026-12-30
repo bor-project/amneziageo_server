@@ -3,6 +3,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../AmneziaGeo.Server.Dal/AmneziaGeo.Server.Dal.csproj" />
+    <ProjectReference Include="../AmneziaGeo.Server.Legacy/AmneziaGeo.Server.Legacy.csproj" />
     <ProjectReference Include="../AmneziaGeo.Server.Subscriptions/AmneziaGeo.Server.Subscriptions.csproj" />
     <ProjectReference Include="../AmneziaGeo.Server.Updates/AmneziaGeo.Server.Updates.csproj" />
   </ItemGroup>

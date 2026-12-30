@@ -15,7 +15,7 @@ public sealed class ProxyModeMigrationTests
     {
         using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync().ConfigureAwait(false);
-        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
+        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection, DatabaseSchema.UseLegacy).Options);
         await using (db.ConfigureAwait(false))
         {
             var migrator = db.GetService<IMigrator>();
