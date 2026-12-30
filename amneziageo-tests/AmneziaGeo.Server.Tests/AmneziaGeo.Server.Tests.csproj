@@ -29,6 +29,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\amneziageo-server\AmneziaGeo.Server.Core\AmneziaGeo.Server.Core.csproj" />
+    <ProjectReference Include="..\..\amneziageo-server\AmneziaGeo.Server.Configs.Host\AmneziaGeo.Server.Configs.Host.csproj" />
+    <ProjectReference Include="..\..\amneziageo-server\AmneziaGeo.Server.Subscriptions.Host\AmneziaGeo.Server.Subscriptions.Host.csproj" />
     <ProjectReference Include="..\..\amneziageo-server\AmneziaGeo.Server.Dal\AmneziaGeo.Server.Dal.csproj" />
     <ProjectReference Include="..\..\amneziageo-server\AmneziaGeo.Server.Awg\AmneziaGeo.Server.Awg.csproj" />
     <ProjectReference Include="..\..\amneziageo-server\AmneziaGeo.Server.Auth\AmneziaGeo.Server.Auth.csproj" />

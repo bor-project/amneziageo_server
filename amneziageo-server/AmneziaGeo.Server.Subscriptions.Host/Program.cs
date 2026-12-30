@@ -45,8 +45,12 @@ var settings = configured with
 };
 if (args.Length > 0)
 {
-    builder.AddStandaloneFederation(directory, "subscriptions", settings, publications);
-    var commands = builder.Build();
+    var commands = builder.BuildPublicationHost(directory, settings, publications);
+    if (commands is null)
+    {
+        return 1;
+    }
+
     await using (commands.ConfigureAwait(false))
     {
         return await StandaloneFederationCommands.RunAsync(commands, args, CancellationToken.None).ConfigureAwait(false);
@@ -82,7 +86,6 @@ builder.Services.AddSingleton<ISubscriptionSource>(publications);
 builder.Services.AddSingleton<IXraySubscriptionSource>(publications);
 builder.Services.AddSingleton<ISubscriptionSetSource>(publications);
 builder.Services.AddSingleton<SubscriptionChanges>();
-builder.AddStandaloneFederation(directory, "subscriptions", settings, publications);
 builder.Services.AddSingleton<DeviceHolds>();
 builder.Services.AddSingleton(services => SubscriptionPage.Of(services.GetRequiredService<IWebHostEnvironment>()));
 builder.WebHost.ConfigureKestrel(kestrel =>
@@ -99,8 +102,18 @@ builder.WebHost.ConfigureKestrel(kestrel =>
     }
 });
 
-var app = builder.Build();
-await app.PrepareStandaloneFederationAsync(CancellationToken.None).ConfigureAwait(false);
+var app = builder.BuildPublicationHost(directory, settings, publications);
+if (app is null)
+{
+    return 1;
+}
+
+if (!await app.TryPrepareStandaloneFederationAsync(CancellationToken.None).ConfigureAwait(false))
+{
+    await app.DisposeAsync().ConfigureAwait(false);
+    return 1;
+}
+
 app.MapStandaloneFederation();
 var scopes = app.Services.GetRequiredService<IServiceScopeFactory>();
 var changes = app.Services.GetRequiredService<SubscriptionChanges>();

@@ -23,6 +23,59 @@ internal static class StandaloneFederation
     private const UnixFileMode PrivateFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
     private const UnixFileMode PrivateDirectory = PrivateFile | UnixFileMode.UserExecute;
 
+    internal static WebApplication? BuildPublicationHost(
+        this WebApplicationBuilder builder,
+        string directory,
+        SubscriptionSettings settings,
+        SubscriptionPublications publications)
+    {
+        try
+        {
+            builder.AddStandaloneFederation(directory, "subscriptions", settings, publications);
+        }
+        catch (Exception ex) when (IsDatabaseFailure(ex))
+        {
+            ReportDatabaseFailure(ex, "Check the federation directory and file permissions. " +
+                "Use the exchange database for this service.");
+            return null;
+        }
+
+        return builder.Build();
+    }
+
+    internal static async Task<bool> TryPrepareStandaloneFederationAsync(
+        this WebApplication app,
+        CancellationToken ct)
+    {
+        try
+        {
+            await app.PrepareStandaloneFederationAsync(ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (IsDatabaseFailure(ex))
+        {
+            var action = ex is InvalidDataException
+                ? "The database is incompatible or incomplete. Use a matching release or restore a verified backup."
+                : "Check the database file and access permissions.";
+            ReportDatabaseFailure(ex, action);
+            return false;
+        }
+    }
+
+    private static bool IsDatabaseFailure(Exception error) =>
+        error is InvalidDataException or IOException or UnauthorizedAccessException or SqliteException;
+
+    private static void ReportDatabaseFailure(Exception error, string action)
+    {
+        System.Diagnostics.Trace.TraceError("{0}", error);
+        var message = $"Cannot open federation/exchange.db. {action}";
+        Console.Error.WriteLine(message);
+        if (error is InvalidDataException)
+        {
+            Console.Error.WriteLine(error.Message);
+        }
+    }
+
     internal static void AddStandaloneFederation(this WebApplicationBuilder builder, string directory,
         string role, SubscriptionSettings settings, SubscriptionPublications publications)
     {
