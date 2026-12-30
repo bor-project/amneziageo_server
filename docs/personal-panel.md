@@ -118,6 +118,10 @@ device will receive on import. Cancel to leave all records untouched.
 Device creation and personal renames take `name` and the latest owner `stamp`.
 The directory reports `bound` for installations with a saved proof, `invitable` for devices
 with their own token, and `adopted` for profiles assigned from independent records.
+Revoking access removes the credentials and preserves each manual assignment on its device.
+Reapproval issues fresh credentials after enrollment. The device keeps its profile IDs and
+the previous file links remain invalid. On upgrade, the server can identify earlier assignments
+only where the original member reference is still present.
 
 For assignment, send a `profiles` array with `protocol` and string `id` per record.
 Specify `ownerId` or `ownerName` and `deviceId` or `deviceName`. Each name creates a new

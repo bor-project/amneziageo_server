@@ -285,6 +285,7 @@ internal sealed class PersonalAdoption
                 InterfaceId = source.Target.InterfaceId,
                 Priority = priority,
                 ClientSettingsJson = source.Peer?.ClientSettingsJson ?? source.Link?.ClientSettingsJson,
+                Adopted = true,
                 LegacyMember = member,
                 BindingId = entry.Id,
                 Name = entry.Name,

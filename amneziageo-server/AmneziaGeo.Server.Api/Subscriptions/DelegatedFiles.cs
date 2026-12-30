@@ -64,7 +64,9 @@ internal sealed class DelegatedFiles
         }
 
         var local = await _servers.GetIdentityAsync(ct).ConfigureAwait(false);
-        var profiles = await eligible.Where(p => p.DeviceId == deviceId && p.ServerId != local)
+        var unconfirmed = _db.AwaitingInitialTrafficLimits();
+        var profiles = await eligible.Where(p => p.DeviceId == deviceId && p.ServerId != local
+                && !unconfirmed.Any(profileId => profileId == p.Id))
             .ToArrayAsync(ct).ConfigureAwait(false);
         var files = new ConcurrentDictionary<Guid, Receipt>();
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);

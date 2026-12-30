@@ -56,16 +56,25 @@ internal static class TrafficCoordinator
         }
 
         TrafficDistribution.Allocate(history, grants);
-        foreach (var target in active)
+        foreach (var target in history.Targets)
         {
-            var grant = grants[target.Account.Id];
-            if (target.Profile?.RemoteGrantId is not null || grant.Sequence == 0
-                || target.Account.Plan == grant.Command)
+            var account = target.Account;
+            if (target.Profile?.RemoteGrantId is not null || !grants.TryGetValue(account.Id, out var grant)
+                || grant.Sequence == 0 || account.Plan == grant.Command)
             {
                 continue;
             }
 
-            var account = target.Account;
+            if (!target.Current)
+            {
+                if (grant.Command.Length == 0 && account.Plan.Length > 0)
+                {
+                    db.Attach(account);
+                    TrafficCommand.Suspend(account);
+                }
+                continue;
+            }
+
             var found = await db.Set<ProfileTrafficEntity>().AnyAsync(a => a.Id == account.Id, ct).ConfigureAwait(false);
             if (found)
             {
@@ -87,6 +96,7 @@ internal static class TrafficCoordinator
         var requests = await (from g in db.Set<TrafficGrantEntity>().AsNoTracking()
                               join p in db.PersonalProfiles.AsNoTracking() on g.ProfileId equals p.Id
                               where p.RemoteGrantId != null && p.Allowed && p.Provisioned && !p.Retiring
+                                  && (g.Sequence == 0 || g.Command != "")
                               select new { Grant = g, Profile = p }).ToArrayAsync(ct).ConfigureAwait(false);
         return requests.Select(x =>
         {

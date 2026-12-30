@@ -37,6 +37,7 @@ internal static class PersonalBindings
 
     internal static IQueryable<Guid> Available(AppDbContext db, IProfileBinding profile)
     {
+        var pending = db.PendingTrafficLimits();
         if (profile is DelegatedProfileEntity delegated)
         {
             var assignments = db.Set<DelegatedProfileEntity>()
@@ -45,14 +46,16 @@ internal static class PersonalBindings
             return Current(assignments);
         }
 
-        return Current(db.PersonalProfiles);
+        var unconfirmed = db.AwaitingInitialTrafficLimits();
+        return Current(db.PersonalProfiles).Where(id => !unconfirmed.Any(profileId => profileId == id));
 
         IQueryable<Guid> Current<T>(IQueryable<T> profiles) where T : class, IProfileBinding =>
             profiles.Where(row => row.Id == profile.Id && row.Generation == profile.Generation
                 && row.ServerId == profile.ServerId && row.DeviceId == profile.DeviceId
                 && row.Protocol == profile.Protocol && row.InterfaceId == profile.InterfaceId
                 && row.BindingId == profile.BindingId && row.Allowed && row.Provisioned
-                && !row.Retiring && row.PendingAction == AssignmentAction.Keep)
+                && !row.Retiring && row.PendingAction == AssignmentAction.Keep
+                && !pending.Any(id => id == row.Id))
                 .Select(row => row.Id);
     }
 }

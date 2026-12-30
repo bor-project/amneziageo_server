@@ -42,7 +42,10 @@ internal sealed record TrafficLimitSnapshot(
                 {
                     throw new InvalidDataException("Invalid traffic plan");
                 }
-                selected.Add((binding, account, command));
+                if (!command.Suspended)
+                {
+                    selected.Add((binding, account, command));
+                }
                 if (command.Slices.Length == 0)
                 {
                     continue;

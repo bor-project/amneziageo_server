@@ -18,13 +18,26 @@ internal static class TrafficTransfer
 {
     private const int Page = 32;
 
+    internal static async Task SuspendAsync(
+        AppDbContext db,
+        Guid profileId,
+        CancellationToken ct)
+    {
+        var account = await db.Set<ProfileTrafficEntity>().SingleOrDefaultAsync(a => a.Id == profileId, ct)
+            .ConfigureAwait(false);
+        if (account is not null)
+        {
+            TrafficCommand.Suspend(account);
+        }
+    }
+
     internal static async Task<DelegationReply?> ProvideAsync(
         AppDbContext db,
         DelegatedProfileEntity binding,
         TrafficPull pull,
         CancellationToken ct)
     {
-        if (pull.From < 0 || pull.Command is null || !pull.Command.Valid())
+        if (pull.From < 0 || pull.Command is not { Suspended: false } || !pull.Command.Valid())
         {
             return null;
         }
@@ -51,13 +64,15 @@ internal static class TrafficTransfer
 
             var current = TrafficCommand.Read(account.Plan);
             var encoded = pull.Command.Encode();
-            if (pull.Command.Sequence > current.Sequence)
-            {
-                account.Plan = encoded;
-            }
-            else if (pull.Command.Sequence != current.Sequence || pull.Command.Sequence > 0 && encoded != account.Plan)
+            var original = current with { Suspended = false };
+            if (pull.Command.Sequence < current.Sequence
+                || pull.Command.Sequence == current.Sequence && encoded != original.Encode())
             {
                 return null;
+            }
+            if (pull.Command.Sequence > current.Sequence || current.Suspended)
+            {
+                account.Plan = encoded;
             }
 
             await db.SaveChangesAsync(ct).ConfigureAwait(false);

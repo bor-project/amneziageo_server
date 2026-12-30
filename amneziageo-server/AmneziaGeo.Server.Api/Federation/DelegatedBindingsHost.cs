@@ -1,5 +1,6 @@
 using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Api.Subscriptions;
+using AmneziaGeo.Server.Api.Traffic;
 using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Dal;
 using Microsoft.EntityFrameworkCore;
@@ -67,6 +68,7 @@ internal sealed class DelegatedBindingsHost
         if (profile.PendingAction == AssignmentAction.Revoke)
         {
             await strategy.RevokeAsync(grant, ct).ConfigureAwait(false);
+            await TrafficTransfer.SuspendAsync(_db, profile.Id, ct).ConfigureAwait(false);
             profile.BindingId = null;
             profile.Retiring = false;
             profile.Provisioned = false;

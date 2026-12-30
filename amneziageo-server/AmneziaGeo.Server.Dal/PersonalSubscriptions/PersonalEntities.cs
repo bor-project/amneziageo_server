@@ -72,6 +72,7 @@ public sealed class PersonalProfileEntity : IProfileBinding, IClientSettingsRow
     public required string InterfaceId { get; set; }
     public int? Priority { get; set; }
     public string? Name { get; set; }
+    public bool Adopted { get; set; }
     public string? LegacyMember { get; set; }
     public long Generation { get; set; }
     public AssignmentAction PendingAction { get; set; }
