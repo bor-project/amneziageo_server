@@ -156,7 +156,7 @@ public sealed class PersonalAssignmentStore
         var selection = targets.Select(Selection).ToArray();
         var snapshot = await ReadAsync(owners, selection, signals, true, ct, templateChanged, adoptedPriorities)
             .ConfigureAwait(false);
-        return await StoreAsync(snapshot, ct).ConfigureAwait(false);
+        return await StoreAsync(snapshot, ct, templateChanged).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -225,7 +225,10 @@ public sealed class PersonalAssignmentStore
         }
     }
 
-    private async Task<IReadOnlyList<PlannedProfile>> StoreAsync(Snapshot snapshot, CancellationToken ct)
+    private async Task<IReadOnlyList<PlannedProfile>> StoreAsync(
+        Snapshot snapshot,
+        CancellationToken ct,
+        bool templateChanged = false)
     {
         var result = new List<PlannedProfile>();
         foreach (var item in snapshot.Plans)
@@ -243,6 +246,10 @@ public sealed class PersonalAssignmentStore
             if (change.Action == AssignmentAction.Update && profile.Adopted)
             {
                 profile.Priority = change.Priority;
+                if (templateChanged && profile.Protocol == AccessProtocol.Awg)
+                {
+                    profile.PendingAction = AssignmentAction.Update;
+                }
                 result.Add(item);
                 continue;
             }

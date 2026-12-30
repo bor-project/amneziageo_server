@@ -39,10 +39,14 @@ public sealed class OutboundBoot : BackgroundService
         {
             using var scope = _scopes.CreateScope();
             var services = scope.ServiceProvider;
-            var outbounds = await services.GetRequiredService<OutboundStore>().ListAsync(stoppingToken)
-                .ConfigureAwait(false);
-            await LayAsync(outbounds, stoppingToken).ConfigureAwait(false);
-            await services.GetRequiredService<RouteApplier>().SettleAsync(stoppingToken).ConfigureAwait(false);
+            using (await _host.HoldAsync(stoppingToken).ConfigureAwait(false))
+            {
+                var store = services.GetRequiredService<OutboundStore>();
+                var outbounds = await store.ListAsync(stoppingToken).ConfigureAwait(false);
+                await LayAsync(outbounds, stoppingToken).ConfigureAwait(false);
+            }
+            var routes = services.GetRequiredService<RouteApplier>();
+            await routes.SettleAsync(stoppingToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is HostNetworkException or NetlinkException or InvalidOperationException or IOException)
         {

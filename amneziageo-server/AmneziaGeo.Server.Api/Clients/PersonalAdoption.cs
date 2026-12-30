@@ -270,6 +270,7 @@ internal sealed class PersonalAdoption
         {
             await AdoptionHistory.BindAccountAsync(_db, state, plan.Sources, receipt, ct).ConfigureAwait(false);
         }
+        var current = await _db.PersonalOwners.SingleAsync(row => row.Id == ownerId, ct).ConfigureAwait(false);
         var now = _clock.GetUtcNow();
         foreach (var source in plan.Sources)
         {
@@ -291,12 +292,14 @@ internal sealed class PersonalAdoption
                 Name = entry.Name,
                 Generation = 1,
                 Provisioned = true,
+                PendingAction = source.Peer is { } peer && peer.TemplateId != current.TemplateId
+                    ? AssignmentAction.Update
+                    : AssignmentAction.Keep,
                 Allowed = true,
             };
             _db.PersonalProfiles.Add(profile);
             await AdoptionHistory.ImportAsync(_db, device, profile, source, now, ct).ConfigureAwait(false);
         }
-        var current = await _db.PersonalOwners.SingleAsync(row => row.Id == ownerId, ct).ConfigureAwait(false);
         current.Revision = checked(current.Revision + 1);
         device.PublishedHash = null;
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);

@@ -82,7 +82,8 @@ public sealed class ProbeWatch : BackgroundService
             var changed = _changes.Take();
             await _endpoints.LookAsync(services, changed, ct).ConfigureAwait(false);
             var (outbounds, moved) = await KeepAsync(services, changed, ct).ConfigureAwait(false);
-            var due = outbounds.Where(_runner.IsDue).ToArray();
+            var due = outbounds.Where(one => _runner.IsDue(one)
+                && (one.Kind != OutboundKind.Xray || _host.State(one).HasLink)).ToArray();
             foreach (var outbound in due)
             {
                 moved |= await _runner.RunAsync(outbound, ct).ConfigureAwait(false);
@@ -227,6 +228,13 @@ public sealed class ProbeWatch : BackgroundService
             {
                 var gone = !_host.State(outbound).HasLink;
                 var laid = await _host.MendAsync(outbound, ct).ConfigureAwait(false);
+                if (gone && !laid && outbound is { Kind: OutboundKind.Xray, IsEnabled: true, XrayAllowed: true })
+                {
+                    var retry = _resting.ContainsKey(outbound.Name) ? ConfigWatch.Retry : ProbeDefaults.Tick;
+                    _resting[outbound.Name] = now + retry;
+                    continue;
+                }
+
                 _resting.Remove(outbound.Name);
                 if (!laid)
                 {

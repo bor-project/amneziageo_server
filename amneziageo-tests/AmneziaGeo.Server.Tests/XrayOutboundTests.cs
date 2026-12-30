@@ -1,14 +1,20 @@
 using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
+using AmneziaGeo.Server.Api.Configs;
+using AmneziaGeo.Server.Api.Dns;
 using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Api.Outbounds;
+using AmneziaGeo.Server.Api.Rules;
 using AmneziaGeo.Server.Api.Xray;
 using AmneziaGeo.Server.Dal;
+using AmneziaGeo.Server.Routing.Access;
+using AmneziaGeo.Server.Routing.Dns;
 using AmneziaGeo.Server.Routing.Host;
 using AmneziaGeo.Server.Routing.Outbound;
 using AmneziaGeo.Server.Routing.Probe;
 using AmneziaGeo.Server.Subscriptions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AmneziaGeo.Server.Tests;
@@ -335,6 +341,194 @@ public sealed class XrayOutboundTests
         return $"vless://{credential:D}@vpn.example.test:443?type=xhttp&security=reality&sni=front.example.test&pbk={password}&sid=01&path=%2Fedge";
     }
 
+    [Fact]
+    public async Task OutboundBootHoldsTheHostTurnWhileStartingXray()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench(configure: Register);
+        await AddAsync(bench, ct).ConfigureAwait(false);
+        var services = bench.Services;
+        var runtime = services.GetRequiredService<XrayProcess>();
+        var boot = services.GetRequiredService<OutboundBoot>();
+        var host = services.GetRequiredService<OutboundHost>();
+        var wait = TimeSpan.FromSeconds(15);
+        runtime.Pause = true;
+        await boot.StartAsync(ct).ConfigureAwait(false);
+        await runtime.Starting.Task.WaitAsync(wait, ct).ConfigureAwait(false);
+        var competing = host.HoldAsync(ct);
+        var overlapped = competing.IsCompleted;
+        runtime.Resume.SetResult();
+        using var turn = await competing.WaitAsync(wait, ct).ConfigureAwait(false);
+        await boot.ExecuteTask!.WaitAsync(wait, ct).ConfigureAwait(false);
+        Assert.False(overlapped);
+        Assert.Equal(1, runtime.Starts);
+    }
+
+    [Fact]
+    public async Task TheFirstMissRetriesSoonAndANewTunRequiresANewSuccess()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench(configure: Register);
+        var outbound = await AddAsync(bench, ct).ConfigureAwait(false);
+        var services = bench.Services;
+        var watch = services.GetRequiredService<ProbeWatch>();
+        var host = services.GetRequiredService<OutboundHost>();
+        var link = services.GetRequiredService<TestLink>();
+        var runtime = services.GetRequiredService<XrayProcess>();
+        var changes = services.GetRequiredService<HostChanges>();
+        changes.Listening();
+
+        await watch.LookAsync(ct).ConfigureAwait(false);
+        Assert.Equal(1, link.Calls);
+        var plans = services.GetRequiredService<RoutePlans>();
+        var initial = host.State(outbound);
+        Assert.DoesNotContain(outbound.Name, plans.Held!.Ways.Alive!);
+        Assert.True(initial.HasLink);
+        Assert.False(initial.Carries);
+        link.Outcome = ProbeOutcome.Reached;
+        await watch.LookAsync(ct).ConfigureAwait(false);
+        Assert.Equal(1, link.Calls);
+        bench.Clock.Pass(ProbeDefaults.Tick);
+        await watch.LookAsync(ct).ConfigureAwait(false);
+        Assert.Equal(2, link.Calls);
+        var online = host.State(outbound);
+        Assert.True(online.Carries);
+        Assert.Contains(outbound.Name, plans.Held!.Ways.Alive!);
+        bench.Clock.Pass(ProbeDefaults.Tick);
+        await watch.LookAsync(ct).ConfigureAwait(false);
+        Assert.Equal(2, link.Calls);
+
+        await runtime.StopAsync(outbound.Name, ct).ConfigureAwait(false);
+        changes.Heard();
+        link.Outcome = ProbeOutcome.Missed;
+        await watch.LookAsync(ct).ConfigureAwait(false);
+        Assert.Equal(3, link.Calls);
+        var restarted = host.State(outbound);
+        Assert.True(restarted.HasLink);
+        Assert.False(restarted.Carries);
+        Assert.Null(restarted.Probe?.LastSuccess);
+        Assert.DoesNotContain(outbound.Name, plans.Held!.Ways.Alive!);
+    }
+
+    [Fact]
+    public async Task AFailedTunStartRetriesWithoutWaitingForAnotherKernelEvent()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench(configure: Register);
+        var outbound = await AddAsync(bench, ct).ConfigureAwait(false);
+        var services = bench.Services;
+        var watch = services.GetRequiredService<ProbeWatch>();
+        var host = services.GetRequiredService<OutboundHost>();
+        var runtime = services.GetRequiredService<XrayProcess>();
+        var link = services.GetRequiredService<TestLink>();
+        var changes = services.GetRequiredService<HostChanges>();
+        changes.Listening();
+        link.Outcome = ProbeOutcome.Reached;
+        runtime.Refuse = true;
+        await watch.LookAsync(ct).ConfigureAwait(false);
+        Assert.Equal(0, link.Calls);
+        var failed = host.State(outbound);
+        Assert.False(failed.Carries);
+        Assert.False(failed.HasLink);
+
+        runtime.Refuse = false;
+        bench.Clock.Pass(ProbeDefaults.Tick);
+        await watch.LookAsync(ct).ConfigureAwait(false);
+        Assert.Equal(1, link.Calls);
+        var ready = host.State(outbound);
+        Assert.True(ready.Carries);
+    }
+
+    [Theory]
+    [InlineData(OutboundKind.Xray, 240, false, 5, 10, 20, 240)]
+    [InlineData(OutboundKind.Xray, 6, false, 5, 6, 6, 6)]
+    [InlineData(OutboundKind.Xray, 240, true, 240, 240, 240, 240)]
+    [InlineData(OutboundKind.Wg, 240, false, 240, 240, 240, 240)]
+    public async Task StartupProbeBackoffOnlyAppliesUntilTheFirstXrayAnswer(
+        string kind,
+        int period,
+        bool online,
+        params int[] intervals)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var now = DateTimeOffset.UtcNow;
+        var clock = new Clock(now);
+        var live = new ProbeLive();
+        var link = new TestLink();
+        var logger = NullLogger<ProbeRunner>.Instance;
+        var runner = new ProbeRunner(link, live, clock, logger);
+        var outbound = Connection() with { Kind = kind, ProbeEvery = period, Probe = "http://192.0.2.1/check" };
+        if (online)
+        {
+            link.Outcome = ProbeOutcome.Reached;
+            await runner.RunAsync(outbound, ct).ConfigureAwait(false);
+            link.Outcome = ProbeOutcome.Missed;
+            var interval = TimeSpan.FromSeconds(period);
+            clock.Pass(interval);
+        }
+
+        foreach (var seconds in intervals)
+        {
+            await runner.RunAsync(outbound, ct).ConfigureAwait(false);
+            var earlySeconds = seconds - 1;
+            var delay = TimeSpan.FromSeconds(earlySeconds);
+            clock.Pass(delay);
+            var early = runner.IsDue(outbound);
+            Assert.False(early);
+            var second = TimeSpan.FromSeconds(1);
+            clock.Pass(second);
+            var due = runner.IsDue(outbound);
+            Assert.True(due);
+        }
+    }
+
+    private static void Register(IServiceCollection services)
+    {
+        PersonalAwgProvisionerTests.AddHost(services);
+        services.AddSingleton<AccessNames>();
+        services.AddSingleton<DnsStandIns>();
+        services.AddSingleton<DnsHost>();
+        services.AddSingleton<ConfigWatch>();
+        services.AddSingleton<ProbeLive>();
+        services.AddSingleton<TestLink>();
+        services.AddSingleton<IProbeLink>(provider => provider.GetRequiredService<TestLink>());
+        services.AddSingleton<XrayProcess>();
+        services.AddSingleton<IXrayOutbound>(provider => provider.GetRequiredService<XrayProcess>());
+        services.AddSingleton<ProbeRunner>();
+        services.AddSingleton<HostChanges>();
+        services.AddSingleton<ProbeWatch>();
+        services.AddSingleton<OutboundBoot>();
+    }
+
+    private static async Task<OutboundConfig> AddAsync(Bench bench, CancellationToken ct)
+    {
+        var draft = Connection() with { Probe = "http://192.0.2.1/check", ProbeEvery = 240 };
+        var saved = await bench.Outbounds.AddAsync(draft, ct).ConfigureAwait(false);
+        Assert.True(saved.IsOk, saved.Message);
+        return saved.Record!;
+    }
+
+    private sealed class TestLink : IProbeLink
+    {
+        internal ProbeOutcome Outcome { get; set; } = ProbeOutcome.Missed;
+        internal int Calls { get; private set; }
+
+        public Task<ProbeOutcome> ReachAsync(
+            ProbeTarget target,
+            uint mark,
+            TimeSpan wait,
+            CancellationToken ct)
+        {
+            if (target.Method != ProbeMethod.Http)
+            {
+                return Task.FromResult(ProbeOutcome.Reached);
+            }
+
+            Calls++;
+            return Task.FromResult(Outcome);
+        }
+    }
+
     private sealed class XrayProcess : IXrayOutbound
     {
         private readonly Ledger _network;
@@ -347,10 +541,25 @@ public sealed class XrayOutboundTests
             _network = network;
         }
 
-        public Task StartAsync(OutboundConfig connection, CancellationToken ct)
+        internal bool Pause { get; set; }
+        internal bool Refuse { get; set; }
+        internal int Starts { get; private set; }
+        internal TaskCompletionSource Starting { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task StartAsync(OutboundConfig connection, CancellationToken ct)
         {
+            Starts++;
+            if (Pause)
+            {
+                Starting.TrySetResult();
+                await Resume.Task.WaitAsync(ct).ConfigureAwait(false);
+            }
+            if (Refuse)
+            {
+                throw new InvalidOperationException("xray-outbound-core");
+            }
             _network.Links.Add(connection.Name);
-            return Task.CompletedTask;
         }
 
         public Task StopAsync(string name, CancellationToken ct)

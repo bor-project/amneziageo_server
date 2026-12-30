@@ -121,7 +121,7 @@ public sealed class PersonalComposition : IPersonalComposition
         }
 
         return current.Priority != priority || current.PendingAction == AssignmentAction.Update
-            || templateChanged && !current.Adopted && current.Target.Protocol == AccessProtocol.Awg
+            || templateChanged && current.Target.Protocol == AccessProtocol.Awg
             ? AssignmentAction.Update
             : AssignmentAction.Keep;
     }

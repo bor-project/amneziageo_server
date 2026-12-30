@@ -14,6 +14,7 @@ internal sealed record XrayRouteQuestion(
     int SourcePort = 0)
 {
     internal string? Domain { get; init; }
+    internal bool OutboundOnly { get; init; }
 }
 internal sealed record XrayRouteResult(bool Matched, string Outbound, string[] Balancers)
 {

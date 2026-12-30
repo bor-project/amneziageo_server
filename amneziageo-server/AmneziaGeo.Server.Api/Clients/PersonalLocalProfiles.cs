@@ -101,8 +101,12 @@ internal sealed class PersonalLocalProfiles
             .ConfigureAwait(false);
         if (!release)
         {
+            var transferred = operation is { Protocol: AccessProtocol.Awg, Action: AssignmentAction.Update }
+                && profile is { Adopted: true, Provisioned: true, BindingId: not null, LegacyMember: not null }
+                && device.TokenHash is not null;
             if (!profile.Allowed || !owner.Enabled || !device.Allowed || device.Revoked
-                || device.InstallationHash is null || operation.Protocol == AccessProtocol.Awg && !_components.Roles.Amnezia)
+                || device.InstallationHash is null && !transferred
+                || operation.Protocol == AccessProtocol.Awg && !_components.Roles.Amnezia)
             {
                 throw new InvalidOperationException("The assignment is not available on this server.");
             }

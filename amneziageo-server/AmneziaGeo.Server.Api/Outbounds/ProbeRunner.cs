@@ -92,9 +92,15 @@ public sealed class ProbeRunner
             return false;
         }
 
-        var reading = _live.Find(outbound, _time.GetUtcNow());
+        var now = _time.GetUtcNow();
+        var reading = _live.Find(outbound, now);
         var every = outbound.ProbeEvery > 0 ? outbound.ProbeEvery : ProbeDefaults.Every;
+        if (outbound.Kind == OutboundKind.Xray && reading is { LastSuccess: null, Falls: > 0 and <= 3 })
+        {
+            var seconds = ProbeDefaults.MinEvery << (reading.Falls - 1);
+            every = Math.Min(every, seconds);
+        }
 
-        return reading is null || _time.GetUtcNow() - reading.At >= TimeSpan.FromSeconds(every);
+        return reading is null || now - reading.At >= TimeSpan.FromSeconds(every);
     }
 }
