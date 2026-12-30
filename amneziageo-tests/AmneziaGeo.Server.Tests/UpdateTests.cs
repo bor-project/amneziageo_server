@@ -1,6 +1,7 @@
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Net;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -17,6 +18,8 @@ public sealed class UpdateTests : IDisposable
     private const string Data = "/var/lib/amneziageo-server";
 
     private const string Socket = "/var/run/docker.sock";
+
+    private const string PublicManifest = "https://releases.test/1.0.1.0/update.json";
 
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("amneziageo-update-");
 
@@ -418,65 +421,123 @@ public sealed class UpdateTests : IDisposable
     {
         using var bench = new Bench();
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var data = Manifest("1.0.1.3", "beta");
-        using var files = new Files(Published(data, Sign(key, data)));
-        var pem = Path.Combine(_folder.FullName, "key.pem");
-        File.WriteAllText(pem, key.ExportSubjectPublicKeyInfoPem());
-        var options = new UpdateOptions
+        var metadata = typeof(UpdateCenter).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>();
+        var testBuild = metadata.Any(attribute => attribute.Key == "ReleaseChannel" && attribute.Value == UpdateOptions.Test);
+        var betaVersion = FutureVersion(1, UpdateOptions.Beta);
+        var files = new Dictionary<string, byte[]>();
+        if (testBuild)
         {
-            Manifest = "https://releases.test/1.0.1.0/update.json",
-            Key = pem,
-            Directory = Path.Combine(_folder.FullName, "update"),
-        };
-        var center = new UpdateCenter(options, new Clients(files), bench.Clock, NullLogger<UpdateCenter>.Instance, bench.Scopes);
+            files["https://updates.test/internal/server/index.json"] = "{\"releases\":[]}"u8.ToArray();
+        }
+        else
+        {
+            SetManifest(files, key, betaVersion, UpdateOptions.Beta);
+        }
 
-        var stable = await center.CheckAsync(CancellationToken.None);
-        await bench.Panel.SaveAsync(PanelDefaults.Settings with { Prereleases = true }, CancellationToken.None);
-        var test = await center.CheckAsync(CancellationToken.None);
-        await bench.Panel.SaveAsync(PanelDefaults.Settings, CancellationToken.None);
-        var back = await center.CheckAsync(CancellationToken.None);
+        using var handler = new Files(files);
+        var center = CreateCenter(bench, handler, key);
+        var defaults = PanelDefaults.Settings;
+        var prereleases = defaults with { Prereleases = true };
+        var initial = await center.CheckAsync(CancellationToken.None).ConfigureAwait(false);
+        await bench.Panel.SaveAsync(prereleases, CancellationToken.None).ConfigureAwait(false);
+        var enabled = await center.CheckAsync(CancellationToken.None).ConfigureAwait(false);
+        await bench.Panel.SaveAsync(defaults, CancellationToken.None).ConfigureAwait(false);
+        var back = await center.CheckAsync(CancellationToken.None).ConfigureAwait(false);
 
-        Assert.Equal(UpdateOptions.Stable, stable.Channel);
-        Assert.Null(stable.Latest);
-        Assert.Equal(UpdateOptions.Beta, test.Channel);
-        Assert.Equal("1.0.1.3", test.Latest?.Version);
-        Assert.Equal(UpdateOptions.Stable, back.Channel);
+        var defaultChannel = testBuild ? UpdateOptions.Test : UpdateOptions.Stable;
+        var enabledChannel = testBuild ? UpdateOptions.Test : UpdateOptions.Beta;
+        var expectedVersion = testBuild ? null : betaVersion;
+        Assert.Null(initial.Fault);
+        Assert.Equal(defaultChannel, initial.Channel);
+        Assert.Null(initial.Latest);
+        Assert.Null(enabled.Fault);
+        Assert.Equal(enabledChannel, enabled.Channel);
+        Assert.Equal(expectedVersion, enabled.Latest?.Version);
+        Assert.Null(back.Fault);
+        Assert.Equal(defaultChannel, back.Channel);
         Assert.Null(back.Latest);
     }
 
-    [Fact]
-    public async Task AStaleLookIsTakenAgainBeforeAnUpdateWhichMovesToTheNewestRelease()
+    [Theory]
+    [InlineData(UpdateOptions.Stable)]
+    [InlineData(UpdateOptions.Beta)]
+    public async Task AStaleLookIsTakenAgainBeforeAnUpdateWhichMovesToTheNewestRelease(string channel)
     {
         using var bench = new Bench();
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var older = Manifest("1.0.1.3");
-        var files = Published(older, Sign(key, older));
+        var older = FutureVersion(1, channel);
+        var newer = FutureVersion(2, channel);
+        var unknown = FutureVersion(3, channel);
+        var files = new Dictionary<string, byte[]>();
+        SetManifest(files, key, older, channel);
         using var handler = new Files(files);
+        var selection = new TestUpdateChannel(_folder.FullName);
+        selection.Select(channel);
+        var center = CreateCenter(bench, handler, key);
+        var initial = await center.CheckAsync(CancellationToken.None).ConfigureAwait(false);
+        Assert.Null(initial.Fault);
+        Assert.Equal(channel, initial.Channel);
+        Assert.Equal(older, initial.Latest?.Version);
+        SetManifest(files, key, newer, channel);
+
+        await center.RefreshAsync(CancellationToken.None).ConfigureAwait(false);
+        var kept = center.Status();
+        bench.Clock.Pass(UpdateCenter.Fresh);
+        await center.RefreshAsync(CancellationToken.None).ConfigureAwait(false);
+        var refreshed = center.Status();
+
+        Assert.Equal(older, kept.Latest?.Version);
+        Assert.Null(refreshed.Fault);
+        Assert.Equal(newer, refreshed.Latest?.Version);
+        Assert.Equal(UpdateModes.Manual, refreshed.Blocker);
+        var oldRequest = center.Apply(older);
+        var newRequest = center.Apply(newer);
+        var unknownRequest = center.Apply(unknown);
+        var invalidRequest = center.Apply("latest");
+        Assert.Equal("update-blocked", oldRequest?.Error);
+        Assert.Equal("update-blocked", newRequest?.Error);
+        Assert.Equal("update-unknown", unknownRequest?.Error);
+        Assert.Equal("update-unknown", invalidRequest?.Error);
+    }
+
+    private UpdateCenter CreateCenter(
+        Bench bench,
+        Files handler,
+        ECDsa key)
+    {
         var pem = Path.Combine(_folder.FullName, "key.pem");
-        File.WriteAllText(pem, key.ExportSubjectPublicKeyInfoPem());
+        var publicKey = key.ExportSubjectPublicKeyInfoPem();
+        File.WriteAllText(pem, publicKey);
         var options = new UpdateOptions
         {
-            Manifest = "https://releases.test/1.0.1.0/update.json",
+            Manifest = PublicManifest,
+            TestBaseUrl = "https://updates.test/internal",
             Key = pem,
-            Directory = Path.Combine(_folder.FullName, "update"),
+            Directory = _folder.FullName,
         };
-        var center = new UpdateCenter(options, new Clients(handler), bench.Clock, NullLogger<UpdateCenter>.Instance, bench.Scopes);
-        await center.CheckAsync(CancellationToken.None);
-        var newer = Manifest("1.0.1.5");
-        files["https://releases.test/1.0.1.0/update.json"] = newer;
-        files["https://releases.test/1.0.1.0/update.json.sig"] = Sign(key, newer);
+        var clients = new Clients(handler);
+        return new UpdateCenter(options, clients, bench.Clock, NullLogger<UpdateCenter>.Instance, bench.Scopes, _folder.FullName, UpdateModes.Manual);
+    }
 
-        await center.RefreshAsync(CancellationToken.None);
-        var kept = center.Status().Latest?.Version;
-        bench.Clock.Pass(UpdateCenter.Fresh);
-        await center.RefreshAsync(CancellationToken.None);
+    private static string FutureVersion(int offset, string channel)
+    {
+        var current = UpdateCenter.Current;
+        var build = current.Build + offset;
+        var revision = channel == UpdateOptions.Beta ? 1 : 0;
+        var version = new Version(current.Major, current.Minor, build, revision);
+        return version.ToString();
+    }
 
-        Assert.Equal("1.0.1.3", kept);
-        Assert.Equal("1.0.1.5", center.Status().Latest?.Version);
-        Assert.Equal("update-blocked", center.Apply("1.0.1.3")?.Error);
-        Assert.Equal("update-blocked", center.Apply("1.0.1.5")?.Error);
-        Assert.Equal("update-unknown", center.Apply("1.0.1.9")?.Error);
-        Assert.Equal("update-unknown", center.Apply("latest")?.Error);
+    private static void SetManifest(
+        Dictionary<string, byte[]> files,
+        ECDsa key,
+        string version,
+        string channel)
+    {
+        var manifest = Manifest(version, channel);
+        var signature = Sign(key, manifest);
+        files[PublicManifest] = manifest;
+        files[PublicManifest + ".sig"] = signature;
     }
 
     [Fact]
@@ -807,8 +868,8 @@ public sealed class UpdateTests : IDisposable
 
     private static Dictionary<string, byte[]> Published(byte[] manifest, byte[] signature) => new()
     {
-        ["https://releases.test/1.0.1.0/update.json"] = manifest,
-        ["https://releases.test/1.0.1.0/update.json.sig"] = signature,
+        [PublicManifest] = manifest,
+        [PublicManifest + ".sig"] = signature,
     };
 
     private static byte[] Releases() =>
