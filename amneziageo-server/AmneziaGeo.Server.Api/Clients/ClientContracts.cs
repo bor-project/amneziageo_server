@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Dal;
@@ -168,7 +169,13 @@ public sealed record ClientConfigResponse(
     string SubscriptionDetail = "",
     string PanelFault = "",
     string PanelDetail = "",
-    string Wireguard = "");
+    string Wireguard = "")
+{
+    /// <summary>
+    /// Lists the available subscription links.
+    /// </summary>
+    public SubscriptionViews SubscriptionViews { get; init; } = SubscriptionViews.Empty;
+}
 
 /// <summary>
 /// What putting the clients of one endpoint on the host produced.

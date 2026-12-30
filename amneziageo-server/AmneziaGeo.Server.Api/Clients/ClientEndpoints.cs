@@ -266,6 +266,7 @@ public static partial class ClientEndpoints
         PanelStore panels,
         WebOptions options,
         SubscriptionCertificates certificates,
+        SubscriptionViewReader views,
         CancellationToken ct)
     {
         var client = await store.FindIndependentAsync(id, ct).ConfigureAwait(false);
@@ -317,17 +318,20 @@ public static partial class ClientEndpoints
             context.RequestServices, endpoint, client, template, host, ct).ConfigureAwait(false);
         var updateSources = await AmneziaGeo.Server.Api.Services.UpdatesOffer.ConfigAsync(
             context.RequestServices, panel, host, [endpoint], client, ct).ConfigureAwait(false);
-        return Results.Ok(new ClientConfigResponse(
-            ClientText.FileName(endpoint, client, naming, host),
-            ClientText.Text(endpoint, client, template, names, picked, held.Files, servicesTls, proxyList, updateSources),
-            ClientLink.Link(endpoint, client, template, names, ClientText.Title(endpoint, client, naming, host), picked, held.Files, servicesTls, proxyList, updateSources),
-            address,
-            Miss(subscriptions.Current, client),
-            carried.Fault,
-            carried.Detail,
-            asked.Fault,
-            asked.Detail,
-            ClientWireLink.Link(endpoint, client, template, ClientText.Title(endpoint, client, naming, host))));
+        var fileName = ClientText.FileName(endpoint, client, naming, host);
+        var text = ClientText.Text(endpoint, client, template, names, picked, held.Files, servicesTls, proxyList, updateSources);
+        var title = ClientText.Title(endpoint, client, naming, host);
+        var link = ClientLink.Link(endpoint, client, template, names, title, picked, held.Files, servicesTls, proxyList, updateSources);
+        var miss = Miss(subscriptions.Current, client);
+        var wireguard = ClientWireLink.Link(endpoint, client, template, title);
+        var available = await views.ForAwgAsync(client.SubscriptionId, address, endpoint.IsEnabled, context.Request, ct)
+            .ConfigureAwait(false);
+        var response = new ClientConfigResponse(
+            fileName, text, link, address, miss, carried.Fault, carried.Detail, asked.Fault, asked.Detail, wireguard)
+        {
+            SubscriptionViews = available
+        };
+        return Results.Ok(response);
     }
 
     // What keeps the certificate of the panel from being taken at the host it was asked at; nothing over the loopback.

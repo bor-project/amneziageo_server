@@ -92,6 +92,24 @@ internal static class NativeXrayAccess
         return new XraySubscriptionAccess(true, hosts);
     }
 
+    internal static bool HasPublication(
+        NativeXrayState state,
+        NativeXrayClient client,
+        NativeXrayInbound inbound)
+    {
+        var allowed = AllowedHosts(state, client);
+        var fields = inbound.Fields;
+        var port = fields.PublishedPort ?? fields.Port;
+        if (allowed is null && XrayConfigLink.ValidPublication(fields.PublishedHost, port))
+        {
+            return true;
+        }
+
+        return fields.PublishedVariants?.Any(site => !site.Hidden && !site.Disabled
+            && site.InboundIds.Contains(inbound.Id) && site.Addresses.Length > 0
+            && (allowed is null || allowed.Contains(site.Id))) == true;
+    }
+
     private static HashSet<string>? AllowedHosts(NativeXrayState state, NativeXrayClient client)
     {
         if (client.Policy.HostIds is not { Length: > 0 } ids)

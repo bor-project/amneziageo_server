@@ -1,3 +1,4 @@
+import type { SubscriptionViews } from "./subscription"
 import { client } from "./client"
 import { readXrayJson, stringifyXrayJson } from "./xrayJson"
 
@@ -29,6 +30,7 @@ export interface XrayPolicy {
 
 export interface XrayAccountDetails extends XrayAccount {
   subscriptionId: string
+  subscriptionViews?: SubscriptionViews
   subscription: string
   mixedSubscription: string
   status: "active" | "disabled" | "expired" | "spent" | "ip-limited" | "detached" | "pending" | "missing" | "unavailable"
