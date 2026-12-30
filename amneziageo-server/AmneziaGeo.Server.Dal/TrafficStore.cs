@@ -9,6 +9,8 @@ namespace AmneziaGeo.Server.Dal;
 /// </summary>
 public sealed class TrafficStore
 {
+    private const long CounterBase = 1L << 32;
+
     private readonly AppDbContext _db;
 
     /// <summary>
@@ -21,10 +23,14 @@ public sealed class TrafficStore
     /// </summary>
     public async Task<IReadOnlyList<TrafficDay>> LatestAsync(CancellationToken ct)
     {
-        var found = await _db.Traffic.AsNoTracking()
-            .Where(row => !_db.Traffic.Any(other => other.ClientId == row.ClientId && other.Day > row.Day))
-            .ToListAsync(ct)
-            .ConfigureAwait(false);
+        var latest = from client in _db.Clients
+                     join day in _db.Traffic
+                         on _db.Traffic.Where(row => row.ClientId == client.Id)
+                             .OrderByDescending(row => row.Day)
+                             .Select(row => (long?)row.Id)
+                             .FirstOrDefault() equals day.Id
+                     select day;
+        var found = await latest.AsNoTracking().ToListAsync(ct).ConfigureAwait(false);
 
         return [.. found.Select(Read)];
     }
@@ -88,13 +94,32 @@ public sealed class TrafficStore
         var clients = await _db.Clients.AsNoTracking()
             .Select(one => new { one.Id, one.TrafficResetRx, one.TrafficResetTx, one.TrafficResetUtc })
             .ToListAsync(ct).ConfigureAwait(false);
-        var totals = clients.ToDictionary(one => one.Id, one => new TrafficHistory(one.Id, default, null,
-            new ClientUsage(one.TrafficResetRx, one.TrafficResetTx), one.TrafficResetUtc));
-        await foreach (var row in _db.Traffic.AsNoTracking().AsAsyncEnumerable().WithCancellation(ct).ConfigureAwait(false))
+        var totals = new Dictionary<long, TrafficHistory>(clients.Count);
+        foreach (var client in clients)
+        {
+            var reset = new ClientUsage(client.TrafficResetRx, client.TrafficResetTx);
+            totals[client.Id] = new TrafficHistory(client.Id, default, null, reset, client.TrafficResetUtc);
+        }
+
+        var history = _db.Traffic
+            .GroupBy(row => row.ClientId)
+            .Select(days => new
+            {
+                ClientId = days.Key,
+                First = days.Min(row => row.Day),
+                RxHigh = days.Sum(row => row.Rx > 0 ? row.Rx / CounterBase : 0L),
+                RxLow = days.Sum(row => row.Rx > 0 ? row.Rx % CounterBase : 0L),
+                TxHigh = days.Sum(row => row.Tx > 0 ? row.Tx / CounterBase : 0L),
+                TxLow = days.Sum(row => row.Tx > 0 ? row.Tx % CounterBase : 0L),
+            });
+        await foreach (var row in history.AsAsyncEnumerable().WithCancellation(ct).ConfigureAwait(false))
         {
             if (totals.TryGetValue(row.ClientId, out var held))
             {
-                totals[row.ClientId] = held.Add(new ClientUsage(Unsigned(row.Rx), Unsigned(row.Tx)), row.Day);
+                var rx = TotalBytes(row.RxHigh, row.RxLow);
+                var tx = TotalBytes(row.TxHigh, row.TxLow);
+                var used = new ClientUsage(rx, tx);
+                totals[row.ClientId] = held.Add(used, row.First);
             }
         }
 
@@ -114,6 +139,12 @@ public sealed class TrafficStore
         client.TrafficResetUtc = now;
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
         return true;
+    }
+
+    private static ulong TotalBytes(long high, long low)
+    {
+        var bytes = (UInt128)high * CounterBase + (ulong)low;
+        return ulong.CreateSaturating(bytes);
     }
 
     private static TrafficDay Read(TrafficEntity entity) => new(

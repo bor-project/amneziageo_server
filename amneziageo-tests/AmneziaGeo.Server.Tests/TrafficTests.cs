@@ -232,6 +232,95 @@ public class TrafficTests
     }
 
     [Fact]
+    public async Task LatestUsesEachClientsLastRecordedDateRegardlessOfInsertOrder()
+    {
+        using var bench = new Bench();
+        var ct = TestContext.Current.CancellationToken;
+        var first = await ClientAsync(bench).ConfigureAwait(false);
+        var secondConfig = ClientDefaults.Fresh(first.ConfigId, "second") with { Address = ["10.8.0.3/32"] };
+        var second = await bench.Clients.AddAsync(secondConfig, ct).ConfigureAwait(false);
+        var secondId = second.Record!.Id;
+        var idleConfig = ClientDefaults.Fresh(first.ConfigId, "idle") with { Address = ["10.8.0.4/32"] };
+        var idle = await bench.Clients.AddAsync(idleConfig, ct).ConfigureAwait(false);
+        Assert.NotNull(idle.Record);
+        var store = new TrafficStore(bench.Db);
+        var initial = await store.LatestAsync(ct).ConfigureAwait(false);
+        Assert.Empty(initial);
+
+        var earlier = Monday.AddDays(-7);
+        var oldest = Monday.AddDays(-90);
+        var firstUsed = new ClientUsage(13, 0);
+        var firstSeen = new ClientUsage(123, 32);
+        var lastFirst = new TrafficDay(first.Id, Monday, firstUsed, firstSeen);
+        var secondSeen = new ClientUsage(0, 17);
+        var lastSecond = new TrafficDay(secondId, earlier, default, secondSeen);
+        var latest = new[] { lastSecond, lastFirst };
+        await store.SaveAsync(latest, ct).ConfigureAwait(false);
+
+        var high = new ClientUsage(999, 3000);
+        var firstBackfill = new TrafficDay(first.Id, earlier, high, high);
+        var secondBackfill = new TrafficDay(secondId, oldest, high, high);
+        var backfill = new[] { firstBackfill, secondBackfill };
+        await store.SaveAsync(backfill, ct).ConfigureAwait(false);
+        bench.Db.ChangeTracker.Clear();
+
+        var rows = await store.LatestAsync(ct).ConfigureAwait(false);
+        var actual = rows.OrderBy(row => row.ClientId).ToArray();
+        var expected = new[] { lastFirst, lastSecond };
+        Assert.Equal(expected, actual);
+        var tracked = bench.Db.ChangeTracker.Entries();
+        Assert.Empty(tracked);
+    }
+
+    [Fact]
+    public async Task HistoryClampsNegativeDaysAndSaturatesEachDirectionIndependently()
+    {
+        using var bench = new Bench();
+        var ct = TestContext.Current.CancellationToken;
+        var client = await ClientAsync(bench).ConfigureAwait(false);
+        var store = new TrafficStore(bench.Db);
+        var oldest = Monday.AddDays(-70);
+        var invalid = new TrafficEntity { ClientId = client.Id, Day = oldest, Rx = -10, Tx = -20 };
+        bench.Db.Traffic.Add(invalid);
+        await bench.Db.SaveChangesAsync(ct).ConfigureAwait(false);
+
+        var firstDate = Monday.AddDays(-8);
+        var middleDate = Monday.AddDays(-1);
+        var large = new ClientUsage(long.MaxValue, long.MaxValue);
+        var first = new TrafficDay(client.Id, firstDate, large, default);
+        var middle = new TrafficDay(client.Id, middleDate, large, default);
+        var remainder = new ClientUsage(100, 0);
+        var last = new TrafficDay(client.Id, Monday, remainder, default);
+        var days = new[] { last, first, middle };
+        await store.SaveAsync(days, ct).ConfigureAwait(false);
+
+        var baseline = new ClientUsage(100, 42);
+        var reset = await store.ResetAsync(client.Id, baseline, Noon, ct).ConfigureAwait(false);
+        Assert.True(reset);
+        bench.Db.ChangeTracker.Clear();
+        var totals = await store.HistoryAsync(ct).ConfigureAwait(false);
+        var row = Assert.Single(totals);
+        var tx = ulong.MaxValue - 1;
+        var expected = new ClientUsage(ulong.MaxValue, tx);
+        Assert.Equal(expected, row.Used);
+        Assert.Equal(oldest, row.SinceDay);
+        Assert.Equal(baseline, row.Reset);
+        Assert.Equal(Noon, row.ResetUtc);
+    }
+
+    [Fact]
+    public async Task LatestHonorsCancellationAndAllowsTheNextRead()
+    {
+        using var bench = new Bench();
+        var store = new TrafficStore(bench.Db);
+        var cancelled = new CancellationToken(canceled: true);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.LatestAsync(cancelled)).ConfigureAwait(false);
+
+        var rows = await store.LatestAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+        Assert.Empty(rows);
+    }
+
+    [Fact]
     public async Task TheTrafficOfAClientThatIsGoneIsNotWrittenAndLeavesWithIt()
     {
         using var bench = new Bench();
