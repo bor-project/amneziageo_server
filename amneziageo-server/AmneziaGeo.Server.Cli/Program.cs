@@ -1,5 +1,6 @@
 using AmneziaGeo.Server.Cli;
 using AmneziaGeo.Server.Cli.Commands;
+using Microsoft.Data.Sqlite;
 
 var arguments = new Arguments(args);
 var ct = CancellationToken.None;
@@ -29,7 +30,12 @@ if (arguments.At(0) == "bootstrap")
     return await BootstrapCommand.RunAsync(arguments, ct).ConfigureAwait(false);
 }
 
-using var context = Context.Open(arguments.Value("db"));
+var path = arguments.Value("db");
+using var context = OpenContext(path);
+if (context is null)
+{
+    return 1;
+}
 
 return arguments.At(0) switch
 {
@@ -53,6 +59,27 @@ return arguments.At(0) switch
     "template" => await TemplateCommands.RunAsync(context, arguments, ct).ConfigureAwait(false),
     _ => Usage(),
 };
+
+static Context? OpenContext(string? path)
+{
+    try
+    {
+        return Context.Open(path);
+    }
+    catch (InvalidDataException ex)
+    {
+        System.Diagnostics.Trace.TraceError("{0}", ex);
+        Terminal.Fail("The command stopped because the server database is incompatible or incomplete. " +
+            "Keep the database and keys. Use a matching server release or restore a verified backup.");
+        return null;
+    }
+    catch (SqliteException ex)
+    {
+        System.Diagnostics.Trace.TraceError("{0}", ex);
+        Terminal.Fail("The command could not open the server database. Check the database file and access permissions.");
+        return null;
+    }
+}
 
 static int Usage()
 {

@@ -22,8 +22,8 @@ public sealed class PersonalComposition : IPersonalComposition
         var targets = Resolve(request.Template, request.Included, request.Excluded);
         var devices = IndexDevices(request.Devices);
         var remaining = IndexAssignments(request.Current);
-        var adopted = AdoptedPriorities(request, targets);
         var prepared = request.Devices.Where(d => d.Prepared).Select(d => d.DeviceId).ToHashSet();
+        var adopted = AdoptedPriorities(request, targets, CanRetain);
         var plans = new List<AssignmentPlan>();
         foreach (var (deviceId, allowed) in devices)
         {
@@ -44,8 +44,7 @@ public sealed class PersonalComposition : IPersonalComposition
 
         foreach (var current in remaining.Values)
         {
-            if (current.Adopted && request.Enabled && devices.GetValueOrDefault(current.DeviceId)
-                && (current.Allowed && current.Provisioned || !prepared.Contains(current.DeviceId)))
+            if (current.Adopted && CanRetain(current))
             {
                 var priority = adopted.GetValueOrDefault(current.Target);
                 var action = ActionFor(current, priority, request.TemplateChanged);
@@ -66,17 +65,19 @@ public sealed class PersonalComposition : IPersonalComposition
             .ThenBy(item => item.Target.Protocol)
             .ThenBy(item => item.Target.InterfaceId, StringComparer.Ordinal)
             .ToArray();
+
+        bool CanRetain(CurrentAssignment profile) =>
+            request.Enabled && devices.GetValueOrDefault(profile.DeviceId)
+            && (profile.Allowed && profile.Provisioned || !prepared.Contains(profile.DeviceId));
     }
 
     private static Dictionary<AccessInterface, int?> AdoptedPriorities(
         CompositionRequest request,
-        IReadOnlyList<InterfaceSelection> targets)
+        IReadOnlyList<InterfaceSelection> targets,
+        Func<CurrentAssignment, bool> canRetain)
     {
         var assigned = targets.ToDictionary(item => item.Target, item => item.Priority);
-        var pinned = request.Current.Where(item => item.Adopted && !assigned.ContainsKey(item.Target))
-            .OrderByDescending(item => item.Allowed && item.Provisioned)
-            .ThenBy(item => item.DeviceId)
-            .ToArray();
+        var pinned = request.Current.Where(item => item.Adopted && !assigned.ContainsKey(item.Target));
         if (request.AdoptedPriorities is { } entries)
         {
             var ranks = IndexSelections(entries);
@@ -96,7 +97,11 @@ public sealed class PersonalComposition : IPersonalComposition
         else
         {
             var occupied = assigned.Values.ToHashSet();
-            foreach (var profile in pinned)
+            var retained = pinned.Where(canRetain)
+                .OrderByDescending(item => item.Allowed && item.Provisioned)
+                .ThenByDescending(item => item.Allowed)
+                .ThenBy(item => item.DeviceId);
+            foreach (var profile in retained)
             {
                 if (assigned.ContainsKey(profile.Target))
                 {

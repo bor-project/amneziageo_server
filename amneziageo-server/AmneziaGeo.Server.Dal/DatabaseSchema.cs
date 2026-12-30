@@ -11,6 +11,7 @@ namespace AmneziaGeo.Server.Dal;
 /// </summary>
 public static class DatabaseSchema
 {
+    private const string DailyTraffic = "20260911161543_Traffic";
     private const string AutomaticIpv6 = "20261126083234_AutomaticInterfaceIpv6";
 
     private enum State
@@ -99,7 +100,6 @@ public static class DatabaseSchema
         }
 
         await ApplyAsync(db, connection, state, ct).ConfigureAwait(false);
-        ValidateStructure(connection);
         await db.AloneAsync(() => RuleSources.MoveAsync(db, ct), ct).ConfigureAwait(false);
     }
 
@@ -173,6 +173,11 @@ public static class DatabaseSchema
 
         if (development || applied.Count < history.Count)
         {
+            if (applied.Contains(DailyTraffic))
+            {
+                DatabaseStructure.Validate(connection, transaction, "Traffic");
+            }
+
             return State.Legacy;
         }
 
@@ -181,7 +186,13 @@ public static class DatabaseSchema
             throw new InvalidDataException("Incomplete server database.");
         }
 
-        return applied.Count == expected.Length ? State.Current : State.Pending;
+        if (applied.Count < expected.Length)
+        {
+            return State.Pending;
+        }
+
+        DatabaseStructure.Validate(connection, transaction);
+        return State.Current;
     }
 
     private static async Task ApplyAsync(
@@ -220,39 +231,5 @@ public static class DatabaseSchema
         {
             throw new InvalidDataException("Server migration did not complete.");
         }
-    }
-
-    private static void ValidateStructure(SqliteConnection connection)
-    {
-        using var reference = new SqliteConnection("Data Source=:memory:");
-        reference.Open();
-        using var create = reference.CreateCommand();
-        create.CommandText = Initial.Script;
-        create.ExecuteNonQuery();
-        var expected = Objects(reference);
-        var actual = Objects(connection);
-        if (!actual.IsSupersetOf(expected))
-        {
-            throw new InvalidDataException("The server backup is missing required schema objects.");
-        }
-    }
-
-    private static HashSet<string> Objects(SqliteConnection connection)
-    {
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT type || ':' || name FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*'
-            UNION ALL
-            SELECT 'column:' || s.name || '.' || c.name FROM sqlite_schema s JOIN pragma_table_xinfo(s.name) c
-                WHERE s.type = 'table' AND s.name NOT GLOB 'sqlite_*'
-            """;
-        using var reader = command.ExecuteReader();
-        var objects = new HashSet<string>(StringComparer.Ordinal);
-        while (reader.Read())
-        {
-            objects.Add(reader.GetString(0));
-        }
-
-        return objects;
     }
 }

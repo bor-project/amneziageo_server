@@ -157,14 +157,67 @@ public sealed class PersonalCompositionTests
         Assert.Equal(AssignmentAction.Create, plan.Action);
     }
 
-    [Fact]
-    public void ReapprovalPreservesTheCurrentPriorityWhenAnOldRankWasReused()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReapprovalIgnoresPastRanksOnRevokedDevices(bool historyFirst)
+    {
+        var retained = historyFirst ? Phone : Laptop;
+        var previous = historyFirst ? Laptop : Phone;
+        var revoked = previous with { Allowed = false };
+        var deleted = Proxy with { InterfaceId = "10101010-0000-0000-0000-00000000abce" };
+        var history = Withdrawn(revoked.DeviceId, deleted, 0);
+        var stale = Withdrawn(revoked.DeviceId, Office, 1);
+        var main = Withdrawn(retained.DeviceId, Proxy, 0);
+        var first = Withdrawn(retained.DeviceId, Home, 1);
+        var second = Withdrawn(retained.DeviceId, Office, 2);
+        var request = Sample() with
+        {
+            Template = [],
+            Devices = [revoked, retained],
+            Current = [history, stale, second, first, main],
+        };
+
+        var plans = Planner.Plan(request);
+        var expected = new[] { (Proxy, (int?)0), (Home, (int?)1), (Office, (int?)2) };
+        var actual = plans.Select(plan => (plan.Target, plan.Priority)).ToArray();
+        Assert.Equal(expected, actual);
+        Assert.All(plans, plan =>
+        {
+            Assert.Equal(retained.DeviceId, plan.DeviceId);
+            Assert.Equal(AssignmentAction.Create, plan.Action);
+        });
+
+        var pending = previous with { Prepared = true };
+        var waiting = request with { Devices = [pending, retained] };
+        var unchanged = Planner.Plan(waiting);
+        Assert.Equal<AssignmentPlan>(plans, unchanged);
+
+        var promoted = new InterfaceSelection(Office, 0);
+        var fallback = new InterfaceSelection(Proxy, 1);
+        var explicitOrder = request with { AdoptedPriorities = [promoted, fallback] };
+        var revised = Planner.Plan(explicitOrder);
+        var ordered = revised.Select(plan => (plan.Target, plan.Priority)).ToArray();
+        var reordered = new[] { (Office, (int?)0), (Proxy, (int?)1), (Home, (int?)null) };
+        Assert.Equal(reordered, ordered);
+
+        static CurrentAssignment Withdrawn(
+            Guid deviceId,
+            AccessInterface target,
+            int rank) =>
+            new(deviceId, target, rank, Provisioned: false, Allowed: false) { Adopted = true };
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReapprovalPreservesTheCurrentPriorityWhenAnOldRankWasReused(bool provisioned)
     {
         var previous = new CurrentAssignment(LaptopId, Office, 0, Provisioned: false, Allowed: false)
         {
             Adopted = true,
         };
-        var active = new CurrentAssignment(PhoneId, Proxy, 0) { Adopted = true };
+        var active = new CurrentAssignment(PhoneId, Proxy, 0, Provisioned: provisioned) { Adopted = true };
         var request = Sample() with
         {
             Template = [],
@@ -176,7 +229,8 @@ public sealed class PersonalCompositionTests
         Assert.Equal(AssignmentAction.Create, restored.Action);
         Assert.Null(restored.Priority);
         var unchanged = Assert.Single(plans, item => item.DeviceId == PhoneId);
-        Assert.Equal(AssignmentAction.Keep, unchanged.Action);
+        var expected = provisioned ? AssignmentAction.Keep : AssignmentAction.Create;
+        Assert.Equal(expected, unchanged.Action);
         Assert.Equal(0, unchanged.Priority);
     }
 

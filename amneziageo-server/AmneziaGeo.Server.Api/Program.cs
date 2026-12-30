@@ -80,9 +80,14 @@ builder.Services.AddApiDescription();
 
 var app = builder.Build();
 
+if (!app.TryMigrateDatabase())
+{
+    await app.DisposeAsync().ConfigureAwait(false);
+    return 1;
+}
+
 app.ReportListening();
 app.WriteHealth();
-app.MigrateDatabase();
 await app.Services.GetRequiredService<CertificateCatalogRefresh>().RefreshAsync(CancellationToken.None, settle: false).ConfigureAwait(false);
 await app.Services.GetRequiredService<ClientMeter>().InitializeAsync(CancellationToken.None).ConfigureAwait(false);
 app.SeedPanel();

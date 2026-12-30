@@ -29,6 +29,12 @@ A fresh database keeps the historical migration IDs as compatibility records. Th
 the last historical ID. Older tools can see which schema is present without replaying the old SQL.
 The previous version of the application may still require a matching older database.
 
+When startup rejects an incompatible database, the panel exits with status `1` before starting its
+services. CLI commands that open the live database, such as `amneziageo-server role list`, also exit
+with status `1` and explain the refusal on standard error. Keep the database and keys together.
+Check which release last used the file, then use a matching server release or restore a verified
+backup. Leave the migration history intact.
+
 ## Restoring a backup
 
 1. Preserve the input archive and the existing server data directory, including its keys. Use the
