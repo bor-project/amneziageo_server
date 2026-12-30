@@ -74,6 +74,72 @@ public sealed partial class PersonalAccessTests
     }
 
     [Fact]
+    public async Task PersonalUsageCountsOnlyNewBytesWhenSwitchingFromAwgToXrayAndBack()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench(configure: FeedServices);
+        var pair = await TrafficDevicesAsync(bench, ct).ConfigureAwait(false);
+        var tick = TimeSpan.FromSeconds(1);
+        await CheckAsync("awg", 75, 0).ConfigureAwait(false);
+        await SwapAsync().ConfigureAwait(false);
+        await CheckAsync("xray", 75, 104).ConfigureAwait(false);
+        await SwapAsync().ConfigureAwait(false);
+        await CheckAsync("awg", 137, 104).ConfigureAwait(false);
+        await CheckAsync("awg", 137, 104).ConfigureAwait(false);
+
+        async Task SwapAsync()
+        {
+            using var scope = bench.Scopes.CreateScope();
+            var reader = scope.ServiceProvider.GetRequiredService<PersonalPanelReader>();
+            var editor = scope.ServiceProvider.GetRequiredService<PersonalPanelEditor>();
+            var state = await reader.ListAsync(string.Empty, ct).ConfigureAwait(false);
+            var owner = Assert.Single(state.Owners);
+            var main = Assert.Single(owner.Effective, item => item.Priority == 0);
+            var reserve = Assert.Single(owner.Effective, item => item.Priority == 1);
+            var promoted = reserve with { Priority = 0 };
+            var demoted = main with { Priority = 1 };
+            var swap = OwnerEdit(owner) with { Included = [promoted, demoted] };
+            var review = await editor.PreviewAsync(swap, ct).ConfigureAwait(false);
+            var confirmed = swap with { Confirmation = review.Confirmation };
+            await editor.ApplyAsync(confirmed, ct).ConfigureAwait(false);
+        }
+
+        async Task CheckAsync(string primary, long awgDownload, long xrayUpload)
+        {
+            bench.Clock.Pass(tick);
+            var phoneIndex = await pair.Phone.Reader.IndexAsync(ct).ConfigureAwait(false);
+            var laptopIndex = await pair.Laptop.Reader.IndexAsync(ct).ConfigureAwait(false);
+            var phone = pair.Phone with { Index = phoneIndex };
+            var laptop = pair.Laptop with { Index = laptopIndex };
+            Assert.Equal(primary, phoneIndex.Manifest.Items[0].Protocol);
+            Assert.Equal(primary, laptopIndex.Manifest.Items[0].Protocol);
+            Assert.Equal(pair.Phone.Awg, phone.Awg);
+            Assert.Equal(pair.Phone.Xray, phone.Xray);
+            await RecordTrafficAsync(bench, pair, ct, xrayUpload, awgDownload).ConfigureAwait(false);
+            var mobile = await ReadUsageAsync(bench, phone, ct).ConfigureAwait(false);
+            var other = await ReadUsageAsync(bench, laptop, ct).ConfigureAwait(false);
+            Assert.True(mobile.Complete);
+            Assert.True(other.Complete);
+            var awg = Assert.Single(mobile.Profiles, item => item.Id == phone.Awg);
+            var xray = Assert.Single(mobile.Profiles, item => item.Id == phone.Xray);
+            Assert.Equal(awgDownload, awg.Download);
+            Assert.Equal(0, awg.Upload);
+            Assert.Equal(xrayUpload, xray.Upload);
+            Assert.Equal(GiB, xray.Download);
+            var download = GiB + awgDownload;
+            Assert.Equal(download, mobile.Current.Download);
+            Assert.Equal(xrayUpload, mobile.Current.Upload);
+            Assert.Equal(LaptopUpload, other.Current.Upload);
+            Assert.Equal(LaptopDownload, other.Current.Download);
+            var totalUp = LaptopUpload + xrayUpload;
+            var totalDown = LaptopDownload + download;
+            Assert.Equal(totalUp, mobile.Total.Upload);
+            Assert.Equal(totalDown, mobile.Total.Download);
+            Assert.Equal(mobile.Total, other.Total);
+        }
+    }
+
+    [Fact]
     public async Task PersonalUsageRejectsUnknownPendingMismatchedAndDisabledDevicesWithoutEnrolling()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -209,7 +275,8 @@ public sealed partial class PersonalAccessTests
         Bench bench,
         TrafficPair pair,
         CancellationToken ct,
-        long phoneUpload = 0)
+        long phoneUpload = 0,
+        long phoneAwgDownload = 0)
     {
         var db = bench.Db;
         var profiles = await db.PersonalProfiles.AsNoTracking().ToDictionaryAsync(p => p.Id, ct).ConfigureAwait(false);
@@ -220,7 +287,7 @@ public sealed partial class PersonalAccessTests
         Sample(pair.Laptop.Awg, GiB, LaptopAwgDownload, now);
         Sample(pair.Laptop.Xray, GiB, GiB, now);
         Sample(pair.Phone.Xray, phoneUpload, GiB, now);
-        Sample(pair.Phone.Awg, 0, 0, now);
+        Sample(pair.Phone.Awg, 0, phoneAwgDownload, now);
         await TrafficCollection.RecordAsync(db, readings, ct).ConfigureAwait(false);
         db.ChangeTracker.Clear();
 

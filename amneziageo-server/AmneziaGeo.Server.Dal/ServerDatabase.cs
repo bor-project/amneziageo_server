@@ -137,6 +137,7 @@ public static class ServerDatabase
                 await geo.SeedAsync(ct).ConfigureAwait(false);
                 await outbounds.SeedAsync(ct).ConfigureAwait(false);
                 await templates.SeedAsync(ct).ConfigureAwait(false);
+                await PersonalAwgBindings.QueueMismatchedTemplatesAsync(db, ct).ConfigureAwait(false);
                 var routes = new RouteStore(db);
                 if (!existed)
                 {

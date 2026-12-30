@@ -189,6 +189,7 @@ public sealed class OutboundHost : IDisposable
                 return false;
             }
 
+            _probes?.Forget(outbound.Name);
             var state = await ApplyAsync(outbound, ct).ConfigureAwait(false);
             return state.HasLink;
         }

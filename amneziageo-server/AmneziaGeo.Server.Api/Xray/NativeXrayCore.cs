@@ -262,6 +262,10 @@ internal sealed class NativeXrayCore : IXrayCoreProcess, IXrayRuleUpdater, IXray
             context.Domain = question.Host;
         }
         var request = new RouteQuery { Context = context };
+        if (question.OutboundOnly)
+        {
+            request.FieldSelectors.Add("outbound");
+        }
         try
         {
             var deadline = DateTime.UtcNow.AddSeconds(4);

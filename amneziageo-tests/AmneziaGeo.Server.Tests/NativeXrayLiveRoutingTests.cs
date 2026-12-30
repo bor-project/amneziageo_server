@@ -186,6 +186,85 @@ public sealed class NativeXrayLiveRoutingTests
         }
     }
 
+    [Fact]
+    public async Task ConfirmsAddressChangesWithoutResolvingTheRevisionDomain()
+    {
+        var binary = Environment.GetEnvironmentVariable("XRAY_TEST_EXECUTABLE");
+        var available = File.Exists(binary);
+        Skip.IfNot(available);
+        var stop = TestContext.Current.CancellationToken;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        var limit = TimeSpan.FromSeconds(30);
+        timeout.CancelAfter(limit);
+        var ct = timeout.Token;
+
+        using var resolver = Listen();
+        using var target = Listen();
+        using var managed = Listen();
+        using var adjacent = Listen();
+        var dns = resolver.LocalEndpoint.ToString()!;
+        var targetPort = PortOf(target);
+        var inboundPort = PortOf(managed);
+        var streamPort = PortOf(adjacent);
+        var options = new ConfigurationManager { ["Xray:Executable"] = binary };
+        var native = new NativeXrayCore(options, NullLogger<NativeXrayCore>.Instance);
+        var core = new LoopbackCore(native, streamPort, targetPort);
+        await using var disposal = core.ConfigureAwait(false);
+        using var bench = new Bench();
+        var protection = new EphemeralDataProtectionProvider();
+        var store = new NativeXrayStore(bench.Scopes, protection, NullLogger<NativeXrayStore>.Instance);
+        var state = Initial(inboundPort, targetPort);
+        state.Template["routing"]!["domainStrategy"] = "IPOnDemand";
+        await store.SaveAsync(state, ct).ConfigureAwait(false);
+        var health = new PanelHealth(string.Empty, bench.DatabasePath);
+        var updates = new ClientUpdateState();
+        var local = new LocalComponents(bench.Scopes, health, updates, NullLogger<LocalComponents>.Instance);
+        using var runtime = new NativeXrayRuntime(core, store, local, NullLogger<NativeXrayRuntime>.Instance);
+        var engine = new NativeXrayRouting(runtime);
+        var id = Guid.NewGuid();
+        var inbound = new XrayRouteInbound(id, Inbound, Inbound);
+        var selector = XrayRouteBuilder.Selector(id);
+        var files = new MemoryGeoFiles();
+        var index = GeoIndex.Load([], files);
+        var query = new XrayRouteQuestion(Inbound, "192.0.2.17", true, 443, "tcp", "");
+        managed.Stop();
+        adjacent.Stop();
+        var original = new[] { "192.0.2.14", "qa1176.test" };
+        await ApplyAsync(original).ConfigureAwait(false);
+        var before = await engine.TestAsync(state.PanelId, query, ct).ConfigureAwait(false);
+        Assert.Equal(XrayRouteBuilder.Direct, before.Outbound);
+        var expanded = new[] { "192.0.2.14", "qa1176.test", "192.0.2.17" };
+        await ApplyAsync(expanded).ConfigureAwait(false);
+        var after = await engine.TestAsync(state.PanelId, query, ct).ConfigureAwait(false);
+        Assert.Equal(XrayRouteBuilder.Block, after.Outbound);
+
+        const string reject = """
+            CREATE TRIGGER reject_route BEFORE UPDATE ON XrayCore
+            BEGIN SELECT RAISE(ABORT, 'reject route'); END;
+            """;
+        await bench.Db.Database.ExecuteSqlRawAsync(reject, ct).ConfigureAwait(false);
+        var error = await Assert.ThrowsAsync<XrayFailure>(() => ApplyAsync(original)).ConfigureAwait(false);
+        Assert.Equal("xray-settings", error.Code);
+        var restored = await engine.TestAsync(state.PanelId, query, ct).ConfigureAwait(false);
+        Assert.Equal(XrayRouteBuilder.Block, restored.Outbound);
+        Assert.Equal(1, core.Starts);
+        var queried = resolver.Pending();
+        Assert.False(queried);
+
+        async Task ApplyAsync(string[] addresses)
+        {
+            var current = await engine.ReadAsync(ct).ConfigureAwait(false);
+            var rule = new RouteRule { Id = 7, Name = "Address", Action = RouteAction.Block, Targets = addresses };
+            var direct = new RouteRule { Id = 8, Position = 1, Name = "Default", Action = RouteAction.Direct };
+            var rules = new[] { rule, direct };
+            var selectors = new[] { selector };
+            var plan = RoutePlan.Build(rules, [], index, selectors);
+            var inbounds = new[] { inbound };
+            var change = XrayRouteBuilder.Build(current.Document, plan, inbounds, [], true, dns, true);
+            await engine.ReplaceAsync(current, change, true, Inbound, ct).ConfigureAwait(false);
+        }
+    }
+
     private static HashSet<int> ProcessIds(string name)
     {
         var ids = new HashSet<int>();

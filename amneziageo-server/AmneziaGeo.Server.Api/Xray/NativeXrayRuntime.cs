@@ -444,7 +444,8 @@ internal sealed partial class NativeXrayRuntime : BackgroundService, IXrayActivi
 
     private async Task ConfirmAsync(XrayRouteQuestion probe, CancellationToken ct)
     {
-        var answer = await _core.TestAsync(probe, ct).ConfigureAwait(false);
+        var question = probe with { OutboundOnly = true };
+        var answer = await _core.TestAsync(question, ct).ConfigureAwait(false);
         if (!answer.Matched || answer.Outbound != XrayRouteBuilder.Probe)
         {
             throw new XrayFailure("xray-routing-unconfirmed");
