@@ -40,12 +40,17 @@ public static class TemplateEndpoints
         reading.MapGet("/{id:long}", FindAsync);
 
         var writing = routes.MapGroup(prefix).RequireScope(Scopes.ManageClients);
-        writing.MapPost("/", AddAsync).Recheck(ServiceChecks.Resolver).NotifyPeers("amnezia", "subscriptions");
+        writing.MapPost("/", AddAsync).AddEndpointFilter(ProfileAdmissionSync.RefreshAsync)
+            .Recheck(ServiceChecks.Resolver).NotifyPeers("amnezia", "subscriptions");
         writing.MapPost("/preview", PreviewAsync);
-        writing.MapPut("/{id:long}", ChangeAsync).Recheck(ServiceChecks.Resolver).NotifyPeers("amnezia", "subscriptions");
-        writing.MapPut("/default/clients", FreeAsync).Recheck(ServiceChecks.Resolver).NotifyPeers("amnezia", "subscriptions");
-        writing.MapPut("/default", ChangeDefaultAsync).Recheck(ServiceChecks.Resolver).NotifyPeers("amnezia", "subscriptions");
-        writing.MapPost("/default/reset", ResetDefaultAsync).Recheck(ServiceChecks.Resolver).NotifyPeers("amnezia", "subscriptions");
+        writing.MapPut("/{id:long}", ChangeAsync).AddEndpointFilter(ProfileAdmissionSync.RefreshAsync)
+            .Recheck(ServiceChecks.Resolver).NotifyPeers("amnezia", "subscriptions");
+        writing.MapPut("/default/clients", FreeAsync).AddEndpointFilter(ProfileAdmissionSync.RefreshAsync)
+            .Recheck(ServiceChecks.Resolver).NotifyPeers("amnezia", "subscriptions");
+        writing.MapPut("/default", ChangeDefaultAsync).AddEndpointFilter(ProfileAdmissionSync.RefreshAsync)
+            .Recheck(ServiceChecks.Resolver).NotifyPeers("amnezia", "subscriptions");
+        writing.MapPost("/default/reset", ResetDefaultAsync).AddEndpointFilter(ProfileAdmissionSync.RefreshAsync)
+            .Recheck(ServiceChecks.Resolver).NotifyPeers("amnezia", "subscriptions");
         writing.MapPost("/default/refresh", RefreshDefaultAsync).Recheck(ServiceChecks.Resolver).NotifyPeers("amnezia", "subscriptions");
         writing.MapPost("/{id:long}/refresh", RefreshAsync).Recheck(ServiceChecks.Resolver).NotifyPeers("amnezia", "subscriptions");
         writing.MapDelete("/{id:long}", RemoveAsync).Recheck(ServiceChecks.Resolver).NotifyPeers("amnezia", "subscriptions");

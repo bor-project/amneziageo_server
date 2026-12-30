@@ -10,6 +10,7 @@ namespace AmneziaGeo.Server.Api.Clients;
 internal sealed record AdoptionPlan(
     AdoptionReview Review,
     AdoptionSource[] Sources,
+    AdoptionAdmission Admission,
     IReadOnlyDictionary<AccessInterface, int?> Priorities,
     string Request);
 
@@ -205,7 +206,9 @@ internal sealed class PersonalAdoption
         var profiles = sources.Select(row => row.Candidate).ToArray();
         var identity = sources.Select(row => new { row.Stamp, row.Target }).ToArray();
         var restartXray = sources.Count(row => row.Link is not null) > 1;
-        var plan = new { hash, name, label, owner?.Stamp, device?.Bound, selection, identity, profiles, automatic, restartXray };
+        var admission = await AdoptionAdmission.ReadAsync(_db, sources, owner?.TemplateId, ct).ConfigureAwait(false);
+        var plan = new { hash, name, label, owner?.Stamp, device?.Bound, selection, identity, profiles, automatic, restartXray,
+            access = admission.Stamp };
         var confirmation = PanelRevision.Of(plan);
         var additions = automatic.ToArray();
         var review = new AdoptionReview(confirmation, name, label, profiles, additions, restartXray);
@@ -222,7 +225,7 @@ internal sealed class PersonalAdoption
             }
         }
 
-        return new AdoptionPlan(review, sources, priorities, hash);
+        return new AdoptionPlan(review, sources, admission, priorities, hash);
     }
 
     private async Task<AdoptionResult> SaveAsync(
@@ -298,6 +301,7 @@ internal sealed class PersonalAdoption
                 Allowed = true,
             };
             _db.PersonalProfiles.Add(profile);
+            plan.Admission.Transfer(_db, source, profile.Id);
             await AdoptionHistory.ImportAsync(_db, device, profile, source, now, ct).ConfigureAwait(false);
         }
         current.Revision = checked(current.Revision + 1);

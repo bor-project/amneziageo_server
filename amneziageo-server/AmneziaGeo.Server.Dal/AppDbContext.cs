@@ -109,6 +109,8 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
 
     public DbSet<PersonalProfileEntity> PersonalProfiles => Set<PersonalProfileEntity>();
 
+    public DbSet<ProfileAdmissionEntity> ProfileAdmissions => Set<ProfileAdmissionEntity>();
+
     public DbSet<ClientUpdateEntity> ClientUpdates => Set<ClientUpdateEntity>();
 
     public DbSet<SeedEntity> Seeds => Set<SeedEntity>();
@@ -124,6 +126,7 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
     {
         base.OnModelCreating(builder);
         PersonalModel.Configure(builder);
+        ProfileAdmissionEntity.Configure(builder);
         PersonalTrafficModel.Configure(builder);
         DelegationModel.Configure(builder);
 

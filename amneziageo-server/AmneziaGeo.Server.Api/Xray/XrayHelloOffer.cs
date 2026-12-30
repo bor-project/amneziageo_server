@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Subscriptions;
@@ -17,7 +18,7 @@ internal sealed record XrayHelloAnswer(
 internal sealed record XrayOfferedProfile(
     Guid Issuer, Guid Node, Guid Profile, string Subscription, string Member, string[] Variants);
 
-internal sealed class XrayHelloOffer
+internal sealed partial class XrayHelloOffer
 {
     private const string Purpose = "xray-hello-response-v1";
     private const int MaxReplyBytes = 8 * 1024 * 1024;
@@ -30,6 +31,7 @@ internal sealed class XrayHelloOffer
     private readonly PanelSettings _panel;
     private readonly CertificateSelection _certificates;
     private readonly TimeProvider _clock;
+    private readonly ProfileAdmission? _admission;
 
     /// <summary>
     /// ctor
@@ -43,7 +45,8 @@ internal sealed class XrayHelloOffer
         SubscriptionState subscriptions,
         PanelSettings panel,
         CertificateSelection certificates,
-        TimeProvider clock)
+        TimeProvider clock,
+        ProfileAdmission? admission = null)
     {
         _db = db;
         _store = store;
@@ -54,6 +57,7 @@ internal sealed class XrayHelloOffer
         _panel = panel;
         _certificates = certificates;
         _clock = clock;
+        _admission = admission;
     }
 
     internal async Task<IResult> OfferAsync(
@@ -87,6 +91,11 @@ internal sealed class XrayHelloOffer
         }
 
         var row = await BindingAsync(ticket.Profile, ct).ConfigureAwait(false);
+        if (row is null && _admission is not null)
+        {
+            var answer = await PersonalAsync(context, ticket, identity, ct).ConfigureAwait(false);
+            return answer is null ? Reply("revoked") : Reply("offered", answer);
+        }
         if (!Matches(row, ticket, identity.ServerId))
         {
             return Reply("revoked");
@@ -104,13 +113,34 @@ internal sealed class XrayHelloOffer
             && subscription.Scheme == Uri.UriSchemeHttps && settings.IsEnabled;
         var requested = ClientSettingsSnapshot.Requested(context);
         var profileId = ticket.Profile.ToString("D");
+        var permission = _admission is null ? AdmissionResult.Open
+            : await _admission.ReadAsync("xray", profileId, ct).ConfigureAwait(false);
         var policy = requested ? PublishedSettings.For(issuer, profileId, "xray", row.ClientSettingsJson) : null;
-        if (!published && !ProfileRoutes.Requested(context) && policy is null)
+        if (!published && !ProfileRoutes.Requested(context) && policy is null && !permission.Restricted)
         {
             return Reply("unpublished");
         }
 
-        var query = SubscriptionAnswer.XrayQuery(context.Request) with { RequiredProfile = row.Id };
+        var activating = permission.Restricted && Header(context.Request, "X-AmneziaGeo-Connect");
+        var refusal = default(string);
+        var query = SubscriptionAnswer.XrayQuery(context.Request) with
+        {
+            RequiredProfile = row.Id,
+            Connect = activating,
+            AmneziaGeo = permission.Restricted && published,
+            Host = published ? subscription!.Host : host,
+            Deny = reason => refusal = reason
+        };
+        if (activating)
+        {
+            var client = Header(context.Request, "X-AmneziaGeo-Client");
+            var checkedDevice = await _admission!.AdmitAsync("xray", profileId, query.Device, client, false, ct)
+                .ConfigureAwait(false);
+            if (checkedDevice.Error is { } reason && reason != "access-unavailable")
+            {
+                return Denied(reason);
+            }
+        }
         var feed = await _source.ReadXrayAsync(row.Client.SubscriptionId, query, ct).ConfigureAwait(false);
         if (feed is null || !feed.Available)
         {
@@ -120,12 +150,22 @@ internal sealed class XrayHelloOffer
         var member = feed.Members.SingleOrDefault(item => item.Id == row.Id);
         if (member is null)
         {
+            if (activating && refusal is not null)
+            {
+                return Denied(refusal);
+            }
             return Reply("unpublished");
         }
 
-        var variants = member.Links.Select(XrayHelloLinks.Fingerprint).Distinct(StringComparer.Ordinal).ToArray();
+        var variants = member.Links.Select(XrayHelloLinks.Split).Select(item => item.Link)
+            .Select(XrayHelloLinks.Fingerprint).Distinct(StringComparer.Ordinal).ToArray();
         var memberId = "xray-" + row.Id.ToString("D");
         var profile = new XrayOfferedProfile(issuer, row.InterfaceId, row.Id, ticket.Subscription, memberId, variants);
+        if (permission.Restricted && (member.ExpiresAt is { } ends && ends <= _clock.GetUtcNow()
+            || !variants.Contains(ticket.Fingerprint, StringComparer.Ordinal)))
+        {
+            return Reply("unpublished");
+        }
         if (!published)
         {
             if (member.ExpiresAt is { } expiry && expiry <= _clock.GetUtcNow()
@@ -137,7 +177,7 @@ internal sealed class XrayHelloOffer
             var routes = ProfileRoutes.Requested(context)
                 ? await _features.RoutesAsync(context, row.Id, ct).ConfigureAwait(false)
                 : null;
-            if (routes is null && policy is null)
+            if (routes is null && policy is null && !permission.Restricted)
             {
                 return Reply("unpublished");
             }
@@ -155,6 +195,11 @@ internal sealed class XrayHelloOffer
 
             var standalone = new HelloOfferBuilder();
             standalone.Add("xrayProfile", profile);
+            if (permission.Restricted)
+            {
+                var admission = await ConfirmAsync(context, "xray", profileId, ct).ConfigureAwait(false);
+                standalone.Add("admission", admission);
+            }
             standalone.Add(ProfileRoutes.Feature, routes);
             standalone.Add(ClientSettingsSnapshot.Feature, policy);
             var result = standalone.Build(row.Client.Name);
@@ -194,8 +239,25 @@ internal sealed class XrayHelloOffer
             return Reply("unpublished");
         }
 
+        if (permission.Restricted)
+        {
+            var admission = await ConfirmAsync(context, "xray", profileId, ct).ConfigureAwait(false);
+            features.Add("admission", admission);
+        }
         var offer = features.Build(row.Client.Name);
         return Reply("offered", offer);
+
+        IResult Denied(string error)
+        {
+            var member = "xray-" + profileId;
+            var denied = new XrayOfferedProfile(issuer, ticket.Node, ticket.Profile, ticket.Subscription, member, [ticket.Fingerprint]);
+            var status = new Permission(permission.BindDevice, permission.AmneziaGeoOnly, error, null);
+            var rejected = new HelloOfferBuilder();
+            rejected.Add("xrayProfile", denied);
+            rejected.Add("admission", status);
+            var response = rejected.Build(row.Client.Name);
+            return Reply("offered", response);
+        }
 
         IResult Reply(string status, FeatureResponse? offer = null)
         {

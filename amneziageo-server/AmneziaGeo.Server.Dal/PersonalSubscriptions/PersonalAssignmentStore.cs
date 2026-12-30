@@ -231,6 +231,7 @@ public sealed class PersonalAssignmentStore
         bool templateChanged = false)
     {
         var result = new List<PlannedProfile>();
+        var revoked = new List<Guid>();
         foreach (var item in snapshot.Plans)
         {
             var change = item.Plan;
@@ -264,6 +265,7 @@ public sealed class PersonalAssignmentStore
                 else if (!change.Allowed && profile.BindingId is not null)
                 {
                     profile.Retiring = true;
+                    revoked.Add(profile.Id);
                 }
 
                 profile.Generation = checked(profile.Generation + 1);
@@ -279,6 +281,17 @@ public sealed class PersonalAssignmentStore
 
             var staged = new PlannedProfile(change, profile.Id, profile.Generation);
             result.Add(staged);
+        }
+
+        if (revoked.Count != 0)
+        {
+            var revision = Guid.NewGuid();
+            await _db.ProfileAdmissions.Where(row => row.PersonalId != null && revoked.Contains(row.PersonalId.Value))
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(row => row.ProtectedSecret, (string?)null)
+                    .SetProperty(row => row.ActiveFlags, 0)
+                    .SetProperty(row => row.Pending, false)
+                    .SetProperty(row => row.Revision, revision), ct).ConfigureAwait(false);
         }
 
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);

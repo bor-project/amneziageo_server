@@ -21,6 +21,7 @@ import { DnsOutcome, DnsPick, DnsServers } from "@/components/DnsField"
 import { choiceKey, lacksServers } from "@/components/dnsWords"
 import { EntryList, isNamedEntry } from "@/components/EntryList"
 import { TemplateDnsField } from "@/components/TemplateDnsField"
+import { ProfileAccessButton } from "@/components/ProfileAccessButton"
 import { Help, Hinted, Line, Links, Part, Shown, Switch } from "@/components/fields"
 import { HeadActions } from "@/components/Section"
 import { clientItems, presetItems, proxyItems } from "@/components/members"
@@ -169,6 +170,9 @@ export function TemplateForm({
         </Link>
       )}
       <fieldset disabled={readOnly || pending} className="contents">
+      {held && !readOnly && <div>
+        <ProfileAccessButton kind="template" id={String(held.id || "default")} name={fixedName ? t("clients.noTemplate") : held.name} />
+      </div>}
       <Part title={t("templates.partMain")}>
         {fixedName ? (
           <Shown id="template-name" caption={t("templates.name")} value={t("clients.noTemplate")} wide />

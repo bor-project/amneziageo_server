@@ -183,7 +183,7 @@ export function ClientForm({
     <div className="mt-4 flex flex-col gap-4">
       <EditorClose onClose={onClose} pending={pending} />
       {prompt}
-      {self !== undefined && <div>
+      {self !== undefined && <div className="flex flex-wrap gap-2">
         <ProfileSettingsButton key={self} id={String(self)} protocol="awg" name={start.name} />
       </div>}
       <Part title={t("clients.partMain")}>

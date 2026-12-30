@@ -4,6 +4,9 @@ The server keeps one personal subscription per owner. The services below handle 
 and local membership. The [personal feed](personal-subscriptions.md) publishes a signed version
 for each device. Use the [personal client panel](personal-panel.md) for templates and device decisions.
 Upgrading the database preserves existing [subscription URLs](subscriptions.md).
+
+[Connection access](connection-access.md) can also restrict an individual tunnel. Unbinding
+that tunnel leaves device approval for the personal subscription unchanged.
 An administrator can explicitly [assign independent profiles](personal-panel.md#assign-existing-profiles)
 to a device. Check the effect on each previous URL in the review.
 

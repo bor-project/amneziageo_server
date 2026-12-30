@@ -4,6 +4,7 @@ import { client } from "@/api/client"
 import { Dialog } from "@/components/Dialog"
 import { FieldError } from "@/components/FormValidation"
 import { RequestProblem } from "@/components/RequestProblem"
+import { ProfileAccessButton } from "@/components/ProfileAccessButton"
 import { changed, optionsFor, sectionIds, setMode, validMtu } from "@/components/profileSettings"
 import type { ProfileSettings, Protocol, Section, SectionId } from "@/components/profileSettings"
 import { field, primary, secondary, tool } from "@/components/styles"
@@ -27,6 +28,7 @@ export function ProfileSettingsButton(props: Target) {
     <button type="button" className={tool} aria-label={title + " · " + props.name} onClick={() => setOpen(true)}>
       {title}
     </button>
+    <ProfileAccessButton kind={kind} id={props.id} name={props.name} />
     {open && <SettingsDialog key={path} {...props} path={path} close={() => setOpen(false)} />}
   </>
 }

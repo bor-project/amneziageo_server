@@ -9,8 +9,9 @@ A standard link without a ticket provides a standalone profile. A separately ent
 URL remains the user's selected source. The [subscription formats](subscriptions.md#subscription-formats)
 carry the connection profiles. Obtain a signed individual link from the issuer's HTTPS panel.
 
-[Personal mixed v2](personal-subscriptions.md) delivers Xray profiles without a legacy ticket.
-Importing one of these links alone grants no subscription or mirror access.
+[Personal mixed v2](personal-subscriptions.md) normally delivers Xray profiles without a ticket.
+Profiles with [connection access](connection-access.md) enabled can include a signed ticket
+for that profile. Importing it alone grants no subscription or mirror access.
 
 ## Shared endpoint and installation identity
 

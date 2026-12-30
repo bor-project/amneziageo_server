@@ -88,6 +88,9 @@ public sealed partial class TemplateStore
     /// </summary>
     public Task ResetDefaultAsync(CancellationToken ct) => _db.AloneAsync(async () =>
     {
+        await ProfileAdmissionRules.RefreshTemplateAsync(_db, null, false, false, ct).ConfigureAwait(false);
+        await _db.ProfileAdmissions.Where(row => row.DefaultSlot == 1)
+            .ExecuteDeleteAsync(ct).ConfigureAwait(false);
         var entity = await _db.DefaultTemplates.SingleOrDefaultAsync(one => one.Id == 1, ct).ConfigureAwait(false);
         if (entity is not null)
         {

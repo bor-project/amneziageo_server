@@ -3,6 +3,7 @@ using AmneziaGeo.Server.Awg.Device;
 using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Routing.Host;
 using AmneziaGeo.Server.Routing.Traffic;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace AmneziaGeo.Server.Api.Clients;
 
@@ -32,6 +33,9 @@ public static class ClientServices
         services.AddSingleton(guard);
         services.AddSingleton<InterfaceFile>();
         services.AddSingleton<TrafficLedger>();
+        services.TryAddScoped<ProfileAdmission>();
+        services.AddSingleton<IAwgAdmission, AwgAdmission>();
+        services.AddScoped<ProfileAdmissionSync>();
         services.AddSingleton<ClientHost>();
         services.AddSingleton<ClientBandwidthHost>();
         services.AddSingleton<ClientMeter>();

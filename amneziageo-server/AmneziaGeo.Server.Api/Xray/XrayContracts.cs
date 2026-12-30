@@ -30,7 +30,8 @@ internal interface IXraySubscriptionPolicy
     Task<XraySubscriptionAccess> ReadAccessAsync(
         XrayClientIdentity identity,
         string? device,
-        CancellationToken ct);
+        CancellationToken ct,
+        bool preview = false);
 }
 
 internal sealed record XraySubscriptionAccess(bool Allowed, IReadOnlySet<string>? HostIds);

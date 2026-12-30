@@ -4,6 +4,7 @@ using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Dal;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace AmneziaGeo.Server.Api.Clients;
 
@@ -32,6 +33,12 @@ internal sealed class PanelFault : Exception
         new("personal-missing", "Client or device not found.", StatusCodes.Status404NotFound);
 
     internal static PanelFault Changed() => new("personal-changed", "Settings changed. Reload the page.");
+    internal static PanelFault RemoteAdmission() =>
+        new("profile-access-remote", "A linked server does not support connection checks.");
+    internal static PanelFault RemoteRelease() =>
+        new("profile-access-release", "Access on a linked server has not been revoked yet.");
+    internal static PanelFault ApplyFailed() =>
+        new("profile-access-pending", "Connection settings could not be applied.", StatusCodes.Status503ServiceUnavailable);
     internal static PanelFault Duplicate() => new("personal-duplicate", "Choose a different name.");
     internal static PanelFault Stale() => new("personal-stale", "Review the updated assignments.");
     internal static PanelFault Blocked() => new("personal-blocked", "Device admission is blocked.");
@@ -60,6 +67,8 @@ internal static class PersonalPanelEndpoints
     internal static void AddPersonalPanel(this IServiceCollection services)
     {
         services.AddScoped<PersonalPanelCatalog>();
+        services.TryAddSingleton<ProfileAccessChanges>();
+        services.TryAddScoped<ProfileAdmission>();
         services.AddScoped<PersonalPanelReader>();
         services.AddScoped<PersonalPanelPlanner>();
         services.AddScoped<PersonalPanelEditor>();
@@ -78,9 +87,11 @@ internal static class PersonalPanelEndpoints
         writing.MapPut("/{ownerId:guid}/traffic", TrafficPanel.SaveAsync).NotifyPeers("amnezia");
         writing.MapPost("/{ownerId:guid}/traffic/reset", TrafficPanel.ResetAsync).NotifyPeers("amnezia");
         writing.MapPost("/preview", PreviewAsync);
-        writing.MapPost("/apply", ApplyAsync).NotifyPeers("amnezia", "subscriptions");
+        writing.MapPost("/apply", ApplyAsync).AddEndpointFilter(ProfileAdmissionSync.RefreshAsync)
+            .NotifyPeers("amnezia", "subscriptions");
         writing.MapAdoption();
         writing.MapProfileSettings();
+        writing.MapProfileAccess();
         var devices = writing.MapGroup("/{ownerId:guid}/devices");
         devices.MapPost("/", PrepareAsync).NotifyPeers("amnezia", "subscriptions");
         devices.MapPut("/{deviceId:guid}", RenameDeviceAsync).NotifyPeers("amnezia", "subscriptions");

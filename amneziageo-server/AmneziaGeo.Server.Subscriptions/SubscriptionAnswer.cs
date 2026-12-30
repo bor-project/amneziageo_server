@@ -59,7 +59,7 @@ public static partial class SubscriptionAnswer
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     private const int MaxDevice = 128;
-    private const string DeviceVary = "Accept, " + DeviceHeader;
+    private const string DeviceVary = "Accept, " + DeviceHeader + ", X-AmneziaGeo-Client";
 
     private const int PlainPort = 80;
 
@@ -262,7 +262,7 @@ public static partial class SubscriptionAnswer
         var format = request.Query["format"].ToString();
         var host = request.Host.Host;
         var path = request.PathBase.Add(request.Path).ToUriComponent();
-        var query = XrayQuery(request);
+        var query = DownloadQuery(context, null);
         if (format == MixedFormat)
         {
             context.Response.Headers.Vary = DeviceVary + ", " + ClientSettingsSnapshot.Header;
@@ -528,7 +528,7 @@ public static partial class SubscriptionAnswer
 
         using var scope = scopes.CreateScope();
         var source = scope.ServiceProvider.GetService<IXraySubscriptionSource>();
-        var query = XrayQuery(request, config);
+        var query = DownloadQuery(context, config);
         var feed = source is null ? null : await source.ReadXrayAsync(id, query, context.RequestAborted).ConfigureAwait(false);
         var member = feed?.Members.FirstOrDefault(one => one.MemberId == config);
         if (feed?.Available != true || member is null)
@@ -538,6 +538,37 @@ public static partial class SubscriptionAnswer
         }
 
         await WriteXrayMemberAsync(context, member.Links).ConfigureAwait(false);
+    }
+
+    private static XraySubscriptionQuery DownloadQuery(HttpContext context, string? config)
+    {
+        var request = context.Request;
+        var query = XrayQuery(request, config);
+        var metadata = request.Headers["X-AmneziaGeo-Client"];
+        var amnezia = metadata.Count == 1 && metadata[0] == "1";
+        var format = request.Query["format"].ToString();
+        var allowDevice = !amnezia && format != MixedFormat && request.IsHttps
+            && (IsSetFormat(format) || config is not null && format.Length == 0);
+        return query with
+        {
+            AmneziaGeo = amnezia && request.IsHttps,
+            DeviceDownload = allowDevice && HttpMethods.IsGet(request.Method),
+            DevicePreview = allowDevice && HttpMethods.IsHead(request.Method),
+            Host = request.Host.Host,
+            Deny = Notify
+        };
+
+        void Notify(string error)
+        {
+            if (error == "device-id-required")
+            {
+                context.Response.Headers["x-hwid-not-supported"] = "true";
+            }
+            if (error == "device-mismatch")
+            {
+                context.Response.Headers["x-hwid-limit-reached"] = "true";
+            }
+        }
     }
 
     public static Task WriteXrayMemberAsync(HttpContext context, IReadOnlyList<string> links)

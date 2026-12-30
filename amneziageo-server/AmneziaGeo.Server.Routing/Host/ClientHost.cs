@@ -38,6 +38,7 @@ public sealed class ClientHost
     private readonly UdpPorts? _udp;
 
     private readonly EndpointRuntime? _runtime;
+    private readonly IAwgAdmission? _admission;
 
     private readonly Lock _counterSync = new();
 
@@ -51,7 +52,10 @@ public sealed class ClientHost
         IAwgDevices devices,
         InterfaceFile file,
         TimeProvider? time = null,
-        TrafficLedger? ledger = null, UdpPorts? udp = null, EndpointRuntime? runtime = null)
+        TrafficLedger? ledger = null,
+        UdpPorts? udp = null,
+        EndpointRuntime? runtime = null,
+        IAwgAdmission? admission = null)
     {
         _network = network;
         _devices = devices;
@@ -60,6 +64,7 @@ public sealed class ClientHost
         _ledger = ledger;
         _udp = udp;
         _runtime = runtime;
+        _admission = admission;
     }
 
     public Func<ServerConfig, IReadOnlyList<TunnelClient>, CancellationToken, Task<BandwidthSync>>? PrepareLimits { get; set; }
@@ -99,19 +104,24 @@ public sealed class ClientHost
 
         try
         {
+            var restricted = _admission is null || clients.Count == 0
+                ? null
+                : await _admission.ReadAsync(ct).ConfigureAwait(false);
+            var boot = ForStartup(clients, restricted);
             if (_runtime?.Running == false)
             {
-                await _file.WriteAsync(config, Laid(clients), ct).ConfigureAwait(false);
+                var saved = Laid(boot);
+                await _file.WriteAsync(config, saved, ct).ConfigureAwait(false);
 
                 return ClientSync.Done;
             }
 
             var shaping = PrepareLimits is null ? new BandwidthSync(true, string.Empty)
                 : await PrepareLimits(config, clients, ct).ConfigureAwait(false);
-            var laid = Laid(clients);
             if (!_network.HasLink(config.Name))
             {
-                await _file.WriteAsync(config, laid, ct).ConfigureAwait(false);
+                var saved = Laid(boot);
+                await _file.WriteAsync(config, saved, ct).ConfigureAwait(false);
                 return allowDisabled && !config.IsEnabled
                     ? ClientSync.Done : new ClientSync(false, $"the host carries no interface called '{config.Name}'");
             }
@@ -119,17 +129,22 @@ public sealed class ClientHost
             var counterGate = _ledger?.CounterGate ?? _counterSync;
             lock (counterGate)
             {
-                laid = Laid(clients);
-                var away = laid.Where(client => !client.IsEnabled).Select(client => client.PublicKey).Concat(gone);
-                _devices.Apply(ClientDevice.Away(config, away));
-                foreach (var client in laid.Where(client => !client.IsEnabled))
+                var laid = Laid(clients);
+                var reset = EnforceAdmission(config, laid, restricted);
+                var away = laid.Where(client => !client.IsEnabled || reset.Contains(client.Id))
+                    .Select(client => client.PublicKey).Concat(gone);
+                var removal = ClientDevice.Away(config, away);
+                _devices.Apply(removal);
+                foreach (var client in laid.Where(client => !client.IsEnabled || reset.Contains(client.Id)))
                 {
                     _ledger?.ForgetCounters(client.Id);
                 }
-                _devices.Apply(ClientDevice.Update(config, laid));
+                var update = ClientDevice.Update(config, laid);
+                _devices.Apply(update);
             }
 
-            await _file.WriteAsync(config, Laid(clients), ct).ConfigureAwait(false);
+            var startup = Laid(boot);
+            await _file.WriteAsync(config, startup, ct).ConfigureAwait(false);
             return shaping.IsDone ? ClientSync.Done : new ClientSync(false, shaping.Message);
         }
         catch (Exception ex)
@@ -169,6 +184,56 @@ public sealed class ClientHost
         var peers = Peers(config);
 
         return peers is null ? [] : ClientDevice.Stale(peers.Keys, clients);
+    }
+
+    private static IReadOnlyList<TunnelClient> ForStartup(
+        IReadOnlyList<TunnelClient> clients,
+        IReadOnlyDictionary<long, string?>? restricted)
+    {
+        if (restricted is not { Count: > 0 })
+        {
+            return clients;
+        }
+
+        return clients.Where(client => !restricted.ContainsKey(client.Id)).ToArray();
+    }
+
+    private HashSet<long> EnforceAdmission(
+        ServerConfig config,
+        TunnelClient[] clients,
+        IReadOnlyDictionary<long, string?>? restricted)
+    {
+        var reset = new HashSet<long>();
+        if (restricted is not { Count: > 0 })
+        {
+            return reset;
+        }
+
+        var previous = default(Dictionary<string, AwgPeer>);
+        for (var index = 0; index < clients.Length; index++)
+        {
+            var client = clients[index];
+            if (!client.IsEnabled || !restricted.TryGetValue(client.Id, out var key))
+            {
+                continue;
+            }
+
+            if (string.IsNullOrEmpty(key))
+            {
+                clients[index] = client with { IsEnabled = false };
+                continue;
+            }
+
+            previous ??= Peers(config) ?? [];
+            if (previous.TryGetValue(client.PublicKey, out var peer) && peer.PresharedKey != key)
+            {
+                reset.Add(client.Id);
+            }
+
+            clients[index] = client with { PresharedKey = key };
+        }
+
+        return reset;
     }
 
     private TunnelClient[] Laid(IReadOnlyList<TunnelClient> clients) =>

@@ -45,7 +45,8 @@ internal static class PersonalAdoptionEndpoints
         var group = writing.MapGroup("/adoption");
         group.MapGet("", ListAsync);
         group.MapPost("/preview", PreviewAsync);
-        group.MapPost("/apply", ApplyAsync).NotifyPeers("amnezia", "subscriptions");
+        group.MapPost("/apply", ApplyAsync).AddEndpointFilter(ProfileAdmissionSync.RefreshAsync)
+            .NotifyPeers("amnezia", "subscriptions");
     }
 
     private static async Task<IResult> ListAsync(

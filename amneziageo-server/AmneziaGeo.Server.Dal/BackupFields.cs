@@ -30,6 +30,7 @@ internal static class BackupFields
         new("XrayConfigurations", "Credential", "AmneziaGeo.Xray.ClientCredential.v1", row => [GuidText(row, "Id")], Required: true),
         new("XrayClients", "Credential", "AmneziaGeo.Xray.ClientCredential.v1", row => [GuidText(row, "Id")], Required: true),
         new("Outbounds", "XrayCredential", "AmneziaGeo.Xray.OutboundCredential.v1"),
+        new("ProfileAdmissions", "ProtectedSecret", ProfileAdmissionEntity.Purpose, row => [GuidText(row, "Id")]),
         new("PersonalSubscriptions", "ProtectedToken", "AmneziaGeo.PersonalSubscription.v1", row => [GuidText(row, "Id", "D")], Required: true),
         new("FederationReplicas", "Body", Replica, ReplicaScope, Required: true),
         new("FederationPublicReplicas", "Body", Replica, ReplicaScope, Required: true),

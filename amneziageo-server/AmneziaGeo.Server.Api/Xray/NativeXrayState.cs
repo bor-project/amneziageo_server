@@ -41,7 +41,11 @@ internal sealed class NativeXrayState
         return JsonSerializer.Deserialize<NativeXrayState>(data)!;
     }
 
-    internal string? Build(int apiPort, long now, bool includeDisabled = false)
+    internal string? Build(
+        int apiPort,
+        long now,
+        bool includeDisabled = false,
+        XrayAdmissionMap? admissions = null)
     {
         var inbounds = new JsonArray();
         foreach (var inbound in Inbounds)
@@ -53,7 +57,17 @@ internal sealed class NativeXrayState
 
             var fields = inbound.Fields;
             var active = Clients.Where(client => client.InboundIds.Contains(inbound.Id) && NativeXrayClients.IsActive(client, now));
-            var users = active.Select(client => (client.Credential, client.RuntimeEmail(inbound.Id)));
+            var users = new List<(Guid Credential, string Email)>();
+            foreach (var client in active)
+            {
+                var credential = admissions is null ? client.Credential : admissions.Resolve(client, inbound.Id);
+                if (credential.HasValue)
+                {
+                    var email = client.RuntimeEmail(inbound.Id);
+                    var user = (credential.Value, email);
+                    users.Add(user);
+                }
+            }
             var config = XrayInterfaceBuilder.Create(Guid.Empty, fields, users);
             var stream = JsonSerializer.SerializeToNode(config.StreamSettings)!;
             var reality = stream["realitySettings"]!.AsObject();

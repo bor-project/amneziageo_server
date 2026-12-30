@@ -170,7 +170,7 @@ internal sealed partial class XraySettingsRecords
         }
     }
 
-    private Guid Credential(XrayClientEntity account)
+    internal Guid Credential(XrayClientEntity account)
     {
         var scope = account.Id.ToString("N");
         var protection = _clients.CreateProtector(scope);

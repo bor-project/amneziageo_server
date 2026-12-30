@@ -40,6 +40,13 @@ public sealed class InterfaceReads : IAwgDevices
     /// </summary>
     public IReadOnlyList<string> Names() => _devices.Names();
 
+    internal bool IsCurrent(string name, AwgPeer peer)
+    {
+        var current = _devices.Find(name);
+        return current is not null && current.Peers.Any(item =>
+            item.PublicKey == peer.PublicKey && item.PresharedKey == peer.PresharedKey);
+    }
+
     /// <summary>
     /// Reads one interface, taking what was read of it within the round as it is.
     /// </summary>

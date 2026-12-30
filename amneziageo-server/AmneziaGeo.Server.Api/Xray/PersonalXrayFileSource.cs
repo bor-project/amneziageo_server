@@ -20,6 +20,8 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
     private readonly XraySettingsRecords _records;
     private readonly TimeProvider _clock;
     private readonly ILogger<PersonalXrayFileSource> _logger;
+    private readonly ProfileAdmission? _admission;
+    private readonly XrayAdmissionTickets? _tickets;
 
     /// <summary>
     /// ctor
@@ -32,7 +34,9 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
         XrayRouteSignal routes,
         IDataProtectionProvider protection,
         TimeProvider clock,
-        ILogger<PersonalXrayFileSource> logger)
+        ILogger<PersonalXrayFileSource> logger,
+        ProfileAdmission? admission = null,
+        XrayAdmissionTickets? tickets = null)
     {
         _db = db;
         _servers = servers;
@@ -42,6 +46,8 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
         _records = new XraySettingsRecords(protection);
         _clock = clock;
         _logger = logger;
+        _admission = admission;
+        _tickets = tickets;
     }
 
     /// <summary>
@@ -52,7 +58,7 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
         string host,
         CancellationToken ct) => _routes.Pending(profile.Id)
             ? Task.FromResult<PersonalFile?>(null)
-            : PublishAsync(profile, ct);
+            : PublishAsync(profile, host, ct);
 
     public async Task<PersonalFile?> ReadDelegatedAsync(
         DelegatedProfileEntity profile,
@@ -60,11 +66,12 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
         CancellationToken ct)
     {
         var granted = await DelegatedBindings.IsGrantedAsync(_db, profile, ct).ConfigureAwait(false);
-        return granted ? await PublishAsync(profile, ct).ConfigureAwait(false) : null;
+        return granted ? await PublishAsync(profile, host, ct).ConfigureAwait(false) : null;
     }
 
     private async Task<PersonalFile?> PublishAsync(
         IProfileBinding profile,
+        string host,
         CancellationToken ct)
     {
         if (!_components.Roles.Amnezia || !_core.Running || profile.Protocol != AccessProtocol.Xray || profile.DeviceId == Guid.Empty
@@ -82,7 +89,7 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
 
         try
         {
-            return await _db.AloneAsync(() => ReadBindingAsync(profile, interfaceId, bindingId, ct), ct)
+            return await _db.AloneAsync(() => ReadBindingAsync(profile, interfaceId, bindingId, host, ct), ct)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is XrayFailure or CryptographicException or JsonException or FormatException)
@@ -96,6 +103,7 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
         IProfileBinding profile,
         Guid interfaceId,
         Guid bindingId,
+        string host,
         CancellationToken ct)
     {
         var current = PersonalBindings.Available(_db, profile);
@@ -164,6 +172,22 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
         if (links.Length == 0 || !_core.Running)
         {
             return null;
+        }
+
+        if (_admission is not null)
+        {
+            var id = bindingId.ToString("D");
+            var permission = await _admission.ReadAsync("xray", id, ct).ConfigureAwait(false);
+            if (permission.Restricted)
+            {
+                if (_tickets is null || profile is not PersonalProfileEntity personal || string.IsNullOrEmpty(host))
+                {
+                    return null;
+                }
+                var identity = await _servers.GetSigningIdentityAsync(ct).ConfigureAwait(false);
+                var subscription = XrayAdmissionTickets.PersonalScope(personal);
+                links = _tickets.Add(links, identity, host, interfaceId, personal.Id, subscription, row.Client.Credential);
+            }
         }
 
         var title = $"{row.Client.Name} · {row.Binding.Name}";

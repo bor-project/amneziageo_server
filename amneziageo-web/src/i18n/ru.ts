@@ -2,6 +2,16 @@ import type { Dictionary } from "./en"
 
 export const ru: Dictionary = {
   "profileSettings.title": "Настройки профиля",
+  "profileAccess.title": "Доступ к подключению",
+  "profileAccess.bindDevice": "Привязать к устройству",
+  "profileAccess.amneziaGeoOnly": "Только AmneziaGeo",
+  "profileAccess.inherit": "По шаблону",
+  "profileAccess.bound": "Устройство привязано",
+  "profileAccess.unbind": "Отвязать",
+  "profileAccess.confirm": "Отвязать устройство?",
+  "profileAccess.remote": "Связанный сервер не поддерживает проверку подключений. Выберите локальный интерфейс.",
+  "profileAccess.release": "Связанный сервер ещё разрешает доступ. Уберите его интерфейс из назначения, дождитесь отзыва и повторите попытку.",
+  "profileAccess.pending": "Настройки сохранены, но сервер не смог их применить. Повторите операцию или обратитесь к администратору.",
   "profileSettings.server": "Конфигурация сервера",
   "profileSettings.client": "Настройки клиента",
   "profileSettings.mtu": "MTU",

@@ -136,7 +136,8 @@ The JSON below illustrates the decoded payload. Placeholders stand for UUIDs, di
   Their files use the same publisher paths and device checks. An unavailable provider leaves
   only its affected items pending.
 - Personal AWG hello returns profile-specific settings with no group link or replica grants.
-  Personal Xray links contain no legacy hello ticket. Standalone profiles and previously issued
+  Personal Xray links with [connection access](connection-access.md) enabled carry a ticket
+  limited to that profile. Other personal Xray links omit it. Standalone profiles and previously issued
   independent subscriptions retain their existing hello behavior until an explicit assignment.
 
 ## Retries and confirmations

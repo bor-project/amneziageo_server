@@ -43,6 +43,7 @@ internal static partial class XrayEndpoints
         builder.Services.AddScoped<XrayConfigurationService>();
         builder.Services.AddScoped<IXraySubscriptionCatalog, NativeXraySubscriptionCatalog>();
         builder.Services.AddScoped<XrayHelloOffer>();
+        builder.Services.AddSingleton<XrayAdmissionTickets>();
         builder.Services.AddSingleton<IXrayOutbound, XrayOutboundRuntime>();
         builder.Services.AddScoped<XrayHelloFeatures>();
         builder.Services.AddScoped<FederationXrayHelloSources>();

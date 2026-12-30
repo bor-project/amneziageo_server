@@ -1,9 +1,18 @@
+using System.Buffers.Text;
+using System.Text.Json;
 using AmneziaGeo.Server.Api.Clients;
+using AmneziaGeo.Server.Api.Federation;
+using AmneziaGeo.Server.Api.Services;
+using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Api.Xray;
+using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Core.PersonalSubscriptions;
+using AmneziaGeo.Server.Core.Tls;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Subscriptions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace AmneziaGeo.Server.Tests;
@@ -11,6 +20,94 @@ namespace AmneziaGeo.Server.Tests;
 [Collection("Xray personal devices")]
 public sealed class PersonalXrayFeedTests
 {
+    [Fact]
+    public async Task RestrictedPersonalTicketUsesTheProfileIdAndNeverGrantsSubscriptionAccess()
+    {
+        const string host = "subscription.example.org";
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench(configure: Register);
+        var inbound = await PersonalXrayFixture.AddInboundAsync(bench, 9443, ct).ConfigureAwait(false);
+        var profile = await GrantAsync(bench, inbound, ct).ConfigureAwait(false);
+        var services = bench.Services;
+        var admission = services.GetRequiredService<ProfileAdmission>();
+        var id = profile.Id.ToString("D");
+        var previous = await admission.SettingsAsync("personal", id, ct).ConfigureAwait(false);
+        var draft = new ProfileAccessDraft(previous.Stamp, true, true);
+        await admission.SaveAsync("personal", id, draft, false, ct).ConfigureAwait(false);
+        var source = services.GetRequiredKeyedService<IPersonalFileSource>(AccessProtocol.Xray);
+        var first = await source.ReadAsync(profile, host, ct).ConfigureAwait(false);
+        var again = await source.ReadAsync(profile, host, ct).ConfigureAwait(false);
+        Assert.NotNull(first);
+        Assert.Equal(first.Body, again?.Body);
+        var (raw, encoded) = XrayHelloLinks.Split(first.Body);
+        Assert.NotNull(encoded);
+        var bytes = Base64Url.DecodeFromChars(encoded);
+        var ticket = JsonSerializer.Deserialize<FederationSignedMessage>(bytes, FederationProtocol.Json)!;
+        var panel = services.GetRequiredService<PanelSettings>();
+        var hello = services.GetRequiredService<XrayHelloOffer>();
+        var signer = services.GetRequiredService<FederationSignatures>();
+        var servers = services.GetRequiredService<FederationStore>();
+        var identity = await servers.GetSigningIdentityAsync(ct).ConfigureAwait(false);
+        var key = FederationSignatures.PublicKey(identity);
+        var publicKey = signer.ReadPublicKey(key)!;
+        var allowed = await ConnectAsync("phone").ConfigureAwait(false);
+        Assert.NotNull(allowed.Offer);
+        Assert.Equal(profile.Id, allowed.Profile);
+        Assert.DoesNotContain(FeatureNames.Subscription, allowed.Offer.Features.Keys);
+        var decision = Assert.IsType<JsonElement>(allowed.Offer.Features["admission"]);
+        var token = decision.GetProperty("credential").GetString();
+        Assert.NotNull(token);
+        Assert.DoesNotContain(token, raw);
+        var rejected = await ConnectAsync("tablet").ConfigureAwait(false);
+        var denial = Assert.IsType<JsonElement>(rejected.Offer!.Features["admission"]);
+        var reason = denial.GetProperty("error").GetString();
+        Assert.Equal("device-mismatch", reason);
+        await bench.Db.PersonalProfiles.ExecuteUpdateAsync(
+            update => update.SetProperty(row => row.Retiring, true), ct).ConfigureAwait(false);
+        var retired = await ConnectAsync("phone").ConfigureAwait(false);
+        Assert.Equal("revoked", retired.Status);
+        Assert.Null(retired.Offer);
+
+        async Task<XrayHelloAnswer> ConnectAsync(string hwid)
+        {
+            var context = new DefaultHttpContext { RequestServices = services, RequestAborted = ct };
+            context.Request.Host = new HostString(host, panel.Port);
+            context.Request.Scheme = "https";
+            context.Request.Method = "POST";
+            context.Request.Path = ServiceDesk.HelloPath;
+            context.Request.Headers["X-AmneziaGeo-Client"] = "1";
+            context.Request.Headers["X-AmneziaGeo-Connect"] = "1";
+            context.Request.Headers["X-Hwid"] = hwid;
+            var nonce = FederationSignatures.NewNonce();
+            var body = new XrayHelloRequest(ticket, nonce);
+            var result = await hello.OfferAsync(context, body, ct).ConfigureAwait(false);
+            var response = Assert.IsAssignableFrom<IValueHttpResult>(result);
+            var signed = Assert.IsType<FederationSignedMessage>(response.Value);
+            var verified = signer.VerifyDocument<XrayHelloAnswer>(signed, publicKey, 524288);
+            Assert.NotNull(verified);
+            Assert.Equal(nonce, verified.Nonce);
+            return verified;
+        }
+
+        static void Register(IServiceCollection services)
+        {
+            PersonalXrayFixture.AddServices(services);
+            var configuration = new ConfigurationManager();
+            services.AddSingleton<IConfiguration>(configuration);
+            services.AddScoped<ProfileAdmission>();
+            services.AddScoped<ProfileAdmissionSync>();
+            services.AddSingleton<XrayAdmissionTickets>();
+            services.AddSingleton<PanelSettings>();
+            services.AddSingleton<SubscriptionState>();
+            services.AddSingleton<CertificateSelection>();
+            services.AddSingleton<FederationSignatures>();
+            services.AddScoped<XrayHelloOffer>();
+            services.AddScoped<XrayHelloFeatures>();
+            services.AddScoped<IXraySubscriptionSource>(scope => scope.GetRequiredService<XrayConfigurationService>());
+            services.AddKeyedScoped<IPersonalFileSource, PersonalXrayFileSource>(AccessProtocol.Xray);
+        }
+    }
+
     [Fact]
     public async Task PublishesOnlyVisibleVariantsInAStableOrderAndHonorsHostGrants()
     {

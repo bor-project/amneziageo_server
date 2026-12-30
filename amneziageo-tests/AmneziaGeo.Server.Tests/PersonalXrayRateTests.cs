@@ -228,6 +228,7 @@ public sealed class PersonalXrayRateTests
         }
 
         internal int Starts { get; private set; }
+        internal Guid? CallerCredential { get; set; }
         internal bool HasRelay { get; private set; }
         public string State => _core.State;
         public bool Running => _core.Running;
@@ -264,7 +265,8 @@ public sealed class PersonalXrayRateTests
             for (var index = 0; index < sources.Length; index++)
             {
                 var source = sources[index];
-                if (source["settings"]?["clients"] is not JsonArray { Count: > 0 } clients)
+                if (source["settings"]?["clients"] is not JsonArray clients ||
+                    clients.Count == 0 && CallerCredential is null)
                 {
                     continue;
                 }
@@ -280,10 +282,11 @@ public sealed class PersonalXrayRateTests
                 var route = new JsonObject { ["type"] = "field", ["inboundTag"] = new JsonArray(label), ["outboundTag"] = tag };
                 var protocol = XrayRouteBuilder.Property(source, "protocol");
                 var key = protocol == "trojan" ? "password" : "id";
+                var callerKey = CallerCredential is { } supplied ? JsonValue.Create(supplied) : clients[0]![key]!.DeepClone();
                 var settings = new JsonObject
                 {
                     ["address"] = Host, ["port"] = source["port"]!.DeepClone(),
-                    [key] = clients[0]![key]!.DeepClone()
+                    [key] = callerKey
                 };
                 if (protocol == "vless")
                 {

@@ -1,6 +1,7 @@
 using System.Buffers.Text;
 using System.Text;
 using System.Text.Json;
+using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Api.ClientUpdates;
 using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Api.Dns;
@@ -25,7 +26,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AmneziaGeo.Server.Tests;
 
-public sealed class NativeXraySubscriptionTests
+public sealed partial class NativeXraySubscriptionTests
 {
     [Fact]
     public void StalePolicyCannotUndoFirstUseOrAPreviousSave()
@@ -527,11 +528,26 @@ public sealed class NativeXraySubscriptionTests
 
     private static WebApplication HelloApplication(
         Bench bench,
-        SubscriptionSettings settings)
+        SubscriptionSettings settings,
+        IDataProtectionProvider? sharedProtection = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.AddXray();
-        var protection = new EphemeralDataProtectionProvider();
+        var protection = sharedProtection ?? new EphemeralDataProtectionProvider();
+        if (sharedProtection is not null)
+        {
+            builder.Services.AddScoped<ProfileAdmission>();
+            builder.Services.AddScoped<ProfileAdmissionSync>();
+            builder.Services.AddScoped<ISubscriptionSetSource>(provider =>
+            {
+                var service = provider.GetRequiredService<IXraySubscriptionSource>();
+                var ledger = bench.Services.GetRequiredService<TrafficLedger>();
+                var resolver = bench.Services.GetRequiredService<DnsState>();
+                var holders = bench.Services.GetRequiredService<DnsHolders>();
+                return new SubscriptionFeed(bench.Clients, bench.Configs, bench.Templates, ledger, bench.Resolver,
+                    resolver, holders, bench.Panel, xray: service);
+            });
+        }
         var store = new NativeXrayStore(bench.Scopes, protection, NullLogger<NativeXrayStore>.Instance);
         var health = new PanelHealth(string.Empty, bench.DatabasePath);
         var subscriptions = new SubscriptionState { Current = settings };
@@ -562,7 +578,13 @@ public sealed class NativeXraySubscriptionTests
         public int Port => 26711;
         public Task<string> VersionAsync(CancellationToken ct) => Task.FromResult("fixture");
         public Task ValidateAsync(string config, CancellationToken ct) => Task.CompletedTask;
-        public Task RestartAsync(string? config, CancellationToken ct) => Task.CompletedTask;
+        public string? Applied { get; private set; }
+
+        public Task RestartAsync(string? config, CancellationToken ct)
+        {
+            Applied = config;
+            return Task.CompletedTask;
+        }
         public Task<NativeXrayUsage> UsageAsync(bool withAddresses, CancellationToken ct) => Task.FromResult(NativeXrayUsage.Empty);
         public Task<XrayRouteResult> TestAsync(XrayRouteQuestion question, CancellationToken ct) => throw new NotSupportedException();
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -604,9 +626,10 @@ public sealed class NativeXraySubscriptionTests
         public Task<XraySubscriptionAccess> ReadAccessAsync(
             XrayClientIdentity identity,
             string? device,
-            CancellationToken ct)
+            CancellationToken ct,
+            bool preview = false)
         {
-            var access = NativeXrayClients.Access(_state, identity, device, register: true)!;
+            var access = NativeXrayClients.Access(_state, identity, device, register: true, preview)!;
             return Task.FromResult(access);
         }
 

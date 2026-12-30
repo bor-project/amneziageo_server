@@ -42,6 +42,8 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
     private readonly TimeProvider _clock;
     private readonly SemaphoreSlim _writes;
     private readonly ILogger<XrayConfigurationService> _logger;
+    private readonly ProfileAdmission? _admission;
+    private readonly XrayAdmissionTickets? _tickets;
 
     /// <summary>
     /// ctor
@@ -57,10 +59,14 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
         TimeProvider clock,
         XrayInterfaceGate gate,
         ILogger<XrayConfigurationService> logger,
-        FederationStore? identity = null)
+        FederationStore? identity = null,
+        ProfileAdmission? admission = null,
+        XrayAdmissionTickets? tickets = null)
     {
         _db = db;
         _identity = identity ?? new FederationStore(db, clock);
+        _admission = admission;
+        _tickets = tickets;
         _interfaces = interfaces;
         _clients = clients;
         _policies = policies;
@@ -707,9 +713,12 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             .ToDictionary(email => email, email => XrayClientState.Traffic(inventory.Inbounds, email), StringComparer.OrdinalIgnoreCase);
         var now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
         var result = new List<XraySubscriptionMember>();
-        var permissions = new Dictionary<Guid, XraySubscriptionAccess>();
+        var permissions = new Dictionary<(Guid, bool), XraySubscriptionAccess>();
         var issuer = Guid.Empty;
         var required = default(XraySubscriptionMember);
+        var refusal = default(string);
+        var checkAdmission = subscription && _interfaces.OwnsInbounds && _admission is not null
+            && await _db.ProfileAdmissions.AsNoTracking().AnyAsync(ct).ConfigureAwait(false);
         if (query?.RequiredProfile is { } profile)
         {
             var target = ready.SingleOrDefault(item => item.Id == profile);
@@ -720,6 +729,10 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             required = await PublishAsync(target).ConfigureAwait(false);
             if (required is null)
             {
+                if (refusal is not null)
+                {
+                    query.Deny?.Invoke(refusal);
+                }
                 return [];
             }
         }
@@ -733,6 +746,10 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             }
         }
 
+        if (result.Count == 0 && refusal is not null)
+        {
+            query?.Deny?.Invoke(refusal);
+        }
         return result;
 
         async Task<XraySubscriptionMember?> PublishAsync(XrayConfigurationEntity config)
@@ -762,24 +779,75 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             var sites = externalSites ?? row.Fields.PublishedVariants ?? [];
             var hosts = sites;
             var allowDirect = true;
+            var rule = AdmissionResult.Open;
+            var bindingId = config.Id.ToString("D");
+            if (checkAdmission)
+            {
+                rule = await _admission!.ReadAsync("xray", bindingId, ct).ConfigureAwait(false);
+                if (rule.Restricted && query?.RequiredProfile != config.Id)
+                {
+                    if (query is null || !query.AmneziaGeo && !query.DeviceDownload && !query.DevicePreview)
+                    {
+                        return null;
+                    }
+
+                    if (!query.AmneziaGeo || query.Device is not null)
+                    {
+                        rule = await _admission.AdmitAsync("xray", bindingId, query.Device, query.AmneziaGeo, false, ct)
+                            .ConfigureAwait(false);
+                        if (rule.Error is { } reason && (!query.DeviceDownload || reason != "access-unavailable"))
+                        {
+                            refusal ??= reason;
+                            return null;
+                        }
+                    }
+                    if (query.DevicePreview && rule.Secret is null)
+                    {
+                        return null;
+                    }
+                }
+            }
             if (subscription)
             {
-                if (policy.LimitHwid > 0 && query?.Device is null
-                    || policy.HostIds is { Length: > 0 } selected && !sites.Any(site =>
+                var import = rule.Restricted && query is { DeviceDownload: false, Connect: false };
+                if (policy.LimitHwid > 0 && query?.Device is null && !import)
+                {
+                    refusal ??= "device-id-required";
+                    return null;
+                }
+                if (policy.HostIds is { Length: > 0 } selected && !sites.Any(site =>
                         !site.Hidden && !site.Disabled && selected.Contains(site.Id, StringComparer.Ordinal)))
                 {
                     return null;
                 }
 
-                if (!permissions.TryGetValue(config.ClientId, out var access))
+                var preview = import || rule.BindDevice;
+                var key = (config.ClientId, preview);
+                if (!permissions.TryGetValue(key, out var access))
                 {
+                    if (checkAdmission && policy.LimitHwid is > 0 && query?.Device is { } device)
+                    {
+                        var hash = NativeXrayAccess.Fingerprint(secret, device);
+                        var slot = await XrayAdmissionDevices.InspectAsync(_db, config.ClientId, hash, policy.LimitHwid.Value, ct)
+                            .ConfigureAwait(false);
+                        if (slot == XrayAdmissionDevices.Slot.Full)
+                        {
+                            refusal ??= "device-mismatch";
+                            return null;
+                        }
+                        preview |= slot == XrayAdmissionDevices.Slot.Bound;
+                    }
                     var identity = new XrayClientIdentity(inventory.PanelId, email, secret);
-                    access = await _subscriptions.ReadAccessAsync(identity, query?.Device, ct).ConfigureAwait(false);
-                    permissions.Add(config.ClientId, access);
+                    access = await _subscriptions.ReadAccessAsync(identity, query?.Device, ct, preview).ConfigureAwait(false);
+                    permissions.Add(key, access);
                 }
 
                 if (!access.Allowed)
                 {
+                    if (policy.LimitHwid > 0)
+                    {
+                        refusal ??= "device-mismatch";
+                    }
                     return null;
                 }
 
@@ -801,6 +869,33 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
             {
                 return null;
             }
+            if (rule.Restricted && (query?.RequiredProfile != config.Id || query.AmneziaGeo))
+            {
+                if (query is { AmneziaGeo: true, Host.Length: > 0 } && _tickets is not null)
+                {
+                    var identity = await _identity.GetSigningIdentityAsync(ct).ConfigureAwait(false);
+                    variants = _tickets.Add(variants, identity, query.Host, config.InterfaceId, config.Id,
+                        config.Client.SubscriptionId, config.Client.Credential);
+                }
+                else if (query is { AmneziaGeo: false } && (query.DeviceDownload || query.DevicePreview))
+                {
+                    var accepted = await _admission!.AdmitAsync("xray", bindingId, query.Device, false, query.DeviceDownload, ct)
+                        .ConfigureAwait(false);
+                    if (accepted.Secret is null || accepted.Error is not null)
+                    {
+                        refusal ??= accepted.Error ?? "access-unavailable";
+                        return null;
+                    }
+
+                    var credential = XrayAdmissionMap.Credential(accepted.Secret);
+                    variants = XrayPublication.Build(binding, row, hosts, panelHost, name, credential,
+                        subscription, allowDirect, _interfaces.OwnsInbounds);
+                }
+                else
+                {
+                    return null;
+                }
+            }
             var expiresAt = policy.ExpiryTime is > 0 and <= 253402300799999
                 ? DateTimeOffset.FromUnixTimeMilliseconds(policy.ExpiryTime)
                 : default(DateTimeOffset?);
@@ -818,7 +913,7 @@ internal sealed class XrayConfigurationService : IXraySubscriptionSource
 
             return new XraySubscriptionMember(config.Id, name, variants, expiresAt)
             {
-                RequiresDevice = policy.LimitHwid > 0,
+                RequiresDevice = policy.LimitHwid > 0 || rule.Restricted,
                 ClientSettings = settings
             };
         }
