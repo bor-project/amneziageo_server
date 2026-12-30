@@ -1,23 +1,26 @@
+import type { SubscriptionViews } from "@/api/subscription"
 import { ProfileSettingsButton } from "@/components/ProfileSettingsButton"
-import { useId, useState } from "react"
+import { useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "react-router-dom"
 import { v4 } from "uuid"
 import { client } from "@/api/client"
 import { Dialog } from "@/components/Dialog"
-import { Line, Pick } from "@/components/fields"
+import { Line } from "@/components/fields"
+import { SubscriptionQr } from "@/components/SubscriptionQr"
 import { QrSheet } from "@/components/QrSheet"
 import { RequestProblem } from "@/components/RequestProblem"
 import { card, danger, label, primary, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 import { draw } from "@/qr"
-import { xrayLinkInfo, xraySubscriptions } from "@/components/xrayLinks"
+import { xrayLinkInfo } from "@/components/xrayLinks"
 
 interface Configuration {
   id: string
   clientId: string
   name: string
   subscriptionId: string
+  subscriptionViews?: SubscriptionViews
   subscription: string
   ready: boolean
   links: string[]
@@ -124,7 +127,7 @@ function Export({ config, refresh }: { config: Configuration; refresh: () => Pro
     {config.links.length === 0 && <RequestProblem word="xrayInterface.configurationUnavailable" />}
     <div className="grid gap-4 md:grid-cols-2">
       {config.links.map((link, index) => <XrayLinkQr key={link} value={link} index={index} />)}
-      {config.subscription && <XraySubscription source={config.subscription} links={config.links} />}
+      {config.subscription && <XraySubscription source={config.subscription} views={config.subscriptionViews} links={config.links} />}
     </div>
   </>
 }
@@ -136,19 +139,9 @@ export function XrayLinkQr({ value, index }: { value: string; index: number }) {
   return <XrayExportQr caption={caption} value={value} tail={"configuration-" + String(index + 1)} />
 }
 
-export function XraySubscription({ source, links }: { source: string; links: string[] }) {
-  const t = useText()
-  const id = useId()
-  const [format, setFormat] = useState("xray")
-  const choices = xraySubscriptions(source, links)
-  const selected = choices.find((one) => one.format === format) ?? choices[0]
-  return <div className="min-w-0 space-y-3">
-    <Pick id={id} caption={t("xrayClient.format")} value={selected.format} onChange={setFormat}>
-      {choices.map((one) => <option key={one.format} value={one.format}>{one.name}</option>)}
-    </Pick>
-    <XrayExportQr key={selected.url} caption={t("clients.qrSubscription") + " · " + selected.name} value={selected.url}
-      tail={selected.format === "xray" ? "subscription" : "subscription-" + selected.format} />
-  </div>
+export function XraySubscription({ source, links, views }: { source: string; links: string[]; views?: SubscriptionViews }) {
+  const available = views ?? { awg: "", xray: source, mixed: "" }
+  return <SubscriptionQr key={source} initial="xray" views={available} links={links} name="xray-subscription.png" />
 }
 
 export function XrayExportQr({ caption, value, tail }: { caption: string; value: string; tail: string }) {

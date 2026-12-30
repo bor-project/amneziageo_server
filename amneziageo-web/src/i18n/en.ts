@@ -826,7 +826,7 @@ export const en = {
   "appOnly.subscriptions": "The AmneziaGeo app reads subscriptions: from the address of its subscription it adds the configurations of the client itself and updates them.",
   "appOnly.clientUpdates": "The AmneziaGeo app takes its updates from the server: the server names where its releases lie, and the app checks them there under the certificate of the server.",
   "appOnly.subscriptionQr":
-    "The AmneziaGeo app reads this code: it adds every configuration of the subscription and updates them itself.",
+    "AmneziaGeo uses this code to add configurations of the selected types and update them automatically.",
   "appOnly.signal":
     "When the client is turned off in the panel, the server sends a signal and the AmneziaGeo app takes the tunnel down on the device.",
   "appOnly.geo": "The AmneziaGeo app takes the enabled sources itself and routes by them on the device.",
@@ -929,6 +929,7 @@ export const en = {
   "clients.addressTakenBy": "Taken by {name}",
   "clients.generate": "Generate",
   "clients.subscription": "Subscription",
+  "clients.noSubscriptionProfiles": "No configurations are available in this subscription",
   "clients.qrSubscription": "QR: subscription",
   "clients.cut": "The server restricted access from a second device ({list}). Create a separate configuration for that device.",
   "clients.signalMissed": "Disconnect not confirmed by the app",

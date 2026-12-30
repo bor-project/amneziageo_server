@@ -353,12 +353,14 @@ export function Flag({
   caption,
   value,
   disabled = false,
+  readOnly = false,
   onChange,
 }: {
   id: string
   caption: ReactNode
   value: boolean
   disabled?: boolean
+  readOnly?: boolean
   onChange: (value: boolean) => void
 }) {
   return (
@@ -368,7 +370,9 @@ export function Flag({
         type="checkbox"
         disabled={disabled}
         checked={value}
-        onChange={(e) => onChange(e.target.checked)}
+        aria-disabled={readOnly || undefined}
+        readOnly={readOnly}
+        onChange={readOnly ? undefined : (e) => onChange(e.target.checked)}
         className="size-4 accent-brand"
       />
       {caption}

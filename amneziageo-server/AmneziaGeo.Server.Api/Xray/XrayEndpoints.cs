@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Api.Dns;
+using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Api.Rules;
 using AmneziaGeo.Server.Api.Auth;
 using AmneziaGeo.Server.Api.Federation;
@@ -40,6 +41,7 @@ internal static partial class XrayEndpoints
         builder.Services.AddHostedService<XrayRouteWatch>();
         builder.Services.AddScoped<XrayInterfaceService>();
         builder.Services.AddScoped<XrayConfigurationService>();
+        builder.Services.AddScoped<IXraySubscriptionCatalog, NativeXraySubscriptionCatalog>();
         builder.Services.AddScoped<XrayHelloOffer>();
         builder.Services.AddSingleton<IXrayOutbound, XrayOutboundRuntime>();
         builder.Services.AddScoped<XrayHelloFeatures>();

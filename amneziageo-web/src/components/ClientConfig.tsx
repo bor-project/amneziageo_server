@@ -5,6 +5,7 @@ import { useClientConfig } from "@/api/clients"
 import type { Miss } from "@/api/clients"
 import { scopes } from "@/api/scopes"
 import { AppMark } from "@/components/AppMark"
+import { SubscriptionQr } from "@/components/SubscriptionQr"
 import { QrSheet } from "@/components/QrSheet"
 import { certificateWhy } from "@/components/certificateWords"
 import { useLanguage, useText } from "@/i18n"
@@ -45,10 +46,11 @@ export function ClientConfig({ id, editable }: { id: number; editable: boolean }
     link: config.data?.link ?? "",
     wireguard: config.data?.wireguard ?? "",
   }
+  const views = config.data?.subscriptionViews
   const pictures = useQuery({
-    queryKey: ["client-qr", id, words.file, words.link, words.wireguard, words.subscription],
+    queryKey: ["client-qr", id, words.file, words.link, words.wireguard, views ? "" : words.subscription],
     queryFn: async () => ({
-      subscription: words.subscription.length > 0 ? await draw(words.subscription) : null,
+      subscription: !views && words.subscription.length > 0 ? await draw(words.subscription) : null,
       file: await draw(words.file),
       link: await draw(words.link),
       wireguard: words.wireguard.length > 0 ? await draw(words.wireguard) : null,
@@ -113,7 +115,10 @@ export function ClientConfig({ id, editable }: { id: number; editable: boolean }
 
   return (
     <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
-      {offered.map((one) => (
+      {offered.map((one) => one.kind === "subscription" && views && words.subscription ? (
+        <SubscriptionQr key={id + ":" + words.subscription} views={views} initial="awg" name={stem + one.tail}
+          warning={warning(one.kind)} locked={carried !== ""} fix={fix} />
+      ) : (
         <QrSheet
           key={one.kind}
           caption={t(one.label)}

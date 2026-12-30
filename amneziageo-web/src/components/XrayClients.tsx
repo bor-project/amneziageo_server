@@ -291,8 +291,8 @@ function Subscription({ account, refresh }: { account: XrayAccountDetails; refre
       <button type="submit" className={secondary} disabled={save.isPending || subscription.trim() === account.subscriptionId}>{t("clients.save")}</button>
     </form>
     {save.error && <RequestProblem error={save.error} />}
-    {account.subscription && <XraySubscription source={account.subscription} links={account.configurations.flatMap((one) => one.links)} />}
-    {account.mixedSubscription && <XrayExportQr caption={t("xrayClient.mixedSubscription")} value={account.mixedSubscription} tail="mixed-subscription" />}
+    {account.subscription && <XraySubscription source={account.subscription} views={account.subscriptionViews} links={account.configurations.flatMap((one) => one.links)} />}
+    {!account.subscriptionViews && account.mixedSubscription && <XrayExportQr caption={t("xrayClient.mixedSubscription")} value={account.mixedSubscription} tail="mixed-subscription" />}
   </section>
 }
 

@@ -42,15 +42,19 @@ internal static partial class XrayEndpoints
         SubscriptionState state,
         PanelSettings panel,
         CertificateSelection certificates,
+        SubscriptionViewReader views,
         CancellationToken ct)
     {
         var rows = await service.ListAsync(id, ct).ConfigureAwait(false);
         var exported = await XrayHelloLinks.ExportAsync(rows, context, ct).ConfigureAwait(false);
         var request = context.Request;
+        var ids = exported.Select(row => row.SubscriptionId);
+        var available = await views.ForXrayAsync(ids, request, ct).ConfigureAwait(false);
         var answer = exported.Select(row =>
         {
             var address = SubscriptionAnswer.XrayAddress(state.Current, panel, request.IsHttps, request.Host.Host, row.SubscriptionId, certificates);
-            return new { row.Id, row.ClientId, row.Name, row.SubscriptionId, row.Ready, row.Links, Subscription = address };
+            var formats = available.GetValueOrDefault(row.SubscriptionId, SubscriptionViews.Empty);
+            return new { row.Id, row.ClientId, row.Name, row.SubscriptionId, row.Ready, row.Links, Subscription = address, SubscriptionViews = formats };
         });
         return Results.Ok(answer);
     }
@@ -147,6 +151,7 @@ internal static partial class XrayEndpoints
         SubscriptionState state,
         PanelSettings panel,
         CertificateSelection certificates,
+        SubscriptionViewReader views,
         CancellationToken ct)
     {
         var row = await service.ReadClientAsync(id, ct).ConfigureAwait(false);
@@ -155,11 +160,14 @@ internal static partial class XrayEndpoints
         var host = request.Host.Host;
         var subscription = SubscriptionAnswer.XrayAddress(state.Current, panel, request.IsHttps, host, row.SubscriptionId, certificates);
         var mixed = SubscriptionAnswer.XrayAddress(state.Current, panel, request.IsHttps, host, row.SubscriptionId, certificates, mixed: true);
+        var ids = new[] { row.SubscriptionId };
+        var available = await views.ForXrayAsync(ids, request, ct).ConfigureAwait(false);
+        var formats = available.GetValueOrDefault(row.SubscriptionId, SubscriptionViews.Empty);
         var revision = row.Policy is null ? null : XrayClientState.Revision(row.Policy);
         return Results.Ok(new
         {
             row.Id, row.Name, row.SubscriptionId, row.Status, row.Problem, row.Policy, row.Traffic, row.AvailableHosts, Configurations = exported,
-            Subscription = subscription, MixedSubscription = mixed, PolicyRevision = revision
+            Subscription = subscription, MixedSubscription = mixed, SubscriptionViews = formats, PolicyRevision = revision
         });
     }
 

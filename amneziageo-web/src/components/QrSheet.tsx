@@ -17,6 +17,7 @@ const button = `${quiet} disabled:opacity-40 disabled:hover:bg-transparent disab
  */
 export function QrSheet({
   caption,
+  children,
   text,
   picture,
   name,
@@ -29,6 +30,7 @@ export function QrSheet({
   t,
 }: {
   caption: string
+  children?: ReactNode
   text: string
   picture: Picture | null
   name: string
@@ -40,7 +42,8 @@ export function QrSheet({
   fix?: string | null
   t: Text
 }) {
-  const [taken, setTaken] = useState("")
+  const [copied, setCopied] = useState<{ text: string; what: string } | null>(null)
+  const taken = copied?.text === text ? copied.what : ""
   const timer = useRef(0)
 
   async function put(what: "text" | "image") {
@@ -49,9 +52,9 @@ export function QrSheet({
       return
     }
 
-    setTaken(what)
+    setCopied({ text, what })
     window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setTaken(""), 1500)
+    timer.current = window.setTimeout(() => setCopied(null), 1500)
   }
 
   function keep() {
@@ -108,6 +111,7 @@ export function QrSheet({
         )}
       </div>
 
+      {children}
       {note !== null && <div className="flex flex-wrap items-center gap-3 px-4 py-6 text-sm text-muted">{note}</div>}
 
       {note === null && (

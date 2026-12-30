@@ -2,6 +2,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
 import type { Holding } from "./firewall"
 
+export interface SubscriptionViews {
+  awg: string
+  xray: string
+  mixed: string
+}
+
 export interface SubscriptionDraft {
   isEnabled: boolean
   separate: boolean

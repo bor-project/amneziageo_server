@@ -36,6 +36,7 @@ public static class SubscriptionServices
         services.AddSingleton<SubscriptionServer>();
         services.AddHostedService(provider => provider.GetRequiredService<SubscriptionServer>());
         services.AddScoped<SubscriptionFeed>();
+        services.AddScoped<SubscriptionViewReader>();
         services.AddScoped<IFederationReplicaSource, FederationReplicaFeeds>();
         services.AddScoped<ISubscriptionSource>(provider => provider.GetRequiredService<SubscriptionFeed>());
         services.AddScoped<ISubscriptionSetSource>(provider => provider.GetRequiredService<SubscriptionFeed>());

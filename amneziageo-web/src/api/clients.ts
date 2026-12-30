@@ -1,3 +1,4 @@
+import type { SubscriptionViews } from "./subscription"
 import { recheckDns } from "./dns"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
@@ -101,6 +102,7 @@ export interface ClientConfig {
   fileName: string
   text: string
   link: string
+  subscriptionViews?: SubscriptionViews
   subscription: string
   subscriptionMiss: Miss | ""
   subscriptionFault?: string
