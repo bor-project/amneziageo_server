@@ -1,5 +1,6 @@
 using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Auth;
+using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Dal;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -42,9 +43,12 @@ public sealed partial class PersonalAccessTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ReapprovalRestoresOnlyAssignedProfilesWithNewCredentials(bool mixed)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task ReapprovalRestoresOnlyAssignedProfilesWithNewCredentials(
+        bool mixed,
+        bool previousDevice)
     {
         var ct = TestContext.Current.CancellationToken;
         using var bench = new Bench(configure: FeedServices);
@@ -60,6 +64,11 @@ public sealed partial class PersonalAccessTests
         var review = await AdoptionPreviewAsync(api, draft, ct).ConfigureAwait(false);
         var confirmed = draft with { Confirmation = review.Confirmation };
         var assigned = await ApplyAdoptionAsync(api, confirmed, ct).ConfigureAwait(false);
+        if (previousDevice)
+        {
+            await ArrangePriorityHistoryAsync().ConfigureAwait(false);
+        }
+
         var registry = bench.Services.GetRequiredService<PersonalDeviceRegistry>();
         var token = await registry.ReadTokenAsync(assigned.OwnerId, assigned.DeviceId, ct).ConfigureAwait(false);
         Assert.NotNull(token);
@@ -69,6 +78,13 @@ public sealed partial class PersonalAccessTests
         var initial = await reader.IndexAsync(ct, true).ConfigureAwait(false);
         var count = draft.Profiles.Length;
         Assert.Equal(count, initial.Manifest.Items.Count);
+        if (previousDevice)
+        {
+            Assert.Equal("xray", initial.Manifest.Items[0].Protocol);
+            Assert.Equal(0, initial.Manifest.Items[0].Priority);
+            Assert.Equal(1, initial.Manifest.Items[1].Priority);
+        }
+
         var other = await ReserveDeviceAsync(bench, assigned.OwnerId, "Other", ct).ConfigureAwait(false);
         var proof = NewKey();
         var neighbor = new Reader(bench, subscription.Id, other.Token, "other-hardware", proof);
@@ -136,6 +152,44 @@ public sealed partial class PersonalAccessTests
 
         await app.StopAsync(ct).ConfigureAwait(false);
 
+        async Task ArrangePriorityHistoryAsync()
+        {
+            var state = await StateAsync(api, ct).ConfigureAwait(false);
+            var owner = Assert.Single(state.Owners);
+            var device = Assert.Single(owner.Devices);
+            var main = Assert.Single(device.Profiles, profile => profile.Protocol == "xray");
+            var reserve = Assert.Single(device.Profiles, profile => profile.Protocol == "awg");
+            var xrayRank = new PanelSelection(main.ServerId, main.Protocol, main.InterfaceId, 0);
+            var awgRank = new PanelSelection(reserve.ServerId, reserve.Protocol, reserve.InterfaceId, 1);
+            var order = OwnerEdit(owner) with { AdoptedPriorities = [xrayRank, awgRank] };
+            var edit = await PreviewAsync(api, order, ct).ConfigureAwait(false);
+            await ApplyAsync(api, order, edit, ct).ConfigureAwait(false);
+
+            var retired = new PersonalDeviceEntity
+            {
+                Id = Guid.Parse("00000000-0000-0000-0000-000000000001"),
+                OwnerId = owner.Id,
+                HardwareHash = new string('f', 64),
+                Revoked = true,
+                Name = "Retired",
+            };
+            var history = new PersonalProfileEntity
+            {
+                Id = Guid.NewGuid(),
+                DeviceId = retired.Id,
+                ServerId = main.ServerId,
+                Protocol = AccessProtocol.Xray,
+                InterfaceId = "10101010-0000-0000-0000-00000000abcd",
+                Priority = 0,
+                Adopted = true,
+                Generation = 1,
+            };
+            db.PersonalDevices.Add(retired);
+            db.PersonalProfiles.Add(history);
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            db.ChangeTracker.Clear();
+        }
+
         async Task DecideAsync(bool allowed, string action)
         {
             var state = await StateAsync(api, ct).ConfigureAwait(false);
@@ -148,8 +202,24 @@ public sealed partial class PersonalAccessTests
             {
                 Assert.Equal(assigned.DeviceId, entry.DeviceId);
                 Assert.Equal(action, entry.Action);
+                if (previousDevice)
+                {
+                    var expected = entry.Protocol == "xray" ? 0 : 1;
+                    Assert.Equal(expected, entry.Priority);
+                }
             });
             await ApplyAsync(api, change, preview, ct).ConfigureAwait(false);
+            if (previousDevice)
+            {
+                var profiles = await db.PersonalProfiles.AsNoTracking().ToArrayAsync(ct).ConfigureAwait(false);
+                var history = Assert.Single(profiles, profile => profile.DeviceId != assigned.DeviceId);
+                Assert.False(history.Allowed);
+                Assert.False(history.Provisioned);
+                var primary = Assert.Single(profiles,
+                    profile => profile.DeviceId == assigned.DeviceId && profile.Protocol == AccessProtocol.Xray);
+                Assert.Equal(0, primary.Priority);
+                Assert.Equal(allowed, primary.Allowed);
+            }
         }
     }
 }

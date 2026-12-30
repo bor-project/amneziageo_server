@@ -1,6 +1,7 @@
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Host;
+using Microsoft.Data.Sqlite;
 
 namespace AmneziaGeo.Server.Api.Auth;
 
@@ -42,6 +43,26 @@ public static class ServerAuth
         ServerDatabase.PrepareAsync(app.Services).GetAwaiter().GetResult();
 
         return app;
+    }
+
+    internal static bool TryMigrateDatabase(this WebApplication app)
+    {
+        try
+        {
+            app.MigrateDatabase();
+            return true;
+        }
+        catch (InvalidDataException ex)
+        {
+            app.Logger.LogCritical(ex, "The panel cannot start with an incompatible or incomplete database. " +
+                "Keep the database and keys. Use a matching server release or restore a verified backup.");
+            return false;
+        }
+        catch (SqliteException ex)
+        {
+            app.Logger.LogCritical(ex, "The panel could not open the server database. Check the database file and access permissions.");
+            return false;
+        }
     }
 
     private static AuthOptions Read(IConfiguration configuration)

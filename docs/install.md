@@ -742,6 +742,7 @@ The panel also checks its listening addresses, assigned certificates and keys on
 | `backup-foreign` | Database from another application |
 | `backup-damaged` | Damaged database |
 | `backup-newer` | Update the receiving panel first |
+| `backup-upgrade` | HTTP 400. The server could not upgrade the uploaded copy. The live database stays in place and the panel keeps running. Check the server log or choose another verified backup. |
 | `backup-elsewhere` | Incompatible host settings. Use the console to adapt the address and certificate. |
 | `backup-keys-unavailable` | Original keys unavailable or protected settings unreadable |
 | `backup-password-required` | Password must contain 12 to 256 characters |
@@ -749,12 +750,19 @@ The panel also checks its listening addresses, assigned certificates and keys on
 | `backup-https` | Open the panel over HTTPS |
 | `backup-large` | The upload exceeds the size limit |
 
-A file the panel takes waits beside the database as `restore.db`. The panel writes `backup.restore` into the audit
-log of the database it replaces, answers 202 with `{"restarting":true}` and starts over; systemd starts it again, or
-compose in a container. Before anything opens the database, the panel moves the database it replaces, with its
-journal, into `/var/lib/amneziageo-server/backup/<time>-before-restore` and puts the backup in its place, open to its
-owner alone; a backup of an older release is brought up to date as the panel starts. The page waits until the panel
-answers again.
+During the HTTP request, the panel checks the uploaded file, upgrades a temporary copy if needed and
+checks the result before scheduling a restart. If the upgrade fails, the panel returns HTTP 400 with
+`backup-upgrade`. It discards the temporary copy and leaves the live database in place.
+
+On success the panel records `backup.restore` in the current audit log and stages the prepared copy as
+`restore.db` beside the live database. HTTP 202 with `{"restarting":true}` means that the panel accepted
+the restore for the next start. The page waits for the panel to return under systemd or Docker Compose.
+
+At startup the panel checks a fresh copy of `restore.db` again, applying any outstanding upgrades before
+replacement. If validation fails, it renames the staged file to `restore.db.<id>.rejected` and continues
+with the previous database. If validation succeeds, it saves the previous database and its journals in
+`/var/lib/amneziageo-server/backup/<time>-before-restore` and installs the prepared file with owner-only
+access. See [Server database upgrades](database-upgrades.md) for recovery steps.
 
 The backup keeps the addresses of the old host. The clients reach the server by the name in their configurations,
 so the name moves to the new host in DNS and the configurations work on as they are. The certificate of the panel,

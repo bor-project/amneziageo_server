@@ -150,9 +150,24 @@ public sealed class Context : IDisposable
         services.AddServerDatabase(path, options);
 
         var provider = services.BuildServiceProvider();
-        ServerDatabase.PrepareAsync(provider).GetAwaiter().GetResult();
-
-        return new Context(provider, provider.CreateScope(), options, issuer, path);
+        var scope = provider.CreateScope();
+        var opened = false;
+        try
+        {
+            ServerDatabase.PrepareAsync(provider).GetAwaiter().GetResult();
+            var context = new Context(provider, scope, options, issuer, path);
+            opened = true;
+            return context;
+        }
+        finally
+        {
+            if (!opened)
+            {
+                scope.Dispose();
+                provider.Dispose();
+                issuer.Dispose();
+            }
+        }
     }
 
     /// <summary>
