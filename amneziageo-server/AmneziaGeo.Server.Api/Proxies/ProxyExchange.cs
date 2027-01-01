@@ -4,6 +4,7 @@ using System.Text.Json;
 using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Core.Proxy;
+using AmneziaGeo.Server.Dal;
 
 namespace AmneziaGeo.Server.Api.Proxies;
 
@@ -23,6 +24,12 @@ internal sealed class ProxyExchange(string state) : IFederationCatalogSource, IF
         builder.Services.AddSingleton<IFederationCatalogSource>(exchange);
         if (serve)
         {
+            builder.Services.AddScoped<TransportProxyStore>();
+            builder.Services.AddScoped<LinkedProxyCredentials>();
+            PackageLinkedQuicWorker.Add(builder.Services, directory, PackageLinkedQuicState.Standalone);
+            builder.Services.AddScoped<IFederationQuicSource>(provider => provider.GetRequiredService<PackageLinkedQuic>());
+            builder.Services.AddScoped<FederationProxyOffers>();
+            builder.Services.AddSingleton<IFederationUdpTargetAccessChanges, StandaloneQuicAccess>();
             var port = settings.GetValue<int>("Federation:Port");
             if (!FederationCatalogContract.Port(port)
                 || !IPAddress.TryParse(settings["Federation:Listen"] ?? "127.0.0.1", out var address)
@@ -52,6 +59,11 @@ internal sealed class ProxyExchange(string state) : IFederationCatalogSource, IF
 
         var app = builder.Build();
         app.MapFederationExchange(requireSigning: true);
+        if (serve)
+        {
+            FederationProxyOffers.Map(app);
+        }
+
         return app;
     }
 
@@ -105,4 +117,21 @@ internal sealed class ProxyExchange(string state) : IFederationCatalogSource, IF
     }
 
     private sealed record Snapshot(DateTimeOffset Updated, FederationCatalog? Catalog);
+
+    private sealed class StandaloneQuicAccess : IFederationUdpTargetAccessChanges
+    {
+        private readonly PackageLinkedQuicPublisher _publisher;
+        private readonly IHostApplicationLifetime _lifetime;
+
+        /// <summary>
+        /// ctor
+        /// </summary>
+        public StandaloneQuicAccess(PackageLinkedQuicPublisher publisher, IHostApplicationLifetime lifetime)
+        {
+            _publisher = publisher;
+            _lifetime = lifetime;
+        }
+
+        public Task ReconcileAsync() => _publisher.PublishAsync(_lifetime.ApplicationStopping);
+    }
 }

@@ -222,6 +222,8 @@ public sealed partial class FederationNodesTests
         public bool LegacyPublicOnly { get; set; }
         public bool MissingBoundRoute { get; set; }
         public IFederationReplicaSource? ReplicaSource { get; set; }
+        public FederationCatalogItem[] ProxyItems { get; set; } = [];
+        public FederationProxyOffers? QuicOffers { get; set; }
         public AppDbContext Database => _db;
         private readonly FederationSync _sync;
         private readonly FederationReplicaSync _replicas;
@@ -293,7 +295,8 @@ public sealed partial class FederationNodesTests
         public Task<string[]> ReadAsync(CancellationToken ct) => Task.FromResult(Installed);
 
         public Task<FederationCatalog[]> ReadAsync(IEnumerable<string> roles, CancellationToken ct) =>
-            Task.FromResult(roles.Select(role => new FederationCatalog(role, Running, [])).ToArray());
+            Task.FromResult(roles.Select(role =>
+                new FederationCatalog(role, Running, Running && role == "proxy" ? ProxyItems : [])).ToArray());
 
         public Task<FederationReplicaDocument[]> BuildAsync(FederationExchangeState state, int version, CancellationToken ct)
         {
@@ -351,6 +354,18 @@ public sealed partial class FederationNodesTests
                 }
 
                 return Response(accepted.Status, receipt);
+            }
+
+            if (action == "proxy-offer")
+            {
+                if (_remote.QuicOffers is not { } offers)
+                {
+                    return Response(404, null);
+                }
+
+                var message = Transfer<FederationSignedMessage>(body);
+                var offered = await offers.AcceptAsync(message, ct).ConfigureAwait(false);
+                return Response(offered is null ? 403 : 200, offered);
             }
 
             if (action == "changed")

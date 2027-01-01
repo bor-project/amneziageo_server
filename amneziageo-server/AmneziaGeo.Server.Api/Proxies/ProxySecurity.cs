@@ -210,16 +210,30 @@ public static class ProxySecurity
     /// <summary>
     /// Selects usable catalog entries.
     /// </summary>
-    public static (ProxyCatalog Catalog, IReadOnlyDictionary<long, string> Faults) Active(ProxyCatalog catalog, ILogger? logger = null,
-        CertificateSelection? selection = null)
+    public static (ProxyCatalog Catalog, IReadOnlyDictionary<long, string> Faults) Active(
+        ProxyCatalog catalog,
+        ILogger? logger = null,
+        CertificateSelection? selection = null) => Active(catalog, out _, logger, selection);
+
+    internal static (ProxyCatalog Catalog, IReadOnlyDictionary<long, string> Faults) Active(
+        ProxyCatalog catalog,
+        out Dictionary<long, string> quicPins,
+        ILogger? logger,
+        CertificateSelection? selection)
     {
         ProxyCatalog.Check(catalog, preserveInvalidRecords: true);
         var faults = new Dictionary<long, string>();
+        quicPins = new Dictionary<long, string>();
         foreach (var entry in catalog.Proxies)
         {
-            if (Check(Of(entry), logger: logger, selection: selection) is { } fault)
+            var proxy = Of(entry);
+            if (Check(proxy, out var pin, logger: logger, selection: selection) is { } fault)
             {
                 faults[entry.Id] = fault.Code;
+            }
+            else if (entry.Transport == "quic")
+            {
+                quicPins[entry.Id] = pin;
             }
         }
 

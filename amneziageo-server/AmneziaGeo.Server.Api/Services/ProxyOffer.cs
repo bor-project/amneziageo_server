@@ -12,6 +12,7 @@ using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Api.Proxies;
 using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Core.Panel;
+using AmneziaGeo.Server.Routing.Traffic;
 
 namespace AmneziaGeo.Server.Api.Services;
 
@@ -20,6 +21,7 @@ namespace AmneziaGeo.Server.Api.Services;
 /// </summary>
 public sealed class ProxyOffer : IHelloFeature
 {
+    private const int ModernItemLimit = 256;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
@@ -57,14 +59,15 @@ public sealed class ProxyOffer : IHelloFeature
     public static async Task<string?> ConfigAsync(IServiceProvider services, ServerConfig endpoint, TunnelClient client,
         ClientTemplate? template, string host, CancellationToken ct)
     {
-        if (!endpoint.IsEnabled || !client.IsEnabled || !Automatic(client, template))
+        if (!endpoint.IsEnabled || !client.IsEnabled || client.ConfigId != endpoint.Id)
         {
             return null;
         }
 
         var feature = (ProxiesFeatureV2)await BuildAsync(services, endpoint, client, template, host, modernOffer: true,
             services.GetService<FrontOptions>()?.Enabled != false, ct).ConfigureAwait(false);
-        return Encode(feature);
+        var linkedDelivery = services.GetService<LinkedProxyOffers>() is not null;
+        return Encode(feature, linkedDelivery);
     }
 
     internal static async Task<Dictionary<long, string>> ConfigsAsync(
@@ -77,8 +80,7 @@ public sealed class ProxyOffer : IHelloFeature
     {
         var active = endpoints.Where(endpoint => endpoint.IsEnabled).ToDictionary(endpoint => endpoint.Id);
         var profiles = members.Where(client => client.IsEnabled && client.PrivateKey.Length > 0 && active.ContainsKey(client.ConfigId))
-            .Select(client => (Client: client, Template: templates.GetValueOrDefault(client.TemplateId ?? 0)))
-            .Where(profile => Automatic(profile.Client, profile.Template)).ToArray();
+            .Select(client => (Client: client, Template: templates.GetValueOrDefault(client.TemplateId ?? 0))).ToArray();
         var offers = new Dictionary<long, string>();
         if (profiles.Length == 0)
         {
@@ -96,13 +98,14 @@ public sealed class ProxyOffer : IHelloFeature
         var policies = await store.TargetsAsync(selected, ct).ConfigureAwait(false);
         var byId = selected.ToDictionary(proxy => proxy.Id);
         var catalog = new OfferCatalog(identity, byId, policies, naming);
+        var linkedDelivery = services.GetService<LinkedProxyOffers>() is not null;
 
         foreach (var (client, template) in profiles)
         {
             var endpoint = active[client.ConfigId];
             var feature = (ProxiesFeatureV2)await BuildAsync(services, endpoint, client, template, host,
                 modernOffer: true, enabled, ct, catalog).ConfigureAwait(false);
-            if (Encode(feature) is { } encoded)
+            if (Encode(feature, linkedDelivery) is { } encoded)
             {
                 offers.Add(client.Id, encoded);
             }
@@ -111,9 +114,9 @@ public sealed class ProxyOffer : IHelloFeature
         return offers;
     }
 
-    private static string? Encode(ProxiesFeatureV2 feature)
+    private static string? Encode(ProxiesFeatureV2 feature, bool linkedDelivery)
     {
-        if (feature.Proof is null)
+        if (feature.Proof is null || !feature.Automatic && !linkedDelivery)
         {
             return null;
         }
@@ -143,9 +146,13 @@ public sealed class ProxyOffer : IHelloFeature
         var ids = ProxyIds(client, template);
         var selected = catalog is not null ? catalog.Selected(ids)
             : enabled ? await store.SelectedAsync(ids, ct).ConfigureAwait(false) : Array.Empty<TransportProxyEntity>();
+        var linked = modernOffer && endpoint.IsEnabled && client.IsEnabled && client.ConfigId == endpoint.Id
+            && services.GetService<TrafficLedger>()?.IsSpent(client) != true
+            && services.GetService<LinkedProxyOffers>() is { } offers
+                ? await offers.ReadAsync(endpoint, ct).ConfigureAwait(false) : [];
         if (selected.Count == 0 && modernOffer)
         {
-            return new ProxiesFeatureV2(2, identity.Source, [], Proof(identity, endpoint), automatic);
+            return new ProxiesFeatureV2(2, identity.Source, linked, Proof(identity, endpoint), automatic || linked.Length > 0);
         }
 
         var panel = services.GetService<PanelSettings>() ?? new PanelSettings();
@@ -192,7 +199,9 @@ public sealed class ProxyOffer : IHelloFeature
                     targets is { Restricted: true } ? targets : null,
                     ProxyTargetRules.Mode(ProxyTargetRules.Read(proxy.TargetsJson)), anonymous);
             }).ToArray();
-            return new ProxiesFeatureV2(2, identity.Source, modern, Proof(identity, endpoint), automatic);
+            var itemsWithLinks = modern.Concat(linked).Take(ModernItemLimit).ToArray();
+            var hasLinks = itemsWithLinks.Length > modern.Length;
+            return new ProxiesFeatureV2(2, identity.Source, itemsWithLinks, Proof(identity, endpoint), automatic || hasLinks);
         }
 
         var items = named.Where(item => item.Proxy.Transport == "websocket" && item.Proxy.UsesCertificate

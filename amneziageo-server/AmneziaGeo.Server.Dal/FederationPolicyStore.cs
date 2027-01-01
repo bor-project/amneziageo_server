@@ -12,6 +12,7 @@ public sealed partial class FederationStore
         CancellationToken ct)
     {
         var accessChanged = false;
+        var udpChanged = false;
         var saved = await _db.AloneAsync(
             async () =>
             {
@@ -38,6 +39,8 @@ public sealed partial class FederationStore
                 var receivedBefore = original.Roles.Any(role => role.Role == "amnezia" && role.ReceiveCatalog);
                 var receiving = policy.Roles.Any(role => role.Role == "amnezia" && role.ReceiveCatalog);
                 accessChanged = reset || receivedBefore != receiving;
+                udpChanged = _udpAccess is not null && (PublishesProxy(original) != PublishesProxy(policy)
+                    || reset && await AffectsUdpAccessAsync(peer, ct).ConfigureAwait(false));
                 var received = disabled ? null : peer.ReceivedJson;
                 var services = disabled ? null : peer.ServicesJson;
                 if (!disabled && changedRoles.Count > 0)
@@ -75,9 +78,9 @@ public sealed partial class FederationStore
                 return true;
             },
             ct).ConfigureAwait(false);
-        if (saved && accessChanged && _access is not null)
+        if (saved && (accessChanged || udpChanged))
         {
-            await _access.ReconcileAsync(peerId).ConfigureAwait(false);
+            await ReconcileAccessAsync(peerId, udpChanged, accessChanged).ConfigureAwait(false);
         }
 
         return saved;
@@ -130,6 +133,9 @@ public sealed partial class FederationStore
                 $"DELETE FROM FederationPublicationGrants WHERE PeerId = {peerId} AND LinkId = {linkId}", ct).ConfigureAwait(false);
         }
     }
+
+    private static bool PublishesProxy(FederationPeerPolicy policy) =>
+        policy.Roles.Any(role => role is { Role: "proxy", SendCatalog: true, PublishToClients: true });
 
     private static FederationPeerPolicy ReadPolicy(FederationPeerEntity peer) =>
         FederationPeerPolicy.Read(peer.RolesJson, peer.PolicyJson, peer.PolicyRevision);

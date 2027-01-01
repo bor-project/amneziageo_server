@@ -223,6 +223,8 @@ internal sealed class FederationUdpTargetRuntime : IFederationUdpTargetAccessCha
         var ct = _lifetime.ApplicationStopping;
         var package = services.GetRequiredService<PackageUdpTargets>();
         await package.PublishAsync(ct).ConfigureAwait(false);
+        var quic = services.GetRequiredService<PackageLinkedQuicPublisher>();
+        await quic.PublishAsync(ct).ConfigureAwait(false);
         var components = services.GetRequiredService<ComponentRuntime>();
         if (components.EmbeddedProxy)
         {

@@ -21,7 +21,11 @@ public sealed class QuicHost(string directory, string executable, ILogger logger
     private readonly Dictionary<int, (string Configuration, string Manifest, Process Process)> _children = [];
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    public static string Rules(IReadOnlyList<ProxyServiceEntry> proxies)
+    public static string Rules(IReadOnlyList<ProxyServiceEntry> proxies) => Rules(proxies, null);
+
+    internal static string Rules(
+        IReadOnlyList<ProxyServiceEntry> proxies,
+        IReadOnlyDictionary<long, LinkedProxyCredential[]>? linked)
     {
         var text = new StringBuilder("restrictions:\n");
         foreach (var proxy in proxies)
@@ -44,6 +48,22 @@ public sealed class QuicHost(string directory, string executable, ILogger logger
                 var rule = Rule(proxy.Path, anonymousName, targets, "!NoAuthorization ''");
                 text.Append(rule);
             }
+
+            if (linked?.TryGetValue(proxy.Id, out var scoped) == true)
+            {
+                var groups = scoped.GroupBy(entry => entry.Target);
+                var index = 0;
+                foreach (var group in groups)
+                {
+                    var scopedTokens = group.Select(entry => Regex.Escape(entry.Credential)).Distinct(StringComparer.Ordinal);
+                    var matcher = "!Authorization '^Bearer (?:" + string.Join('|', scopedTokens) + ")$'";
+                    var targets = new ProxyTargets(true, [group.Key]);
+                    var scopedName = name + "-linked-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    var rule = Rule(proxy.Path, scopedName, targets, matcher);
+                    text.Append(rule);
+                    index++;
+                }
+            }
         }
 
         return text.ToString();
@@ -57,7 +77,13 @@ public sealed class QuicHost(string directory, string executable, ILogger logger
         return named.Replace("    allow:", condition, StringComparison.Ordinal);
     }
 
-    public async Task<IReadOnlyDictionary<long, string>> ApplyAsync(IReadOnlyList<ProxyServiceEntry> proxies, CancellationToken ct)
+    public Task<IReadOnlyDictionary<long, string>> ApplyAsync(IReadOnlyList<ProxyServiceEntry> proxies, CancellationToken ct) =>
+        ApplyAsync(proxies, null, ct);
+
+    internal async Task<IReadOnlyDictionary<long, string>> ApplyAsync(
+        IReadOnlyList<ProxyServiceEntry> proxies,
+        IReadOnlyDictionary<long, LinkedProxyCredential[]>? linked,
+        CancellationToken ct)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -76,7 +102,7 @@ public sealed class QuicHost(string directory, string executable, ILogger logger
                 var first = entries[0];
                 var backend = udp?.Quic.GetValueOrDefault(port) ?? 0;
                 var address = backend > 0 ? "127.0.0.1:" + backend : "[::]:" + port;
-                var rules = Rules(entries);
+                var rules = Rules(entries, linked);
                 var configuration = address + "\n" + rules;
                 var assignments = bindings?[port].ToArray() ?? [];
                 if (assignments.Length == 0 && entries.Any(one => one.Certificate.Length == 0

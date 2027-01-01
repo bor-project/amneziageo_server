@@ -31,13 +31,28 @@ public sealed partial class FederationStore
         _db.Set<FederationPeerEntity>().Where(row => !row.Disabled && row.PeerKey != null && row.LinkId != null
             && _db.Set<ProxyUdpTargetGrantEntity>().Any(grant => grant.PeerId == row.Id && grant.LinkId == row.LinkId));
 
+    private IQueryable<FederationPeerEntity> ProxyPublicationLinks() =>
+        _db.Set<FederationPeerEntity>().FromSqlRaw("""
+            SELECT p.* FROM FederationPeers AS p
+            WHERE p.Disabled = 0 AND p.PeerKey IS NOT NULL AND p.LinkId IS NOT NULL
+              AND EXISTS (
+                  SELECT 1 FROM json_each(p.PolicyJson) AS settings
+                  WHERE json_extract(settings.value, '$.role') = 'proxy'
+                    AND json_extract(settings.value, '$.sendCatalog') = 1
+                    AND json_extract(settings.value, '$.publishToClients') = 1)
+            """);
+
+    private Task<bool> AffectsUdpAccessAsync(FederationPeerEntity peer, CancellationToken ct) =>
+        peer.LinkId is not null && PublishesProxy(ReadPolicy(peer))
+            ? Task.FromResult(true) : HasUdpTargetsAsync(peer.Id, peer.LinkId, ct);
+
     private Task<bool> HasUdpTargetsAsync(Guid peerId, string? linkId, CancellationToken ct) =>
         linkId is null ? Task.FromResult(false) : _db.Set<ProxyUdpTargetGrantEntity>()
             .AnyAsync(grant => grant.PeerId == peerId && grant.LinkId == linkId, ct);
 
     public Task<Guid[]> DueChecksAsync(DateTimeOffset cutoff, int limit, CancellationToken ct)
     {
-        var checks = ConsumerLinks().Union(UdpTargetLinks());
+        var checks = ConsumerLinks().Union(UdpTargetLinks()).Union(ProxyPublicationLinks());
         return checks.Where(row => row.RemoteBlock != "revoked" && (row.CheckedUtc == null || row.CheckedUtc <= cutoff.UtcDateTime))
             .OrderBy(row => row.CheckedUtc).ThenBy(row => row.Id).Take(limit).Select(row => row.Id).ToArrayAsync(ct);
     }
@@ -50,7 +65,7 @@ public sealed partial class FederationStore
             return null;
         }
 
-        var consumer = ReadPolicy(peer).AutomaticRefresh || await HasUdpTargetsAsync(peerId, id, ct).ConfigureAwait(false);
+        var consumer = ReadPolicy(peer).AutomaticRefresh || await AffectsUdpAccessAsync(peer, ct).ConfigureAwait(false);
         var credentials = new FederationCredentials(id, key);
         return new FederationProbeTarget(peerId, peer.HttpsAddress, credentials, peer.PolicyRevision, consumer);
     }
@@ -101,7 +116,7 @@ public sealed partial class FederationStore
                 .SetProperty(row => row.CheckResult, (string?)null)
                 .SetProperty(row => row.CheckedUtc, (DateTime?)null), ct).ConfigureAwait(false);
             accessChanged = true;
-            udpChanged = hasUdpTargets;
+            udpChanged = hasUdpTargets || PublishesProxy(ReadPolicy(peer));
             await ResetLinkDataAsync(peerId, peer.LinkId, ct).ConfigureAwait(false);
             return true;
         }, ct).ConfigureAwait(false);
@@ -145,7 +160,7 @@ public sealed partial class FederationStore
             if (block != peer.RemoteBlock)
             {
                 accessChanged = true;
-                udpChanged = _udpAccess is not null && await HasUdpTargetsAsync(peer.Id, peer.LinkId, ct).ConfigureAwait(false);
+                udpChanged = _udpAccess is not null && await AffectsUdpAccessAsync(peer, ct).ConfigureAwait(false);
                 await ResetLinkDataAsync(peer.Id, peer.LinkId, ct).ConfigureAwait(false);
             }
 
