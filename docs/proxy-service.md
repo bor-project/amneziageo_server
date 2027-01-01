@@ -61,6 +61,10 @@ An anonymous destination needs no bearer. A protected destination uses a separat
 
 The signed discovery catalog carries no QUIC path, TLS pin, or bearer. The receiver requests those settings through a separate signed HTTPS exchange with the proxy server.
 
+Set **Proxy priority** on the receiving side of the linked server. Higher values move that source ahead of other sources. Local proxies have priority zero. Ties keep the previous list order. In the AmneziaWG template, turn on **Use proxy by default** to let profiles without a user choice try the published candidates in server order. Existing templates start with this option off.
+
+The v2 proxy list includes the template default and a signature covering both settings and the ordered proxy definitions. Subscriptions and hello publish the same sequence. Older clients continue to read the existing catalog fields.
+
 ## Destination scope
 
 Access tokens, anonymous mode and client integration are described in [Proxy access contract](proxy-frontend-contract.md).

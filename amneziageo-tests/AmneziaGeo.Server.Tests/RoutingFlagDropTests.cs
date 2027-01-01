@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Dal;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -36,7 +37,10 @@ public sealed class RoutingFlagDropTests : IDisposable
             var modes = await db.Database
                 .SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM pragma_table_info('Clients') WHERE name = 'Routing'")
                 .ToListAsync();
-            var held = await db.Templates.OrderBy(template => template.Id).ToListAsync();
+            var connection = (SqliteConnection)db.Database.GetDbConnection();
+            await connection.OpenAsync().ConfigureAwait(false);
+            await DatabaseSchema.UpgradeAsync(connection, default).ConfigureAwait(false);
+            var held = await db.Templates.OrderBy(template => template.Id).ToListAsync().ConfigureAwait(false);
             Assert.Equal([0], flags);
             Assert.Equal([0], modes);
             Assert.Equal(["closed", "open"], held.Select(template => template.Name));

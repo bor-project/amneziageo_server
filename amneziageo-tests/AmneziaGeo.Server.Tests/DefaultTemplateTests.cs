@@ -140,6 +140,7 @@ public sealed class DefaultTemplateTests
         var before = ClientText.Text(endpoint, client);
         await using var legacy = await LegacyDatabase.FromAsync(bench.Db, "20261122135207_ProxyNameTemplate").ConfigureAwait(false);
         await legacy.MigrateAsync().ConfigureAwait(false);
+        await legacy.UpgradeAsync(default).ConfigureAwait(false);
         var templates = new TemplateStore(legacy.Db);
         await templates.SeedAsync(default).ConfigureAwait(false);
         Assert.Equivalent(custom, await templates.FindAsync(custom.Id, default).ConfigureAwait(false));

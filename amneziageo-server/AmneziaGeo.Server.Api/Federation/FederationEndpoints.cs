@@ -4,6 +4,7 @@ using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Host;
+using AmneziaGeo.Server.Subscriptions;
 using Microsoft.AspNetCore.Mvc;
 
 namespace AmneziaGeo.Server.Api.Federation;
@@ -35,6 +36,7 @@ internal sealed record FederationPolicyRequest(
                 Own = own,
                 AllowRecovery = role.AllowRecovery ?? (own && role.ReceiveEnabled != false && existing.AllowRecovery),
                 PublishToClients = role.PublishToClients ?? existing.PublishToClients,
+                ProxyPriority = role.ProxyPriority ?? existing.ProxyPriority,
             });
         }
 
@@ -44,7 +46,7 @@ internal sealed record FederationPolicyRequest(
 
 internal sealed record FederationRolePolicyRequest(
     string? Role, bool? SendCatalog, bool? ReceiveCatalog, bool? Own, bool? ReceiveReplicas, bool? ServeReplicas,
-    bool? AllowRecovery = null, bool? PublishToClients = null, bool? ReceiveEnabled = null);
+    bool? AllowRecovery = null, bool? PublishToClients = null, bool? ReceiveEnabled = null, int? ProxyPriority = null);
 
 internal sealed record FederationEnabledRequest(bool? Enabled, DateTimeOffset? PairedAt);
 
@@ -200,10 +202,17 @@ internal static class FederationEndpoints
         {
             http.RequestServices.GetService<FederationChanges>()?.PolicyChanged(state, updated);
             http.RequestServices.GetService<DelegationSignal>()?.Wake();
+            if (ProxyPriority(state.Policy) != ProxyPriority(updated.Policy))
+            {
+                http.RequestServices.GetService<SubscriptionChanges>()?.Published();
+            }
         }
 
         return updated is null ? Results.NotFound() : Results.Ok(sync.Answer(updated));
     }
+
+    private static int ProxyPriority(FederationPeerPolicy policy) =>
+        policy.Roles.SingleOrDefault(role => role.Role == FederationProxyOffers.Role)?.ProxyPriority ?? 0;
 
     private static bool ReplicaPermissionsChanged(FederationPeerPolicy current, FederationPeerPolicy requested) =>
         requested.Roles.Any(role =>

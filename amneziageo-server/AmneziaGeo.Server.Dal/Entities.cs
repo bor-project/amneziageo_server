@@ -872,6 +872,7 @@ public sealed class TemplateEntity
 
     public string ProxyIds { get; set; } = string.Empty;
     public bool ProxyFailover { get; set; }
+    public bool UseProxyByDefault { get; set; }
 
     public bool PresetsOnly { get; set; }
 

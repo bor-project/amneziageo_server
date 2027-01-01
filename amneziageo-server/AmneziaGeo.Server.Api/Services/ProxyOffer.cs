@@ -2,6 +2,7 @@ using AmneziaGeo.Server.Core.Tls;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AmneziaGeo.Server.Awg.Config;
 using AmneziaGeo.Server.Awg.Client;
 using System.Security.Cryptography;
@@ -24,7 +25,7 @@ public sealed class ProxyOffer : IHelloFeature
     private const int ModernItemLimit = 256;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
-        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
     private static readonly ConcurrentDictionary<(string Source, string Identity, string Issuer), ProxySourceProof> Proofs = new();
 
@@ -116,7 +117,7 @@ public sealed class ProxyOffer : IHelloFeature
 
     private static string? Encode(ProxiesFeatureV2 feature, bool linkedDelivery)
     {
-        if (feature.Proof is null || !feature.Automatic && !linkedDelivery)
+        if (feature.Proof is null || !feature.Automatic && !linkedDelivery && feature.UseProxyByDefault != true)
         {
             return null;
         }
@@ -146,13 +147,14 @@ public sealed class ProxyOffer : IHelloFeature
         var ids = ProxyIds(client, template);
         var selected = catalog is not null ? catalog.Selected(ids)
             : enabled ? await store.SelectedAsync(ids, ct).ConfigureAwait(false) : Array.Empty<TransportProxyEntity>();
-        var linked = modernOffer && endpoint.IsEnabled && client.IsEnabled && client.ConfigId == endpoint.Id
-            && services.GetService<TrafficLedger>()?.IsSpent(client) != true
-            && services.GetService<LinkedProxyOffers>() is { } offers
-                ? await offers.ReadAsync(endpoint, ct).ConfigureAwait(false) : [];
+        var eligible = modernOffer && endpoint.IsEnabled && client.IsEnabled && client.ConfigId == endpoint.Id
+            && services.GetService<TrafficLedger>()?.IsSpent(client) != true;
+        var useDefault = eligible && template?.UseProxyByDefault == true;
+        var linked = eligible && services.GetService<LinkedProxyOffers>() is { } offers
+            ? await offers.ReadAsync(endpoint, ct).ConfigureAwait(false) : [];
         if (selected.Count == 0 && modernOffer)
         {
-            return new ProxiesFeatureV2(2, identity.Source, linked, Proof(identity, endpoint), automatic || linked.Length > 0);
+            return Modern(identity, endpoint, [], linked, automatic, useDefault);
         }
 
         var panel = services.GetService<PanelSettings>() ?? new PanelSettings();
@@ -180,7 +182,8 @@ public sealed class ProxyOffer : IHelloFeature
             var validProxies = validated.Select(item => item.Proxy).ToArray();
             policies = await store.TargetsAsync(validProxies, ct).ConfigureAwait(false);
         }
-        var named = validated.Where(item => !automatic || CanOffer(item.Proxy, policies[item.Proxy.Id], endpoint));
+        var requireTargets = automatic || useDefault || linked.Length > 0;
+        var named = validated.Where(item => !requireTargets || CanOffer(item.Proxy, policies[item.Proxy.Id], endpoint));
         if (modernOffer)
         {
             var modern = named.Where(item => item.Proxy.Transport is "websocket" or "quic" || item.Proxy.IsHttpV2)
@@ -199,9 +202,7 @@ public sealed class ProxyOffer : IHelloFeature
                     targets is { Restricted: true } ? targets : null,
                     ProxyTargetRules.Mode(ProxyTargetRules.Read(proxy.TargetsJson)), anonymous);
             }).ToArray();
-            var itemsWithLinks = modern.Concat(linked).Take(ModernItemLimit).ToArray();
-            var hasLinks = itemsWithLinks.Length > modern.Length;
-            return new ProxiesFeatureV2(2, identity.Source, itemsWithLinks, Proof(identity, endpoint), automatic || hasLinks);
+            return Modern(identity, endpoint, modern, linked, automatic, useDefault);
         }
 
         var items = named.Where(item => item.Proxy.Transport == "websocket" && item.Proxy.UsesCertificate
@@ -223,6 +224,29 @@ public sealed class ProxyOffer : IHelloFeature
                 ProxyTargetRules.Mode(ProxyTargetRules.Read(proxy.TargetsJson)), anonymous);
         }).ToArray();
         return new ProxiesFeature(1, identity.Source, items, Proof(identity, endpoint));
+    }
+
+    private static ProxiesFeatureV2 Modern(
+        ProxySourceEntity identity,
+        ServerConfig endpoint,
+        IReadOnlyList<ProxyItemV2> local,
+        IReadOnlyList<LinkedProxyOffer> linked,
+        bool automatic,
+        bool useDefault)
+    {
+        var ranked = local.Select(item => new LinkedProxyOffer(0, item)).Concat(linked);
+        var items = ranked.OrderByDescending(item => item.Priority)
+            .Take(ModernItemLimit).Select(item => item.Proxy).ToArray();
+        var serverOrder = automatic || local.Count < ModernItemLimit && linked.Count > 0;
+        var proof = Proof(identity, endpoint);
+        if (proof is null)
+        {
+            return new ProxiesFeatureV2(2, identity.Source, items, null, serverOrder);
+        }
+
+        var enabled = useDefault && items.Length > 0;
+        var signature = ProxyPolicyProof.Sign(identity, proof, items, serverOrder, enabled, Json);
+        return new ProxiesFeatureV2(2, identity.Source, items, proof, serverOrder, enabled, signature);
     }
 
     private sealed record OfferCatalog(
@@ -330,10 +354,35 @@ public sealed record ProxyXHttp(
     string UplinkDataPlacement, string Scheme = "https", int Version = 2);
 
 
-public sealed record ProxiesFeatureV2(int Version, string Source, IReadOnlyList<ProxyItemV2> Items, ProxySourceProof? Proof, bool Automatic = false);
+public sealed record ProxiesFeatureV2(
+    int Version,
+    string Source,
+    IReadOnlyList<ProxyItemV2> Items,
+    ProxySourceProof? Proof,
+    bool Automatic = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? UseProxyByDefault = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? PolicySignature = null);
 
-public sealed record ProxyItemV2(string Id, string Name, string Transport, string Host, int Port, string Path,
-    ProxyTlsV2 Tls, ProxyAuth Auth, DateTimeOffset Updated, ProxyHttp? Http, ProxyQuic? Quic, ProxyTargets? Targets, string Scope = "any", bool Anonymous = false);
+public sealed record ProxyItemV2(
+    string Id,
+    string Name,
+    string Transport,
+    string Host,
+    int Port,
+    string Path,
+    ProxyTlsV2 Tls,
+    ProxyAuth Auth,
+    DateTimeOffset Updated,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    ProxyHttp? Http = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    ProxyQuic? Quic = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    ProxyTargets? Targets = null,
+    string Scope = "any",
+    bool Anonymous = false);
 
 public sealed record ProxyTlsV2(bool Enabled, string ServerName, string Pin);
 

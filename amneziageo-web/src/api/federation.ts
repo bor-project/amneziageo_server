@@ -51,6 +51,7 @@ export interface FederationRolePolicy {
   receiveReplicas: boolean
   serveReplicas: boolean
   allowRecovery?: boolean
+  proxyPriority?: number
 }
 
 export interface FederationPolicy {

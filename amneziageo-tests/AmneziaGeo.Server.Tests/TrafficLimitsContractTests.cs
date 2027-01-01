@@ -237,6 +237,7 @@ public class TrafficLimitsContractTests
         await using var legacy = await LegacyDatabase.FromAsync(bench.Db, "RoutingDefaults").ConfigureAwait(false);
         await legacy.MigrateAsync("TrafficLimits").ConfigureAwait(false);
         await legacy.MigrateAsync().ConfigureAwait(false);
+        await legacy.UpgradeAsync(CancellationToken.None).ConfigureAwait(false);
 
         var saved = await new ClientStore(legacy.Db).FindAsync(client.Id, CancellationToken.None).ConfigureAwait(false);
         var templates = await new TemplateStore(legacy.Db).ListAsync(CancellationToken.None).ConfigureAwait(false);

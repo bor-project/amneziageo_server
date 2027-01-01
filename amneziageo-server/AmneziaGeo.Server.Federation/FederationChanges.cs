@@ -38,7 +38,7 @@ internal sealed class FederationChanges
         foreach (var role in after.Policy.Roles)
         {
             var previous = before.Policy.Roles.SingleOrDefault(item => item.Role == role.Role);
-            if (previous == role)
+            if (previous is not null && (previous with { ProxyPriority = role.ProxyPriority }) == role)
             {
                 continue;
             }

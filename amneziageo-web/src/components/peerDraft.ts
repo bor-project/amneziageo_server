@@ -59,6 +59,7 @@ export function policyChanged(edit: FederationPolicy, policy: FederationPolicy) 
     return current === undefined || (one.receiveEnabled ?? one.receiveCatalog) !== current.receiveCatalog
       || one.sendCatalog !== current.sendCatalog || one.own !== current.own ||
       one.publishToClients !== current.publishToClients || Boolean(one.allowRecovery) !== Boolean(current.allowRecovery)
+      || (one.proxyPriority ?? 0) !== (current.proxyPriority ?? 0)
   })
 }
 
