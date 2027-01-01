@@ -7,7 +7,12 @@ using System.Text.Json;
 
 namespace AmneziaGeo.Server.Api.Federation;
 
-internal sealed record FederationReply<T>(HttpStatusCode Status, T? Data, bool TransportProofs = false, bool XrayReplicas = false);
+internal sealed record FederationReply<T>(
+    HttpStatusCode Status,
+    T? Data,
+    bool TransportProofs = false,
+    bool XrayReplicas = false,
+    bool RoutingReplicas = false);
 
 internal interface IFederationTransport
 {
@@ -45,6 +50,7 @@ internal sealed class FederationTransport(IConfiguration configuration, ILogger<
             {
                 request.Headers.Add(FederationReplicaSync.VersionHeader, "4");
                 request.Headers.Add(FederationReplicaSync.XrayVersionHeader, "5");
+                request.Headers.Add(FederationReplicaSync.RoutingVersionHeader, "6");
             }
 
             if (token is not null)
@@ -63,7 +69,9 @@ internal sealed class FederationTransport(IConfiguration configuration, ILogger<
                 && versions.SequenceEqual(["4"]);
             var xray = action == "sync" && reply.Headers.TryGetValues(FederationReplicaSync.XrayVersionHeader, out var xrayVersions)
                 && xrayVersions.SequenceEqual(["5"]);
-            return new FederationReply<T>(reply.StatusCode, data, bound, xray);
+            var routing = xray && reply.Headers.TryGetValues(FederationReplicaSync.RoutingVersionHeader, out var routingVersions)
+                && routingVersions.SequenceEqual(["6"]);
+            return new FederationReply<T>(reply.StatusCode, data, bound, xray, routing);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested
             && ex is HttpRequestException or SocketException or JsonException or OperationCanceledException or NotSupportedException)

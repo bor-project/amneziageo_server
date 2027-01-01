@@ -159,7 +159,7 @@ public sealed class SubscriptionPublications : ISubscriptionSource, IXraySubscri
         var now = _clock.GetUtcNow();
         var awg = Awg(publication);
         var xray = Xray(publication, now);
-        return new SubscriptionSet(awg, xray, publication.Order);
+        return new SubscriptionSet(awg, xray, publication.Order) { Routing = publication.Routing };
     }
 
     private static ClientFeed? Awg(SubscriptionPublication publication)
@@ -320,7 +320,7 @@ public sealed class SubscriptionPublications : ISubscriptionSource, IXraySubscri
     {
         if (publication.Format is not (SubscriptionPublication.LegacyFormat or SubscriptionPublication.CurrentFormat)
             || publication.Format == SubscriptionPublication.LegacyFormat
-            && (publication.Xray is not null || publication.Order is not null || publication.ExpiresAt is not null)
+            && (publication.Xray is not null || publication.Order is not null || publication.ExpiresAt is not null || publication.Routing is not null)
             || !ClientRules.IsSubscription(publication.Id) || publication.Version <= 0)
         {
             throw new InvalidDataException("The publication needs a supported format, subscription ID and positive version.");
@@ -355,6 +355,11 @@ public sealed class SubscriptionPublications : ISubscriptionSource, IXraySubscri
                     throw new InvalidDataException("The publication contains an invalid Xray profile or duplicate member ID.");
                 }
             }
+        }
+
+        if (publication.Routing is { } routing && !routing.IsValidFor(memberIds))
+        {
+            throw new InvalidDataException("The publication contains invalid routing assignments.");
         }
 
         if (publication.Order is { } order

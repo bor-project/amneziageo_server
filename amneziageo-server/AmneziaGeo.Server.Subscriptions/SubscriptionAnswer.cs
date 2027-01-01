@@ -155,6 +155,13 @@ public static partial class SubscriptionAnswer
 
         if (AskedConfig(context.Request.Path, settings) is { } one)
         {
+            if (context.Request.Query["format"] == MixedFormat
+                && (WantsMixedRouting(context.Request) || AsksMixedPart(context.Request)))
+            {
+                await ReadMixedResourceAsync(context, settings, scopes, one.Subscription, one.Config).ConfigureAwait(false);
+                return;
+            }
+
             if (XraySubscriptionMember.IsId(one.Config))
             {
                 await WriteXrayConfigAsync(context, settings, scopes, one.Subscription, one.Config).ConfigureAwait(false);
@@ -170,6 +177,11 @@ public static partial class SubscriptionAnswer
         }
 
         var id = Asked(context.Request.Path, settings);
+        if (id is not null && context.Request.Query["format"] == MixedFormat && AsksMixedPart(context.Request))
+        {
+            await ReadMixedResourceAsync(context, settings, scopes, id, null).ConfigureAwait(false);
+            return;
+        }
         if (UsesPanelFormat(context, settings))
         {
             await WriteSetAsync(context, id, settings, scopes).ConfigureAwait(false);
@@ -317,7 +329,7 @@ public static partial class SubscriptionAnswer
         {
             var source = scope.ServiceProvider.GetService<ISubscriptionSetSource>();
             var feed = source is null ? null : await source.ReadSetAsync(id, host, query, ct).ConfigureAwait(false);
-            return RenderSet(feed, format, path);
+            return query.IncludeRouting ? RenderMixedRouting(feed, path) : RenderSet(feed, format, path);
         }
 
         var xray = scope.ServiceProvider.GetService<IXraySubscriptionSource>();
@@ -521,7 +533,8 @@ public static partial class SubscriptionAnswer
         var native = secure && metadata.Count == 1 && metadata[0] == "1";
         var include = secure && ClientSettingsSnapshot.Requested(context);
         var query = XrayQuery(context.Request);
-        return query with { AmneziaGeo = native, Host = host, IncludeClientSettings = include };
+        var routing = secure && WantsMixedRouting(context.Request);
+        return query with { AmneziaGeo = native, Host = host, IncludeClientSettings = include, IncludeRouting = routing };
     }
 
     public static string? NormalizeDevice(string? value)

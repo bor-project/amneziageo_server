@@ -63,6 +63,8 @@ public sealed record SubscriptionSet(
     XraySubscription? Xray,
     IReadOnlyList<string>? Order = null)
 {
+    public MixedRoutingSnapshot? Routing { get; init; }
+
     internal static IReadOnlyList<T> Ordered<T>(IReadOnlyList<T> items, IReadOnlyList<string>? order, Func<T, string> memberId)
     {
         if (order is not { Count: > 0 })

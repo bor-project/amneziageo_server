@@ -8,6 +8,7 @@ using AmneziaGeo.Server.Core.Crypto;
 using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Subscriptions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -87,6 +88,13 @@ public partial class ServiceTests
         var next = Read(updated.Features);
         Assert.Equal("changed", next.State);
         Assert.NotEqual(initial.Revision, next.Revision);
+        var routedProbe = probe with { Routing = SubscriptionAnswer.MixedRoutingVersion };
+        var routed = await AskReaderAsync(routedProbe).ConfigureAwait(false);
+        var routeStamp = Read(routed.Features);
+        Assert.Equal([FeatureNames.Configs, ProfileRoutes.Feature, FeatureNames.Presets], routeStamp.Managed);
+        var routedFeed = await HelloFeedChecks.ReadAsync(bench.Scopes, settings, routeStamp.Url!, ct).ConfigureAwait(false);
+        Assert.Equal(200, routedFeed.Status);
+        Assert.Equal($"\"{routeStamp.Revision}\"", routedFeed.Tag);
         var disabled = settings with { IsEnabled = false };
         state.Current = disabled;
         var noPublication = await AskReaderAsync(current).ConfigureAwait(false);
@@ -97,6 +105,10 @@ public partial class ServiceTests
         {
             services.AddSingleton(state);
             services.AddSingleton(PanelDefaults.Settings);
+            var configuration = new ConfigurationBuilder().Build();
+            services.AddSingleton<IConfiguration>(configuration);
+            services.AddScoped<MixedRoutingSource>();
+            services.AddScoped<RoutingCatalogSource>();
             services.AddScoped<HelloSubscriptions>();
             services.AddScoped<ISubscriptionSetSource>(provider => provider.GetRequiredService<SubscriptionFeed>());
         }

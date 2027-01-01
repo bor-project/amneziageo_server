@@ -29,15 +29,16 @@ internal static class XrayProfileRoutes
     internal static RouteSet? Network(
         ClientTemplate? template,
         Guid configuration,
-        XrayStandIns? standIns)
+        XrayStandIns? standIns,
+        DnsFiles? server = null)
     {
-        if (template is null)
+        if (template is null && server?.Mode is not (DnsChoice.Own or DnsChoice.Network))
         {
             return null;
         }
 
-        var addresses = template.AllowedIps;
-        if (template.RoutesByName() && standIns?.Available(configuration, template.Id) == true)
+        var addresses = template?.AllowedIps ?? [];
+        if (template?.RoutesByName() == true && standIns?.Available(configuration, template.Id) == true)
         {
             const string resolver = XrayStandIns.Resolver + "/32";
             var ranges = new List<string>(addresses) { resolver, XrayStandIns.Range };
@@ -46,7 +47,12 @@ internal static class XrayProfileRoutes
             return new RouteSet(ranges, dns, pools);
         }
 
-        var servers = template.DnsMode == DnsChoice.Own ? template.Dns : [];
+        var servers = template?.DnsMode switch
+        {
+            DnsChoice.Own => template.Dns,
+            null or DnsChoice.Auto when server?.Mode == DnsChoice.Own => server.Servers,
+            _ => []
+        };
         return new RouteSet(addresses, servers, []);
     }
 }

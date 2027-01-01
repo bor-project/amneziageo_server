@@ -48,6 +48,26 @@ internal static class FederationXrayReplica
         return result;
     }
 
+    internal static FederationReplicaDocument WithRouting(
+        FederationReplicaDocument document,
+        MixedRoutingSnapshot? routing)
+    {
+        if (routing is null || document.IsPublic || document.Role is not null)
+        {
+            return document;
+        }
+
+        var members = MemberIds(document);
+        var selected = routing.For(members);
+        if (selected is null)
+        {
+            return document;
+        }
+
+        var enriched = document with { Routing = selected };
+        return Valid(enriched) ? enriched : document;
+    }
+
     internal static bool Valid(FederationReplicaDocument document)
     {
         if (document.Role is not (null or "amnezia"))
@@ -64,6 +84,8 @@ internal static class FederationXrayReplica
         var ids = MemberIds(document).ToArray();
         if (ids.Length is < 1 or > FederationStore.MaxReplicaMembers
             || ids.Distinct(StringComparer.Ordinal).Count() != ids.Length
+            || document.Routing is { } routing
+                && (document.IsPublic || document.Role is not null || !routing.IsValidFor(ids))
             || document.Order is { } order
             && (order.Length != ids.Length || !ids.ToHashSet(StringComparer.Ordinal).SetEquals(order)))
         {
@@ -82,7 +104,14 @@ internal static class FederationXrayReplica
         var xray = document.Xray?.Where(profile => profile.Active(now))
             .Select(profile => new XraySubscriptionMember(profile.Id, profile.Name, profile.Links, profile.ExpiresAt)).ToArray();
         var feed = xray is { Length: > 0 } ? new XraySubscription(xray) : null;
-        return new SubscriptionSet(awg, feed, document.Order);
+        var set = new SubscriptionSet(awg, feed, document.Order);
+        if (document.Routing is null)
+        {
+            return set;
+        }
+
+        var active = ids.Select(ConfigItems.Id).Concat((xray ?? []).Select(profile => $"xray-{profile.Id:D}"));
+        return set with { Routing = document.Routing.For(active) };
     }
 
     private static ClientFeed AwgSet(string[] links, string?[] names, long[] ids)

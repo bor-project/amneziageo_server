@@ -807,6 +807,35 @@ public sealed class SubscriptionPublicationsTests
         Assert.False(File.Exists(Path.Combine(directory.Path, "subscriptions.db")));
     }
 
+    [Fact]
+    public async Task PublishedRoutingBelongsToTheActivePublication()
+    {
+        using var directory = new PublicationDirectory();
+        var store = directory.Open();
+        var (original, client) = Sample();
+        var id = ConfigItems.Id(client.Id);
+        var routes = new MixedRouteData(true, ["192.0.2.0/24"], ["1.1.1.1"], false, []);
+        var member = new MixedProfileData(id, routes, [], false);
+        var routing = new MixedRoutingSnapshot([member], [], null);
+        var current = original with { Format = SubscriptionPublication.CurrentFormat, Routing = routing };
+        Assert.True(await store.PublishAsync(current, Ct).ConfigureAwait(false));
+
+        var reloaded = directory.Open();
+        var active = await reloaded.ReadSetAsync(Id, Host, Ct).ConfigureAwait(false);
+        var publishedProfile = Assert.Single(active!.Routing!.Profiles);
+        Assert.Equal(id, publishedProfile.Id);
+        Assert.Equal(["1.1.1.1"], publishedProfile.Routes!.Dns);
+
+        var unrelated = member with { Id = "123" };
+        var malformed = routing with { Profiles = [unrelated] };
+        var foreign = current with { Version = 2, Routing = malformed };
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.PublishAsync(foreign, Ct)).ConfigureAwait(false);
+
+        var revoked = current with { Version = 2, IsEnabled = false };
+        Assert.True(await store.PublishAsync(revoked, Ct).ConfigureAwait(false));
+        Assert.Null(await reloaded.ReadSetAsync(Id, Host, Ct).ConfigureAwait(false));
+    }
+
     private sealed class PublicationDirectory : IDisposable
     {
         private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("ag919-subscriptions-");

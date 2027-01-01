@@ -6,13 +6,18 @@ using AmneziaGeo.Server.Subscriptions;
 
 namespace AmneziaGeo.Server.Api.Services;
 
-internal sealed record HelloSubscriptionProbe(string? Format, string? Revision = null, Guid? Subscription = null)
+internal sealed record HelloSubscriptionProbe(
+    string? Format,
+    string? Revision = null,
+    Guid? Subscription = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Routing = null)
 {
     internal const string Mixed = "mixed-v1";
     internal const string Personal = "personal-v2";
 
     internal bool IsMixed => Format == Mixed && Subscription is null && ValidRevision;
     internal bool IsPersonal => Format == Personal && Subscription is { } id && id != Guid.Empty && ValidRevision;
+    internal bool IsRouted => Routing == SubscriptionAnswer.MixedRoutingVersion;
 
     private bool ValidRevision => Revision is null
         || Revision.Length == 32 && Revision.All(char.IsAsciiHexDigitLower);
@@ -65,27 +70,37 @@ internal sealed class HelloSubscriptions
             return null;
         }
 
+        if (probe.IsRouted)
+        {
+            url += "&routing=" + SubscriptionAnswer.MixedRoutingVersion;
+        }
+
         var check = Check(HelloSubscriptionProbe.Mixed, url);
         if (restricted || _services.GetService<ISubscriptionSetSource>() is not { } source)
         {
             return check;
         }
 
-        var query = SubscriptionAnswer.MixedQuery(context, address.Host, secure: true);
+        var query = SubscriptionAnswer.MixedQuery(context, address.Host, secure: true) with { IncludeRouting = probe.IsRouted };
         var set = await source.ReadSetAsync(subscription, address.Host, query, ct).ConfigureAwait(false);
         if (!ReferenceEquals(_state.Current, settings))
         {
             return null;
         }
 
-        var body = SubscriptionAnswer.MixedBody(set, address.AbsolutePath, member);
+        var body = probe.IsRouted
+            ? SubscriptionAnswer.RenderMixedRouting(set, address.AbsolutePath, member).Body
+            : SubscriptionAnswer.MixedBody(set, address.AbsolutePath, member);
         if (body is null)
         {
             return check;
         }
 
         var revision = SubscriptionAnswer.Revision(body);
-        return Compare(probe, revision, url, [FeatureNames.Configs]);
+        var managed = probe.IsRouted && set?.Routing?.Profiles.Any(profile => profile.Id == member) == true
+            ? new[] { FeatureNames.Configs, ProfileRoutes.Feature, FeatureNames.Presets }
+            : new[] { FeatureNames.Configs };
+        return Compare(probe, revision, url, managed);
     }
 
     internal async Task<HelloSubscriptionVersion?> PersonalAsync(

@@ -36,7 +36,7 @@ public static class SubscriptionEndpoints
         return routes;
     }
 
-    private sealed record PublicationRequest(string? Id, long Version, DateTimeOffset? ExpiresAt);
+    private sealed record PublicationRequest(string? Id, long Version, DateTimeOffset? ExpiresAt, bool Routing = false);
 
     private static async Task<IResult> ExportAsync(
         PublicationRequest request,
@@ -58,7 +58,8 @@ public static class SubscriptionEndpoints
         }
 
         var host = state.Current.Domains.FirstOrDefault() ?? context.Request.Host.Host;
-        var set = await source.ReadSetAsync(id, host, ct).ConfigureAwait(false);
+        var query = new XraySubscriptionQuery(null) { IncludeRouting = request.Routing, Host = host };
+        var set = await source.ReadSetAsync(id, host, query, ct).ConfigureAwait(false);
         if (set?.Xray is { Available: false })
         {
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
@@ -76,9 +77,13 @@ public static class SubscriptionEndpoints
         var subscribed = await clients.SubscribedAsync(id, ct).ConfigureAwait(false);
         var publicKeys = subscribed.Where(client => client.IsEnabled && memberIds.Contains(client.Id))
             .Select(client => client.PublicKey).Distinct(StringComparer.Ordinal).ToArray();
+        var ids = sheets.Select(sheet => ConfigItems.Id(sheet.MemberId));
+        var xrayIds = (xray ?? []).Select(member => $"xray-{member.Id:D}");
+        var publishedIds = ids.Concat(xrayIds);
+        var routing = set?.Routing?.For(publishedIds);
         var publication = new SubscriptionPublication
         {
-            Format = xray is { Count: > 0 } || request.ExpiresAt is not null
+            Format = xray is { Count: > 0 } || request.ExpiresAt is not null || routing is not null
                 ? SubscriptionPublication.CurrentFormat : SubscriptionPublication.LegacyFormat,
             Version = request.Version,
             Id = id,
@@ -86,6 +91,7 @@ public static class SubscriptionEndpoints
             Configs = sheets,
             Xray = xray is { Count: > 0 } ? xray : null,
             PublicKeys = publicKeys,
+            Routing = routing,
             Upload = awg?.Upload ?? 0,
             Download = awg?.Download ?? 0,
             Total = awg?.Total ?? 0,

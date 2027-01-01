@@ -37,6 +37,8 @@ public sealed class FederationSubscriptionDeliveryTests
     [InlineData(false, true, 4)]
     [InlineData(true, true, 5)]
     [InlineData(false, true, 5)]
+    [InlineData(true, true, 6)]
+    [InlineData(false, true, 6)]
     public async Task OnlyOwnersReceiveNativeFeedsAndMembersStayBoundAcrossSnapshots(
         bool publicOnly,
         bool group,
@@ -48,7 +50,7 @@ public sealed class FederationSubscriptionDeliveryTests
         var second = Sheet(22, "10.0.0.9/32");
         var now = DateTimeOffset.UtcNow;
         var clock = new Clock(now);
-        var xray = version == FederationReplicaSync.XrayVersion;
+        var xray = version >= FederationReplicaSync.XrayVersion;
         var memberId = Guid.NewGuid();
         var credential = Guid.NewGuid();
         var publicKey = new string('A', 43);
@@ -65,6 +67,38 @@ public sealed class FederationSubscriptionDeliveryTests
             Order = xray ? [$"xray-{memberId:D}", "81", "22"] : null,
         };
         var view = StandaloneFederationSource.Document(Hash, original, publicOnly)!;
+        const string routed = "mixed&routing=v1";
+        var withRouting = version == FederationReplicaSync.RoutingVersion;
+        var catalogQuery = default(string);
+        if (withRouting)
+        {
+            var snapshot = SampleRouting(memberId);
+            var unfiltered = view with { Routing = snapshot };
+            var invalid = new[] { unfiltered };
+            var accepted = FederationReplicaSync.ValidDocuments(invalid, version);
+            Assert.False(accepted);
+            var enriched = FederationXrayReplica.WithRouting(view, snapshot);
+            if (publicOnly)
+            {
+                Assert.Null(enriched.Routing);
+            }
+            else
+            {
+                Assert.NotNull(enriched.Routing);
+                Assert.Equal(2, enriched.Routing.Profiles.Length);
+                Assert.Equal(2, enriched.Routing.Presets.Length);
+                var copies = new[] { enriched };
+                var legacy = FederationReplicaSync.ValidDocuments(copies, FederationReplicaSync.XrayVersion);
+                Assert.False(legacy);
+                var padding = new string('a', FederationReplicaSync.MaxDocumentBytes);
+                var items = new[] { new { name = padding } };
+                var source = new { items };
+                var oversized = snapshot with { Sources = JsonSerializer.SerializeToElement(source) };
+                var basic = FederationXrayReplica.WithRouting(view, oversized);
+                Assert.Null(basic.Routing);
+            }
+            view = enriched;
+        }
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var issuer = new FederationSigningIdentity(Guid.NewGuid(), key.ExportPkcs8PrivateKey());
         var database = $"Data Source={Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=false;Foreign Keys=True";
@@ -108,6 +142,52 @@ public sealed class FederationSubscriptionDeliveryTests
         Assert.Equal(200, await ApplyAsync(1, [view]).ConfigureAwait(false));
         await store.RecordExchangeAttemptAsync(issuer.ServerId, Link, now, "unavailable", ct).ConfigureAwait(false);
         var answer = await ReadAsync(publicOnly).ConfigureAwait(false);
+        if (withRouting && !publicOnly)
+        {
+            var index = await ReadAsync(false, format: routed).ConfigureAwait(false);
+            Assert.Equal(200, index.Status);
+            using var json = JsonDocument.Parse(index.Body);
+            var entries = json.RootElement.GetProperty("items");
+            var xrayRoute = entries[0].GetProperty("routes");
+            var awgRoute = entries[1].GetProperty("routes");
+            var xrayStamp = xrayRoute.GetProperty("revision").GetString();
+            var awgStamp = awgRoute.GetProperty("revision").GetString();
+            var xrayQuery = $"{routed}&part=routes&revision={xrayStamp}";
+            var awgQuery = $"{routed}&part=routes&revision={awgStamp}";
+            var addresses = await ReadAsync(false, first.MemberId, awgQuery).ConfigureAwait(false);
+            Assert.Equal(200, addresses.Status);
+            Assert.Contains("192.0.2.1", addresses.Body);
+            Assert.DoesNotContain("198.51.100.1", addresses.Body);
+            var outdated = await ReadAsync(false, first.MemberId, xrayQuery).ConfigureAwait(false);
+            Assert.Equal(412, outdated.Status);
+            var foreign = await ReadAsync(false, 999, awgQuery).ConfigureAwait(false);
+            Assert.Equal(404, foreign.Status);
+            var active = await ReadAsync(false, format: xrayQuery, xrayId: memberId).ConfigureAwait(false);
+            Assert.Equal(200, active.Status);
+            Assert.Contains("198.51.100.1", active.Body);
+            var unchanged = await ReadAsync(false, first.MemberId, awgQuery, cached: addresses.Revision).ConfigureAwait(false);
+            Assert.Equal(304, unchanged.Status);
+            var catalog = json.RootElement.GetProperty("routingCatalog");
+            var revision = catalog.GetProperty("revision").GetString();
+            catalogQuery = $"{routed}&part=catalog&revision={revision}";
+            var lists = await ReadAsync(false, format: catalogQuery).ConfigureAwait(false);
+            Assert.Equal(200, lists.Status);
+            Assert.Contains("xray-list", lists.Body);
+            Assert.DoesNotContain("unpublished-list", lists.Body);
+            var digest = SubscriptionAnswer.ConfigRevision(lists.Body);
+            Assert.Equal(revision, digest);
+            clock.Now = expires;
+            var expiredProfile = await ReadAsync(false, format: xrayQuery, xrayId: memberId).ConfigureAwait(false);
+            Assert.Equal(404, expiredProfile.Status);
+            var expiredCatalog = await ReadAsync(false, format: catalogQuery).ConfigureAwait(false);
+            Assert.Equal(412, expiredCatalog.Status);
+            clock.Now = now;
+        }
+        else if (withRouting)
+        {
+            var denied = await ReadAsync(true, format: routed).ConfigureAwait(false);
+            Assert.Equal(404, denied.Status);
+        }
         Assert.Equal(200, answer.Status);
         Assert.NotEmpty(answer.Revision);
         Assert.Equal(404, (await ReadAsync(!publicOnly).ConfigureAwait(false)).Status);
@@ -237,6 +317,12 @@ public sealed class FederationSubscriptionDeliveryTests
         Assert.NotEqual(answer.Revision, updated.Revision);
         Assert.Equal(group ? 200 : 404, (await ReadAsync(publicOnly, first.MemberId).ConfigureAwait(false)).Status);
         await store.RecordExchangeAttemptAsync(issuer.ServerId, Link, now, "unauthorized", ct).ConfigureAwait(false);
+        if (catalogQuery is not null)
+        {
+            var denied = await ReadAsync(false, format: catalogQuery).ConfigureAwait(false);
+            Assert.Equal(404, denied.Status);
+            Assert.Empty(denied.Body);
+        }
         Assert.Equal(404, (await ReadAsync(publicOnly).ConfigureAwait(false)).Status);
         Assert.Equal(404, (await ReadAsync(publicOnly, second.MemberId).ConfigureAwait(false)).Status);
         Assert.True(await store.ReceiveExchangeAsync(issuer.ServerId, Link, 1, "[]", now, ct).ConfigureAwait(false));
@@ -317,7 +403,7 @@ public sealed class FederationSubscriptionDeliveryTests
                 await FederationReplicaDelivery.WriteXrayConfigAsync(http, Token, xrayId, store, protection, settings,
                     clock, "subscriptions", ct).ConfigureAwait(false);
             }
-            else if (cached is not null)
+            else if (cached is not null && id is null)
             {
                 var scopeFactory = services.GetRequiredService<IServiceScopeFactory>();
                 await FederationReplicaDelivery.WatchSubscriptionAsync(http, Token, scopeFactory, changes, () => settings)
@@ -331,11 +417,27 @@ public sealed class FederationSubscriptionDeliveryTests
             else
             {
                 await FederationReplicaDelivery.WriteConfigAsync(http, Token, id, store, protection, settings,
-                    clock, ct).ConfigureAwait(false);
+                    clock, ct, "subscriptions").ConfigureAwait(false);
             }
 
             return (http.Response.StatusCode, Encoding.UTF8.GetString(output.ToArray()), http.Response.Headers.ETag.ToString());
         }
+    }
+
+    private static MixedRoutingSnapshot SampleRouting(Guid member)
+    {
+        var awg = new MixedRouteData(true, ["192.0.2.0/24"], ["192.0.2.1"], false, []);
+        var xray = new MixedRouteData(false, ["198.51.100.0/24"], ["198.51.100.1"], false, []);
+        var xrayId = $"xray-{member:D}";
+        var profiles = new[]
+        {
+            new MixedProfileData("81", awg, ["awg-list"], true),
+            new MixedProfileData(xrayId, xray, ["xray-list"], false),
+            new MixedProfileData("999", null, ["unpublished-list"], false)
+        };
+        var labels = new[] { "awg-list", "xray-list", "unpublished-list" };
+        var presets = labels.Select(id => new { id }).Select(item => JsonSerializer.SerializeToElement(item)).ToArray();
+        return new MixedRoutingSnapshot(profiles, presets, null);
     }
 
     private sealed class Receiver : IFederationAvailability, IFederationReplicaSource
