@@ -214,6 +214,9 @@ public sealed partial class FederationNodesTests
         public FederationChanges Changes { get; } = new();
         public LinkedProfileChanges ProfileChanges { get; } = new();
         public FederationNotifications Notifications { get; }
+        public UdpTargetFixture UdpTargets { get; }
+        public Func<FederationUdpEnvelope, FederationUdpEnvelope>? ChangeUdpAccept { get; set; }
+        public Func<FederationSignedMessage, FederationSignedMessage>? ChangeUdpReceipt { get; set; }
         public List<string> Calls { get; } = [];
         public bool FailReplicas { get; set; }
         public bool LegacyPublicOnly { get; set; }
@@ -244,7 +247,8 @@ public sealed partial class FederationNodesTests
             _db = new AppDbContext(options);
             Address = $"https://{host}.example.test/";
             Installed = roles;
-            Store = new FederationStore(_db);
+            UdpTargets = new UdpTargetFixture(_db);
+            Store = new FederationStore(_db, udpAccess: UdpTargets);
             var signatures = new FederationSignatures(NullLogger<FederationSignatures>.Instance);
             Notifications = new FederationNotifications(Store, Changes, signatures, this, TimeProvider.System,
                 NullLogger<FederationNotifications>.Instance);
@@ -256,7 +260,8 @@ public sealed partial class FederationNodesTests
             _replicas = new FederationReplicaSync(Store, this, signatures, this, protection, TimeProvider.System,
                 NullLogger<FederationReplicaSync>.Instance, this, ProfileChanges);
             _sync = new FederationSync(Store, this, signatures, this, this, TimeProvider.System, NullLogger<FederationSync>.Instance, _replicas);
-            Pairing = new FederationPairing(Store, this, this, new FederationOperations(), signatures, _sync, TimeProvider.System);
+            var operations = new FederationOperations();
+            Pairing = new FederationPairing(Store, this, this, operations, signatures, _sync, TimeProvider.System, UdpTargets);
         }
 
         public void Dispose() => _db.Dispose();
@@ -325,6 +330,27 @@ public sealed partial class FederationNodesTests
                 var accepted = await _remote.Pairing.AcceptAsync(Transfer<FederationAcceptRequest>(body), token, true, ct)
                     .ConfigureAwait(false);
                 return Response(accepted.Status, accepted.Data);
+            }
+
+            if (action == "udp-inspect")
+            {
+                var offer = await _remote.Pairing.OfferUdpAsync(token, ct).ConfigureAwait(false);
+                return Response(offer.Status, offer.Data);
+            }
+
+            if (action == "udp-accept")
+            {
+                var udpRequest = Transfer<FederationUdpEnvelope>(body);
+                var incoming = ChangeUdpAccept?.Invoke(udpRequest) ?? udpRequest;
+                var accepted = await _remote.Pairing.AcceptUdpAsync(incoming, token, ct)
+                    .ConfigureAwait(false);
+                var receipt = accepted.Data;
+                if (receipt is not null && ChangeUdpReceipt is not null)
+                {
+                    receipt = ChangeUdpReceipt(receipt);
+                }
+
+                return Response(accepted.Status, receipt);
             }
 
             if (action == "changed")

@@ -22,6 +22,7 @@ using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Api.Updates;
 using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Api.Xray;
+using AmneziaGeo.Server.Dal;
 
 if (args is [HandoverCommand.Name, ..])
 {
@@ -57,6 +58,12 @@ builder.Services.AddSingleton<ComponentRuntime>();
 builder.Services.AddSingleton<IFederationTransport, FederationTransport>();
 builder.Services.AddSingleton<IFederationAvailability, FederationAvailability>();
 builder.Services.AddScoped<FederationPairing>();
+builder.Services.AddScoped<FederationUdpTargets>();
+builder.Services.AddScoped<IFederationUdpTargets>(services => services.GetRequiredService<FederationUdpTargets>());
+builder.Services.AddSingleton<PackageUdpTargets>();
+builder.Services.AddSingleton<FederationUdpTargetRuntime>();
+builder.Services.AddSingleton<IFederationUdpTargetAccessChanges>(services => services.GetRequiredService<FederationUdpTargetRuntime>());
+builder.Services.AddHostedService<PackageUdpTargetWorker>();
 builder.Services.AddSingleton<FederationOperations>();
 builder.Services.AddSingleton<FederationSignatures>();
 builder.Services.AddScoped<IFederationCatalogSource, FederationCatalogs>();

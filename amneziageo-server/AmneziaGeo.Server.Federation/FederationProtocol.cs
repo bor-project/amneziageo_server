@@ -21,11 +21,11 @@ internal sealed record FederationPeerAnswer(Guid ServerId, string Address, DateT
     public FederationUpdateComparison[]? UpdateComparison { get; init; }
 }
 
-internal sealed record FederationInvitationRequest(string? Address, FederationRole[]? Roles);
+internal sealed record FederationInvitationRequest(string? Address, FederationRole[]? Roles, long[]? UdpInterfaceIds = null);
 
 internal sealed record FederationInspectRequest(string? Invitation);
 
-internal sealed record FederationPairRequest(string? Invitation, string? Address, FederationRole[]? Roles);
+internal sealed record FederationPairRequest(string? Invitation, string? Address, FederationRole[]? Roles, long? UdpProxyId = null);
 
 internal sealed record FederationAcceptRequest(Guid ServerId, Guid IssuerId, string? Address, FederationRole[]? Roles,
     string? PublicKey = null, string[]? Installed = null);
@@ -60,7 +60,7 @@ internal static class FederationProtocol
         {
             var link = JsonSerializer.Deserialize<FederationInvitationLink>(
                 Base64Url.DecodeFromChars(trimmed.AsSpan(Prefix.Length)), Json);
-            return link is { Version: 1 } && link.ServerId != Guid.Empty && ValidToken(link.Token)
+            return link is { Version: 1 or 2 } && link.ServerId != Guid.Empty && ValidToken(link.Token)
                 && Address(link.Address) is not null ? link : null;
         }
         catch (Exception ex) when (ex is FormatException or JsonException)

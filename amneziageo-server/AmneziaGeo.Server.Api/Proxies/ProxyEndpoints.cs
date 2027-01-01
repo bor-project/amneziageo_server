@@ -4,6 +4,7 @@ using AmneziaGeo.Server.Api.Status;
 using System.Net.Sockets;
 using Microsoft.EntityFrameworkCore;
 using AmneziaGeo.Server.Api.Firewall;
+using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Routing.Firewall;
 using AmneziaGeo.Server.Routing.Host;
 using AmneziaGeo.Server.Api.Rules;
@@ -31,13 +32,24 @@ public static class ProxyEndpoints
     {
         var reading = routes.MapGroup("/api/proxies").RequireScope(Scopes.ReadState);
         reading.MapGet("/udp", (HttpContext context) => Results.Ok(context.RequestServices.GetService<SharedUdpHost>()?.Snapshot() ?? []));
+        reading.MapGet("/udp-grants", async (HttpContext http, CancellationToken ct) =>
+        {
+            var targets = http.RequestServices.GetService<FederationUdpTargets>();
+            var packageProxies = targets is null || targets.ProxyKind != "package"
+                ? Array.Empty<UdpProxyChoice>() : await targets.PackageChoicesAsync(ct).ConfigureAwait(false);
+            return Results.Ok(new { packageProxies });
+        });
         reading.MapGet("/", async (TransportProxyStore store, PanelStore panels, ServiceServer runtime, HttpContext context, CancellationToken ct) =>
         {
             var naming = (await panels.ReadAsync(ct).ConfigureAwait(false)).ProxyNameTemplate;
             var proxies = await store.ListAsync(ct).ConfigureAwait(false);
+            var ids = proxies.Select(proxy => proxy.Id).ToArray();
+            var grants = await store.ListUdpTargetGrantsAsync(ids, ct).ConfigureAwait(false);
+            var sources = grants.ToLookup(grant => grant.ProxyId);
             return Results.Ok(proxies.Select(proxy => ProxyResponse.Of(proxy) with
             {
                 DisplayName = ProxyText.Title(proxy, naming, context.Request.Host.Host.Trim('[', ']')),
+                UdpTargetGrants = [.. sources[proxy.Id].Select(UdpTargetSource.Of)],
                 Fault = runtime.Faults.GetValueOrDefault(-proxy.Id) is { } fault && fault != "proxy-service-disabled" ? fault : string.Empty,
             }));
         });
@@ -163,7 +175,12 @@ public static class ProxyEndpoints
         var db = services.GetRequiredService<AppDbContext>();
         var legacy = held?.LegacyConfigId is { } configId
             ? await db.Configs.AsNoTracking().SingleOrDefaultAsync(one => one.Id == configId, ct).ConfigureAwait(false) : null;
-        var saved = await store.SaveAsync(id, draft, ct).ConfigureAwait(false);
+        var save = await SaveProxyAsync(store, id, draft, logger, ct).ConfigureAwait(false);
+        if (save.Proxy is not { } saved)
+        {
+            return Results.Conflict(new { error = save.Error, message = "the UDP destinations conflict with invited destinations", field = "targets" });
+        }
+
         var failure = string.Empty;
         try
         {
@@ -239,6 +256,25 @@ public static class ProxyEndpoints
         await services.GetRequiredService<RouteApplier>().SettleAsync(ct).ConfigureAwait(false);
     }
 
+    private static async Task<(TransportProxyEntity? Proxy, string? Error)> SaveProxyAsync(
+        TransportProxyStore store,
+        long id,
+        TransportProxyEntity draft,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        try
+        {
+            var saved = await store.SaveAsync(id, draft, ct).ConfigureAwait(false);
+            return (saved, null);
+        }
+        catch (ProxyUdpTargetPolicyException ex)
+        {
+            logger.LogWarning(ex, "The UDP destinations of proxy {ProxyId} were not changed", id);
+            return (null, ex.Code);
+        }
+    }
+
     private static async Task SettleAsync(IServiceProvider services, CancellationToken ct, FirewallPlan? previous = null)
     {
         var subscriptions = services.GetRequiredService<SubscriptionServer>();
@@ -293,6 +329,7 @@ public sealed record ProxyResponse(long Id, string Name, string Transport, strin
     bool IsEnabled, string Certificate, string CertificateKey, string ServerName, string Pin, long? LegacyConfigId, bool Opened, string Fault = "", int ListenPort = 0, bool OriginHttp = false, ProxyTargets? Targets = null, bool? UseCertificate = null, string? HttpMethod = null, int? ProtocolVersion = null, bool? Hosted = null, bool AllowAnonymous = false)
 {
     public string? DisplayName { get; init; }
+    public UdpTargetSource[]? UdpTargetGrants { get; init; }
     public bool HasUpstreamCredential { get; init; }
 
     /// <summary>

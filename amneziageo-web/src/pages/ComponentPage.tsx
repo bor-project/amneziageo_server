@@ -5,6 +5,7 @@ import type { ComponentRole, ComponentState, InstalledComponent } from "@/api/co
 import { ComponentPower, EmbeddedPower } from "@/components/ComponentPower"
 import { scopes } from "@/api/scopes"
 import { ComponentStatus } from "@/components/ComponentStatus"
+import { PackageProxyTargetGrants } from "@/components/ProxyTargetGrants"
 import { LinkedServers } from "./Servers"
 import { card } from "@/components/styles"
 import { useText } from "@/i18n"
@@ -24,6 +25,7 @@ export function ComponentPage({ role, children }: { role: ComponentRole; childre
     {read && component && <div className="mt-4 flex min-w-0 flex-col gap-4">
       <ComponentControls key={role} role={role} component={component} queryError={catalog.error} />
       <LinkedServers role={role} />
+      {role === "proxy" && component.kind === "package" && <PackageProxyTargetGrants />}
     </div>}
     {!read && canEdit && role !== "proxy" && embedded(role) && <div className={`mt-4 p-4 ${card}`}>
       <EmbeddedPower role={role} />

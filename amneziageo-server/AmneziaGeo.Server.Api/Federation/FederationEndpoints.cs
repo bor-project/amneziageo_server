@@ -81,21 +81,50 @@ internal static class FederationEndpoints
         FederationInvitationRequest request, HttpContext http, FederationPairing pairing, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
-        return (await pairing.InviteAsync(request, ct, publishToClients: CanPublish(http)).ConfigureAwait(false)).Answer();
+        if (request.UdpInterfaceIds is not null && http.Caller()?.Holds(Scopes.ManageInterfaces) != true)
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        var reply = await pairing.InviteAsync(request, ct, publishToClients: CanPublish(http)).ConfigureAwait(false);
+        return reply.Answer();
     }
 
     private static async Task<IResult> InspectAsync(
         FederationInspectRequest request, HttpContext http, FederationPairing pairing, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
-        return (await pairing.InspectAsync(request, ct).ConfigureAwait(false)).Answer();
+        var reply = await pairing.InspectAsync(request, ct).ConfigureAwait(false);
+        if (reply.Data is not { UdpTargets: not null } preview)
+        {
+            return reply.Answer();
+        }
+
+        if (http.Caller()?.Holds(Scopes.ManageProxies) != true)
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        var grants = http.RequestServices.GetRequiredService<FederationUdpTargets>();
+        var proxies = await grants.ChoicesAsync(ct).ConfigureAwait(false);
+        return Results.Ok(new
+        {
+            preview.Address, preview.ServerId, preview.ExpiresAt, preview.Roles, preview.UdpTargets,
+            UdpProxyKind = grants.ProxyKind, UdpProxies = proxies,
+        });
     }
 
     private static async Task<IResult> PairAsync(
         FederationPairRequest request, HttpContext http, FederationPairing pairing, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
-        return (await pairing.PairAsync(request, ct, requireSigning: true, publishToClients: CanPublish(http)).ConfigureAwait(false)).Answer();
+        if (request.UdpProxyId is not null && http.Caller()?.Holds(Scopes.ManageProxies) != true)
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        var reply = await pairing.PairAsync(request, ct, requireSigning: true, publishToClients: CanPublish(http)).ConfigureAwait(false);
+        return reply.Answer();
     }
 
     internal static async Task<IResult> UpdatePolicyAsync(

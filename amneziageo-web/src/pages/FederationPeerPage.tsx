@@ -94,6 +94,7 @@ function PeerDetails({ peer, back, selected }: { peer: FederationPeer, back: str
         cache.removeQueries({ queryKey: ["federation", "recovery", serverId] })
         cache.removeQueries({ queryKey: ["federation", "personal", serverId] })
         void cache.invalidateQueries({ queryKey: ["personal"] })
+        void cache.invalidateQueries({ queryKey: ["proxies"] })
         navigate(back, { replace: true })
       }
     },

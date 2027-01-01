@@ -2798,6 +2798,33 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.ToTable("TrafficRules");
                 });
 
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.ProxyUdpTargetGrantEntity", b =>
+                {
+                    b.Property<string>("ProxyKey")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ProxyId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("PeerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LinkId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Host")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Port")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("ProxyKey", "ProxyId", "PeerId", "LinkId", "Host", "Port");
+
+                    b.HasIndex("PeerId", "LinkId");
+
+                    b.ToTable("ProxyUdpTargetGrants", (string)null);
+                });
+
             modelBuilder.Entity("AmneziaGeo.Server.Dal.TransportProxyEntity", b =>
                 {
                     b.Property<long>("Id")
@@ -3221,6 +3248,15 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .IsRequired();
 
                     b.Navigation("Session");
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.ProxyUdpTargetGrantEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.FederationPeerEntity", null)
+                        .WithMany()
+                        .HasForeignKey("PeerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.FederationXrayGrantEntity", b =>

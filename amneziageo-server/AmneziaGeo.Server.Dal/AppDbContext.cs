@@ -501,6 +501,14 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
             entity.Property(peer => peer.AutomaticRefresh).HasDefaultValue(true);
         });
 
+        builder.Entity<ProxyUdpTargetGrantEntity>(entity =>
+        {
+            entity.ToTable("ProxyUdpTargetGrants");
+            entity.HasKey(row => new { row.ProxyKey, row.ProxyId, row.PeerId, row.LinkId, row.Host, row.Port });
+            entity.HasIndex(row => new { row.PeerId, row.LinkId });
+            entity.HasOne<FederationPeerEntity>().WithMany().HasForeignKey(row => row.PeerId).OnDelete(DeleteBehavior.Cascade);
+        });
+
         builder.Entity<FederationReplicaGrantEntity>(entity =>
         {
             entity.ToTable("FederationReplicaGrants");

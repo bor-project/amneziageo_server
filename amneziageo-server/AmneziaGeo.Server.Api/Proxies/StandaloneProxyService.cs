@@ -71,7 +71,10 @@ public sealed class StandaloneProxyService : IAsyncDisposable
                 var catalog = text.Length == 0 ? new ProxyCatalog(1, []) : JsonSerializer.Deserialize<ProxyCatalog>(text, ProxyCatalog.Json)
                     ?? throw new InvalidDataException("The proxy catalog is empty.");
                 RefreshCertificates();
-                var (ready, blocked) = ProxySecurity.Active(catalog, text != _configuration ? _logger : null, _selection);
+                var now = DateTimeOffset.UtcNow;
+                var overlay = await PackageUdpTargetCatalog.ReadAsync(_state, now, _logger, ct).ConfigureAwait(false);
+                var effective = PackageUdpTargetCatalog.Apply(catalog, overlay);
+                var (ready, blocked) = ProxySecurity.Active(effective, text != _configuration ? _logger : null, _selection);
                 if (JsonSerializer.Serialize(ready, ProxyCatalog.Json) != JsonSerializer.Serialize(_catalog, ProxyCatalog.Json))
                 {
                     await ChangeAsync(ready, ct).ConfigureAwait(false);
@@ -82,10 +85,13 @@ public sealed class StandaloneProxyService : IAsyncDisposable
                 _failure = "";
 
                 var faults = await RefreshAsync(ct).ConfigureAwait(false);
+                var running = _catalog.Proxies.Where(one => !faults.ContainsKey(one.Id)).Select(one => one.Id).ToHashSet();
+                var udpTargets = PackageUdpTargetCatalog.Choices(catalog, running);
                 await ProxyCatalog.WriteAsync(Path.Combine(_state, "status.json"), new
                 {
                     version = 1, updated = DateTimeOffset.UtcNow,
                     catalog = ProxyExchange.Publish(_catalog, faults),
+                    udpTargets,
                     proxies = _catalog.Proxies.Select(one => new { one.Id, running = !faults.ContainsKey(one.Id), fault = faults.GetValueOrDefault(one.Id) ?? "" })
                         .Concat(_blocked.Select(one => new { Id = one.Key, running = false, fault = one.Value })),
                 }, ct).ConfigureAwait(false);

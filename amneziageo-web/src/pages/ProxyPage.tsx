@@ -12,6 +12,8 @@ import { AppSign } from "@/components/AppMark"
 import { Count, Line, Part, Pick, Regenerate, Switch } from "@/components/fields"
 import { pathFault, usePathHolders, useSocketHolders } from "@/components/ports"
 import { proxyFaults } from "@/components/proxyValidation"
+import { GrantedProxyTargets, ProxyTargetSources } from "@/components/ProxyTargetGrants"
+import { groupProxyTargetGrants, proxyTargetKey } from "@/components/proxyTargetView"
 import type { ProxyField } from "@/components/proxyValidation"
 import { KeepQuestion } from "@/components/PortNote"
 import { useTail } from "@/components/crumbs"
@@ -46,7 +48,8 @@ function ProxyForm({ start, restart }: { start: TransportProxy; restart: () => v
   const save = useSaveProxy()
   const settings = usePanel().data
   const registered = useProxies().data ?? []
-  const initial = { ...start, transport: start.transport === "xhttp" && start.protocolVersion === 2 ? "http" as const : start.transport,
+  const { udpTargetGrants = [], ...editable } = start
+  const initial = { ...editable, transport: start.transport === "xhttp" && start.protocolVersion === 2 ? "http" as const : start.transport,
     useCertificate: start.useCertificate ?? true, allowAnonymous: start.allowAnonymous ?? false, targets: start.targets ?? { restricted: false, destinations: [] } }
   const [draft, setDraft] = useState<ProxyDraft>(initial)
   const [asking, setAsking] = useState(false)
@@ -54,6 +57,9 @@ function ProxyForm({ start, restart }: { start: TransportProxy; restart: () => v
   const { leave, prompt } = useEditorExit(edited, save.isPending)
   const targets = draft.targets!
   const mode = targets.local ? "local" : targets.restricted ? "selected" : "any"
+  const granted = groupProxyTargetGrants(udpTargetGrants)
+  const manual = new Set(mode === "selected" ? targets.destinations.map(proxyTargetKey) : [])
+  const inherited = [...granted].filter(([key]) => !manual.has(key)).map(([, target]) => target)
   const paths = [...usePathHolders({ proxy: start.id, config: start.legacyConfigId ?? undefined }), ...useSocketHolders({ config: start.legacyConfigId ?? undefined })]
   const listenPort = draft.listenPort || draft.port
   const path = pathFault(t, draft.path, listenPort, paths)
@@ -132,7 +138,9 @@ function ProxyForm({ start, restart }: { start: TransportProxy; restart: () => v
         <Line preview={t("proxies.help.targetHost")} id={`proxy-target-host-${index}`} caption={t("proxies.targetHost")} value={one.host} onChange={(host) => destination(index, { host })} />
         <Count note={hint("proxies.help.targetPort")} id={`proxy-target-port-${index}`} caption={t("proxies.port")} value={one.port} onChange={(port) => destination(index, { port })} />
         <button type="button" className={`mt-5 ${secondary}`} aria-label={t("geo.remove")} onClick={() => put({ targets: { ...targets, destinations: targets.destinations.filter((_, at) => at !== index) } })}>×</button>
+        <div className="col-span-3"><ProxyTargetSources manual sources={granted.get(proxyTargetKey(one))?.sources} /></div>
       </div>)}
+      {inherited.length > 0 && <div className="sm:col-span-2"><GrantedProxyTargets targets={inherited} /></div>}
       {mode === "selected" && <div className="sm:col-span-2"><button type="button" className={secondary} disabled={targets.destinations.length >= 64} onClick={() => put({ targets: { ...targets, destinations: [...targets.destinations, { host: "", port: 51820 }] } })}>{t("action.add")}</button></div>}
       {fault("targets") && <div className="text-xs text-alarm sm:col-span-2"><ValidationMessage field>{fault("targets")}</ValidationMessage></div>}
     </Part>
