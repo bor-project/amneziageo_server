@@ -41,6 +41,9 @@ internal sealed record PersonalManifest(
 {
     internal const string Usage = "personal-subscription-v2";
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RoutingCatalogStamp? RoutingCatalog { get; init; }
+
     /// <summary>
     /// Закрепляет подпись и номер за содержимым снимка устройства.
     /// </summary>

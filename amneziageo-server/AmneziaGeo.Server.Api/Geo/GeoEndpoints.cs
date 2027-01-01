@@ -22,7 +22,7 @@ public static class GeoEndpoints
         reading.MapGet("/sources", ListAsync);
         reading.MapGet("/keys", KeysAsync);
 
-        var writing = routes.MapGroup("/api/geo").RequireScope(Scopes.ManageRouting);
+        var writing = routes.MapGroup("/api/geo").RequireScope(Scopes.ManageRouting).NotifyPeers("subscriptions");
         writing.MapPost("/sources", AddAsync);
         writing.MapPut("/sources/{id:long}", ChangeAsync);
         writing.MapDelete("/sources/{id:long}", RemoveAsync);

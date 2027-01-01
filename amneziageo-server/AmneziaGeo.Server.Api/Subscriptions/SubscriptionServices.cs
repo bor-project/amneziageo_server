@@ -16,6 +16,7 @@ public static class SubscriptionServices
     {
         services.AddKeyedScoped<IPersonalFileSource, PersonalAwgFileSource>(AccessProtocol.Awg);
         services.AddKeyedScoped<IPersonalFileSource, PersonalXrayFileSource>(AccessProtocol.Xray);
+        services.AddScoped<RoutingCatalogSource>();
         services.AddScoped<PersonalPublication>();
         services.AddScoped<PersonalSubscriptionLinks>();
         services.AddScoped<IPersonalSubscriptionSource, PersonalSubscriptionFeed>();
