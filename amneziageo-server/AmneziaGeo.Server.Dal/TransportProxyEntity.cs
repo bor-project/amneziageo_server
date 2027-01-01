@@ -1,5 +1,7 @@
 namespace AmneziaGeo.Server.Dal;
 
+public sealed record OutboundProxyChoice(long Id, string Name, string Host, int Port, bool AllowAnonymous);
+
 /// <summary>
 /// Stores a transport proxy.
 /// </summary>

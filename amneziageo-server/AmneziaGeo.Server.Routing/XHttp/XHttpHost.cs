@@ -26,9 +26,16 @@ public sealed class XHttpHost : IAsyncDisposable
     private readonly ConcurrentDictionary<long, Child> _children = new();
     private readonly ConcurrentDictionary<long, XHttpState> _states = new();
     private volatile IReadOnlyDictionary<long, string> _desired = new Dictionary<long, string>();
-    private volatile IReadOnlyDictionary<long, (string Text, XHttpProxy Proxy)> _headers = new Dictionary<long, (string, XHttpProxy)>();
+    private volatile IReadOnlyDictionary<long, HeaderPolicy> _headers = new Dictionary<long, HeaderPolicy>();
     private readonly Action<Process> _kill;
     private bool _disposed;
+
+    private sealed record HeaderPolicy(
+        string Text,
+        XHttpProxy Proxy,
+        IReadOnlySet<string> NamedIdentities,
+        IReadOnlySet<string> BearerIds,
+        bool HasAnonymous);
 
     /// <summary>
     /// ctor
@@ -81,12 +88,58 @@ public sealed class XHttpHost : IAsyncDisposable
     /// <summary>
     /// Checks the active HTTP authorization policy.
     /// </summary>
-    public bool AllowsHeaders(long id, string authorization, string identity)
+    public bool AllowsHeaders(
+        long id,
+        string authorization,
+        string identity,
+        string? host = null,
+        int? port = null)
     {
         var desired = _desired;
         return desired.TryGetValue(id, out var text) && _headers.TryGetValue(id, out var policy) && policy.Text == text
             && _children.TryGetValue(id, out var child) && child.CanRelay(text)
-            && ProxyAccess.AllowsHttp(policy.Proxy.AllowAnonymous, policy.Proxy.BearerIds ?? [], authorization, identity);
+            && AllowsRequest(policy, authorization, identity, host, port);
+    }
+
+    internal static bool AllowsRequest(
+        XHttpProxy proxy,
+        string authorization,
+        string identity,
+        string? host,
+        int? port)
+    {
+        var policy = PrepareHeaders(proxy, "");
+        return AllowsRequest(policy, authorization, identity, host, port);
+    }
+
+    private static bool AllowsRequest(
+        HeaderPolicy policy,
+        string authorization,
+        string identity,
+        string? host,
+        int? port)
+    {
+        if (!ProxyAccess.AnonymousHttp(identity))
+        {
+            return ProxyAccess.ValidHttpIdentity(policy.NamedIdentities, policy.BearerIds, authorization, identity);
+        }
+
+        if (authorization.Length != 0 || !policy.HasAnonymous)
+        {
+            return false;
+        }
+
+        var proxy = policy.Proxy;
+        return host is null && port is null || port is { } targetPort
+            && ProxyTargetRules.AllowsAnonymous(proxy.Targets, host, targetPort, proxy.AllowAnonymous);
+    }
+
+    private static HeaderPolicy PrepareHeaders(XHttpProxy proxy, string text)
+    {
+        var active = ProxyAccess.NamedHttpIdentities(proxy.Credentials);
+        var bearerIds = (proxy.BearerIds ?? []).ToHashSet(StringComparer.Ordinal);
+        var anonymous = ProxyTargetRules.HasAnonymousTargets(proxy.Targets, proxy.AllowAnonymous);
+        return new HeaderPolicy(text, proxy, active, bearerIds, anonymous);
     }
 
     /// <summary>
@@ -153,7 +206,10 @@ public sealed class XHttpHost : IAsyncDisposable
                 }
             }
 
-            _headers = desired.ToDictionary(pair => pair.Key, pair => (pair.Value.Text, pair.Value.Proxy));
+            var previousHeaders = _headers;
+            _headers = desired.ToDictionary(pair => pair.Key, pair =>
+                previousHeaders.TryGetValue(pair.Key, out var previous) && previous.Text == pair.Value.Text
+                    ? previous : PrepareHeaders(pair.Value.Proxy, pair.Value.Text));
             _desired = desired.ToDictionary(pair => pair.Key, pair => pair.Value.Text);
             foreach (var (id, child) in _children)
             {

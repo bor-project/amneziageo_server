@@ -47,7 +47,8 @@ public sealed class ProxyEndpointTests
         builder.Services.AddSingleton<IHostCommands>(new Tools());
         builder.Services.AddFirewall();
         builder.Services.AddEndpointServices(builder.Configuration);
-        builder.Services.AddSingleton<IProxyRunner>(new Fronts());
+        var fronts = new Fronts();
+        builder.Services.AddSingleton<IProxyRunner>(fronts);
         builder.Services.AddSubscriptions();
         builder.Services.AddClientUpdates();
         await using var app = builder.Build();
@@ -100,7 +101,8 @@ public sealed class ProxyEndpointTests
             selected.EnsureSuccessStatusCode();
             var restricted = (await selected.Content.ReadFromJsonAsync<ProxyResponse>().ConfigureAwait(false))!.Targets!;
             Assert.False(restricted.Local);
-            Assert.Equal(new ProxyDestination("remote.example", 45120), Assert.Single(restricted.Destinations));
+            var destination = new ProxyDestination("remote.example", 45120) { AllowAnonymous = false };
+            Assert.Equal(destination, Assert.Single(restricted.Destinations));
 
             using var invalid = await api.PutAsJsonAsync(id, request with
             {
@@ -150,6 +152,7 @@ public sealed class ProxyEndpointTests
             using var revoked = await api.DeleteAsync(id + "/tokens/" + minted.Token.Id).ConfigureAwait(false);
             Assert.Equal(HttpStatusCode.NoContent, revoked.StatusCode);
             Assert.Empty((await api.GetFromJsonAsync<ProxyTokenInfo[]>(id + "/tokens").ConfigureAwait(false))!);
+            await FirstTokenAsync(api, folder, fronts).ConfigureAwait(false);
         }
         finally
         {
@@ -159,6 +162,72 @@ public sealed class ProxyEndpointTests
                 Directory.Delete(folder, true);
             }
         }
+    }
+
+    private static async Task FirstTokenAsync(HttpClient api, string folder, Fronts fronts)
+    {
+        Directory.CreateDirectory(folder);
+        var certificate = Certificate(folder, "first");
+        var port = Free();
+        var anonymous = new ProxyDestination("vpn.example.net", 45120) { AllowAnonymous = true };
+        var protectedTarget = new ProxyDestination("vpn.example.net", 45121);
+        var targets = new ProxyTargets(true, [anonymous, protectedTarget]);
+        var draft = new ProxyRequest("first", "websocket", "first.example.net", port, "first", true,
+            certificate.Chain, certificate.Key, Pin: certificate.Pin, Targets: targets, AllowAnonymous: true)
+        {
+            CreateRequestId = Guid.NewGuid(),
+            InitialTokenName = "phone",
+        };
+
+        using var invalid = await api.PostAsJsonAsync("", draft with { InitialTokenName = "invalid\nname" }).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        fronts.Down = true;
+        using var failed = await api.PostAsJsonAsync("", draft).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.Conflict, failed.StatusCode);
+        var available = (await api.GetFromJsonAsync<ProxyResponse[]>("").ConfigureAwait(false))!;
+        Assert.DoesNotContain(available, item => item.Name == draft.Name);
+
+        fronts.Down = false;
+        var started = api.PostAsJsonAsync("", draft);
+        var repeated = api.PostAsJsonAsync("", draft);
+        var responses = await Task.WhenAll(started, repeated).ConfigureAwait(false);
+        using var first = responses[0];
+        using var second = responses[1];
+        first.EnsureSuccessStatusCode();
+        second.EnsureSuccessStatusCode();
+        Assert.True(first.Headers.CacheControl!.NoStore);
+        Assert.True(second.Headers.CacheControl!.NoStore);
+        var firstResult = (await first.Content.ReadFromJsonAsync<ProxyCreationResponse>().ConfigureAwait(false))!;
+        var secondResult = (await second.Content.ReadFromJsonAsync<ProxyCreationResponse>().ConfigureAwait(false))!;
+        Assert.Equal(firstResult.Proxy.Id, secondResult.Proxy.Id);
+        var minted = Assert.Single(new[] { firstResult.InitialToken, secondResult.InitialToken }.OfType<MintedProxyToken>());
+        Assert.Equal("phone", minted.Token.Name);
+        var saved = firstResult.Proxy;
+        Assert.True(ProxyTargetRules.AllowsAnonymous(saved.Targets, anonymous.Host, anonymous.Port, saved.AllowAnonymous));
+        Assert.False(ProxyTargetRules.AllowsAnonymous(saved.Targets, protectedTarget.Host, protectedTarget.Port, saved.AllowAnonymous));
+
+        var id = saved.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var list = id + "/tokens";
+        var tokenMetadata = await api.GetStringAsync(list).ConfigureAwait(false);
+        Assert.DoesNotContain(minted.Secret, tokenMetadata);
+        Assert.Equal(minted.Token, Assert.Single((await api.GetFromJsonAsync<ProxyTokenInfo[]>(list).ConfigureAwait(false))!));
+
+        using var exported = await api.GetAsync(id + "/export").ConfigureAwait(false);
+        exported.EnsureSuccessStatusCode();
+        var catalog = (await exported.Content.ReadFromJsonAsync<ProxyCatalog>().ConfigureAwait(false))!;
+        Assert.Equal(2, catalog.Version);
+        var entry = Assert.Single(catalog.Proxies);
+        Assert.Contains(minted.Secret, entry.Credentials);
+        Assert.False(ProxyTargetRules.AllowsAnonymous(entry.Targets, protectedTarget.Host, protectedTarget.Port, entry.AllowAnonymous));
+
+        using var revoked = await api.DeleteAsync(list + "/" + minted.Token.Id).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.NoContent, revoked.StatusCode);
+        using var replayed = await api.PostAsJsonAsync("", draft).ConfigureAwait(false);
+        replayed.EnsureSuccessStatusCode();
+        var replay = (await replayed.Content.ReadFromJsonAsync<ProxyCreationResponse>().ConfigureAwait(false))!;
+        Assert.Null(replay.InitialToken);
+        Assert.Equal(saved.Id, replay.Proxy.Id);
+        Assert.Empty((await api.GetFromJsonAsync<ProxyTokenInfo[]>(list).ConfigureAwait(false))!);
     }
 
     [Theory]

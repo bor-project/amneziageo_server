@@ -1,5 +1,7 @@
 using System.Buffers;
+using System.Globalization;
 using System.Net;
+using AmneziaGeo.Server.Routing.XHttp;
 using Microsoft.Net.Http.Headers;
 
 namespace AmneziaGeo.Server.Api.Services;
@@ -44,6 +46,47 @@ public static class XHttpRelay
         }
 
         return true;
+    }
+
+    internal static bool AllowsRequest(HttpContext context, XHttpHost host, long proxyId, string path)
+    {
+        var authorization = context.Request.Headers.Authorization;
+        var identity = context.Request.Headers["X-WG-Key"];
+        if (authorization.Count > 1 || authorization.Count == 1 && string.IsNullOrEmpty(authorization[0])
+            || identity.Count != 1 || identity[0] is not { } key)
+        {
+            return false;
+        }
+
+        var token = authorization.ToString();
+        var query = context.Request.Query;
+        var operation = query["op"];
+        if (operation.Count > 1)
+        {
+            return false;
+        }
+
+        var destination = operation.Count == 1 && operation[0] == "open";
+        if (!destination && XHttpProbe.Nonce(context.Request.Path, path, out _))
+        {
+            destination = query.ContainsKey("host") || query.ContainsKey("port");
+        }
+
+        if (!destination)
+        {
+            return host.AllowsHeaders(proxyId, token, key);
+        }
+
+        var hosts = query["host"];
+        var ports = query["port"];
+        if (hosts.Count != 1 || ports.Count != 1 || hosts[0] is not { } target
+            || !int.TryParse(ports[0], NumberStyles.None, CultureInfo.InvariantCulture, out var port)
+            || port is < 1 or > 65535)
+        {
+            return false;
+        }
+
+        return host.AllowsHeaders(proxyId, token, key, target, port);
     }
 
     /// <summary>

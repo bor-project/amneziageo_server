@@ -26,17 +26,35 @@ public sealed class QuicHost(string directory, string executable, ILogger logger
         var text = new StringBuilder("restrictions:\n");
         foreach (var proxy in proxies)
         {
-            var rule = ProxyFile.Whitelist(0, proxy.Path, proxy.Targets)["restrictions:\n".Length..];
-            var credentials = proxy.Credentials.Count == 0 ? @"^\x00$" : "^Bearer (?:" + string.Join('|', proxy.Credentials.Select(Regex.Escape)) + ")$";
-            rule = rule.Replace("name: amneziageo", "name: proxy-" + proxy.Id, StringComparison.Ordinal);
-            if (!proxy.AllowAnonymous)
+            var credentials = proxy.Credentials.Where(ProxyAccess.IsNamedCredential).Select(Regex.Escape).ToArray();
+            var anonymous = ProxyTargetRules.HasAnonymousTargets(proxy.Targets, proxy.AllowAnonymous);
+            var name = "proxy-" + proxy.Id;
+            if (credentials.Length > 0 || !anonymous)
             {
-                rule = rule.Replace("    allow:", "      - !Authorization '" + credentials + "'\n    allow:", StringComparison.Ordinal);
+                var pattern = credentials.Length == 0 ? @"^\x00$" : "^Bearer (?:" + string.Join('|', credentials) + ")$";
+                var matcher = "!Authorization '" + pattern + "'";
+                var rule = Rule(proxy.Path, name, proxy.Targets, matcher);
+                text.Append(rule);
             }
-            text.Append(rule);
+
+            if (anonymous)
+            {
+                var targets = ProxyTargetRules.AnonymousTargets(proxy.Targets, proxy.AllowAnonymous);
+                var anonymousName = name + "-anonymous";
+                var rule = Rule(proxy.Path, anonymousName, targets, "!NoAuthorization ''");
+                text.Append(rule);
+            }
         }
 
         return text.ToString();
+    }
+
+    private static string Rule(string path, string name, ProxyTargets? targets, string matcher)
+    {
+        var rule = ProxyFile.Whitelist(0, path, targets)["restrictions:\n".Length..];
+        var named = rule.Replace("name: amneziageo", "name: " + name, StringComparison.Ordinal);
+        var condition = "      - " + matcher + "\n    allow:";
+        return named.Replace("    allow:", condition, StringComparison.Ordinal);
     }
 
     public async Task<IReadOnlyDictionary<long, string>> ApplyAsync(IReadOnlyList<ProxyServiceEntry> proxies, CancellationToken ct)

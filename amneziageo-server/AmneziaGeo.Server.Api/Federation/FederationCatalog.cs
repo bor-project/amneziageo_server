@@ -5,6 +5,7 @@ using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Api.Proxies;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Subscriptions;
+using AmneziaGeo.Server.Core.Proxy;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Host;
 using Microsoft.EntityFrameworkCore;
@@ -115,9 +116,11 @@ internal sealed class FederationCatalogs(
                 continue;
             }
 
+            var targets = policies[endpoint.Id];
+            var requiresAuth = ProxyTargetRules.HasProtectedTargets(targets, endpoint.AllowAnonymous);
             items.Add(new FederationCatalogItem(endpoint.Id.ToString(CultureInfo.InvariantCulture), address, endpoint.Port,
-                Transport: endpoint.Transport, RequiresAuth: !endpoint.AllowAnonymous,
-                TargetHashes: policies[endpoint.Id] is { Restricted: true } policy
+                Transport: endpoint.Transport, RequiresAuth: requiresAuth,
+                TargetHashes: targets is { Restricted: true } policy
                     ? [.. policy.Destinations.Select(item => LinkedNodesOffer.Target(item.Host, item.Port))] : ["*"]));
             if (items.Count == MaxItems)
             {

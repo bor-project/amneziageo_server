@@ -4,7 +4,6 @@ using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using System.Globalization;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Api.Clients;
@@ -467,7 +466,7 @@ public sealed class ServiceDesk
         var stopped = lifetime?.Token ?? _stopping;
         if (named[0].ProxyId > 0)
         {
-            var proxy = await AuthorizedProxyAsync(context, named[0]).ConfigureAwait(false);
+            var proxy = await UsableProxyAsync(context, named[0]).ConfigureAwait(false);
             if (proxy is null)
             {
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -475,31 +474,56 @@ public sealed class ServiceDesk
             }
 
             var targets = await TargetsAsync(proxy, context.RequestAborted).ConfigureAwait(false);
+            var anonymous = proxy.AllowAnonymous;
             if (targets is { Restricted: true })
             {
-                if (!ProxyWsTarget.TryRead(context.Request.Headers.SecWebSocketProtocol.ToString(), out var target))
+                var protocols = context.Request.Headers.SecWebSocketProtocol.ToString();
+                if (!ProxyWsTarget.TryRead(protocols, out var target) || target is null)
                 {
                     await XHttpProbe.RefuseAsync(context, 400, "bad-proxy-target").ConfigureAwait(false);
                     return;
                 }
 
-                if (!ProxyTargetRules.Allows(targets, target!.Host, target.Port))
+                if (!ProxyTargetRules.Allows(targets, target.Host, target.Port))
                 {
                     await XHttpProbe.RefuseAsync(context, 403, "proxy-target-denied").ConfigureAwait(false);
                     return;
                 }
+
+                anonymous = ProxyTargetRules.AllowsAnonymous(targets, target.Host, target.Port, proxy.AllowAnonymous);
+            }
+
+            if (!await AllowsBearerAsync(context, proxy, anonymous).ConfigureAwait(false))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
             }
         }
 
         if (named[0].ProxyId == 0 && named[0].PolicyProxyId > 0)
         {
             using var scope = _scopes.CreateScope();
-            var proxy = await scope.ServiceProvider.GetRequiredService<TransportProxyStore>()
-                .FindAsync(named[0].PolicyProxyId, context.RequestAborted).ConfigureAwait(false);
-            if (proxy is not { IsEnabled: true, UsesTls: true } || !Usable(scope.ServiceProvider, proxy, context.Connection.LocalIpAddress) || proxy.LegacyConfigId != named[0].ConfigId
-                || !ProxyTargetRules.Allows(await TargetsAsync(proxy, context.RequestAborted).ConfigureAwait(false), ProxyDefaults.Loopback, named[0].Target))
+            var store = scope.ServiceProvider.GetRequiredService<TransportProxyStore>();
+            var proxy = await store.FindAsync(named[0].PolicyProxyId, context.RequestAborted).ConfigureAwait(false);
+            if (proxy is not { IsEnabled: true, UsesTls: true }
+                || !Usable(scope.ServiceProvider, proxy, context.Connection.LocalIpAddress) || proxy.LegacyConfigId != named[0].ConfigId)
             {
                 await XHttpProbe.RefuseAsync(context, 403, "proxy-target-denied").ConfigureAwait(false);
+                return;
+            }
+
+            var target = named[0].Target;
+            var targets = await store.TargetsAsync(proxy, context.RequestAborted).ConfigureAwait(false);
+            if (!ProxyTargetRules.Allows(targets, ProxyDefaults.Loopback, target))
+            {
+                await XHttpProbe.RefuseAsync(context, 403, "proxy-target-denied").ConfigureAwait(false);
+                return;
+            }
+
+            var anonymous = ProxyTargetRules.AllowsAnonymous(targets, ProxyDefaults.Loopback, target, fallback: true);
+            if (!await AllowsBearerAsync(context, proxy, anonymous).ConfigureAwait(false))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return;
             }
         }
@@ -566,9 +590,7 @@ public sealed class ServiceDesk
         }
 
         using var held = lease;
-        var authorization = context.Request.Headers.Authorization;
-        var identity = context.Request.Headers["X-WG-Key"];
-        if (authorization.Count > 1 || identity.Count > 1 || !_xhttp.AllowsHeaders(endpoint.ProxyId, authorization.ToString(), identity.ToString()))
+        if (!XHttpRelay.AllowsRequest(context, _xhttp, endpoint.ProxyId, endpoint.Path))
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return;
@@ -594,15 +616,22 @@ public sealed class ServiceDesk
     {
         var proxy = default(TransportProxyEntity?);
         var targets = (ProxyTargets?)ProxyTargetRules.Denied;
+        var anonymousRequest = context.Request.Headers.Authorization.Count == 0;
         async Task<bool> Authorized()
         {
-            proxy = await AuthorizedProxyAsync(context, endpoint).ConfigureAwait(false);
-            if (proxy is not null)
+            proxy = await UsableProxyAsync(context, endpoint).ConfigureAwait(false);
+            if (proxy is null)
             {
-                targets = await TargetsAsync(proxy, context.RequestAborted).ConfigureAwait(false);
+                return false;
             }
-            return proxy is not null;
+
+            targets = await TargetsAsync(proxy, context.RequestAborted).ConfigureAwait(false);
+            var canBeAnonymous = ProxyTargetRules.HasAnonymousTargets(targets, proxy.AllowAnonymous);
+            return await AllowsBearerAsync(context, proxy, canBeAnonymous).ConfigureAwait(false);
         }
+
+        bool AllowsTarget(ProxyDestination destination) => !anonymousRequest
+            || ProxyTargetRules.AllowsAnonymous(targets, destination.Host, destination.Port, proxy?.AllowAnonymous == true);
 
         var lease = default(ProxyLease?);
         var running = endpoint.XHttp
@@ -613,7 +642,7 @@ public sealed class ServiceDesk
         bool Current() => held is not null && !held.Stopped.IsCancellationRequested
             && (endpoint.XHttp ? _xhttp?.CanRelay(endpoint.ProxyId) == true : _fronts?.CanRelay(endpoint.Name) == true);
         await XHttpProbe.AnswerAsync(context, nonce, Authorized, running,
-            () => targets, endpoint.XHttp ? "xhttp" : "websocket", Current).ConfigureAwait(false);
+            () => targets, endpoint.XHttp ? "xhttp" : "websocket", Current, AllowsTarget).ConfigureAwait(false);
     }
 
     private async Task<ProxyTargets?> TargetsAsync(TransportProxyEntity proxy, CancellationToken ct)
@@ -622,31 +651,32 @@ public sealed class ServiceDesk
         return await scope.ServiceProvider.GetRequiredService<TransportProxyStore>().TargetsAsync(proxy, ct).ConfigureAwait(false);
     }
 
-    private async Task<TransportProxyEntity?> AuthorizedProxyAsync(HttpContext context, ServiceEndpoint endpoint)
+    private async Task<TransportProxyEntity?> UsableProxyAsync(HttpContext context, ServiceEndpoint endpoint)
     {
-        var authorization = context.Request.Headers.Authorization.ToString();
         using var scope = _scopes.CreateScope();
         var store = scope.ServiceProvider.GetRequiredService<TransportProxyStore>();
         var proxy = await store.FindAsync(endpoint.ProxyId, context.RequestAborted).ConfigureAwait(false);
-        if (proxy is not { IsEnabled: true, UsesTls: true } || !Usable(scope.ServiceProvider, proxy, context.Connection.LocalIpAddress))
+        var localAddress = context.Connection.LocalIpAddress;
+        return proxy is { IsEnabled: true, UsesTls: true } && Usable(scope.ServiceProvider, proxy, localAddress) ? proxy : null;
+    }
+
+    private async Task<bool> AllowsBearerAsync(HttpContext context, TransportProxyEntity proxy, bool anonymous)
+    {
+        var authorization = context.Request.Headers.Authorization;
+        if (authorization.Count == 0)
         {
-            return null;
+            return anonymous;
         }
 
-        if (proxy.AllowAnonymous)
+        if (authorization.Count != 1 || authorization[0] is not { Length: > 0 } token)
         {
-            return proxy;
+            return false;
         }
 
-        if (!authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        var digest = SHA256.HashData(Encoding.UTF8.GetBytes(authorization[7..]));
+        using var scope = _scopes.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<TransportProxyStore>();
         var credentials = await store.CredentialsAsync(proxy, context.RequestAborted).ConfigureAwait(false);
-        return credentials.Any(credential => CryptographicOperations.FixedTimeEquals(digest,
-            SHA256.HashData(Encoding.UTF8.GetBytes(credential)))) ? proxy : null;
+        return ProxyAccess.ValidBearer(credentials, token);
     }
 
     private static bool Usable(IServiceProvider services, TransportProxyEntity proxy, System.Net.IPAddress? localAddress)

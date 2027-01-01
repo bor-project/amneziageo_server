@@ -173,22 +173,24 @@ public sealed class ProxyOffer : IHelloFeature
             var validProxies = validated.Select(item => item.Proxy).ToArray();
             policies = await store.TargetsAsync(validProxies, ct).ConfigureAwait(false);
         }
-        var named = validated.Where(item => !automatic || ProxyTargetRules.Allows(policies[item.Proxy.Id], endpoint.Host, endpoint.ListenPort)
-            && (item.Proxy.Hosted || item.Proxy.AllowAnonymous || item.Proxy.UpstreamCredential.Length > 0));
+        var named = validated.Where(item => !automatic || CanOffer(item.Proxy, policies[item.Proxy.Id], endpoint));
         if (modernOffer)
         {
             var modern = named.Where(item => item.Proxy.Transport is "websocket" or "quic" || item.Proxy.IsHttpV2)
                 .Select(item =>
             {
                 var proxy = item.Proxy;
+                var targets = policies[proxy.Id];
+                var anonymous = OfferAnonymous(proxy, targets);
+                var credential = Credential(proxy, client.Id, anonymous);
                 return new ProxyItemV2(proxy.Id.ToString(CultureInfo.InvariantCulture), ProxyText.Title(proxy, naming, item.Host),
                     proxy.IsHttp ? "http" : proxy.Transport, item.Host, proxy.Port, proxy.Path,
                     new ProxyTlsV2(proxy.UsesCertificate, proxy.ServerName.Length > 0 ? proxy.ServerName : item.Host, item.Pin),
-                    new ProxyAuth(proxy.IsHttp ? "hmac-sha256-v2" : "bearer", Credential(proxy, client.Id)),
+                    new ProxyAuth(proxy.IsHttp ? "hmac-sha256-v2" : "bearer", credential),
                     proxy.UpdatedUtc, proxy.IsHttp ? new ProxyHttp(2, proxy.HttpMethod, proxy.HttpMethod == "GET" ? "header" : "body") : null,
                     proxy.Transport == "quic" ? new ProxyQuic(1, "webtransport", "framed-stream") : null,
-                    policies[proxy.Id] is { Restricted: true } targets ? targets : null,
-                    ProxyTargetRules.Mode(ProxyTargetRules.Read(proxy.TargetsJson)), proxy.AllowAnonymous);
+                    targets is { Restricted: true } ? targets : null,
+                    ProxyTargetRules.Mode(ProxyTargetRules.Read(proxy.TargetsJson)), anonymous);
             }).ToArray();
             return new ProxiesFeatureV2(2, identity.Source, modern, Proof(identity, endpoint), automatic);
         }
@@ -197,16 +199,19 @@ public sealed class ProxyOffer : IHelloFeature
             || item.Proxy.IsHttpV2 && item.Proxy.HttpMethod == "GET").Select(item =>
         {
             var proxy = item.Proxy;
+            var targets = policies[proxy.Id];
+            var anonymous = OfferAnonymous(proxy, targets);
+            var credential = Credential(proxy, client.Id, anonymous);
             return
             new ProxyItem(
                 proxy.Id.ToString(CultureInfo.InvariantCulture), ProxyText.Title(proxy, naming, item.Host), proxy.IsHttp ? "xhttp" : proxy.Transport,
                 item.Host, proxy.Port, proxy.Path,
                 new ProxyTls(proxy.ServerName.Length > 0 ? proxy.ServerName : item.Host, item.Pin),
-                new ProxyAuth(proxy.IsHttp ? "vless" : "bearer", Credential(proxy, client.Id)),
+                new ProxyAuth(proxy.IsHttp ? "vless" : "bearer", credential),
                 proxy.UpdatedUtc,
                 proxy.IsHttp ? new ProxyXHttp("packet-up", "GET", "header", proxy.UsesCertificate ? "https" : "http") : null,
-                policies[proxy.Id] is { Restricted: true } targets ? targets : null,
-                ProxyTargetRules.Mode(ProxyTargetRules.Read(proxy.TargetsJson)), proxy.AllowAnonymous);
+                targets is { Restricted: true } ? targets : null,
+                ProxyTargetRules.Mode(ProxyTargetRules.Read(proxy.TargetsJson)), anonymous);
         }).ToArray();
         return new ProxiesFeature(1, identity.Source, items, Proof(identity, endpoint));
     }
@@ -223,9 +228,25 @@ public sealed class ProxyOffer : IHelloFeature
 
     private static bool Automatic(TunnelClient client, ClientTemplate? template) => client.ProxyIds is not null || template?.ProxyFailover == true;
 
-    private static string Credential(TransportProxyEntity proxy, long clientId) => proxy.AllowAnonymous
-        ? ProxyAccess.AnonymousCredential
-        : !proxy.Hosted && proxy.UpstreamCredential.Length > 0 ? proxy.UpstreamCredential : TransportProxyStore.Credential(proxy, clientId);
+    private static bool CanOffer(TransportProxyEntity proxy, ProxyTargets? targets, ServerConfig endpoint) =>
+        ProxyTargetRules.Allows(targets, endpoint.Host, endpoint.ListenPort)
+        && (proxy.Hosted || proxy.UpstreamCredential.Length > 0
+            || ProxyTargetRules.AllowsAnonymous(targets, endpoint.Host, endpoint.ListenPort, proxy.AllowAnonymous));
+
+    private static bool OfferAnonymous(TransportProxyEntity proxy, ProxyTargets? targets) =>
+        ProxyTargetRules.HasAnonymousTargets(targets, proxy.AllowAnonymous)
+        && (!ProxyTargetRules.HasProtectedTargets(targets, proxy.AllowAnonymous) || !proxy.Hosted && proxy.UpstreamCredential.Length == 0);
+
+    private static string Credential(TransportProxyEntity proxy, long clientId, bool anonymous)
+    {
+        if (anonymous)
+        {
+            return ProxyAccess.AnonymousCredential;
+        }
+
+        return !proxy.Hosted && proxy.UpstreamCredential.Length > 0
+            ? proxy.UpstreamCredential : TransportProxyStore.Credential(proxy, clientId);
+    }
 
     private static ProxySourceProof? Proof(ProxySourceEntity identity, ServerConfig endpoint)
     {

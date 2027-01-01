@@ -22,11 +22,14 @@ The proxy has an array of independent named access tokens. The identifier in met
 
 | Method | Route | Body/result |
 | --- | --- | --- |
-| GET | `/api/proxies/{proxyId}/tokens` | Array of `{id,name,createdUtc}`; no secret |
+| POST | `/api/proxies` | With `createRequestId` and optional `initialTokenName` → `{proxy,initialToken}` |
+| GET | `/api/proxies/{proxyId}/tokens` | Array of `{id,name,createdUtc}` without secrets |
 | POST | `/api/proxies/{proxyId}/tokens` | `{name}` → `{token:{id,name,createdUtc},secret}` |
 | DELETE | `/api/proxies/{proxyId}/tokens/{tokenId}` | Revoke; 204, or 404 for an unknown token |
 
 These routes require `proxies:write`. Creation returns `Cache-Control: no-store` and `Pragma: no-cache`. Use the standard one-time token screen, copy action and Done navigation. Keep `secret` only in the mounted creation result; do not store it in local/session storage, configuration drafts, query data, analytics or logs. After leaving/reloading, show metadata and revoke actions only. Create a replacement token if its value was lost. Up to 64 active tokens are supported; names must contain 1–64 characters and be unique per proxy, ignoring case.
+
+Use a UUID as `createRequestId` and keep the same UUID and request body when retrying after an uncertain result. The request creates the proxy and its named token together. `initialToken` uses the same shape as the separate token creation response or is `null`. A successful request replay returns the existing proxy with `initialToken: null`. A create request that omits both fields returns the original proxy response.
 
 Normal proxy list/draft/read responses never expose token values or encrypted storage. The privileged standalone-service export contains runtime credentials for deployment and must be treated as a private server configuration; do not use that export as a token-view operation.
 
@@ -48,14 +51,14 @@ Both hello contracts add `auth.header: "Authorization"`. Existing `auth.scheme` 
 
 ## Anonymous access
 
-The management request/response field is `allowAnonymous`; new and migrated proxies default to `false`. An old PUT omitting it preserves the saved value. Show a checkbox using the standard setting controls. Both hello catalogs add `anonymous: boolean`.
+The local-only and any-destination policies use the proxy's `allowAnonymous` setting. In selected mode, use `targets.destinations[].allowAnonymous` to set access per host and UDP port. New pairs default to `false`. Existing pairs with an absent override inherit the proxy setting. A matching manual pair keeps its access when an invitation adds the same destination. Newly granted pairs require a token.
 
 When enabled, no private access token is required. WS and QUIC accept an omitted Authorization header. HTTP v2 still requires protocol framing, signing and replay checks; anonymous mode uses the public protocol credential `f4514728-b141-4b09-a1fe-4a5a5f83cf51`, also supplied as `auth.credential` in hello. It is a public protocol identifier, not a user secret. The client can omit Authorization in this mode. Never select anonymous mode as a fallback for an invalid/revoked private token.
 
-Destination scope and TLS checks apply equally to anonymous requests. Revoking a token does not exclude its former holder while anonymous access remains enabled. Turning anonymous access off removes the public protocol credential and updates active runtime generations.
+Destination scope and TLS checks apply to anonymous requests. A supplied invalid or revoked token is rejected. For mixed policies, hello supplies a private credential suitable for all permitted destinations.
 
 ## Server application and deployment
 
 Token creation/revocation and access-mode changes refresh the existing WS, HTTP GET/POST and QUIC runtime. Manual tokens are encrypted in the database; active native configurations contain the material required by their wire protocol. Token revocation and disabling anonymous access retire existing WS generation leases; adding a token does not retire them. HTTP and QUIC rebuild their credential restrictions. The application boundary is the completed runtime apply, not merely a database write.
 
-Standalone export includes `allowAnonymous` and `bearerIds`. The latter contains HTTP credential identities that require the Bearer header. Preserve these fields when installing an exported catalog. Older catalogs without `bearerIds` retain their prior signed HTTP behavior. Local scope is exported as a concrete destination snapshot; export again after relevant interface or token changes.
+Standalone export includes `allowAnonymous` and `bearerIds`. The latter contains HTTP credential identities that require the Bearer header. Exports with per-destination overrides use catalog version 2. Install them on a proxy service that supports version 2. Older catalogs without `bearerIds` retain their prior signed HTTP behavior. Local scope exports a concrete destination snapshot. Export again after relevant interface or token changes.

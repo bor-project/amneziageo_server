@@ -1,12 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
+import type { MintedProxyToken } from "./proxyTokens"
 
-export interface ProxyDestination { host: string; port: number }
+export interface ProxyDestination { host: string; port: number; allowAnonymous?: boolean | null }
 export interface ProxyTargets { restricted: boolean; destinations: ProxyDestination[]; local?: boolean }
 
 export interface ProxyTargetGrant extends ProxyDestination {
   serverId: string
   address: string
+  requireToken?: boolean | null
 }
 
 export interface ProxyGrantSummary {
@@ -63,11 +65,36 @@ export function useProxyDraft(enabled: boolean) {
   return useQuery({ queryKey: ["proxies", "draft"], queryFn: async () => (await client.get<TransportProxy>("/proxies/draft")).data, enabled })
 }
 
+export interface ProxySaveDraft extends ProxyDraft {
+  keep?: boolean
+  createRequestId?: string
+  initialTokenName?: string
+}
+
+interface SavedProxy {
+  proxy: TransportProxy
+  initialToken?: MintedProxyToken | null
+}
+
 export function useSaveProxy() {
   const query = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, draft }: { id: number; draft: ProxyDraft & { keep?: boolean } }) => id === 0 ? client.post<TransportProxy>("/proxies", draft) : client.put<TransportProxy>(`/proxies/${id}`, draft),
-    onSuccess: async () => {
+    gcTime: 0,
+    mutationFn: async ({ id, draft }: { id: number; draft: ProxySaveDraft }): Promise<SavedProxy> => {
+      if (id > 0) {
+        const { data } = await client.put<TransportProxy>("/proxies/" + id, draft)
+        return { proxy: data }
+      }
+      const { data } = await client.post<TransportProxy | SavedProxy>("/proxies", draft)
+      return "proxy" in data ? data : { proxy: data }
+    },
+    onSuccess: async ({ proxy }) => {
+      query.setQueryData<TransportProxy[]>(["proxies"], (previous) => {
+        if (previous?.some((item) => item.id === proxy.id)) {
+          return previous.map((item) => item.id === proxy.id ? proxy : item)
+        }
+        return [...(previous ?? []), proxy]
+      })
       await query.invalidateQueries({ queryKey: ["proxies"] })
       await query.invalidateQueries({ queryKey: ["panel"] })
     },

@@ -99,7 +99,7 @@ public sealed class PackageUdpTargetCatalogTests
                 .ConfigureAwait(false);
             var entries = Assert.IsType<PackageUdpOverlay>(overlay).Proxies;
             var entry = Assert.Single(entries);
-            Assert.Equal(allowed, Assert.Single(entry.Destinations));
+            Assert.Equal(allowed with { AllowAnonymous = false }, Assert.Single(entry.Destinations));
 
             var revoked = await federation.RevokePeerAsync(peer, CancellationToken.None).ConfigureAwait(false);
             Assert.True(revoked);

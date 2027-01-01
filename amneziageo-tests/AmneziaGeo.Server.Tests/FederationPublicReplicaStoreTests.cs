@@ -21,7 +21,7 @@ public sealed class FederationPublicReplicaStoreTests
         using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         var ct = TestContext.Current.CancellationToken;
         await connection.OpenAsync(ct).ConfigureAwait(false);
-        using var db = CreateContext(connection);
+        using var db = CreateCurrentContext(connection);
         await db.Database.MigrateAsync(ct).ConfigureAwait(false);
         var store = new FederationStore(db);
         var sender = await AddPeerAsync(store, SubscriptionsBoth, ct).ConfigureAwait(false);
@@ -64,7 +64,7 @@ public sealed class FederationPublicReplicaStoreTests
         using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         var ct = TestContext.Current.CancellationToken;
         await connection.OpenAsync(ct).ConfigureAwait(false);
-        using var db = CreateContext(connection);
+        using var db = CreateCurrentContext(connection);
         await db.Database.MigrateAsync(ct).ConfigureAwait(false);
         var store = new FederationStore(db);
         var role = "subscriptions";
@@ -113,7 +113,7 @@ public sealed class FederationPublicReplicaStoreTests
         using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         var ct = TestContext.Current.CancellationToken;
         await connection.OpenAsync(ct).ConfigureAwait(false);
-        using var db = CreateContext(connection);
+        using var db = CreateCurrentContext(connection);
         await db.Database.MigrateAsync(ct).ConfigureAwait(false);
         var store = new FederationStore(db);
         var sender = await AddPeerAsync(store, SubscriptionsBoth, ct).ConfigureAwait(false);
@@ -144,7 +144,7 @@ public sealed class FederationPublicReplicaStoreTests
         using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         var ct = TestContext.Current.CancellationToken;
         await connection.OpenAsync(ct).ConfigureAwait(false);
-        using var db = CreateContext(connection);
+        using var db = CreateCurrentContext(connection);
         await db.Database.MigrateAsync(ct).ConfigureAwait(false);
         var store = new FederationStore(db);
         var peer = await AddPeerAsync(store, SubscriptionsBoth, ct).ConfigureAwait(false);
@@ -266,6 +266,13 @@ public sealed class FederationPublicReplicaStoreTests
         Assert.NotNull(upgrade);
         Assert.Equal(next.Body, upgrade.Body);
         Assert.Null(upgrade.TransportProofs);
+    }
+
+    private static AppDbContext CreateCurrentContext(SqliteConnection connection)
+    {
+        var builder = new DbContextOptionsBuilder<AppDbContext>();
+        builder.UseSqlite(connection);
+        return new AppDbContext(builder.Options);
     }
 
     private static AppDbContext CreateContext(SqliteConnection connection) =>

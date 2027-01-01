@@ -3,18 +3,32 @@ import type { Text } from "@/i18n"
 
 export type ProxyField = "name" | "host" | "port" | "listenPort" | "path" | "transport" | "targets" | "certificate" | "serverName" | "pin"
 
-export function proxyHost(value: string): boolean {
+export function normalizeProxyHost(value: string): string | null {
   const text = value.trim()
-  if (text.length === 0 || text.length > 253 || /[\x00-\x20/\\%*@?#]/.test(text)) { return false }
+  if (text.length === 0 || text.length > 253 || /[\x00-\x20/\\%*@?#]/.test(text)) { return null }
   try {
     const bracketed = text.startsWith("[") && text.endsWith("]")
-    if (!bracketed && /[[\]]/.test(text)) { return false }
+    if (!bracketed && /[[\]]/.test(text)) { return null }
     const url = new URL(`http://${text.includes(":") && !bracketed ? `[${text}]` : text}`)
-    if (url.port || url.username || url.password) { return false }
-    if (url.hostname.startsWith("[")) { return true }
-    const labels = url.hostname.replace(/\.$/, "").split(".")
-    return labels.every((one) => one.length > 0 && one.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(one))
-  } catch { return false }
+    if (url.port || url.username || url.password) { return null }
+    const host = url.hostname.replace(/\.$/, "")
+    if (host.startsWith("[")) {
+      const address = host.slice(1, -1)
+      const mapped = /^::ffff:([a-f0-9]{1,4}):([a-f0-9]{1,4})$/.exec(address)
+      if (!mapped) { return address }
+      const high = Number.parseInt(mapped[1], 16)
+      const low = Number.parseInt(mapped[2], 16)
+      return [high >> 8, high & 255, low >> 8, low & 255].join(".")
+    }
+
+    const labels = host.split(".")
+    const valid = labels.every((one) => one.length > 0 && one.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(one))
+    return valid ? host : null
+  } catch { return null }
+}
+
+export function proxyHost(value: string): boolean {
+  return normalizeProxyHost(value) !== null
 }
 
 export function proxyFaults(t: Text, draft: ProxyDraft, id: number, all: TransportProxy[], path: string): Record<ProxyField, string> {

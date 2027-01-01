@@ -12,7 +12,8 @@ public sealed record ProxyUdpTargetGrantSource(
     Guid ServerId,
     string Address,
     string Host,
-    int Port);
+    int Port,
+    bool RequireToken);
 
 /// <summary>
 /// Reports a conflicting proxy UDP policy.
@@ -38,6 +39,7 @@ internal sealed class ProxyUdpTargetGrantEntity
     public required string LinkId { get; set; }
     public required string Host { get; set; }
     public int Port { get; set; }
+    public bool RequireToken { get; set; }
 }
 
 public sealed partial class TransportProxyStore
@@ -153,7 +155,7 @@ public sealed partial class TransportProxyStore
         from grant in rows
         join peer in _db.Set<FederationPeerEntity>() on grant.PeerId equals peer.Id
         orderby grant.ProxyKey, grant.ProxyId, grant.Host, grant.Port, grant.PeerId
-        select new ProxyUdpTargetGrantSource(grant.ProxyId, grant.ProxyKey, peer.Id, peer.HttpsAddress, grant.Host, grant.Port);
+        select new ProxyUdpTargetGrantSource(grant.ProxyId, grant.ProxyKey, peer.Id, peer.HttpsAddress, grant.Host, grant.Port, grant.RequireToken);
 
     private static bool ValidPackageTarget(long proxyId, string proxyKey, ProxyTargets? manual) =>
         proxyId > 0 && !string.IsNullOrWhiteSpace(proxyKey) && proxyKey.Length <= 256
@@ -226,6 +228,7 @@ public sealed partial class TransportProxyStore
                 LinkId = linkId,
                 Host = target.Host,
                 Port = target.Port,
+                RequireToken = true,
             });
         }
 
@@ -312,8 +315,30 @@ public sealed partial class TransportProxyStore
         }
 
         var selected = manual.Local ? local : manual.Destinations;
-        var destinations = selected.Concat(linked).Distinct().Take(ProxyTargetRules.Maximum + 1).ToArray();
-        var policy = new ProxyTargets(true, destinations);
-        return ProxyTargetRules.TryNormalize(policy, out var normalized) ? normalized : ProxyTargetRules.Denied;
+        var destinations = CombineUdpTargets(selected, linked);
+        return destinations ?? ProxyTargetRules.Denied;
     }
+
+    /// <summary>
+    /// Combines normalized manual and granted destinations.
+    /// </summary>
+    public static ProxyTargets? CombineUdpTargets(
+        IEnumerable<ProxyDestination> selected,
+        IEnumerable<ProxyDestination> linked)
+    {
+        var hosts = selected.Concat(linked).DistinctBy(target => (target.Host, target.Port));
+        var destinations = hosts.Take(ProxyTargetRules.Maximum + 1).ToArray();
+        var policy = new ProxyTargets(true, destinations);
+        return ProxyTargetRules.TryNormalize(policy, out var normalized) ? normalized : null;
+    }
+
+    /// <summary>
+    /// Resolves access inherited from active grants for each destination.
+    /// </summary>
+    public static ProxyDestination[] GrantedDestinations(IEnumerable<ProxyUdpTargetGrantSource> grants) =>
+        [.. grants.GroupBy(grant => (grant.Host, grant.Port)).Select(group =>
+            new ProxyDestination(group.Key.Host, group.Key.Port)
+            {
+                AllowAnonymous = group.All(grant => grant.RequireToken) ? false : null,
+            })];
 }

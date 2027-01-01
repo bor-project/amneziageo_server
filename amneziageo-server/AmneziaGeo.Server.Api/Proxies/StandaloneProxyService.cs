@@ -243,7 +243,7 @@ public sealed class StandaloneProxyService : IAsyncDisposable
     {
         var faults = new Dictionary<long, string>();
         var http = _catalog.Proxies.Where(one => one.Transport is "http" or "xhttp").Select(one =>
-            new XHttpProxy(one.Id, Port(one.Id), one.Path, ProxyAccess.Credentials(one.Credentials, one.AllowAnonymous), one.Targets, one.HttpMethod,
+            new XHttpProxy(one.Id, Port(one.Id), one.Path, one.Credentials, one.Targets, one.HttpMethod,
                 one.AllowAnonymous, one.BearerIds)).ToArray();
         foreach (var (id, fault) in await _http.ApplyAsync(http, ct).ConfigureAwait(false))
         {
@@ -290,9 +290,7 @@ public sealed class StandaloneProxyService : IAsyncDisposable
             }
 
             using var held = lease;
-            var authorization = context.Request.Headers.Authorization;
-            var identity = context.Request.Headers["X-WG-Key"];
-            if (authorization.Count > 1 || identity.Count > 1 || !_http.AllowsHeaders(proxy.Id, authorization.ToString(), identity.ToString()))
+            if (!XHttpRelay.AllowsRequest(context, _http, proxy.Id, proxy.Path))
             {
                 context.Response.StatusCode = 404;
                 return;
@@ -303,23 +301,37 @@ public sealed class StandaloneProxyService : IAsyncDisposable
             return;
         }
 
-        var token = context.Request.Headers.Authorization.ToString();
-        var allowed = proxy.AllowAnonymous || proxy.Credentials.Any(credential => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes("Bearer " + credential), Encoding.UTF8.GetBytes(token)));
-        if (!allowed)
-        {
-            context.Response.StatusCode = 403;
-            return;
-        }
-
+        var authorization = context.Request.Headers.Authorization;
+        var anonymousRequest = authorization.Count == 0;
+        var named = authorization.Count == 1 && authorization[0] is { Length: > 0 } token
+            && ProxyAccess.ValidBearer(proxy.Credentials, token);
         if (XHttpProbe.Nonce(context.Request.Path, proxy.Path, out var nonce))
         {
-            var running = (await _websockets.StateAsync("standalone-" + proxy.Id, context.RequestAborted).ConfigureAwait(false)).IsRunning;
-            await XHttpProbe.AnswerAsync(context, nonce, () => Task.FromResult(true), running, () => proxy.Targets, "websocket").ConfigureAwait(false);
+            var name = "standalone-" + proxy.Id;
+            var state = await _websockets.StateAsync(name, context.RequestAborted).ConfigureAwait(false);
+            var allowed = named || anonymousRequest && ProxyTargetRules.HasAnonymousTargets(proxy.Targets, proxy.AllowAnonymous);
+            bool AllowsTarget(ProxyDestination destination) => named
+                || ProxyTargetRules.AllowsAnonymous(proxy.Targets, destination.Host, destination.Port, proxy.AllowAnonymous);
+            await XHttpProbe.AnswerAsync(context, nonce, () => Task.FromResult(allowed), state.IsRunning,
+                () => proxy.Targets, "websocket", allowsTarget: AllowsTarget).ConfigureAwait(false);
             return;
         }
 
-        if (proxy.Targets is { Restricted: true } && (!ProxyWsTarget.TryRead(context.Request.Headers.SecWebSocketProtocol.ToString(), out var target)
-            || !ProxyTargetRules.Allows(proxy.Targets, target!.Host, target.Port)))
+        var anonymous = proxy.AllowAnonymous;
+        if (proxy.Targets is { Restricted: true })
+        {
+            var protocols = context.Request.Headers.SecWebSocketProtocol.ToString();
+            if (!ProxyWsTarget.TryRead(protocols, out var target) || target is null
+                || !ProxyTargetRules.Allows(proxy.Targets, target.Host, target.Port))
+            {
+                context.Response.StatusCode = 403;
+                return;
+            }
+
+            anonymous = ProxyTargetRules.AllowsAnonymous(proxy.Targets, target.Host, target.Port, proxy.AllowAnonymous);
+        }
+
+        if (!named && (!anonymousRequest || !anonymous))
         {
             context.Response.StatusCode = 403;
             return;

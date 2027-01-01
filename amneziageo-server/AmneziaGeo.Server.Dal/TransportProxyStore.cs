@@ -159,11 +159,18 @@ public sealed partial class TransportProxyStore
     public Task<TransportProxyEntity?> FindAsync(long id, CancellationToken ct) =>
         _db.TransportProxies.AsNoTracking().SingleOrDefaultAsync(proxy => proxy.Id == id, ct);
 
-    public async Task<IReadOnlyList<TransportProxyEntity>> ForOutboundAsync(string host, int port, CancellationToken ct)
+    public async Task<IReadOnlyList<OutboundProxyChoice>> ForOutboundAsync(
+        string host,
+        int port,
+        CancellationToken ct)
     {
         var proxies = await ListAsync(ct).ConfigureAwait(false);
         var targets = await TargetsAsync(proxies, ct).ConfigureAwait(false);
-        return [.. proxies.Where(one => AllowsOutbound(one, targets[one.Id], host, port))];
+        return [.. proxies.Where(proxy => AllowsOutbound(proxy, targets[proxy.Id], host, port)).Select(proxy =>
+        {
+            var anonymous = ProxyTargetRules.AllowsAnonymous(targets[proxy.Id], host, port, proxy.AllowAnonymous);
+            return new OutboundProxyChoice(proxy.Id, proxy.Name, proxy.Host, proxy.Port, anonymous);
+        })];
     }
 
     internal static bool AllowsOutbound(TransportProxyEntity proxy, ProxyTargets? targets, string host, int port) =>
@@ -180,11 +187,15 @@ public sealed partial class TransportProxyStore
         var ids = proxies.Where(proxy => proxy.Hosted)
             .Select(proxy => proxy.Id).ToArray();
         var grants = await ListUdpTargetGrantsAsync(ids, ct).ConfigureAwait(false);
-        var linked = grants.ToLookup(row => row.ProxyId, row => new ProxyDestination(row.Host, row.Port));
+        var linked = grants.ToLookup(row => row.ProxyId);
         var local = policies.Values.Any(policy => policy is { Local: true })
             ? await LocalUdpDestinationsAsync(ct).ConfigureAwait(false)
             : [];
-        return policies.ToDictionary(pair => pair.Key, pair => EffectiveUdpTargets(pair.Value, local, linked[pair.Key]));
+        return policies.ToDictionary(pair => pair.Key, pair =>
+        {
+            var imported = GrantedDestinations(linked[pair.Key]);
+            return EffectiveUdpTargets(pair.Value, local, imported);
+        });
     }
 
     /// <summary>
@@ -232,9 +243,16 @@ public sealed partial class TransportProxyStore
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
     }
 
-    public Task<TransportProxyEntity> SaveAsync(long id, TransportProxyEntity draft, CancellationToken ct) => _db.AloneAsync(async () =>
+    public Task<TransportProxyEntity> SaveAsync(long id, TransportProxyEntity draft, CancellationToken ct) =>
+        _db.AloneAsync(() => SaveSettingsAsync(id, draft, ct), ct);
+
+    private async Task<TransportProxyEntity> SaveSettingsAsync(
+        long id,
+        TransportProxyEntity draft,
+        CancellationToken ct)
     {
-        var held = id == 0 ? new TransportProxyEntity() : await _db.TransportProxies.SingleAsync(proxy => proxy.Id == id, ct).ConfigureAwait(false);
+        var held = id == 0 ? new TransportProxyEntity()
+            : await _db.TransportProxies.SingleAsync(proxy => proxy.Id == id, ct).ConfigureAwait(false);
         if (id != 0 && (held.TargetsJson != draft.TargetsJson || held.Hosted != draft.Hosted))
         {
             var linked = await LinkedUdpDestinationsAsync(id, string.Empty, ct).ConfigureAwait(false);
@@ -265,12 +283,13 @@ public sealed partial class TransportProxyStore
         held.CertificateKey = draft.CertificateKey.Trim();
         held.ServerName = draft.ServerName.Trim();
         held.Pin = draft.Pin.Trim();
-        held.TargetsJson = draft.TargetsJson;
-        if (held.AllowAnonymous && !draft.AllowAnonymous)
+        if (id != 0 && (held.AllowAnonymous && !draft.AllowAnonymous
+            || held.TargetsJson != draft.TargetsJson && ExplicitTargetAccessChanged(held.TargetsJson, draft.TargetsJson)))
         {
             held.AccessVersion++;
         }
 
+        held.TargetsJson = draft.TargetsJson;
         held.AllowAnonymous = draft.AllowAnonymous;
         held.IsEnabled = draft.IsEnabled;
         held.Opened = draft.Opened;
@@ -290,7 +309,16 @@ public sealed partial class TransportProxyStore
 
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
         return held;
-    }, ct);
+    }
+
+    private static bool ExplicitTargetAccessChanged(string previous, string current)
+    {
+        var oldPolicy = ProxyTargetRules.Read(previous);
+        var newPolicy = ProxyTargetRules.Read(current);
+        var before = oldPolicy?.Destinations.Where(target => target.AllowAnonymous.HasValue) ?? [];
+        var after = newPolicy?.Destinations.Where(target => target.AllowAnonymous.HasValue) ?? [];
+        return !before.SequenceEqual(after);
+    }
 
     public Task<bool> RemoveUnusedAsync(long id, CancellationToken ct) => _db.AloneAsync(async () =>
     {
@@ -355,7 +383,7 @@ public sealed partial class TransportProxyStore
             .Select(client => new { client.Id, client.ProxyIds }).ToListAsync(ct).ConfigureAwait(false);
         var credentials = clients.Where(client => client.ProxyIds is null || Numbers(client.ProxyIds).Contains(proxy.Id))
             .Select(client => Credential(proxy, client.Id)).Concat(TokenCredentials(proxy));
-        return [.. (proxy.AllowAnonymous ? credentials.Append(ProxyAccess.AnonymousCredential) : credentials).Distinct(StringComparer.Ordinal)];
+        return [.. credentials.Distinct(StringComparer.Ordinal)];
     }
 
     /// <summary>

@@ -45,15 +45,15 @@ public static class XHttpFile
         }
 
         ArgumentNullException.ThrowIfNull(proxy.Credentials);
-        if (proxy.Credentials.Count == 0 && !proxy.AllowAnonymous)
-        {
-            throw new ArgumentException("The listener requires at least one user.", nameof(proxy));
-        }
-
-        var users = ProxyAccess.Credentials(proxy.Credentials, proxy.AllowAnonymous).Select(ParseCredential)
+        var anonymous = ProxyTargetRules.HasAnonymousTargets(proxy.Targets, proxy.AllowAnonymous);
+        var users = ProxyAccess.Credentials(proxy.Credentials, anonymous).Select(ParseCredential)
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToArray();
+        if (users.Length == 0)
+        {
+            throw new ArgumentException("The listener requires at least one user.", nameof(proxy));
+        }
         var identities = users.Select(ProxyAccess.HttpIdentity).ToHashSet(StringComparer.Ordinal);
         var bearerIds = (proxy.BearerIds ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         if (bearerIds.Any(id => id is null || id.Length != 64 || !identities.Contains(id)))
@@ -70,11 +70,16 @@ public static class XHttpFile
                 port = proxy.Port,
                 path = $"/{path}/",
                 credentials = users,
-                allowAnonymous = proxy.AllowAnonymous,
+                allowAnonymous = anonymous,
                 bearerIds,
                 restricted = targets?.Restricted ?? false,
                 destinations = targets is { Restricted: true }
-                    ? targets.Destinations.Select(destination => new { host = destination.Host, port = destination.Port }).ToArray() : [],
+                    ? targets.Destinations.Select(destination => new
+                        {
+                            host = destination.Host,
+                            port = destination.Port,
+                            allowAnonymous = destination.AllowAnonymous ?? proxy.AllowAnonymous,
+                        }).ToArray() : [],
             },
         };
         return JsonSerializer.Serialize(configuration, new JsonSerializerOptions { WriteIndented = true });

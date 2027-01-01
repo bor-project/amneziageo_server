@@ -1,0 +1,172 @@
+--- a/wstunnel/src/restrictions/types.rs
++++ b/wstunnel/src/restrictions/types.rs
+@@ -25,6 +25,18 @@
+     PathPrefix(Regex),
+     #[serde(with = "serde_regex")]
+     Authorization(Regex),
++    NoAuthorization(#[serde(deserialize_with = "deserialize_empty_match")] ()),
++}
++
++fn deserialize_empty_match<'de, D>(deserializer: D) -> Result<(), D::Error>
++where
++    D: Deserializer<'de>,
++{
++    if String::deserialize(deserializer)?.is_empty() {
++        Ok(())
++    } else {
++        Err(serde::de::Error::custom("expected an empty NoAuthorization value"))
++    }
+ }
+ 
+ #[derive(Debug, Clone, Deserialize)]
+--- a/wstunnel/src/tunnel/server/utils.rs
++++ b/wstunnel/src/tunnel/server/utils.rs
+@@ -52,8 +52,14 @@
+ }
+ 
+ #[inline]
+-pub(super) fn extract_authorization<B>(req: &Request<B>) -> Option<&str> {
+-    req.headers().get(AUTHORIZATION)?.to_str().ok()
++pub(super) fn extract_authorization(headers: &http::HeaderMap) -> anyhow::Result<Option<&str>> {
++    let mut values = headers.get_all(AUTHORIZATION).into_iter();
++    let value = values.next();
++    if values.next().is_some() {
++        anyhow::bail!("multiple authorization headers");
++    }
++
++    value.map(HeaderValue::to_str).transpose().context("invalid authorization header")
+ }
+ 
+ #[inline]
+@@ -118,6 +124,7 @@
+             MatchConfig::Any => true,
+             MatchConfig::PathPrefix(path) => path.is_match(path_prefix),
+             MatchConfig::Authorization(auth) => authorization_header_val.is_some_and(|val| auth.is_match(val)),
++            MatchConfig::NoAuthorization(()) => authorization_header_val.is_none(),
+         })
+     }
+ }
+@@ -243,6 +250,68 @@
+     use regex::Regex;
+     use std::net::Ipv6Addr;
+     use std::path::PathBuf;
++
++    #[test]
++    fn udp_anonymous_rule_requires_absent_authorization() {
++        let config = r#"
++restrictions:
++  - name: anonymous
++    match:
++      - !PathPrefix '^relay$'
++      - !NoAuthorization ''
++    allow:
++      - !Tunnel
++        protocol: [Udp]
++        port: [45171]
++        host: '^target\.example$'
++  - name: authenticated
++    match:
++      - !PathPrefix '^relay$'
++      - !Authorization '^Bearer fixture-token$'
++    allow:
++      - !Tunnel
++        protocol: [Udp]
++        port: [45171..45172]
++        host: '^target\.example$'
++"#;
++        let rules: RestrictionsRules = serde_yaml::from_str(config).unwrap();
++        let target = |port| RemoteAddr {
++            protocol: LocalProtocol::Udp { timeout: None },
++            host: Host::Domain("target.example".into()),
++            port,
++        };
++
++        assert!(validate_tunnel(&target(45171), "relay", None, &rules).is_some());
++        assert!(validate_tunnel(&target(45172), "relay", None, &rules).is_none());
++        for port in [45171, 45172] {
++            assert!(validate_tunnel(&target(port), "relay", Some("Bearer fixture-token"), &rules).is_some());
++            assert!(validate_tunnel(&target(port), "relay", Some("Bearer wrong-token"), &rules).is_none());
++            assert!(validate_tunnel(&target(port), "relay", Some(""), &rules).is_none());
++        }
++        assert!(validate_tunnel(&target(45173), "relay", Some("Bearer fixture-token"), &rules).is_none());
++        assert!(!matches_any_restriction("wrong", None, &rules));
++        assert!(matches_any_restriction("relay", None, &rules));
++        assert!(!matches_any_restriction("relay", Some("Bearer wrong-token"), &rules));
++        assert!(serde_yaml::from_str::<MatchConfig>("!NoAuthorization invalid").is_err());
++    }
++
++    #[test]
++    fn malformed_or_multiple_authorization_headers_are_rejected() {
++        let mut headers = http::HeaderMap::new();
++        assert_eq!(extract_authorization(&headers).unwrap(), None);
++
++        headers.insert(AUTHORIZATION, HeaderValue::from_static(""));
++        assert_eq!(extract_authorization(&headers).unwrap(), Some(""));
++
++        headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer fixture-token"));
++        assert_eq!(extract_authorization(&headers).unwrap(), Some("Bearer fixture-token"));
++        headers.append(AUTHORIZATION, HeaderValue::from_static("Bearer repeated-token"));
++        assert!(extract_authorization(&headers).is_err());
++
++        headers.clear();
++        headers.insert(AUTHORIZATION, HeaderValue::from_bytes(&[0x80]).unwrap());
++        assert!(extract_authorization(&headers).is_err());
++    }
+ 
+     #[test]
+     fn test_validate_tunnel() {
+--- a/wstunnel/src/tunnel/server/server.rs
++++ b/wstunnel/src/tunnel/server/server.rs
+@@ -138,7 +138,10 @@
+             bad_request()
+         })?;
+ 
+-        let authorization = extract_authorization(req);
++        let authorization = extract_authorization(req.headers()).map_err(|err| {
++            warn!("Rejecting connection with {err}");
++            bad_request()
++        })?;
+         let restriction = validate_tunnel(&remote, path_prefix, authorization, &restrictions).ok_or_else(|| {
+             warn!("Rejecting connection with not allowed destination: {remote:?}");
+             bad_request()
+--- a/wstunnel/src/tunnel/server/handler_webtransport.rs
++++ b/wstunnel/src/tunnel/server/handler_webtransport.rs
+@@ -3,7 +3,7 @@
+ use crate::restrictions::types::RestrictionsRules;
+ use crate::tunnel::LocalProtocol;
+ use crate::tunnel::server::Server;
+-use crate::tunnel::server::utils::{extract_path_prefix, matches_any_restriction};
++use crate::tunnel::server::utils::{extract_authorization, extract_path_prefix, matches_any_restriction};
+ use crate::tunnel::tls_reloader::TlsReloader;
+ use crate::tunnel::transport;
+ use crate::tunnel::transport::tunnel_to_jwt_token;
+@@ -13,7 +13,7 @@
+ };
+ use anyhow::{Context, anyhow};
+ use arc_swap::ArcSwap;
+-use hyper::header::{AUTHORIZATION, COOKIE, HeaderValue};
++use hyper::header::{COOKIE, HeaderValue};
+ use hyper::{Request, StatusCode};
+ use std::any::Any;
+ use std::net::SocketAddr;
+@@ -156,11 +156,15 @@
+         return Ok(());
+     }
+ 
+-    let allowed = matches_any_restriction(
+-        path_prefix,
+-        session_headers.get(AUTHORIZATION).and_then(|auth| auth.to_str().ok()),
+-        &restrictions,
+-    );
++    let authorization = match extract_authorization(&session_headers) {
++        Ok(authorization) => authorization,
++        Err(err) => {
++            warn!("Rejecting webtransport session from {client_addr} with {err}");
++            let _ = request.reject(StatusCode::BAD_REQUEST).await;
++            return Ok(());
++        }
++    };
++    let allowed = matches_any_restriction(path_prefix, authorization, &restrictions);
+     if !allowed {
+         warn!("Rejecting webtransport session from {client_addr}: no restriction matches path prefix '{path_prefix}'");
+         let _ = request.reject(StatusCode::BAD_REQUEST).await;

@@ -8,23 +8,35 @@ public sealed record ProxyCatalog(int Version, IReadOnlyList<ProxyServiceEntry> 
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
+    public static ProxyCatalog ForExport(IReadOnlyList<ProxyServiceEntry> proxies)
+    {
+        var version = proxies.Any(proxy => ProxyTargetRules.HasExplicitTargetAccess(proxy.Targets)) ? 2 : 1;
+        return new ProxyCatalog(version, proxies);
+    }
+
     public static void Check(ProxyCatalog catalog, bool preserveInvalidRecords = false)
     {
-        if (catalog.Version != 1 || catalog.Proxies is null || catalog.Proxies.Any(one => one is null) || catalog.Proxies.Count > 128 || catalog.Proxies.Select(one => one.Id).Distinct().Count() != catalog.Proxies.Count)
+        if (catalog.Version is not (1 or 2) || catalog.Proxies is null || catalog.Proxies.Any(one => one is null) || catalog.Proxies.Count > 128 || catalog.Proxies.Select(one => one.Id).Distinct().Count() != catalog.Proxies.Count)
         {
             throw new InvalidDataException("Invalid proxy catalog version or identifiers.");
         }
 
         foreach (var entry in catalog.Proxies)
         {
+            if (catalog.Version == 1 && ProxyTargetRules.HasExplicitTargetAccess(entry.Targets))
+            {
+                throw new InvalidDataException("Per-destination access requires proxy catalog version 2.");
+            }
+
+            var anonymous = ProxyTargetRules.HasAnonymousTargets(entry.Targets, entry.AllowAnonymous);
             if (entry.Name is null || entry.Host is null || entry.Transport is null || entry.Path is null || entry.HttpMethod is null
                 || entry.Certificate is null || entry.CertificateKey is null || entry.ServerName is null || entry.Pin is null || entry.Credentials is null || entry.Credentials.Any(value => value is null)
-                || entry.Id <= 0 || entry.Credentials.Count == 0 && !entry.AllowAnonymous || entry.Credentials.Count > 4096 || entry.Credentials.Any(value => value.Length is 0 or > 256 || !value.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_')))
+                || entry.Id <= 0 || !anonymous && !entry.Credentials.Any(ProxyAccess.IsNamedCredential) || entry.Credentials.Count > 4096 || entry.Credentials.Any(value => value.Length is 0 or > 256 || !value.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_')))
             {
                 throw new InvalidDataException("The proxy requires an identifier and credentials.");
             }
 
-            var identities = ProxyAccess.Credentials(entry.Credentials, entry.AllowAnonymous).Select(ProxyAccess.HttpIdentity).ToHashSet(StringComparer.Ordinal);
+            var identities = ProxyAccess.Credentials(entry.Credentials, anonymous).Select(ProxyAccess.HttpIdentity).ToHashSet(StringComparer.Ordinal);
             if (entry.BearerIds is { } bearerIds && (bearerIds.Count > 64 || bearerIds.Any(id => id is null || id.Length != 64 || !identities.Contains(id))))
             {
                 throw new InvalidDataException("The bearer identity does not belong to a proxy credential.");
