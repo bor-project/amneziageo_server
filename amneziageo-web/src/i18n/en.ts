@@ -277,6 +277,7 @@ export const en = {
   "servers.open": "Open panel",
   "servers.install": "Install",
   "servers.remove": "Remove",
+  "servers.removeComponent": "Remove {name}",
   "servers.installing": "Installing…",
   "servers.removing": "Removing…",
   "servers.confirm": "Remove component?",

@@ -21,6 +21,7 @@ export type GlyphName =
   | "info"
   | "download"
   | "refresh"
+  | "trash"
 
 const drawings: Record<GlyphName, ReactNode> = {
   star: <path d="m12 2.5 2.94 5.96 6.58.96-4.76 4.64 1.12 6.55L12 17.52l-5.88 3.09 1.12-6.55-4.76-4.64 6.58-.96Z" fill="currentColor" />,
@@ -112,6 +113,7 @@ const drawings: Record<GlyphName, ReactNode> = {
   ),
   download: <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14" />,
   refresh: <path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4" />,
+  trash: <path d="M4.5 6.5h15m-10-2.5h5m-8 2.5 1 13h9l1-13M10 10v6m4-6v6" />,
 }
 
 export function Caret({ open }: { open: boolean }) {

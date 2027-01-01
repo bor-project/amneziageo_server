@@ -36,7 +36,9 @@ const permissions = {
 const row = "flex flex-wrap items-center justify-between gap-3 px-4 py-3"
 const title = "text-sm font-semibold text-ink"
 const link = "text-sm font-medium text-brand-ink hover:underline"
-const action = "min-w-28 rounded-lg border border-line-button px-3 py-1.5 text-sm font-medium text-ink-soft hover:bg-active disabled:opacity-50"
+const componentRow = "flex flex-col gap-3 px-4 py-3 @min-[30rem]:flex-row @min-[30rem]:items-center"
+const componentActions = "ml-auto grid shrink-0 grid-cols-[3.5rem_5.25rem_2.25rem] grid-rows-[2.25rem] gap-x-3 gap-y-2"
+const action = "row-start-1 flex h-9 items-center justify-center rounded-lg border border-line-button hover:bg-active disabled:opacity-50"
 
 export function Servers() {
   const t = useText()
@@ -54,7 +56,7 @@ export function Servers() {
   }
 
   return <InlineValidation><div className="mt-4 flex min-w-0 flex-col gap-4">
-    <section className={card}>
+    <section className={`@container ${card}`}>
       <div className={`border-b border-line ${row}`}>
         <h2 className={title}>{t("servers.local")}</h2>
         <span className="break-all text-sm text-muted">{window.location.host}</span>
@@ -70,8 +72,9 @@ export function Servers() {
           const may = !separate && !catalog.error && holds(user, [scopes.manageAccess, scopes.manageUpdates, ...permissions[role]])
           const busy = change.isPending && change.variables.role === role
           const label = t(federationRoles[role])
-          const verb = t(info.installed ? busy ? "servers.removing" : "servers.remove" : busy ? "servers.installing" : "servers.install")
-          return <li key={role} className={row}>
+          const installed = busy ? !change.variables.installed : info.installed
+          const installLabel = t(busy ? "servers.installing" : "servers.install")
+          return <li key={role} className={componentRow}>
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <Glyph name={icons[role]} className="size-5 shrink-0 text-muted" />
               <div className="min-w-0">
@@ -82,14 +85,22 @@ export function Servers() {
                 </div>
               </div>
             </div>
-            <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 max-sm:w-full">
-              <ComponentPower role={role} component={info} disabled={change.isPending || catalog.isError} />
-              {info.installed && <Link className={link} to={paths[role]}>{t("action.settings")}</Link>}
-              {may && <button type="button" className={action} aria-label={`${verb} ${label}`} disabled={change.isPending || switching}
-                onClick={() => {
-                  change.reset()
-                  if (info.installed) { setConfirm(role) } else { setInstalled(role, true) }
-                }}>{verb}</button>}
+            <div className={componentActions}>
+              {installed && <ComponentPower role={role} component={info} disabled={change.isPending || catalog.isError} inComponentRow />}
+              {installed && <Link className={`${link} col-start-2 row-start-1 self-center justify-self-center`}
+                to={paths[role]}>{t("action.settings")}</Link>}
+              {may && (installed
+                ? <button type="button" className={`${action} col-start-3 w-9 text-ink-soft`}
+                  aria-label={t("servers.removeComponent", { name: label })} title={t("servers.remove")}
+                  disabled={change.isPending || switching} onClick={() => {
+                    change.reset()
+                    setConfirm(role)
+                  }}><Glyph name="trash" className="size-4" /></button>
+                : <button type="button" className={`${action} col-span-3 w-max min-w-28 justify-self-end px-3 text-sm font-medium text-ink-soft`}
+                  aria-label={`${installLabel} ${label}`} disabled={change.isPending || switching} onClick={() => {
+                    change.reset()
+                    setInstalled(role, true)
+                  }}>{installLabel}</button>)}
             </div>
           </li>
         })}
@@ -100,13 +111,13 @@ export function Servers() {
       tunnels={tunnels} installed={vpnInstalled} />
     {confirm && <Dialog title={t("servers.confirm")} onClose={() => {
       if (!change.isPending) { setConfirm(null); change.reset() }
-    }} actions={<>
+    }} actions={<div className="grid w-full auto-rows-fr gap-2 min-[480px]:grid-cols-2">
       <button type="button" className={secondary} disabled={change.isPending}
         onClick={() => { setConfirm(null); change.reset() }}>{t("apiTokens.cancel")}</button>
       <button type="button" className={danger} disabled={change.isPending} onClick={() => setInstalled(confirm, false)}>
         {t(change.isPending ? "servers.removing" : "servers.remove")}
       </button>
-    </>}>
+    </div>}>
       <p className="font-semibold">{t(federationRoles[confirm])}</p>
       {confirm === "amnezia" && <p className="mt-2">{t("servers.vpnStop")}</p>}
       <p className="mt-2">{t("servers.keep")}</p>
