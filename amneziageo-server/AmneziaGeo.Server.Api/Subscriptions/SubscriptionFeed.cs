@@ -124,7 +124,8 @@ public sealed class SubscriptionFeed : ISubscriptionSource, ISubscriptionSetSour
         var feed = members.Count == 0 ? null
             : await BuildAsync(endpoints, members, host, keep: false, ct, profileSettings: settings).ConfigureAwait(false);
         var set = new SubscriptionSet(feed, xray);
-        var routing = await source.ReadAsync(set, endpoints, members, settings, _resolver.IsRunning, ct).ConfigureAwait(false);
+        var routing = await source.ReadAsync(set, endpoints, members, settings, _resolver.IsRunning, ct,
+            includeRestricted: query.IncludeRestrictedRouting).ConfigureAwait(false);
         return set with { Routing = routing };
     }
 

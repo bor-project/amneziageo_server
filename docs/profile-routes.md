@@ -20,7 +20,24 @@ For an individual [Xray export](xray-hello.md), assign
 `XrayHello:Profiles:<configuration-guid>:TemplateId` to an existing template, or to
 `0` for the configured default. An authenticated hello can return routes independently
 of subscription publication. Standard VLESS, Xray JSON and third-party feeds receive
-no extra routing fields. Only the signed AmneziaGeo protocol carries the policy.
+no extra routing fields. A [Happ export](subscriptions.md#happ-export) is a separate
+projection with its own format limits.
+
+## Subscription-aware hello
+
+An installed AmneziaGeo client can negotiate `subscriptionSync` using `mixed-v1`
+with `routing: "v1"` or `personal-v2` with its approved installation. The offer
+names the managed sections. `current` and `changed` carry the subscription revision.
+`check` requests an index check without claiming a revision. The short reply still
+provides service settings and restrictions. Omitting a managed section from hello
+preserves the current assignment. Use the subscription state to withdraw it.
+
+The [mixed routing index](subscriptions.md#mixed-routing-index) separates AWG network
+settings from the downloadable tunnel file. Inline delivery includes route data in the
+index. On-demand delivery supplies its revision and URL. Editing only an address or DNS
+updates the network revision independently. The [personal signed index](personal-subscriptions.md#signed-index)
+uses its own device-bound links and authorization. The standalone hello procedure below
+continues to apply to individual files.
 
 ## Route object
 

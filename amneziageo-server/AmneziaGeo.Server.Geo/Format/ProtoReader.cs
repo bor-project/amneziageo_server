@@ -8,6 +8,7 @@ namespace AmneziaGeo.Server.Geo.Format;
 public ref struct ProtoReader
 {
     private readonly ReadOnlySpan<byte> _data;
+    private readonly bool _strict;
     private int _position;
 
     /// <summary>
@@ -17,6 +18,14 @@ public ref struct ProtoReader
     {
         _data = data;
         _position = 0;
+    }
+
+    /// <summary>
+    /// ctor
+    /// </summary>
+    internal ProtoReader(ReadOnlySpan<byte> data, bool strict) : this(data)
+    {
+        _strict = strict;
     }
 
     /// <summary>
@@ -30,6 +39,11 @@ public ref struct ProtoReader
     public (int Field, int WireType) ReadTag()
     {
         var tag = ReadVarint();
+        if (_strict && tag is < 8 or > uint.MaxValue)
+        {
+            throw new InvalidDataException("Malformed protobuf field.");
+        }
+
         return ((int)(tag >> 3), (int)(tag & 0x7));
     }
 
@@ -38,18 +52,28 @@ public ref struct ProtoReader
     /// </summary>
     public ulong ReadVarint()
     {
-        ulong value = 0;
+        var value = 0UL;
         var shift = 0;
         while (_position < _data.Length)
         {
             var b = _data[_position++];
+            if (_strict && shift == 63 && b > 1)
+            {
+                throw new InvalidDataException("Malformed protobuf number.");
+            }
+
             value |= (ulong)(b & 0x7F) << shift;
             if ((b & 0x80) == 0)
             {
-                break;
+                return value;
             }
 
             shift += 7;
+        }
+
+        if (_strict)
+        {
+            throw new InvalidDataException("Truncated protobuf number.");
         }
 
         return value;
@@ -60,12 +84,13 @@ public ref struct ProtoReader
     /// </summary>
     public ReadOnlySpan<byte> ReadBytes()
     {
-        var length = (int)ReadVarint();
-        if (length < 0 || length > _data.Length - _position)
+        var size = ReadVarint();
+        if (size > (ulong)(_data.Length - _position))
         {
             throw new InvalidDataException("Malformed protobuf: length-delimited field runs past the buffer.");
         }
 
+        var length = (int)size;
         var slice = _data.Slice(_position, length);
         _position += length;
         return slice;
@@ -94,6 +119,12 @@ public ref struct ProtoReader
                 break;
             case 2:
             {
+                if (_strict)
+                {
+                    ReadBytes();
+                    break;
+                }
+
                 var length = (int)ReadVarint();
                 _position = length < 0 || length > _data.Length - _position
                     ? _data.Length
@@ -104,8 +135,18 @@ public ref struct ProtoReader
                 _position += 4;
                 break;
             default:
+                if (_strict)
+                {
+                    throw new InvalidDataException("Malformed protobuf wire type.");
+                }
+
                 _position = _data.Length;
                 break;
+        }
+
+        if (_strict && _position > _data.Length)
+        {
+            throw new InvalidDataException("Truncated protobuf field.");
         }
     }
 }

@@ -794,7 +794,8 @@ public sealed class ServiceDesk
 
         return subscriptions.IsEnabled
             && (!subscriptions.Separate || subscriptions.Port == point.Port)
-            && (asked is not null || SubscriptionAnswer.IsPersonal(path, subscriptions))
+            && (asked is not null || SubscriptionAnswer.IsPersonal(path, subscriptions)
+                || SubscriptionAnswer.IsGeo(path, subscriptions))
             && _certificates?.OnRequest(context).IsGood != false
             ? Wanted.Subscription
             : Wanted.None;

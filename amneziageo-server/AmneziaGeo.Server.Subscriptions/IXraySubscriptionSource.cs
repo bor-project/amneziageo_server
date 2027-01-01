@@ -5,6 +5,7 @@ public sealed record XraySubscriptionQuery(string? Device, string? MemberId = nu
     public Guid? RequiredProfile { get; init; }
     public bool IncludeClientSettings { get; init; }
     public bool IncludeRouting { get; init; }
+    public bool IncludeRestrictedRouting { get; init; }
     public bool AmneziaGeo { get; init; }
     public bool DeviceDownload { get; init; }
     public bool DevicePreview { get; init; }

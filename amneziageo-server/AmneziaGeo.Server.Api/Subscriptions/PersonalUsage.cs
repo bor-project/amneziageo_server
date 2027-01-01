@@ -1,6 +1,8 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Api.Traffic;
+using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Subscriptions;
 
@@ -20,13 +22,17 @@ internal sealed record PersonalUsage(
     TrafficAmount Current,
     ProfileUsage[] Profiles)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Protocol { get; init; }
+
     internal static async Task<PersonalResponse> ReadAsync(
         AppDbContext db,
         FederationSigningIdentity identity,
         Guid subscription,
         PersonalDeviceEntity device,
         DateTimeOffset now,
-        CancellationToken ct)
+        CancellationToken ct,
+        AccessProtocol? protocol = null)
     {
         var history = await TrafficHistory.ReadAsync(db, device.OwnerId, now, ct).ConfigureAwait(false);
         var total = default(TrafficAmount);
@@ -59,7 +65,8 @@ internal sealed record PersonalUsage(
             }
 
             current += bytes;
-            if (target.Profile is { Allowed: true, Retiring: false } && account.Updated > 0)
+            if (target.Profile is { Allowed: true, Retiring: false } profile && account.Updated > 0
+                && (protocol is null || profile.Protocol == protocol))
             {
                 var item = new ProfileUsage(account.Id, bytes.Upload, bytes.Download);
                 profiles.Add(item);
@@ -67,9 +74,11 @@ internal sealed record PersonalUsage(
         }
 
         var values = profiles.OrderBy(p => p.Id).ToArray();
+        var choice = PersonalSelection.Code(protocol);
+        var publication = PersonalPublicationState.Read(device, choice);
         var report = new PersonalUsage(
-            "personal-usage-v1", identity.ServerId, subscription, device.Id, device.PublishedRevision,
-            oldest, complete, total, current, values);
+            "personal-usage-v1", identity.ServerId, subscription, device.Id, publication.Version,
+            oldest, complete, total, current, values) { Protocol = choice };
         var envelope = FederationSignatures.SignDocument(identity, report);
         var body = JsonSerializer.Serialize(envelope, FederationProtocol.Json);
         return new PersonalResponse(StatusCodes.Status200OK, body);

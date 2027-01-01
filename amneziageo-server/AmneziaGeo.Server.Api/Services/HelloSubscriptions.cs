@@ -10,13 +10,15 @@ internal sealed record HelloSubscriptionProbe(
     string? Format,
     string? Revision = null,
     Guid? Subscription = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Routing = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Routing = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Protocol = null)
 {
     internal const string Mixed = "mixed-v1";
     internal const string Personal = "personal-v2";
 
-    internal bool IsMixed => Format == Mixed && Subscription is null && ValidRevision;
-    internal bool IsPersonal => Format == Personal && Subscription is { } id && id != Guid.Empty && ValidRevision;
+    internal bool IsMixed => Format == Mixed && Subscription is null && Protocol is null && ValidRevision;
+    internal bool IsPersonal => Format == Personal && Subscription is { } id && id != Guid.Empty && ValidRevision
+        && Protocol is null or "awg" or "xray";
     internal bool IsRouted => Routing == SubscriptionAnswer.MixedRoutingVersion;
 
     private bool ValidRevision => Revision is null
@@ -123,7 +125,9 @@ internal sealed class HelloSubscriptions
             return check;
         }
 
-        var snapshot = await source.ReadHelloAsync(request, settings, target, ct).ConfigureAwait(false);
+        var protocol = PersonalSelection.Parse(probe.Protocol);
+        var selected = request with { Protocol = protocol };
+        var snapshot = await source.ReadHelloAsync(selected, settings, target, ct).ConfigureAwait(false);
         if (snapshot is null)
         {
             return check;

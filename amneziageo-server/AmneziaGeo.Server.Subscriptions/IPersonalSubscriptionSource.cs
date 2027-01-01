@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Core.Panel;
+using AmneziaGeo.Server.Core.PersonalSubscriptions;
 
 namespace AmneziaGeo.Server.Subscriptions;
 
@@ -35,6 +36,7 @@ public sealed record PersonalRequest(
     PersonalConfirmation? Confirmation)
 {
     public bool Usage { get; init; }
+    public AccessProtocol? Protocol { get; init; }
 
     public override string ToString() => nameof(PersonalRequest);
 }

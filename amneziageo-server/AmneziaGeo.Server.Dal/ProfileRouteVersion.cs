@@ -27,6 +27,12 @@ public sealed class ProfileRouteVersions
     public Task<DateTimeOffset> UpdateAsync(
         string key,
         string revision,
+        CancellationToken ct) => UpdateAsync(key, revision, 1, ct);
+
+    public Task<DateTimeOffset> UpdateAsync(
+        string key,
+        string revision,
+        int minimumStepMilliseconds,
         CancellationToken ct) => _db.AloneAsync(async () =>
     {
         var current = await _db.ProfileRouteVersions.AsNoTracking()
@@ -38,7 +44,7 @@ public sealed class ProfileRouteVersions
 
         var now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
         var previous = current?.Updated ?? 0;
-        var next = checked(previous + 1);
+        var next = checked(previous + minimumStepMilliseconds);
         var updated = Math.Max(now, next);
         var write = FormattableStringFactory.Create("""
             INSERT INTO ProfileRouteVersions (Id, Revision, Updated)

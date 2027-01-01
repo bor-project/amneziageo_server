@@ -2,12 +2,13 @@ using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Api.Components;
 using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Core.Panel;
+using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Subscriptions;
 
 namespace AmneziaGeo.Server.Api.Subscriptions;
 
-internal sealed class PersonalSubscriptionLinks
+internal sealed partial class PersonalSubscriptionLinks
 {
     private readonly SubscriptionState _state;
     private readonly LocalComponents _components;
@@ -48,7 +49,8 @@ internal sealed class PersonalSubscriptionLinks
         Guid ownerId,
         Guid deviceId,
         string host,
-        CancellationToken ct)
+        CancellationToken ct,
+        AccessProtocol? protocol = null)
     {
         var settings = _state.Current;
         if (!Current(settings))
@@ -64,7 +66,7 @@ internal sealed class PersonalSubscriptionLinks
 
         var domain = SubscriptionAnswer.Name(settings, _running, host);
         var root = SubscriptionAnswer.PersonalRoot(settings, owner.SubscriptionId);
-        var address = Address(settings, domain, root);
+        var address = Address(settings, domain, root, protocol);
         if (address is null)
         {
             return null;
@@ -83,7 +85,8 @@ internal sealed class PersonalSubscriptionLinks
         Guid issuer,
         Guid subscription,
         string host,
-        bool includeMirrors)
+        bool includeMirrors,
+        AccessProtocol? protocol = null)
     {
         var domain = SubscriptionAnswer.Name(settings, _running, host);
         var root = SubscriptionAnswer.PersonalRoot(settings, subscription);
@@ -92,20 +95,21 @@ internal sealed class PersonalSubscriptionLinks
         {
             foreach (var alias in settings.Domains.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                if (Address(settings, alias, root) is { } address)
+                if (Address(settings, alias, root, protocol) is { } address)
                 {
                     mirrors.Add(address);
                 }
             }
         }
 
-        return new PersonalPublisher(issuer, domain, root, mirrors);
+        return new PersonalPublisher(issuer, domain, root, mirrors) { Protocol = protocol };
     }
 
     private string? Address(
         SubscriptionSettings settings,
         string domain,
-        string root)
+        string root,
+        AccessProtocol? protocol)
     {
         if (_certificates is null || Uri.CheckHostName(domain) == UriHostNameType.Unknown)
         {
@@ -113,7 +117,8 @@ internal sealed class PersonalSubscriptionLinks
         }
 
         var port = settings.Separate ? settings.Port : _running.Port;
-        var uri = new UriBuilder(Uri.UriSchemeHttps, domain, port, root) { Query = "format=mixed" };
+        var query = PersonalSelection.Query(protocol);
+        var uri = new UriBuilder(Uri.UriSchemeHttps, domain, port, root) { Query = query };
         var address = uri.Uri.AbsoluteUri;
         return _certificates.Of(address).IsGood ? address : null;
     }

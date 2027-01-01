@@ -25,7 +25,7 @@ public sealed class PersonalXrayFeedTests
     {
         const string host = "subscription.example.org";
         var ct = TestContext.Current.CancellationToken;
-        using var bench = new Bench(configure: Register);
+        using var bench = new Bench(configure: RegisterAdmission);
         var inbound = await PersonalXrayFixture.AddInboundAsync(bench, 9443, ct).ConfigureAwait(false);
         var profile = await GrantAsync(bench, inbound, ct).ConfigureAwait(false);
         var services = bench.Services;
@@ -89,23 +89,62 @@ public sealed class PersonalXrayFeedTests
             return verified;
         }
 
-        static void Register(IServiceCollection services)
-        {
-            PersonalXrayFixture.AddServices(services);
-            var configuration = new ConfigurationManager();
-            services.AddSingleton<IConfiguration>(configuration);
-            services.AddScoped<ProfileAdmission>();
-            services.AddScoped<ProfileAdmissionSync>();
-            services.AddSingleton<XrayAdmissionTickets>();
-            services.AddSingleton<PanelSettings>();
-            services.AddSingleton<SubscriptionState>();
-            services.AddSingleton<CertificateSelection>();
-            services.AddSingleton<FederationSignatures>();
-            services.AddScoped<XrayHelloOffer>();
-            services.AddScoped<XrayHelloFeatures>();
-            services.AddScoped<IXraySubscriptionSource>(scope => scope.GetRequiredService<XrayConfigurationService>());
-            services.AddKeyedScoped<IPersonalFileSource, PersonalXrayFileSource>(AccessProtocol.Xray);
-        }
+    }
+
+    [Fact]
+    public async Task HappGetsOnlyTheCredentialAllowedByTheCurrentPersonalHwidPolicy()
+    {
+        const string host = "subscription.example.org";
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench(configure: RegisterAdmission);
+        var inbound = await PersonalXrayFixture.AddInboundAsync(bench, 9443, ct).ConfigureAwait(false);
+        var profile = await GrantAsync(bench, inbound, ct).ConfigureAwait(false);
+        var source = bench.Services.GetRequiredKeyedService<IPersonalFileSource>(AccessProtocol.Xray);
+        var happ = Assert.IsAssignableFrom<IPersonalHappFileSource>(source);
+        var open = await happ.ReadHappAsync(profile, host, null, true, ct).ConfigureAwait(false);
+        Assert.NotNull(open.File);
+
+        var admission = bench.Services.GetRequiredService<ProfileAdmission>();
+        var id = profile.Id.ToString("D");
+        var previous = await admission.SettingsAsync("personal", id, ct).ConfigureAwait(false);
+        var bind = new ProfileAccessDraft(previous.Stamp, true, false);
+        await admission.SaveAsync("personal", id, bind, false, ct).ConfigureAwait(false);
+        var missing = await happ.ReadHappAsync(profile, host, null, true, ct).ConfigureAwait(false);
+        Assert.Equal("device-id-required", missing.Error);
+        Assert.Null(missing.File);
+        var admitted = await happ.ReadHappAsync(profile, host, "happ-hwid", true, ct).ConfigureAwait(false);
+        Assert.NotNull(admitted.File);
+        Assert.NotEqual(open.File.Body, admitted.File.Body);
+        var (_, ticket) = XrayHelloLinks.Split(admitted.File.Body);
+        Assert.Null(ticket);
+        var mismatch = await happ.ReadHappAsync(profile, host, "other-hwid", true, ct).ConfigureAwait(false);
+        Assert.Equal("device-mismatch", mismatch.Error);
+        Assert.Null(mismatch.File);
+
+        var current = await admission.SettingsAsync("personal", id, ct).ConfigureAwait(false);
+        var only = new ProfileAccessDraft(current.Stamp, true, true);
+        await admission.SaveAsync("personal", id, only, false, ct).ConfigureAwait(false);
+        var denied = await happ.ReadHappAsync(profile, host, "happ-hwid", true, ct).ConfigureAwait(false);
+        Assert.Equal("amneziageo-required", denied.Error);
+        Assert.Null(denied.File);
+    }
+
+    private static void RegisterAdmission(IServiceCollection services)
+    {
+        PersonalXrayFixture.AddServices(services);
+        var configuration = new ConfigurationManager();
+        services.AddSingleton<IConfiguration>(configuration);
+        services.AddScoped<ProfileAdmission>();
+        services.AddScoped<ProfileAdmissionSync>();
+        services.AddSingleton<XrayAdmissionTickets>();
+        services.AddSingleton<PanelSettings>();
+        services.AddSingleton<SubscriptionState>();
+        services.AddSingleton<CertificateSelection>();
+        services.AddSingleton<FederationSignatures>();
+        services.AddScoped<XrayHelloOffer>();
+        services.AddScoped<XrayHelloFeatures>();
+        services.AddScoped<IXraySubscriptionSource>(scope => scope.GetRequiredService<XrayConfigurationService>());
+        services.AddKeyedScoped<IPersonalFileSource, PersonalXrayFileSource>(AccessProtocol.Xray);
     }
 
     [Fact]

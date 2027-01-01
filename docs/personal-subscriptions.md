@@ -44,6 +44,7 @@ original proof. See [device access](personal-device-access.md) for admission rul
 | `HEAD ?format=mixed` | Current ETag, no body. A single quoted ETag in `If-None-Match` waits up to 25 seconds for a change |
 | `GET` or `HEAD` on the item's `url` | Current file or its headers after checking the device, permission, binding, generation and file digest |
 | `GET /<profile>/<generation>/<route-revision>/routes?format=mixed` | Current [server routes](profile-routes.md) for the authorized item and revision |
+| `GET /<profile>/<generation>/<catalog-revision>/catalog?format=mixed` | Shared routing catalog under the same device authorization and an eligible profile |
 | `POST /applied?format=mixed` | Empty body. Send the quoted index ETag in `If-Match` and the decimal applied version in `X-AmneziaGeo-Version`. A successful report returns 204 |
 
 ## Traffic usage
@@ -157,6 +158,21 @@ of the last contact time.
 Run the server tests matching `PersonalAccessTests`, `PersonalAwgFeedTests`, `PersonalXrayFeedTests`,
 `PersonalAwgHello`, `PersonalXrayHello` and `PersonalSubscriptionMigrationTests`. The real HTTPS
 test uses a loopback listener and a temporary trusted certificate authority.
+
+## Shared routing catalog
+
+The optional signed `routingCatalog` stamp has a state, revision and update time.
+A `ready` stamp refers to one catalog of `presets.lists`, `presets.only` and
+`sources.items` shared by authorized profiles. Verify the response digest before use.
+Reuse the validated catalog for an unchanged revision. If a body is missing, retry
+the download before acknowledging the version. An absent stamp preserves existing
+data. An explicit `removed` stamp withdraws the catalog. Revocation or a blocked
+device removes access to the prior downloads.
+
+For a personal [Happ export](subscriptions.md#happ-export), select Xray alone
+in **Device link** and choose **Happ** or **Happ JSON**. Use the generated link.
+Keep the device ticket private. The Xray export follows the approved device scope
+and requires the configured identity checks.
 
 ## Client settings
 

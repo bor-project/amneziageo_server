@@ -28,9 +28,11 @@ export function SubscriptionQr({ views, initial, name, links, warning, locked, f
   const [format, setFormat] = useState("xray")
   const { selected, toggleAwg, toggleXray } = subscriptionSelection(views, initial, choice)
   const choices = xraySubscriptions(views.xray, links).filter((option) =>
-    links?.length || option.format.startsWith("xray"))
+    links?.length || option.format.startsWith("xray") || option.format.startsWith("happ"))
   const xray = choices.find((item) => item.format === format) ?? choices[0]
-  const url = selected === "xray" ? xray.url : views[selected]
+  const [activate, setActivate] = useState(false)
+  const happ = selected === "xray" && xray.format.startsWith("happ")
+  const url = selected === "xray" ? happ && activate ? xray.url + "&routing=onadd" : xray.url : views[selected]
   const suffix = selected === "xray" ? xray.format : selected
   const filename = suffix === initial ? name : name.replace(/\.png$/, "-" + suffix + ".png")
   const code = useQuery({
@@ -47,7 +49,7 @@ export function SubscriptionQr({ views, initial, name, links, warning, locked, f
 
   return (
     <QrSheet caption={caption} text={url} picture={code.data ?? null} name={filename} plain={false}
-      mark={selected === "xray" ? undefined : <AppMark what="subscriptionQr" />} warning={warning} locked={locked} fix={fix}
+      mark={selected === "xray" ? undefined : <AppMark what="subscriptionQr" />} warning={warning ?? (happ ? t("personal.happLimits") : undefined)} locked={locked} fix={fix}
       note={code.isPending ? <span className="min-h-12" aria-busy="true" /> : null} t={t}>
       <div className="space-y-3 px-4 pt-4">
         <fieldset className="flex min-w-0 flex-wrap gap-x-5 gap-y-2" aria-label={caption} disabled={locked}>
@@ -58,6 +60,8 @@ export function SubscriptionQr({ views, initial, name, links, warning, locked, f
             disabled={selected === "awg" && toggleXray === selected}
             readOnly={selected !== "awg" && toggleXray === selected} onChange={() => setChoice(toggleXray)} />
         </fieldset>
+        {happ && <Flag id={id + "-activate"} caption={t("personal.happActivate")} value={activate}
+          disabled={locked} onChange={setActivate} />}
         {selected === "xray" && choices.length > 1 &&
           <Pick id={id} caption={t("xrayClient.format")} value={xray.format} disabled={locked} onChange={setFormat}>
             {choices.map((item) => <option key={item.format} value={item.format}>{item.name}</option>)}

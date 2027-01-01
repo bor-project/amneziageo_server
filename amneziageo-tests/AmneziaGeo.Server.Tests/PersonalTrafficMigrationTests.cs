@@ -34,8 +34,8 @@ public sealed partial class PersonalAccessTests
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
         var previous = await LegacyDatabase.FromAsync(db, "20261228170000_BalancerWeights").ConfigureAwait(false);
         await using var release = previous.ConfigureAwait(false);
-        await previous.MigrateAsync().ConfigureAwait(false);
-        await previous.MigrateAsync().ConfigureAwait(false);
+        await previous.UpgradeAsync(ct).ConfigureAwait(false);
+        await previous.UpgradeAsync(ct).ConfigureAwait(false);
         var reading = new PersonalMeterReading(
             id, profile.DeviceId, null, null, profile.Generation, binding, 702, 805, now)
         {

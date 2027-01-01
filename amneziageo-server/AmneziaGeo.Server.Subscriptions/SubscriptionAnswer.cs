@@ -140,8 +140,29 @@ public static partial class SubscriptionAnswer
             return;
         }
 
+        if (GeoPath(context.Request.Path, settings) is { } geo)
+        {
+            await WriteGeoAsync(context, settings, scopes, geo).ConfigureAwait(false);
+            return;
+        }
+
         if (PersonalPath(context.Request.Path, settings) is { } personal)
         {
+            var purpose = context.Request.Query["format"].ToString();
+            if (HappExport.Recognizes(purpose))
+            {
+                if (personal.Download is null && !personal.Applied && !personal.Usage)
+                {
+                    await WritePersonalHappAsync(context, settings, scopes, personal.Subscription).ConfigureAwait(false);
+                }
+                else
+                {
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
+                }
+
+                return;
+            }
+
             await WritePersonalAsync(context, settings, scopes, personal).ConfigureAwait(false);
             return;
         }
@@ -180,6 +201,12 @@ public static partial class SubscriptionAnswer
         if (id is not null && context.Request.Query["format"] == MixedFormat && AsksMixedPart(context.Request))
         {
             await ReadMixedResourceAsync(context, settings, scopes, id, null).ConfigureAwait(false);
+            return;
+        }
+        var format = context.Request.Query["format"].ToString();
+        if (id is not null && HappExport.Recognizes(format))
+        {
+            await WriteHappAsync(context, settings, scopes, id).ConfigureAwait(false);
             return;
         }
         if (UsesPanelFormat(context, settings))
@@ -243,7 +270,7 @@ public static partial class SubscriptionAnswer
     }
 
     public static bool IsSetFormat(string format) =>
-        format is XrayFormat or XrayPlainFormat or MixedFormat || IsExport(format);
+        format is XrayFormat or XrayPlainFormat or MixedFormat || IsExport(format) || HappExport.Recognizes(format);
 
     private static bool IsExport(string format) => format is JsonFormat or MihomoFormat or ClashFormat;
 
@@ -473,14 +500,20 @@ public static partial class SubscriptionAnswer
     public static Task WriteNativeFeedAsync(HttpContext context, string body, SubscriptionSettings settings, string? usage = null) =>
         WriteFeedAsync(context, body, settings, usage, "text/plain; charset=utf-8");
 
-    private static Task WriteFeedAsync(HttpContext context, string body, SubscriptionSettings settings, string? usage, string contentType)
+    private static Task WriteFeedAsync(
+        HttpContext context,
+        string body,
+        SubscriptionSettings settings,
+        string? usage,
+        string contentType,
+        string? representationRevision = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(settings);
 
         var headers = context.Response.Headers;
-        headers.CacheControl = "no-store";
-        var revision = Revision(body);
+        headers.CacheControl = representationRevision is null ? "no-store" : "private, no-store";
+        var revision = representationRevision ?? Revision(body);
         WriteRevision(context, revision);
         headers["Profile-Update-Interval"] = settings.UpdateHours.ToString(CultureInfo.InvariantCulture);
         if (usage is not null)

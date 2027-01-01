@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { client } from "./client"
-import { copyText } from "@/qr"
 
 export interface Target {
   serverId: string
@@ -181,9 +180,18 @@ export function useSaveName() {
   })
 }
 
-export async function copyInvitation(ownerId: string, deviceId: string, signal: AbortSignal) {
-  const url = `${devices(ownerId)}/${encodeURIComponent(deviceId)}/invitation`
-  const { data } = await client.post<{ url: string }>(url, null, { signal })
+export async function readInvitation(
+  ownerId: string,
+  deviceId: string,
+  target: "mixed" | "awg" | "xray",
+  format: "native" | "happ" | "happ-json",
+  routing: "add" | "onadd",
+  signal: AbortSignal,
+) {
+  const endpoint = format === "native" ? "invitation" : "happ-invitation"
+  const url = `${devices(ownerId)}/${encodeURIComponent(deviceId)}/${endpoint}`
+  const params = format === "native" ? { protocol: target === "mixed" ? undefined : target } : { format, routing }
+  const { data } = await client.post<{ url: string }>(url, null, { signal, params })
   signal.throwIfAborted()
-  return copyText(data.url)
+  return data.url
 }

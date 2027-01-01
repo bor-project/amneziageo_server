@@ -127,7 +127,7 @@ public static class GeoIpDatabase
         GeoDatabaseBatch.Read<string>(stream, codes, Code, ReadCidrs);
 
     // Takes an entry's code out of its head; a head too short to hold it yields nothing.
-    private static string Code(ProtoStream reader, int length)
+    internal static string Code(ProtoStream reader, int length)
     {
         var probe = Math.Min(length, CodeProbe);
         var buffer = reader.Rent(probe);

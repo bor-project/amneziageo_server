@@ -95,6 +95,8 @@ export const en = {
   "personal.lastSeen": "Last request",
   "personal.limit": "Device limit",
   "personal.link": "Device link",
+  "personal.happActivate": "Activate preset on import",
+  "personal.happLimits": "Happ JSON accepts one preset. App rules and server-side FakeDNS depend on Happ support.",
   "personal.linked": "Linked",
   "personal.local": "Local",
   "personal.main": "Primary",

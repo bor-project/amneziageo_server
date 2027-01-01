@@ -182,6 +182,9 @@ the addresses available to that account, in publication order.
 | `GET /sub/<id>?format=mihomo` | YAML with `proxies`, an `AmneziaGeo` selection group and a `MATCH` rule for that group |
 | `GET /sub/<id>?format=clash` | The same YAML for Clash Meta / Mihomo |
 | `GET /sub/<id>?format=mixed` | Versioned JSON index with ordered `awg` and `xray` items |
+| `GET /sub/<id>?format=mixed&routing=v1` | HTTPS index with eligible route references and shared presets |
+| `GET /sub/<id>?format=happ` | HTTPS Xray links with compatible Happ routing profiles |
+| `GET /sub/<id>?format=happ-json` | HTTPS Xray JSON with at most one routing profile |
 | `HEAD /sub/<id>?format=mixed` with `If-None-Match` | Waits for an authenticated index revision to change |
 
 Mixed index entries have `id`, `name`, `protocol`, `revision` and a same-origin download `url`.
@@ -195,6 +198,42 @@ The Xray views use the same credentials and [published settings](xray-migration.
 The REALITY private key, listener settings, sniffing and server socket options stay on the server.
 The JSON and YAML exports convert each distinct link once. Choose a format the receiving application
 can read and check the protocol and transport it implements.
+
+#### Mixed routing index
+
+The ordinary index keeps format 1. Adding `routing=v1` over HTTPS negotiates separate
+[profile routes](profile-routes.md#subscription-aware-hello) and a shared `routingCatalog`.
+Use the URLs returned by the index and the same access headers. The catalog URL has
+`part=catalog` and a revision. It returns `presets` and `sources.items` once for all
+eligible members. The member's `presets.ids` select its lists and `presets.only`
+limits selection to those lists. Empty IDs withdraw the assignment.
+
+Each member can carry `routes.state` set to `ready` or `removed`. For `ready`,
+`source: "inline"` includes `data`. With `source: "subscription"`, request
+the advertised member URL with `part=routes` and the advertised revision. The
+body contains addresses, DNS, a FakeDNS flag and pools. Verify each part against
+its SHA-256 digest. The file, routes and catalog have independent revisions.
+A changed index does not require the unchanged tunnel file to be downloaded again.
+The original mixed and native feeds remain available without this negotiation.
+
+#### Happ export
+
+Choose Xray and **Happ** or **Happ JSON** for ordinary or
+[personal device links](personal-subscriptions.md#shared-routing-catalog).
+Use the generated HTTPS URL. The panel projects eligible Xray nodes and prioritizes
+the default preset. In text mode, each projected preset has a `happ://routing/add/`
+entry. **Activate preset on import** uses `onadd` for the first entry. JSON carries
+one profile in the `Routing` header and includes Xray `routing.rules` in the body.
+
+The projection supports Proxy, Direct and Block for domain and network rules.
+It supplies merged GeoIP and GeoSite URLs when available. `LastUpdated` changes
+with the projected profile. A common first DNS IP can be exported. Server FakeDNS,
+application matching, all-UDP policy and read-only enforcement are outside this
+projection. The panel does not assign a Provider ID. Inspect
+`X-AmneziaGeo-Happ-Warnings` for projection limits. Mandatory server lists can
+prevent export. Keep the native format for AmneziaGeo-only access. Requests
+without the required HWID cannot obtain a bound profile. Import success alone
+does not confirm which rules or DNS the receiving application used.
 
 #### Conversion limits
 
