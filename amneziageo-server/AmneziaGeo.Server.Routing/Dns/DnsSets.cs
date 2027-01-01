@@ -197,15 +197,28 @@ public sealed class DnsSets
             }
 
             var taken = _waiting.IsEmpty ? [] : Take(Live(plan), now, lifetime);
-            foreach (var batch in taken.Chunk(MaxBatch))
+            var sent = 0;
+            try
             {
-                await _network.FirewallAsync(Write(batch), ct).ConfigureAwait(false);
-                Interlocked.Add(ref _added, batch.Length);
+                foreach (var batch in taken.Chunk(MaxBatch))
+                {
+                    var commands = Write(batch, refresh: true);
+                    await _network.FirewallAsync(commands, ct).ConfigureAwait(false);
+                    Interlocked.Add(ref _added, batch.Length);
+                    sent += batch.Length;
+                }
+            }
+            finally
+            {
+                for (var index = sent; index < taken.Count; index++)
+                {
+                    _waiting.Enqueue(taken[index].Entry);
+                }
             }
 
             await StandAsync(plan, ct).ConfigureAwait(false);
 
-            return taken.Count;
+            return sent;
         }
         finally
         {
@@ -266,18 +279,23 @@ public sealed class DnsSets
         return Write([.. entries.Select(entry => (entry, seconds))]);
     }
 
-    private static string Write(IReadOnlyList<(DnsEntry Entry, int Seconds)> items)
+    private static string Write(IReadOnlyList<(DnsEntry Entry, int Seconds)> items, bool refresh = false)
     {
         var text = new StringBuilder();
         foreach (var group in items.GroupBy(item => (item.Entry.Rule, item.Entry.IsSix)))
         {
-            var elements = group
-                .GroupBy(item => item.Entry.Address.ToString(), StringComparer.OrdinalIgnoreCase)
-                .Select(same => $"{same.Key} timeout {same.Max(item => item.Seconds)}s");
+            var set = RouteRuleset.NameSet(group.Key.Rule, group.Key.IsSix);
+            var target = $"element inet {RouteRuleset.TableName} {set}";
+            var addresses = group.GroupBy(item => item.Entry.Address.ToString(), StringComparer.OrdinalIgnoreCase).ToArray();
+            if (refresh)
+            {
+                var keys = string.Join(", ", addresses.Select(same => same.Key));
+                text.Append("add ").Append(target).Append(" { ").Append(keys).Append(" }\n");
+                text.Append("delete ").Append(target).Append(" { ").Append(keys).Append(" }\n");
+            }
 
-            text.Append("add element inet ").Append(RouteRuleset.TableName).Append(' ');
-            text.Append(RouteRuleset.NameSet(group.Key.Rule, group.Key.IsSix));
-            text.Append(" { ").Append(string.Join(", ", elements)).Append(" }\n");
+            var timed = string.Join(", ", addresses.Select(same => $"{same.Key} timeout {same.Max(item => item.Seconds)}s"));
+            text.Append("add ").Append(target).Append(" { ").Append(timed).Append(" }\n");
         }
 
         return text.ToString();

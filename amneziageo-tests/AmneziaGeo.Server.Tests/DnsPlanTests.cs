@@ -1,6 +1,7 @@
 using System.Net;
 using AmneziaGeo.Server.Geo;
 using AmneziaGeo.Server.Routing.Dns;
+using AmneziaGeo.Server.Routing.Host;
 using AmneziaGeo.Server.Routing.Outbound;
 using AmneziaGeo.Server.Routing.Route;
 
@@ -322,16 +323,58 @@ public class DnsPlanTests
     {
         var clock = new Clock(new DateTimeOffset(2026, 9, 7, 12, 0, 0, TimeSpan.Zero));
         var host = new Ledger();
-        host.Tables[RouteRuleset.TableName] = HostSets;
         var sets = new DnsSets(host, clock);
-        await sets.LayAsync("rules\n", Plan(Rule("youtube.com")), CancellationToken.None);
+        var plan = Plan(Rule("youtube.com"));
+        var existing = IPAddress.Parse("1.2.3.4");
+        var fresh = IPAddress.Parse("5.6.7.8");
+        var six = IPAddress.Parse("2001:db8::1");
+        var lifetime = TimeSpan.FromMinutes(60);
+        var initialLifetime = TimeSpan.FromMinutes(30);
+        sets.Add(1, existing, initialLifetime);
+        sets.Add(1, six, initialLifetime);
+        await sets.FlushAsync(plan, lifetime, CancellationToken.None).ConfigureAwait(false);
 
-        var early = sets.Add(1, IPAddress.Parse("1.2.3.4"), TimeSpan.FromMinutes(60));
-        clock.Pass(TimeSpan.FromMinutes(31));
-        var late = sets.Add(1, IPAddress.Parse("1.2.3.4"), TimeSpan.FromMinutes(60));
+        clock.Pass(TimeSpan.FromMinutes(20));
+        sets.Add(1, existing, lifetime);
+        sets.Add(1, fresh, lifetime);
+        sets.Add(1, six, lifetime);
+        var sent = await sets.FlushAsync(plan, lifetime, CancellationToken.None).ConfigureAwait(false);
 
-        Assert.True(early);
-        Assert.True(late);
+        Assert.Equal(3, sent);
+        Assert.Equal(2, host.Steps.Count(step => step == "firewall"));
+        Assert.Equal(
+            "add element inet amneziageo_rt n1v4 { 1.2.3.4, 5.6.7.8 }\n"
+            + "delete element inet amneziageo_rt n1v4 { 1.2.3.4, 5.6.7.8 }\n"
+            + "add element inet amneziageo_rt n1v4 { 1.2.3.4 timeout 3600s, 5.6.7.8 timeout 3600s }\n"
+            + "add element inet amneziageo_rt n1v6 { 2001:db8::1 }\n"
+            + "delete element inet amneziageo_rt n1v6 { 2001:db8::1 }\n"
+            + "add element inet amneziageo_rt n1v6 { 2001:db8::1 timeout 3600s }\n", host.Ruleset);
+    }
+
+    [Fact]
+    public async Task AFailedUpdateKeepsTheAddressesWaitingForTheHost()
+    {
+        var clock = new Clock(DateTimeOffset.UnixEpoch);
+        var host = new Ledger { Refuses = "firewall" };
+        var sets = new DnsSets(host, clock);
+        var plan = Plan(Rule("youtube.com"));
+        var address = IPAddress.Parse("1.2.3.4");
+        var lifetime = TimeSpan.FromMinutes(60);
+        sets.Add(1, address, lifetime);
+
+        await Assert.ThrowsAsync<HostNetworkException>(
+            () => sets.FlushAsync(plan, lifetime, CancellationToken.None)).ConfigureAwait(false);
+        Assert.Equal(1, sets.Waiting);
+        Assert.Equal(0, sets.Added);
+
+        host.Refuses = string.Empty;
+        clock.Pass(TimeSpan.FromMinutes(1));
+        var sent = await sets.FlushAsync(plan, lifetime, CancellationToken.None).ConfigureAwait(false);
+
+        Assert.Equal(1, sent);
+        Assert.Equal(0, sets.Waiting);
+        Assert.Equal(1, sets.Added);
+        Assert.Contains("1.2.3.4 timeout 3540s", host.Ruleset, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -380,7 +423,7 @@ public class DnsPlanTests
 
         Assert.Equal(0, sent);
         Assert.Equal(1, host.Steps.Count(step => step == "firewall"));
-        Assert.Equal("add element inet amneziageo_rt n1v4 { 1.2.3.4 timeout 3600s }\n", host.Ruleset);
+        Assert.Contains("add element inet amneziageo_rt n1v4 { 1.2.3.4 timeout 3600s }\n", host.Ruleset, StringComparison.Ordinal);
     }
 
     [Fact]
