@@ -20,9 +20,10 @@ import { primary, secondary, tool } from "./styles"
 interface PowerProps {
   role: ComponentRole | "amnezia"
   disabled?: boolean
+  inComponentRow?: boolean
 }
 
-function Power({ role, disabled, enabled, pending, change, error, title }: PowerProps & {
+function Power({ role, disabled, enabled, pending, change, error, title, inComponentRow }: PowerProps & {
   enabled: boolean
   pending: boolean
   change: (enabled: boolean) => void
@@ -30,15 +31,18 @@ function Power({ role, disabled, enabled, pending, change, error, title }: Power
   title?: string
 }) {
   const t = useText()
-  return <div className="flex flex-wrap items-center gap-2">
-    {pending && <CheckSpinner />}
-    <Knob id={`component-${role}-enabled`} title={title ?? t(federationRoles[role])}
-      value={enabled} disabled={disabled || pending} onChange={change} />
-    {!!error && <span className="text-sm text-alarm" role="alert"><RequestProblem error={error} /></span>}
+  return <div className={inComponentRow ? "contents" : "flex flex-wrap items-center gap-2"}>
+    <div className={inComponentRow ? "col-start-1 row-start-1 flex items-center justify-end gap-2" : "contents"}>
+      {pending && <CheckSpinner />}
+      <Knob id={`component-${role}-enabled`} title={title ?? t(federationRoles[role])}
+        value={enabled} disabled={disabled || pending} onChange={change} />
+    </div>
+    {!!error && <span className={`text-sm text-alarm ${inComponentRow ? "col-span-full wrap-anywhere" : ""}`}
+      role="alert"><RequestProblem error={error} /></span>}
   </div>
 }
 
-export function AwgControl({ disabled, showStatus = false }: { disabled?: boolean; showStatus?: boolean }) {
+export function AwgControl({ disabled, showStatus = false, inComponentRow }: Omit<PowerProps, "role"> & { showStatus?: boolean }) {
   const t = useText()
   const user = useAppSelector((s) => s.auth.user)
   const change = useSetAwg()
@@ -49,22 +53,26 @@ export function AwgControl({ disabled, showStatus = false }: { disabled?: boolea
   function request(enabled: boolean) {
     if (enabled) { change.mutate(true) } else { setConfirm(true) }
   }
-  return <div className="flex flex-wrap items-center gap-2 text-sm">
+  const retry = may && state && !state.settled && <button type="button"
+    className={`${tool} ${inComponentRow ? "col-span-full justify-self-end" : ""}`}
+    disabled={disabled || change.isPending || status.isError} onClick={() => request(state.running)}>
+    {t(state.running ? "overview.awg.retryStart" : "overview.awg.retryStop")}
+  </button>
+
+  return <div className={inComponentRow ? "contents" : "flex flex-wrap items-center gap-2 text-sm"}>
     {showStatus && state && <span className={state.settled ? "text-muted" : "text-alarm"} role="status">
       {change.isPending ? t(change.variables ? "overview.awg.starting" : "overview.awg.stopping")
         : state.running
           ? t(state.settled ? "overview.awg.running" : "overview.awg.startIncomplete")
           : t(state.settled ? "overview.awg.stopped" : "overview.awg.stopIncomplete")}
     </span>}
-    {may && state && <>
-      {!state.settled && <button type="button" className={tool} disabled={disabled || change.isPending || status.isError}
-        onClick={() => request(state.running)}>
-        {t(state.running ? "overview.awg.retryStart" : "overview.awg.retryStop")}
-      </button>}
-      <Power role="amnezia" enabled={state.running} pending={change.isPending} change={request}
-        disabled={disabled || status.isError} error={change.error} />
-    </>}
-    {status.error && <span role="alert" className="text-alarm"><RequestProblem error={status.error} /></span>}
+    {!inComponentRow && retry}
+    {may && state && <Power role="amnezia" enabled={state.running} pending={change.isPending} change={request}
+      disabled={disabled || status.isError} error={change.error} inComponentRow={inComponentRow} />}
+    {inComponentRow && retry}
+    {status.error && <span role="alert" className={`text-sm text-alarm ${inComponentRow ? "col-span-full wrap-anywhere" : ""}`}>
+      <RequestProblem error={status.error} />
+    </span>}
     {confirm && <Dialog title={t("overview.awg.confirmTitle")} onClose={() => setConfirm(false)}
       actions={<div className="grid w-full auto-rows-fr gap-2 min-[480px]:grid-cols-2">
         <button type="button" className={secondary} onClick={() => setConfirm(false)}>{t("backup.cancel")}</button>
@@ -77,19 +85,19 @@ export function AwgControl({ disabled, showStatus = false }: { disabled?: boolea
   </div>
 }
 
-export function ComponentPower({ role, component, disabled }: PowerProps & { component: InstalledComponent }) {
+export function ComponentPower({ role, component, disabled, inComponentRow }: PowerProps & { component: InstalledComponent }) {
   const user = useAppSelector((s) => s.auth.user)
   if (!component.installed) { return null }
-  if (role === "amnezia") { return <AwgControl disabled={disabled} /> }
+  if (role === "amnezia") { return <AwgControl disabled={disabled} inComponentRow={inComponentRow} /> }
   if (!holds(user, scopes.manageAccess) || (role === "updates" && !holds(user, scopes.manageClientUpdates))
     || (role === "proxy" && !holds(user, scopes.manageProxies))) { return null }
   if (component.kind === "local" && role !== "proxy") {
-    return <EmbeddedPower role={role} disabled={disabled} />
+    return <EmbeddedPower role={role} disabled={disabled} inComponentRow={inComponentRow} />
   }
-  return <RuntimePower role={role} component={component} disabled={disabled} />
+  return <RuntimePower role={role} component={component} disabled={disabled} inComponentRow={inComponentRow} />
 }
 
-export function EmbeddedPower({ role, disabled }: { role: "subscriptions" | "updates"; disabled?: boolean }) {
+export function EmbeddedPower({ role, disabled, inComponentRow }: PowerProps & { role: "subscriptions" | "updates" }) {
   const t = useText()
   const draft = useAppSelector((state) => state.drafts.clientUpdates)
   const updates = useClientUpdates(role === "updates")
@@ -102,13 +110,13 @@ export function EmbeddedPower({ role, disabled }: { role: "subscriptions" | "upd
   return <Power role={role} enabled={setting.data?.isEnabled ?? false}
     pending={change.isPending || setting.isPending} change={change.mutate}
     title={unsavedAccess ? t("clientUpdates.saveAccess") : undefined}
-    disabled={disabled || saving || unsavedAccess || !setting.isSuccess} error={change.error ?? setting.error} />
+    disabled={disabled || saving || unsavedAccess || !setting.isSuccess} error={change.error ?? setting.error}
+    inComponentRow={inComponentRow} />
 }
 
-function RuntimePower({ role, component, disabled }: {
+function RuntimePower({ role, component, disabled, inComponentRow }: PowerProps & {
   role: ComponentRole
   component: InstalledComponent
-  disabled?: boolean
 }) {
   const t = useText()
   const change = useChangeComponent(role)
@@ -119,5 +127,5 @@ function RuntimePower({ role, component, disabled }: {
   return <Power role={role} enabled={enabled} pending={change.isPending} error={change.error}
     title={needsProxy && proxies.isSuccess ? t("components.enableProxy") : undefined}
     disabled={disabled || needsProxy || (!enabled && component.state !== "stopped")}
-    change={value => change.mutate(value ? "start" : "stop")} />
+    change={value => change.mutate(value ? "start" : "stop")} inComponentRow={inComponentRow} />
 }

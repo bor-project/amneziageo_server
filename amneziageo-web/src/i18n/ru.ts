@@ -279,6 +279,7 @@ export const ru: Dictionary = {
   "servers.open": "Открыть панель",
   "servers.install": "Установить",
   "servers.remove": "Удалить",
+  "servers.removeComponent": "Удалить: {name}",
   "servers.installing": "Устанавливается…",
   "servers.removing": "Удаляется…",
   "servers.confirm": "Удалить компонент?",
