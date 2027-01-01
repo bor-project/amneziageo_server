@@ -2642,6 +2642,9 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<DateTimeOffset>("UpdatedUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("UseProxyByDefault")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Name")

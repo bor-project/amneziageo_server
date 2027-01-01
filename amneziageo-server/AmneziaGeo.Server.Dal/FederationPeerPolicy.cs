@@ -14,6 +14,9 @@ public sealed record FederationRolePolicy(string Role, bool SendCatalog, bool Re
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public FederationUpdatePause? UpdatePause { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int ProxyPriority { get; init; }
 }
 
 public sealed record FederationPeerPolicy(long Revision, bool AutomaticRefresh, FederationRolePolicy[] Roles)
@@ -104,6 +107,7 @@ public sealed record FederationPeerPolicy(long Revision, bool AutomaticRefresh, 
         && (limit.Send || !role.SendCatalog && !role.PublishToClients)
         && (role.ReceiveEnabled != true || limit.Receive)
         && (!role.ReceiveCatalog || limit.Receive)
+        && (role.ProxyPriority == 0 || role.Role == "proxy" && limit.Receive)
         && (!role.Own || limit.Profiles)
         && (!role.ReceiveReplicas || limit.ReceiveReplicas)
         && (!role.ServeReplicas || role.ReceiveReplicas)

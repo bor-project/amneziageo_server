@@ -5,6 +5,8 @@ using AmneziaGeo.Server.Dal;
 
 namespace AmneziaGeo.Server.Api.Services;
 
+internal sealed record LinkedProxyOffer(int Priority, ProxyItemV2 Proxy);
+
 internal sealed class LinkedProxyOffers
 {
     private readonly FederationStore _store;
@@ -33,7 +35,7 @@ internal sealed class LinkedProxyOffers
         _http = http;
     }
 
-    internal async Task<ProxyItemV2[]> ReadAsync(ServerConfig endpoint, CancellationToken ct)
+    internal async Task<LinkedProxyOffer[]> ReadAsync(ServerConfig endpoint, CancellationToken ct)
     {
         if (!FederationProxyOffers.TryTarget(endpoint.Host, endpoint.ListenPort, out var target))
         {
@@ -69,7 +71,7 @@ internal sealed class LinkedProxyOffers
         return created;
     }
 
-    private async Task<ProxyItemV2[]> CollectAsync(
+    private async Task<LinkedProxyOffer[]> CollectAsync(
         ProxyDestination target,
         long started,
         CancellationToken ct)
@@ -82,13 +84,14 @@ internal sealed class LinkedProxyOffers
         var now = _time.GetUtcNow();
         var states = await _store.ListExchangeAsync(ct).ConfigureAwait(false);
         var hash = LinkedNodesOffer.Target(target.Host, target.Port);
-        var candidates = new List<(FederationExchangeState Peer, Uri Address, Dictionary<long, FederationCatalogItem> Items)>();
+        var candidates = new List<(FederationExchangeState Peer, Uri Address, Dictionary<long, FederationCatalogItem> Items, int Priority)>();
         foreach (var state in states)
         {
+            var role = state.Policy.Roles.SingleOrDefault(item => item.Role == FederationProxyOffers.Role);
             if (state.Credentials is null || state.Error == "unauthorized"
                 || state.LastSuccessAt is not { } success || success + FederationSync.CacheLifetime <= now
                 || FederationProtocol.Address(state.Peer.HttpsAddress) is not { } address
-                || !state.Policy.Roles.Any(role => role is { Role: FederationProxyOffers.Role, ReceiveCatalog: true })
+                || role is not { ReceiveCatalog: true }
                 || FederationReplicaSync.Direction(state, FederationProxyOffers.Role) is not ("both" or "receive"))
             {
                 continue;
@@ -106,7 +109,7 @@ internal sealed class LinkedProxyOffers
                 .ToDictionary(FederationProxyOffers.Id);
             if (items.Count > 0)
             {
-                candidates.Add((state, address, items));
+                candidates.Add((state, address, items, role.ProxyPriority));
             }
         }
 
@@ -116,7 +119,8 @@ internal sealed class LinkedProxyOffers
         }
 
         var identity = await _store.GetSigningIdentityAsync(ct).ConfigureAwait(false);
-        var batches = new ProxyItemV2[candidates.Count][];
+        var ordered = candidates.OrderByDescending(candidate => candidate.Priority).ToArray();
+        var batches = new LinkedProxyOffer[ordered.Length][];
         var remaining = LookupBudget - _time.GetElapsedTime(started);
         if (remaining <= TimeSpan.Zero)
         {
@@ -128,11 +132,12 @@ internal sealed class LinkedProxyOffers
         var options = new ParallelOptions { CancellationToken = limit.Token, MaxDegreeOfParallelism = 4 };
         try
         {
-            var indexes = Enumerable.Range(0, candidates.Count);
+            var indexes = Enumerable.Range(0, ordered.Length);
             await Parallel.ForEachAsync(indexes, options, async (index, token) =>
             {
-                var (peer, address, items) = candidates[index];
-                batches[index] = await _offers.RequestAsync(peer, identity, address, target, items, token).ConfigureAwait(false);
+                var (peer, address, items, priority) = ordered[index];
+                var available = await _offers.RequestAsync(peer, identity, address, target, items, token).ConfigureAwait(false);
+                batches[index] = [.. available.Select(item => new LinkedProxyOffer(priority, item))];
             }).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -144,12 +149,12 @@ internal sealed class LinkedProxyOffers
         return result;
     }
 
-    private static ProxyItemV2[] Combine(IEnumerable<ProxyItemV2[]?> batches) =>
-        [.. batches.OfType<ProxyItemV2[]>().SelectMany(batch => batch).Take(128)];
+    private static LinkedProxyOffer[] Combine(IEnumerable<LinkedProxyOffer[]?> batches) =>
+        [.. batches.OfType<LinkedProxyOffer[]>().SelectMany(batch => batch).Take(128)];
 
     private sealed class Resolution
     {
         internal long? Started { get; set; }
-        internal Dictionary<ProxyDestination, ProxyItemV2[]> Items { get; } = new();
+        internal Dictionary<ProxyDestination, LinkedProxyOffer[]> Items { get; } = new();
     }
 }

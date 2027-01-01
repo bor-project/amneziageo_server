@@ -201,8 +201,12 @@ export function TemplateForm({
         </div>
       </Part>
 
-      {proxy && (
-        <Part title={t("templates.partProxies")}>
+      <Part title={t("templates.partProxies")}>
+        <div className="sm:col-span-2">
+          <Switch id="template-use-proxy-by-default" caption={t("templates.useProxyByDefault")}
+            value={draft.useProxyByDefault} onChange={(useProxyByDefault) => put({ useProxyByDefault })} disabled={readOnly} />
+        </div>
+        {proxy && <>
           <div className="sm:col-span-2">
             <Switch id="template-proxy-failover" caption={t("templates.proxyFailover")}
               value={draft.proxyFailover} onChange={(proxyFailover) => put({ proxyFailover })} disabled={readOnly} />
@@ -218,8 +222,8 @@ export function TemplateForm({
             />
             {proxies.error !== null && <div className="mt-2 text-sm text-alarm"><RequestProblem error={proxies.error} /></div>}
           </div>
-        </Part>
-      )}
+        </>}
+      </Part>
 
       <Part title={
         <div className="flex flex-wrap items-center justify-between gap-2">

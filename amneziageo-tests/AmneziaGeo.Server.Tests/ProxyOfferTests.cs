@@ -323,6 +323,7 @@ public sealed class ProxyOfferTests
         }, default).ConfigureAwait(false)).Record!;
         await using var legacy = await LegacyDatabase.FromAsync(bench.Db, "20261128182000_OutboundConnections").ConfigureAwait(false);
         await legacy.MigrateAsync().ConfigureAwait(false);
+        await legacy.UpgradeAsync(default).ConfigureAwait(false);
 
         var migrated = await new TemplateStore(legacy.Db).FindAsync(template.Id, default).ConfigureAwait(false);
         Assert.NotNull(migrated);

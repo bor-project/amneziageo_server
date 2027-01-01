@@ -84,6 +84,8 @@ public sealed record ClientTemplate
 
     public bool ProxyFailover { get; init; }
 
+    public bool UseProxyByDefault { get; init; }
+
     /// <summary>
     /// Whether the application of a client routes the configuration by the routing presets of the template alone.
     /// </summary>

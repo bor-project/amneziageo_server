@@ -65,6 +65,7 @@ public class TemplateStoreTests
         await using var legacy = await LegacyDatabase.FromAsync(bench.Db, "20261129203000_RoutingProxyChoices")
             .ConfigureAwait(false);
         await legacy.MigrateAsync().ConfigureAwait(false);
+        await legacy.UpgradeAsync(default).ConfigureAwait(false);
         var templates = new TemplateStore(legacy.Db);
         var held = (await templates.FindAsync(before.Id, default).ConfigureAwait(false))!;
         Assert.Equivalent(before, held);

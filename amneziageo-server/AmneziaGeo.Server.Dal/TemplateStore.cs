@@ -462,6 +462,7 @@ public sealed partial class TemplateStore
         Presets = Numbers(entity.Presets),
         ProxyIds = Numbers(entity.ProxyIds),
         ProxyFailover = entity.ProxyFailover,
+        UseProxyByDefault = entity.UseProxyByDefault,
         PresetsOnly = entity.PresetsOnly,
         Limits = TrafficLimitsData.Read(entity.LimitsJson),
         DnsSnapshot = entity.DnsSnapshotJson is null ? null
@@ -488,6 +489,7 @@ public sealed partial class TemplateStore
         entity.Presets = string.Join(", ", template.Presets);
         entity.ProxyIds = string.Join(", ", template.ProxyIds);
         entity.ProxyFailover = template.ProxyFailover;
+        entity.UseProxyByDefault = template.UseProxyByDefault;
         entity.PresetsOnly = template.PresetsOnly;
         entity.LimitsJson = TrafficLimitsData.Write(template.Limits);
         entity.DnsSnapshotJson = SnapshotJson(template);

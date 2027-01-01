@@ -62,6 +62,12 @@ export function FederationPolicyCard({ peer, edit, canShare, services, locked, s
                 disabled={locked || !configuredOut || !local && !send || one.publishToClients && !canEditCopies}
                 title={one.publishToClients ? restricted : undefined}
                 onChange={(value) => change(role, "sendCatalog", value)} />
+              {role === "proxy" && configuredIn && <ProxyPriority
+                value={one.proxyPriority ?? 0} disabled={locked || !receive}
+                onChange={(proxyPriority) => {
+                  const roles = edit.roles.map((item) => item.role === role ? { ...item, proxyPriority } : item)
+                  setDraft({ ...edit, roles })
+                }} />}
             </div>
             <FederationServiceResult peer={peer} service={service} />
           </PeerFields>
@@ -90,6 +96,29 @@ export function FederationPolicyCard({ peer, edit, canShare, services, locked, s
       </section>
     })}
   </>
+}
+
+function ProxyPriority({ value, disabled, onChange }: {
+  value: number
+  disabled: boolean
+  onChange: (value: number) => void
+}) {
+  const t = useText()
+  const [input, setInput] = useState<string | null>(null)
+  const id = "federation-proxy-priority"
+  return <div>
+    <label htmlFor={id} className={label}>{t("federation.proxyPriority")}</label>
+    <input id={id} type="number" step={1} min={-2147483648} max={2147483647}
+      className={`mt-1 tabular-nums ${field}`} value={input ?? value} disabled={disabled}
+      onChange={(event) => {
+        const { value: text, valueAsNumber, validity } = event.currentTarget
+        setInput(text)
+        if (validity.valid) {
+          onChange(text === "" ? 0 : valueAsNumber)
+        }
+      }}
+      onBlur={() => setInput(null)} />
+  </div>
 }
 
 function ServerType({ own, disabled, onChange }: {

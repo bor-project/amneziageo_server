@@ -29,7 +29,8 @@ public sealed record TemplateResponse(
     TrafficLimits? Limits = null,
     bool ProxyFailover = false,
     TemplateRoutingDns? RoutingDns = null,
-    bool RoutesOnDemand = false);
+    bool RoutesOnDemand = false,
+    bool UseProxyByDefault = false);
 
 /// <summary>
 /// The settings a client template is added or changed with.
@@ -49,7 +50,8 @@ public sealed record TemplateRequest(
     TrafficLimits? Limits = null,
     bool? ProxyFailover = null,
     TemplateRoutingDns? RoutingDns = null,
-    bool? RoutesOnDemand = null);
+    bool? RoutesOnDemand = null,
+    bool? UseProxyByDefault = null);
 
 /// <summary>
 /// The entries the panel asks what they come out as.
@@ -135,7 +137,8 @@ public static class TemplateAnswers
             template.Limits,
             template.ProxyFailover,
             template.RoutingDns,
-            template.RoutesOnDemand);
+            template.RoutesOnDemand,
+            template.UseProxyByDefault);
     }
 
     /// <summary>
@@ -179,6 +182,7 @@ public static class TemplateAnswers
             Presets = [.. (request.Presets ?? []).Distinct()],
             ProxyIds = [.. (request.ProxyIds ?? []).Distinct()],
             ProxyFailover = request.ProxyFailover ?? false,
+            UseProxyByDefault = request.UseProxyByDefault ?? false,
             PresetsOnly = request.PresetsOnly ?? false,
             RoutesOnDemand = request.RoutesOnDemand ?? false,
             StandIns = request.StandIns ?? TemplateDefaults.RouteByName,
@@ -211,6 +215,7 @@ public static class TemplateAnswers
             RoutingDns = request.RoutingDns ?? held.RoutingDns,
             ProxyIds = request.ProxyIds is null ? held.ProxyIds : asked.ProxyIds,
             ProxyFailover = request.ProxyFailover ?? held.ProxyFailover,
+            UseProxyByDefault = request.UseProxyByDefault ?? held.UseProxyByDefault,
             PresetsOnly = request.PresetsOnly ?? (held.PresetsOnly && asked.Presets.Count > 0),
         };
     }
