@@ -119,8 +119,10 @@ public sealed partial class FederationNodesTests
 
         await SetDirectionsAsync(receive: false, send: true).ConfigureAwait(false);
         var cutoff = DateTimeOffset.UtcNow.AddDays(1);
-        Assert.Empty(await panel.Store.DueChecksAsync(cutoff, 1, ct).ConfigureAwait(false));
+        Assert.Equal(infobar.Id, Assert.Single(await panel.Store.DueChecksAsync(cutoff, 1, ct).ConfigureAwait(false)));
         Assert.Empty(await panel.Store.DueExchangesAsync(cutoff, 1, ct).ConfigureAwait(false));
+        await PollAsync(panel, ct).ConfigureAwait(false);
+        Assert.Equal(["check"], panel.Calls);
         Assert.Equal(404, (await ReadSubscriptionAsync(panel, fromInfobar, ct).ConfigureAwait(false)).Status);
         var received = await infobar.RefreshAsync(ct).ConfigureAwait(false);
         Assert.Null(received.Error);

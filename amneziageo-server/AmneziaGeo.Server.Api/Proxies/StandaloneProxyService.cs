@@ -61,6 +61,8 @@ public sealed class StandaloneProxyService : IAsyncDisposable
             var candidate = "";
             try
             {
+                var modified = File.GetLastWriteTimeUtc(file);
+                var updated = new DateTimeOffset(modified);
                 var text = File.Exists(file) ? await File.ReadAllTextAsync(file, ct).ConfigureAwait(false) : "";
                 candidate = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
                 if (text.Length > 4_194_304)
@@ -74,7 +76,7 @@ public sealed class StandaloneProxyService : IAsyncDisposable
                 var now = DateTimeOffset.UtcNow;
                 var overlay = await PackageUdpTargetCatalog.ReadAsync(_state, now, _logger, ct).ConfigureAwait(false);
                 var effective = PackageUdpTargetCatalog.Apply(catalog, overlay);
-                var (ready, blocked) = ProxySecurity.Active(effective, text != _configuration ? _logger : null, _selection);
+                var (ready, blocked) = ProxySecurity.Active(effective, out var quicPins, text != _configuration ? _logger : null, _selection);
                 if (JsonSerializer.Serialize(ready, ProxyCatalog.Json) != JsonSerializer.Serialize(_catalog, ProxyCatalog.Json))
                 {
                     await ChangeAsync(ready, ct).ConfigureAwait(false);
@@ -84,7 +86,9 @@ public sealed class StandaloneProxyService : IAsyncDisposable
                 _configuration = text;
                 _failure = "";
 
-                var faults = await RefreshAsync(ct).ConfigureAwait(false);
+                var linked = await PackageLinkedQuicState.ReadRuntimeAsync(_state, catalog, _catalog, now, _logger, ct)
+                    .ConfigureAwait(false);
+                var faults = await RefreshAsync(linked, ct).ConfigureAwait(false);
                 var running = _catalog.Proxies.Where(one => !faults.ContainsKey(one.Id)).Select(one => one.Id).ToHashSet();
                 var udpTargets = PackageUdpTargetCatalog.Choices(catalog, running);
                 await ProxyCatalog.WriteAsync(Path.Combine(_state, "status.json"), new
@@ -95,6 +99,17 @@ public sealed class StandaloneProxyService : IAsyncDisposable
                     proxies = _catalog.Proxies.Select(one => new { one.Id, running = !faults.ContainsKey(one.Id), fault = faults.GetValueOrDefault(one.Id) ?? "" })
                         .Concat(_blocked.Select(one => new { Id = one.Key, running = false, fault = one.Value })),
                 }, ct).ConfigureAwait(false);
+
+                try
+                {
+                    var readyAt = DateTimeOffset.UtcNow;
+                    await PackageLinkedQuicState.WriteRuntimeAsync(_state, catalog, _catalog, running, linked, quicPins,
+                        updated, readyAt, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+                {
+                    _logger.LogWarning(ex, "The standalone linked QUIC status could not be published");
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -239,7 +254,9 @@ public sealed class StandaloneProxyService : IAsyncDisposable
         return new WebCertificate(proxy.Certificate, proxy.CertificateKey.Length == 0 ? proxy.Certificate : proxy.CertificateKey);
     }
 
-    private async Task<Dictionary<long, string>> RefreshAsync(CancellationToken ct)
+    private async Task<Dictionary<long, string>> RefreshAsync(
+        IReadOnlyDictionary<long, LinkedProxyCredential[]> linked,
+        CancellationToken ct)
     {
         var faults = new Dictionary<long, string>();
         var http = _catalog.Proxies.Where(one => one.Transport is "http" or "xhttp").Select(one =>
@@ -259,7 +276,9 @@ public sealed class StandaloneProxyService : IAsyncDisposable
             }
         }
 
-        foreach (var (id, fault) in await _quic.ApplyAsync(_catalog.Proxies.Where(one => one.Transport == "quic").ToArray(), ct).ConfigureAwait(false))
+        var quic = _catalog.Proxies.Where(one => one.Transport == "quic").ToArray();
+        var quicFaults = await _quic.ApplyAsync(quic, linked, ct).ConfigureAwait(false);
+        foreach (var (id, fault) in quicFaults)
         {
             faults[id] = fault;
         }

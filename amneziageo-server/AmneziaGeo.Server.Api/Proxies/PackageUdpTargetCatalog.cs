@@ -106,7 +106,7 @@ internal static class PackageUdpTargetCatalog
         return ProxyCatalog.ForExport(proxies);
     }
 
-    private static string Key(ProxyServiceEntry proxy)
+    internal static string Key(ProxyServiceEntry proxy)
     {
         var route = FormattableString.Invariant($"{proxy.Transport}\n{proxy.Host}\n{proxy.Port}\n{proxy.ListenPort}\n{proxy.Path}");
         var bytes = Encoding.UTF8.GetBytes(route);

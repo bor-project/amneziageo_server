@@ -66,6 +66,7 @@ internal static class FederationEndpoints
         admin.MapPost("/peers/{serverId:guid}/refresh", RefreshAsync);
 
         routes.MapFederationExchange(requireSigning: true);
+        FederationProxyOffers.Map(routes);
     }
 
     private static async Task<IResult> RolesAsync(IFederationAvailability roles, CancellationToken ct) =>

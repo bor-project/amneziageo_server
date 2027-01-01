@@ -840,7 +840,11 @@ public sealed class ServiceServer : IHostedService, IAsyncDisposable
             if (_quic is not null)
             {
                 var quic = new List<ProxyServiceEntry>();
-                foreach (var proxy in registered.Where(proxy => _frontOptions.Enabled && proxy.Hosted && proxy.IsEnabled && proxy.Transport == "quic" && !rejected.ContainsKey(proxy.Id)))
+                var selectedQuic = registered.Where(proxy => _frontOptions.Enabled && proxy.Hosted && proxy.IsEnabled
+                    && proxy.Transport == "quic" && !rejected.ContainsKey(proxy.Id)).ToArray();
+                var linkedSource = scope.ServiceProvider.GetService<LinkedProxyCredentials>();
+                var linked = linkedSource is null ? null : await linkedSource.ReadAsync(selectedQuic, policies, ct).ConfigureAwait(false);
+                foreach (var proxy in selectedQuic)
                 {
                     if (!udpReady && !scope.ServiceProvider.GetRequiredService<AmneziaGeo.Server.Routing.Udp.UdpPorts>().Quic.ContainsKey(proxy.ListenPort == 0 ? proxy.Port : proxy.ListenPort))
                     {
@@ -855,7 +859,7 @@ public sealed class ServiceServer : IHostedService, IAsyncDisposable
                         Targets: policies[proxy.Id], ServerName: proxy.ServerName, Pin: proxy.Pin, AllowAnonymous: proxy.AllowAnonymous));
                 }
 
-                foreach (var (id, fault) in await _quic.ApplyAsync(quic, ct).ConfigureAwait(false))
+                foreach (var (id, fault) in await _quic.ApplyAsync(quic, linked, ct).ConfigureAwait(false))
                 {
                     faults[id] = fault;
                 }

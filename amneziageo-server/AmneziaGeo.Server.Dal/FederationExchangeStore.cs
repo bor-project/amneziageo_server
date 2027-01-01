@@ -109,9 +109,12 @@ public sealed partial class FederationStore
                 ? row.ExchangeError : error)
             .SetProperty(row => row.ReceivedJson, row => error == "unauthorized" && row.LastSuccessUtc <= attempt.UtcDateTime
                 ? null : row.ReceivedJson), ct).ConfigureAwait(false);
-        if (changed > 0 && error == "unauthorized" && _access is not null)
+        if (changed > 0 && error == "unauthorized")
         {
-            await _access.ReconcileAsync(peerId).ConfigureAwait(false);
+            var peer = _udpAccess is null ? null : await FindPeerRowAsync(peerId, ct).ConfigureAwait(false);
+            var udpChanged = peer is { Disabled: false, RemoteBlock: null, ExchangeError: "unauthorized" }
+                && peer.LinkId == linkId && PublishesProxy(ReadPolicy(peer));
+            await ReconcileAccessAsync(peerId, udpChanged).ConfigureAwait(false);
         }
     }
 

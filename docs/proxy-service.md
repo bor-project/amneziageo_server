@@ -53,6 +53,14 @@ Clear “Run on this server” to publish a proxy hosted elsewhere. Certificate 
 
 The catalog contains `version: 1` or `version: 2` and a `proxies` array. Each entry carries `id`, `name`, `transport` (`websocket`, `http`, `quic`), `host`, `port`, `path`, `credentials`, `useCertificate`, and optional `listenPort`, certificate paths, `originHttp` and `targets`. HTTP requires `protocolVersion: 2` and `httpMethod: GET|POST`. `targets` uses the existing `restricted`/`destinations` policy; restricted entries preserve destination boundaries for all transports. Other protocol versions are rejected.
 
+## Linked QUIC publication
+
+On the proxy server, allow the VPN endpoint's exact host and UDP port, enable sending the proxy role to its linked server, and turn on publication for clients. On the VPN server, enable receiving the proxy role. The VPN server presents the linked QUIC proxy in exported AmneziaWG configurations, subscriptions, and hello. Existing local proxy offers keep their order. New profiles can choose the linked proxy from the available options.
+
+An anonymous destination needs no bearer. A protected destination uses a separate bearer for the linked server and exact UDP pair. Use the same host as the receiving panel for a manually entered protected destination, or grant the destination to that link by invitation if the VPN and panel use different addresses. Turning off publication or revoking the link removes the shared offer and disables the bearer. An installed proxy package applies these grants through its local state directory. Both linked servers and the installed proxy package need a version supporting this exchange.
+
+The signed discovery catalog carries no QUIC path, TLS pin, or bearer. The receiver requests those settings through a separate signed HTTPS exchange with the proxy server.
+
 ## Destination scope
 
 Access tokens, anonymous mode and client integration are described in [Proxy access contract](proxy-frontend-contract.md).
