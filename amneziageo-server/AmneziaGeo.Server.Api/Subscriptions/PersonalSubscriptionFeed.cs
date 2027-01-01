@@ -1,11 +1,16 @@
 using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Core.Panel;
+using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Subscriptions;
 using Microsoft.EntityFrameworkCore;
 
 namespace AmneziaGeo.Server.Api.Subscriptions;
+
+internal sealed record PersonalHelloTarget(AccessProtocol Protocol, string Interface, string Binding);
+
+internal sealed record PersonalHelloRevision(string Revision, bool Routes, bool Presets);
 
 internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
 {
@@ -53,8 +58,7 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
         SubscriptionSettings settings,
         CancellationToken ct)
     {
-        if (!_links.Current(settings) || settings.Domains.Count > 0
-            && !settings.Domains.Contains(request.Host, StringComparer.OrdinalIgnoreCase))
+        if (!Serves(request, settings))
         {
             return Missing;
         }
@@ -80,33 +84,79 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
                 ct,
                 request.Subscription,
                 lookupOnly: request.Usage).ConfigureAwait(false);
-            var result = await ReadSnapshotAsync(request, access, settings, files, ct).ConfigureAwait(false);
+            var (result, _) = await ReadSnapshotAsync(request, access, settings, files, ct).ConfigureAwait(false);
             return (result, access.BoundNow ? access.OwnerId : null);
         }
     }
 
-    private async Task<PersonalResponse> ReadSnapshotAsync(
+    internal async Task<PersonalHelloRevision?> ReadHelloAsync(
+        PersonalRequest request,
+        SubscriptionSettings settings,
+        PersonalHelloTarget target,
+        CancellationToken ct)
+    {
+        if (!Serves(request, settings))
+        {
+            return null;
+        }
+
+        var snapshot = await _db.AloneAsync(ReadAuthorizedAsync, ct).ConfigureAwait(false);
+        return _links.Current(settings) ? snapshot : null;
+
+        async Task<PersonalHelloRevision?> ReadAuthorizedAsync()
+        {
+            var access = await _devices.RequestAsync(
+                request.Token,
+                request.Hardware,
+                request.Installation,
+                null,
+                ct,
+                request.Subscription,
+                lookupOnly: true).ConfigureAwait(false);
+            if (access.Status != AdmissionStatus.Allowed)
+            {
+                return null;
+            }
+
+            var (response, item) = await ReadSnapshotAsync(request, access, settings, null, ct, target)
+                .ConfigureAwait(false);
+            if (response.Body is not { } body || item is null)
+            {
+                return null;
+            }
+
+            var revision = SubscriptionAnswer.Revision(body);
+            return new PersonalHelloRevision(revision, item.Routes, item.Presets);
+        }
+    }
+
+    private bool Serves(PersonalRequest request, SubscriptionSettings settings) =>
+        _links.Current(settings) && (settings.Domains.Count == 0
+            || settings.Domains.Contains(request.Host, StringComparer.OrdinalIgnoreCase));
+
+    private async Task<(PersonalResponse Response, HelloSections? Sections)> ReadSnapshotAsync(
         PersonalRequest request,
         PersonalAdmission access,
         SubscriptionSettings settings,
         DelegatedFiles.Snapshot? files,
-        CancellationToken ct)
+        CancellationToken ct,
+        PersonalHelloTarget? target = null)
     {
         if (request.Usage && access.Status != AdmissionStatus.Allowed)
         {
-            return Missing;
+            return (Missing, null);
         }
 
         if (access.DeviceId is not { } deviceId || access.OwnerId is not { } ownerId
             || request.Download is not null && access.Status != AdmissionStatus.Allowed)
         {
-            return Missing;
+            return (Missing, null);
         }
 
         var owner = await _owners.FindAsync(ownerId, ct).ConfigureAwait(false);
         if (owner is null || owner.SubscriptionId != request.Subscription)
         {
-            return Missing;
+            return (Missing, null);
         }
 
         var identity = await _servers.GetSigningIdentityAsync(ct).ConfigureAwait(false);
@@ -115,8 +165,19 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
             var installed = await _db.PersonalDevices.AsNoTracking().SingleAsync(
                 d => d.Id == deviceId && d.OwnerId == ownerId, ct).ConfigureAwait(false);
             var now = _clock.GetUtcNow();
-            return await PersonalUsage.ReadAsync(_db, identity, owner.SubscriptionId, installed, now, ct)
+            var usage = await PersonalUsage.ReadAsync(_db, identity, owner.SubscriptionId, installed, now, ct)
                 .ConfigureAwait(false);
+            return (usage, null);
+        }
+
+        var targetId = default(Guid?);
+        if (target is not null)
+        {
+            targetId = await FindHelloProfileAsync(deviceId, identity.ServerId, target, ct).ConfigureAwait(false);
+            if (targetId is null)
+            {
+                return (Missing, null);
+            }
         }
 
         var includeMirrors = request.Download is null && access.Status == AdmissionStatus.Allowed;
@@ -126,7 +187,8 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
         publisher = publisher with { Remote = files, Template = template, OnDemand = owner.RoutesOnDemand };
         if (request.Download is { } download)
         {
-            return await _publication.DownloadAsync(publisher, deviceId, download, ct).ConfigureAwait(false);
+            var file = await _publication.DownloadAsync(publisher, deviceId, download, ct).ConfigureAwait(false);
+            return (file, null);
         }
 
         var device = await _db.PersonalDevices.SingleAsync(d => d.Id == deviceId && d.OwnerId == ownerId, ct)
@@ -143,14 +205,47 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
             state,
             title,
             ct).ConfigureAwait(false);
+        var sections = default(HelloSections);
+        if (targetId is { } profileId)
+        {
+            var item = manifest.Items.SingleOrDefault(item => item.Id == profileId && item.State == "ready");
+            if (item is null)
+            {
+                _db.Entry(device).State = EntityState.Detached;
+                return (Missing, null);
+            }
+
+            sections = new HelloSections(item.Routes is not null, manifest.RoutingCatalog is not null);
+        }
+
         var body = manifest.Publish(identity, device);
         var result = request.Confirmation is { } confirmation
             ? Confirm(device, manifest, body, confirmation)
             : new PersonalResponse(StatusCodes.Status200OK, body);
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
         _db.Entry(device).State = EntityState.Detached;
-        return result;
+        return (result, sections);
     }
+
+    private async Task<Guid?> FindHelloProfileAsync(
+        Guid device,
+        Guid issuer,
+        PersonalHelloTarget target,
+        CancellationToken ct)
+    {
+        var active = _db.PersonalProfiles.AsNoTracking().Where(row => row.DeviceId == device && row.Allowed
+            && row.Provisioned && !row.Retiring && row.PendingAction == AssignmentAction.Keep);
+        if (await active.AnyAsync(row => row.ServerId != issuer, ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return await active.Where(row => row.ServerId == issuer && row.Protocol == target.Protocol
+                && row.InterfaceId == target.Interface && row.BindingId == target.Binding)
+            .Select(row => (Guid?)row.Id).SingleOrDefaultAsync(ct).ConfigureAwait(false);
+    }
+
+    private sealed record HelloSections(bool Routes, bool Presets);
 
     private static PersonalResponse Confirm(
         PersonalDeviceEntity device,

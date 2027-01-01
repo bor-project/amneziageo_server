@@ -61,6 +61,7 @@ internal sealed partial class XrayHelloOffer
         HttpContext context,
         XrayHelloTicket ticket,
         FederationSigningIdentity identity,
+        HelloSubscriptionProbe? probe,
         CancellationToken ct)
     {
         var query =
@@ -121,6 +122,20 @@ internal sealed partial class XrayHelloOffer
         features.Add("xrayProfile", offered);
         var permission = await ConfirmAsync(context, "personal", id, ct).ConfigureAwait(false);
         features.Add("admission", permission);
+        if (permission.Error is null && probe is { IsPersonal: true }
+            && context.RequestServices.GetService<HelloSubscriptions>() is { } subscriptions)
+        {
+            var target = new PersonalHelloTarget(AccessProtocol.Xray, profile.InterfaceId, profile.BindingId);
+            var stamp = await subscriptions.PersonalAsync(context, probe, target, ct).ConfigureAwait(false);
+            var current = await query.AnyAsync(member => member.Generation == profile.Generation
+                && member.BindingId == profile.BindingId, ct).ConfigureAwait(false);
+            if (!current)
+            {
+                return null;
+            }
+
+            features.Add(HelloSubscriptionVersion.Feature, stamp);
+        }
         var name = profile.Name ?? file.Name;
         return features.Build(name);
     }

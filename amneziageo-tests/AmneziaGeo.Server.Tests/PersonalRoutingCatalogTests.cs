@@ -6,7 +6,10 @@ using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Awg.Client;
+using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Routing.Template;
+using AmneziaGeo.Server.Subscriptions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace AmneziaGeo.Server.Tests;
@@ -14,6 +17,84 @@ namespace AmneziaGeo.Server.Tests;
 #pragma warning disable xUnit1030
 public sealed partial class PersonalAccessTests
 {
+    [Fact]
+    public async Task PersonalHelloComparesTheAuthorizedDeviceIndexAndDetectsPresetOnlyChanges()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var bench = new Bench(configure: FeedServices);
+        var owner = await CreateAsync(bench, 2, ct).ConfigureAwait(false);
+        var preset = await AddCatalogPresetAsync(bench, "Office", ct).ConfigureAwait(false);
+        await AssignCatalogAsync(bench, ct, preset.Id).ConfigureAwait(false);
+        await ConfigureAsync(bench, ct).ConfigureAwait(false);
+        var first = await PreparedReaderAsync(bench, owner, "tablet", ct).ConfigureAwait(false);
+        var second = await PreparedReaderAsync(bench, owner, "laptop", ct).ConfigureAwait(false);
+        var initial = await first.IndexAsync(ct, true).ConfigureAwait(false);
+        await second.IndexAsync(ct, true).ConfigureAwait(false);
+        var version = initial.Tag.Trim('"');
+        var subscription = initial.Manifest.Subscription;
+        var probe = new HelloSubscriptionProbe(HelloSubscriptionProbe.Personal, version, subscription);
+        var state = bench.Services.GetRequiredService<SubscriptionState>();
+        using var scope = bench.Scopes.CreateScope();
+        var hello = new HelloSubscriptions(state, PanelDefaults.Settings, scope.ServiceProvider);
+        var awg = Assert.Single(initial.Manifest.Items, item => item.Protocol == "awg");
+        var xray = Assert.Single(initial.Manifest.Items, item => item.Protocol == "xray");
+        var awgTarget = await TargetAsync(awg.Id).ConfigureAwait(false);
+        var xrayTarget = await TargetAsync(xray.Id).ConfigureAwait(false);
+
+        var current = await AskAsync(first, awgTarget, probe).ConfigureAwait(false);
+        Assert.Equal("current", current.State);
+        Assert.Equal(version, current.Revision);
+        Assert.Contains(FeatureNames.Presets, current.Managed);
+        Assert.Contains(ProfileRoutes.Feature, current.Managed);
+        var same = await AskAsync(first, xrayTarget, probe).ConfigureAwait(false);
+        Assert.Equal("current", same.State);
+        Assert.Equal(current.Revision, same.Revision);
+        Assert.Null(same.Url);
+        var other = await AskAsync(second, awgTarget, probe).ConfigureAwait(false);
+        Assert.Equal("check", other.State);
+        Assert.Null(other.Revision);
+        Assert.Empty(other.Managed);
+
+        var edit = preset with { ReadOnly = true };
+        var saved = await bench.Presets.ChangeAsync(preset.Id, edit, ct).ConfigureAwait(false);
+        Assert.True(saved.IsOk, saved.Message);
+        var changed = await AskAsync(first, awgTarget, probe).ConfigureAwait(false);
+        Assert.Equal("changed", changed.State);
+        Assert.NotEqual(version, changed.Revision);
+        var next = await first.IndexAsync(ct).ConfigureAwait(false);
+        var nextTag = $"\"{changed.Revision}\"";
+        Assert.Equal(next.Tag, nextTag);
+        var kept = Assert.Single(next.Manifest.Items, item => item.Id == awg.Id);
+        Assert.Equal(awg.Revision, kept.Revision);
+
+        var manager = bench.Services.GetRequiredService<PersonalAccessManager>();
+        await manager.SetDeviceAsync(owner.Id, initial.Manifest.Device, false, ct).ConfigureAwait(false);
+        var revoked = await AskAsync(first, xrayTarget, probe).ConfigureAwait(false);
+        Assert.Equal("check", revoked.State);
+        Assert.Null(revoked.Revision);
+
+        async Task<PersonalHelloTarget> TargetAsync(Guid id)
+        {
+            var profile = await bench.Db.PersonalProfiles.FindAsync([id], ct).ConfigureAwait(false);
+            Assert.NotNull(profile);
+            Assert.NotNull(profile.BindingId);
+            return new PersonalHelloTarget(profile.Protocol, profile.InterfaceId, profile.BindingId);
+        }
+
+        async Task<HelloSubscriptionVersion> AskAsync(
+            Reader reader,
+            PersonalHelloTarget target,
+            HelloSubscriptionProbe request)
+        {
+            var context = new DefaultHttpContext();
+            context.Request.Scheme = "https";
+            context.Request.Host = new HostString("sub.example.test");
+            reader.Authorize(context.Request);
+            var answer = await hello.PersonalAsync(context, request, target, ct).ConfigureAwait(false);
+            return Assert.IsType<HelloSubscriptionVersion>(answer);
+        }
+    }
+
     [Fact]
     public async Task RoutingCatalogIsSharedByReadyProfilesAndBoundToTheDevice()
     {

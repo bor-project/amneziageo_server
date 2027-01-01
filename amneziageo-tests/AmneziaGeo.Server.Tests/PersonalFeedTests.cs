@@ -412,6 +412,13 @@ public sealed partial class PersonalAccessTests
 
         public string Root { get; }
 
+        internal void Authorize(HttpRequest request)
+        {
+            request.Headers.Authorization = "Bearer " + _token;
+            request.Headers[SubscriptionAnswer.DeviceHeader] = _hardware;
+            request.Headers["X-AmneziaGeo-Installation"] = _key;
+        }
+
         public async Task<IndexResponse> IndexAsync(CancellationToken ct, bool enroll = false)
         {
             var result = await SendAsync(ct, enroll: enroll).ConfigureAwait(false);
@@ -472,10 +479,8 @@ public sealed partial class PersonalAccessTests
             request.Path = parts[0];
             var query = "?" + parts[1];
             request.QueryString = new QueryString(query);
+            Authorize(request);
             var headers = request.Headers;
-            headers.Authorization = "Bearer " + _token;
-            headers[SubscriptionAnswer.DeviceHeader] = _hardware;
-            headers["X-AmneziaGeo-Installation"] = _key;
             if (duplicate)
             {
                 headers.Append(SubscriptionAnswer.DeviceHeader, "extra");
