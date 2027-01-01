@@ -505,16 +505,25 @@ public static partial class SubscriptionAnswer
         string body,
         SubscriptionSettings settings,
         string? usage,
-        string contentType,
-        string? representationRevision = null)
+        string contentType)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(settings);
 
-        var headers = context.Response.Headers;
-        headers.CacheControl = representationRevision is null ? "no-store" : "private, no-store";
-        var revision = representationRevision ?? Revision(body);
+        context.Response.Headers.CacheControl = "no-store";
+        var revision = Revision(body);
         WriteRevision(context, revision);
+        return WriteFeedContentAsync(context, body, settings, usage, contentType);
+    }
+
+    private static Task WriteFeedContentAsync(
+        HttpContext context,
+        string body,
+        SubscriptionSettings settings,
+        string? usage,
+        string contentType)
+    {
+        var headers = context.Response.Headers;
         headers["Profile-Update-Interval"] = settings.UpdateHours.ToString(CultureInfo.InvariantCulture);
         if (usage is not null)
         {

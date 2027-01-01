@@ -53,22 +53,83 @@ public sealed class HappSubscriptionTests
         Assert.NotEqual(text.Tag, changed.Tag);
     }
 
+    [Theory]
+    [InlineData("?format=happ", false)]
+    [InlineData("?format=happ-json", false)]
+    [InlineData("?format=happ", true)]
+    [InlineData("?format=happ-json", true)]
+    public async Task HappRevisionsCoverTheRoutingHeaderWithoutClaimingNativeBodyIntegrity(
+        string query,
+        bool personal)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new TestSource();
+        var services = new ServiceCollection();
+        services.AddSingleton<ISubscriptionSetSource>(source);
+        services.AddSingleton<IHappRoutingSource>(source);
+        services.AddSingleton<IPersonalHappSource>(source);
+        using var provider = services.BuildServiceProvider();
+        var get = await RequestAsync(provider, query, ct, "device-a", personal: personal).ConfigureAwait(false);
+        var head = await RequestAsync(provider, query, ct, "device-a", personal: personal, head: true).ConfigureAwait(false);
+        var cached = await RequestAsync(provider, query, ct, "device-a", get.Tag, personal).ConfigureAwait(false);
+        var representation = get.Body + "\n" + get.Routing;
+        var digest = SubscriptionAnswer.Revision(representation);
+        var expected = $"\"{digest}\"";
+        Assert.Equal(200, get.Status);
+        Assert.NotEmpty(get.Body);
+        Assert.Equal(expected, get.Tag);
+        Assert.False(get.Native);
+        Assert.Equal(200, head.Status);
+        Assert.Empty(head.Body);
+        Assert.Equal(get.Tag, head.Tag);
+        Assert.False(head.Native);
+        Assert.Equal(304, cached.Status);
+        Assert.Empty(cached.Body);
+        Assert.Equal(get.Tag, cached.Tag);
+        Assert.False(cached.Native);
+    }
+
+    [Fact]
+    public async Task NativeFeedStillAdvertisesItsBodyRevision()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Get;
+        using var output = new MemoryStream();
+        context.Response.Body = output;
+        const string body = "native-feed";
+        await SubscriptionAnswer.WriteNativeFeedAsync(context, body, Settings).ConfigureAwait(false);
+        var revision = SubscriptionAnswer.Revision(body);
+        var tag = $"\"{revision}\"";
+        var headers = context.Response.Headers;
+        var marker = headers[SubscriptionAnswer.MarkHeader].ToString();
+        var actual = headers.ETag.ToString();
+        Assert.Equal("1", marker);
+        Assert.Equal(tag, actual);
+    }
+
     private static async Task<Response> RequestAsync(
         ServiceProvider provider,
         string query,
         CancellationToken ct,
         string? device = null,
-        string? revision = null)
+        string? revision = null,
+        bool personal = false,
+        bool head = false)
     {
         var context = new DefaultHttpContext
         {
             RequestServices = provider,
             RequestAborted = ct,
         };
-        context.Request.Method = HttpMethods.Get;
+        context.Request.Method = head ? HttpMethods.Head : HttpMethods.Get;
         context.Request.Scheme = "https";
         context.Request.Host = new HostString(Host);
-        context.Request.Path = Settings.Prefix + "happ";
+        var id = Guid.Parse("64ce8979-2493-4267-822c-8a3d8e750938");
+        context.Request.Path = personal ? SubscriptionAnswer.PersonalRoot(Settings, id) : Settings.Prefix + "happ";
+        if (personal)
+        {
+            query += "&access=fixture";
+        }
         context.Request.QueryString = new QueryString(query);
         context.Request.Headers["X-AmneziaGeo-Client"] = "1";
         if (device is not null)
@@ -85,14 +146,23 @@ public sealed class HappSubscriptionTests
         var scope = provider.GetRequiredService<IServiceScopeFactory>();
         await SubscriptionAnswer.WriteAsync(context, Settings, scope).ConfigureAwait(false);
         var headers = context.Response.Headers;
-        var body = Encoding.UTF8.GetString(output.ToArray());
+        var bytes = output.ToArray();
+        var body = Encoding.UTF8.GetString(bytes);
+        var native = headers.ContainsKey(SubscriptionAnswer.MarkHeader);
         return new Response(context.Response.StatusCode, body, headers.ETag, headers["Routing"],
-            headers["X-AmneziaGeo-Happ-Warnings"], headers["x-hwid-not-supported"]);
+            headers["X-AmneziaGeo-Happ-Warnings"], headers["x-hwid-not-supported"], native);
     }
 
-    private sealed record Response(int Status, string Body, string Tag, string Routing, string Warning, string DeviceRequired);
+    private sealed record Response(
+        int Status,
+        string Body,
+        string Tag,
+        string Routing,
+        string Warning,
+        string DeviceRequired,
+        bool Native);
 
-    private sealed class TestSource : ISubscriptionSetSource, IHappRoutingSource
+    private sealed class TestSource : ISubscriptionSetSource, IHappRoutingSource, IPersonalHappSource
     {
         public XraySubscriptionQuery? Query { get; private set; }
         public bool IncludeExtra { get; set; }
@@ -120,6 +190,16 @@ public sealed class HappSubscriptionTests
             return Task.FromResult<SubscriptionSet?>(set);
         }
 
+        public Task<PersonalHappResponse> ReadAsync(
+            PersonalHappRequest request,
+            SubscriptionSettings settings,
+            CancellationToken ct)
+        {
+            var routing = Profiles();
+            var response = new PersonalHappResponse(200, [Link], routing);
+            return Task.FromResult(response);
+        }
+
         public Task<HappRouting?> ReadAsync(
             MixedRoutingSnapshot? routing,
             IReadOnlyList<string> members,
@@ -130,6 +210,12 @@ public sealed class HappSubscriptionTests
             Assert.Equal("ordinary/happ", scope);
             Assert.Equal("xray-" + Member, Assert.Single(members));
             Assert.Equal(Host, origin.IdnHost);
+            var export = Profiles();
+            return Task.FromResult<HappRouting?>(export);
+        }
+
+        private HappRouting Profiles()
+        {
             var proxy = IncludeExtra ? new[] { "domain:proxy.example", "domain:changed.example" } : ["domain:proxy.example"];
             var first = new HappProfile("First", "true", "100", proxy, [], [], ["192.0.2.0/24"], ["domain:block.example"], [])
             {
@@ -137,8 +223,8 @@ public sealed class HappSubscriptionTests
                 RemoteDNSType = "DoU",
             };
             var second = first with { Name = "Second", GlobalProxy = "false" };
-            var export = new HappRouting([first, second], new HashSet<string>(StringComparer.Ordinal), false);
-            return Task.FromResult<HappRouting?>(export);
+            var warnings = new HashSet<string>(StringComparer.Ordinal);
+            return new HappRouting([first, second], warnings, false);
         }
     }
 }
