@@ -5,6 +5,7 @@ using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Subscriptions;
 using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Core.Panel;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace AmneziaGeo.Server.Api.Subscriptions;
 
@@ -17,7 +18,7 @@ public static class SubscriptionServices
     {
         services.AddKeyedScoped<IPersonalFileSource, PersonalAwgFileSource>(AccessProtocol.Awg);
         services.AddKeyedScoped<IPersonalFileSource, PersonalXrayFileSource>(AccessProtocol.Xray);
-        services.AddScoped<RoutingCatalogSource>();
+        services.TryAddScoped<RoutingCatalogSource>();
         services.AddScoped<PersonalPublication>();
         services.AddScoped<PersonalSubscriptionLinks>();
         services.AddScoped<PersonalSubscriptionFeed>();
@@ -39,6 +40,8 @@ public static class SubscriptionServices
         services.AddSingleton<SubscriptionServer>();
         services.AddHostedService(provider => provider.GetRequiredService<SubscriptionServer>());
         services.AddScoped<SubscriptionFeed>();
+        services.TryAddScoped<RoutingCatalogSource>();
+        services.AddScoped<MixedRoutingSource>();
         services.AddScoped<HelloSubscriptions>();
         services.AddScoped<SubscriptionViewReader>();
         services.AddScoped<IFederationReplicaSource, FederationReplicaFeeds>();

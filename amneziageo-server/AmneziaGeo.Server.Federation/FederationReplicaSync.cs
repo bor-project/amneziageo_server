@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Dal;
+using AmneziaGeo.Server.Subscriptions;
 using Microsoft.AspNetCore.Mvc;
 
 namespace AmneziaGeo.Server.Api.Federation;
@@ -21,6 +22,9 @@ internal sealed record FederationReplicaDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Order = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ExpiresAt = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MixedRoutingSnapshot? Routing { get; init; }
+
     [JsonIgnore]
     internal string DeliveryRole => Role ?? "subscriptions";
 
@@ -31,7 +35,7 @@ internal sealed record FederationReplicaDocument(
     internal bool Extended => Role is not null || MemberIds is not null || IsPublic || IsXrayFormat;
 
     [JsonIgnore]
-    internal bool IsXrayFormat => Xray is not null || PublicXray is not null || Order is not null || ExpiresAt is not null;
+    internal bool IsXrayFormat => Xray is not null || PublicXray is not null || Order is not null || ExpiresAt is not null || Routing is not null;
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -88,17 +92,19 @@ internal sealed class FederationReplicaSync
     internal const int PublicVersion = 3;
     internal const int BoundVersion = 4;
     internal const int XrayVersion = 5;
+    internal const int RoutingVersion = 6;
     internal const string VersionHeader = "AmneziaGeo-Replica-Version";
     internal const string XrayVersionHeader = "AmneziaGeo-Xray-Replica";
+    internal const string RoutingVersionHeader = "AmneziaGeo-Routing-Replica";
     internal const int MaxBodyBytes = 2 * 1024 * 1024;
     internal const int MaxBoundBodyBytes = 4 * 1024 * 1024;
     internal const int MaxDocumentBytes = 128 * 1024;
     private const int MaxPayloadBytes = (MaxBodyBytes - 512) / 4 * 3;
     private const int MaxBoundPayloadBytes = (MaxBoundBodyBytes - 512) / 4 * 3;
 
-    internal static bool SupportsPublic(int version) => version is PublicVersion or BoundVersion or XrayVersion;
+    internal static bool SupportsPublic(int version) => version == PublicVersion || SupportsBindings(version);
 
-    internal static bool SupportsBindings(int version) => version is BoundVersion or XrayVersion;
+    internal static bool SupportsBindings(int version) => version is BoundVersion or XrayVersion or RoutingVersion;
 
     internal async Task<string[]?> AcceptOriginalsAsync(FederationExchangeState state, CancellationToken ct)
     {
@@ -118,7 +124,8 @@ internal sealed class FederationReplicaSync
         CancellationToken ct,
         string[]? consent,
         bool bound = false,
-        bool xray = false)
+        bool xray = false,
+        bool routing = false)
     {
         if (state.Credentials is not { } link || !Supports(state, PublicVersion)
             || FederationProtocol.Address(state.Peer.HttpsAddress) is not { } address)
@@ -128,8 +135,14 @@ internal sealed class FederationReplicaSync
 
         var legacyVersion = bound && FederationPeerPolicy.SupportsProfiles(state.Peer.RolesJson, "subscriptions")
             ? BoundVersion : PublicVersion;
-        var version = xray ? XrayVersion : legacyVersion;
+        var version = xray && routing ? RoutingVersion : xray ? XrayVersion : legacyVersion;
         var status = await RefreshAsync(state, link, address, version, ct, consent).ConfigureAwait(false);
+        if (version == RoutingVersion && status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+        {
+            version = XrayVersion;
+            status = await RefreshAsync(state, link, address, version, ct, consent).ConfigureAwait(false);
+        }
+
         if (version == XrayVersion && status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
         {
             version = legacyVersion;
@@ -170,6 +183,7 @@ internal sealed class FederationReplicaSync
             ExpandedVersion => "replicate-v2",
             BoundVersion => "replicate-v4",
             XrayVersion => "replicate-v5",
+            RoutingVersion => "replicate-v6",
             _ => "replicate-v3",
         };
         var limit = SupportsBindings(version) ? MaxBoundBodyBytes : MaxBodyBytes;
@@ -287,6 +301,16 @@ internal sealed class FederationReplicaSync
         if (FitsSnapshot(message, payload.Length))
         {
             return FederationSignatures.SignBytes(identity, payload);
+        }
+
+        if (documents.Any(document => document.Routing is not null))
+        {
+            var basic = message with { Replicas = [.. documents.Select(document => document with { Routing = null })] };
+            var compact = JsonSerializer.SerializeToUtf8Bytes(basic, FederationProtocol.Json);
+            if (FitsSnapshot(basic, compact.Length))
+            {
+                return FederationSignatures.SignBytes(identity, compact);
+            }
         }
 
         _logger.LogWarning("Federation replica snapshot exceeds the exchange limit for {ServerId}", state.Peer.Id);
@@ -456,7 +480,8 @@ internal sealed class FederationReplicaSync
     {
         if (document.IsXrayFormat)
         {
-            return version == XrayVersion && FederationXrayReplica.Valid(document)
+            return (version == RoutingVersion || version == XrayVersion && document.Routing is null)
+                && FederationXrayReplica.Valid(document)
                 && (!document.IsPublic || ValidBindings(document, version));
         }
 
@@ -479,7 +504,7 @@ internal sealed class FederationReplicaSync
     }
 
     internal static bool ValidPublicDocument(FederationReplicaDocument document) =>
-        document is { Body: null, MemberIds: null, Role: null or "amnezia",
+        document is { Body: null, MemberIds: null, Role: null or "amnezia", Routing: null,
             PublicProfiles: { Length: > 0 and <= FederationStore.MaxReplicaMembers } profiles }
         && profiles.All(profile => profile is not null && profile.Valid())
         && profiles.Select(profile => profile.MemberId).Distinct().Count() == profiles.Length
@@ -502,6 +527,7 @@ internal static class FederationReplicaEndpoints
         var boundLimit = new RequestSizeLimitAttribute(FederationReplicaSync.MaxBoundBodyBytes);
         routes.MapPost("/api/federation/exchange/replicate-v4", AcceptBoundAsync).WithMetadata(boundLimit);
         routes.MapPost("/api/federation/exchange/replicate-v5", AcceptXrayAsync).WithMetadata(boundLimit);
+        routes.MapPost("/api/federation/exchange/replicate-v6", AcceptRoutingAsync).WithMetadata(boundLimit);
         routes.MapPost("/api/federation/exchange/replicate-v3", AcceptPublicAsync)
             .WithMetadata(new RequestSizeLimitAttribute(FederationReplicaSync.MaxBodyBytes));
     }
@@ -528,6 +554,13 @@ internal static class FederationReplicaEndpoints
     private static Task<IResult> AcceptXrayAsync(
         FederationSignedMessage request, HttpContext http, FederationReplicaSync sync, CancellationToken ct) =>
         AcceptAsync(request, http, sync, FederationReplicaSync.XrayVersion, ct);
+
+    private static Task<IResult> AcceptRoutingAsync(
+        FederationSignedMessage request,
+        HttpContext http,
+        FederationReplicaSync sync,
+        CancellationToken ct) =>
+        AcceptAsync(request, http, sync, FederationReplicaSync.RoutingVersion, ct);
 
     private static async Task<IResult> AcceptAsync(
         FederationSignedMessage request, HttpContext http, FederationReplicaSync sync, int version, CancellationToken ct)

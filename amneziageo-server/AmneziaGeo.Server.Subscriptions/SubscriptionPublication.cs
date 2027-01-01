@@ -31,6 +31,9 @@ public sealed record SubscriptionPublication
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? ExpiresAt { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MixedRoutingSnapshot? Routing { get; init; }
+
     public IReadOnlyList<string> PublicKeys { get; init; } = [];
 
     public ulong Upload { get; init; }

@@ -20,7 +20,8 @@ internal static class FederationReplicaDelivery
     {
         FederationXrayHelloSources.Map(routes, subscriptions, configs);
         var group = routes.MapGroup("/api/federation");
-        group.MapGet("/subscriptions/{token}/{memberId:long}", (HttpContext http, string token, long memberId,
+        var methods = new[] { HttpMethods.Get, HttpMethods.Head };
+        group.MapMethods("/subscriptions/{token}/{memberId:long}", methods, (HttpContext http, string token, long memberId,
             FederationStore store, FederationReplicaProtection protection, TimeProvider time, CancellationToken ct) =>
         {
             var settings = subscriptions(http);
@@ -59,8 +60,15 @@ internal static class FederationReplicaDelivery
             .ConfigureAwait(false);
         var format = context.Request.Query["format"].ToString();
         var now = time.GetUtcNow();
+        if (SubscriptionAnswer.AsksMixedPart(context.Request))
+        {
+            await WriteResourceAsync(context, document, null, now).ConfigureAwait(false);
+            return;
+        }
+
         var path = context.Request.PathBase.Add(context.Request.Path).ToUriComponent();
-        var result = Render(document, format, path, now);
+        var routing = SubscriptionAnswer.WantsMixedRouting(context.Request);
+        var result = Render(document, format, path, now, routing);
         if (result.Body is not { } body)
         {
             context.Response.StatusCode = result.Status;
@@ -85,8 +93,9 @@ internal static class FederationReplicaDelivery
         Func<SubscriptionSettings> current)
     {
         var requested = context.Request.Query["format"].ToString();
-        if (SubscriptionAnswer.IsSetFormat(requested)
-            && (requested != "mixed" || context.Request.Headers.IfNoneMatch.Count == 0))
+        if (SubscriptionAnswer.AsksMixedPart(context.Request)
+            || SubscriptionAnswer.IsSetFormat(requested)
+                && (requested != "mixed" || context.Request.Headers.IfNoneMatch.Count == 0))
         {
             using var scope = scopes.CreateScope();
             var services = scope.ServiceProvider;
@@ -121,7 +130,8 @@ internal static class FederationReplicaDelivery
             var format = context.Request.Query["format"].ToString();
             var path = context.Request.PathBase.Add(context.Request.Path).ToUriComponent();
             var now = time.GetUtcNow();
-            var result = Render(document, format, path, now);
+            var routing = SubscriptionAnswer.WantsMixedRouting(context.Request);
+            var result = Render(document, format, path, now, routing);
             return result.Body is null ? null : SubscriptionAnswer.Revision(result.Body);
         }
     }
@@ -130,7 +140,23 @@ internal static class FederationReplicaDelivery
         HttpContext context, string token, long? memberId, FederationStore store, FederationReplicaProtection protection,
         SubscriptionSettings settings, TimeProvider time, CancellationToken ct, string? role = null)
     {
-        var document = await ReadAsync(context, token, store, protection, settings, time, role, ct).ConfigureAwait(false);
+        var routing = SubscriptionAnswer.WantsMixedRouting(context.Request) || SubscriptionAnswer.AsksMixedPart(context.Request);
+        var head = routing && HttpMethods.IsHead(context.Request.Method);
+        var document = await ReadAsync(context, token, store, protection, settings, time, role, ct, watch: head).ConfigureAwait(false);
+        if (routing)
+        {
+            if (role != "subscriptions" || memberId is not { } member)
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+
+            var idText = ConfigItems.Id(member);
+            var now = time.GetUtcNow();
+            await WriteResourceAsync(context, document, idText, now).ConfigureAwait(false);
+            return;
+        }
+
         var links = document is null ? null : FederationReplicaFormat.Links(document.Body, document.MemberIds);
         var index = memberId is null && links?.Length == 1 ? 0
             : memberId is { } id && document?.MemberIds is { } ids ? Array.IndexOf(ids, id) : -1;
@@ -157,7 +183,8 @@ internal static class FederationReplicaDelivery
     {
         var document = await ReadAsync(context, token, store, protection, settings, time, role, ct, publicOnly: true)
             .ConfigureAwait(false);
-        if (document is not { IsPublic: true } || (document.IsXrayFormat
+        if (SubscriptionAnswer.WantsMixedRouting(context.Request) || SubscriptionAnswer.AsksMixedPart(context.Request)
+            || document is not { IsPublic: true } || (document.IsXrayFormat
             ? !FederationXrayReplica.Valid(document) : !FederationReplicaSync.ValidPublicDocument(document)))
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -217,6 +244,19 @@ internal static class FederationReplicaDelivery
         var head = HttpMethods.IsHead(context.Request.Method);
         var document = await ReadAsync(context, token, store, protection, settings, time, role, ct, watch: head).ConfigureAwait(false);
         var now = time.GetUtcNow();
+        if (SubscriptionAnswer.WantsMixedRouting(context.Request) || SubscriptionAnswer.AsksMixedPart(context.Request))
+        {
+            if (role != "subscriptions" || memberId is not { } member)
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+
+            var idText = $"xray-{member:D}";
+            await WriteResourceAsync(context, document, idText, now).ConfigureAwait(false);
+            return;
+        }
+
         var eligible = document?.Xray?.Where(profile => profile.Active(now) && (memberId is null || profile.Id == memberId))
             .ToArray();
         if (eligible is not [var profile])
@@ -228,11 +268,22 @@ internal static class FederationReplicaDelivery
         await SubscriptionAnswer.WriteXrayMemberAsync(context, profile.Links).ConfigureAwait(false);
     }
 
+    private static Task WriteResourceAsync(
+        HttpContext context,
+        FederationReplicaDocument? document,
+        string? member,
+        DateTimeOffset now)
+    {
+        var set = document is { IsPublic: false, Role: null } ? FederationXrayReplica.Set(document, now) : null;
+        return SubscriptionAnswer.WriteMixedResourceAsync(context, set, member);
+    }
+
     private static (string? Body, int Status) Render(
         FederationReplicaDocument? document,
         string format,
         string path,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        bool routing)
     {
         if (document is null)
         {
@@ -245,7 +296,7 @@ internal static class FederationReplicaDelivery
         }
 
         var set = FederationXrayReplica.Set(document, now);
-        return SubscriptionAnswer.RenderSet(set, format, path);
+        return routing ? SubscriptionAnswer.RenderMixedRouting(set, path) : SubscriptionAnswer.RenderSet(set, format, path);
     }
 
     private static async Task<FederationReplicaDocument?> ReadAsync(

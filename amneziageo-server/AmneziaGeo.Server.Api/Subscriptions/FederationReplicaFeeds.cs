@@ -75,20 +75,53 @@ internal sealed class FederationReplicaFeeds : IFederationReplicaSource
         return [.. replicas];
     }
 
-    private async Task AddRoleAsync(List<FederationReplicaDocument> replicas, Guid peerId, string linkId, string role,
-        int version, CancellationToken ct, bool publicOnly, FederationSigningIdentity? signing)
+    private async Task AddRoleAsync(
+        List<FederationReplicaDocument> replicas,
+        Guid peerId,
+        string linkId,
+        string role,
+        int version,
+        CancellationToken ct,
+        bool publicOnly,
+        FederationSigningIdentity? signing)
     {
         var bind = signing is not null && role == "subscriptions" && FederationReplicaSync.SupportsBindings(version);
-        await AddClientsAsync(replicas, peerId, linkId, role, ct, publicOnly, signing, bind).ConfigureAwait(false);
+        var routing = !publicOnly && role == "subscriptions" && version == FederationReplicaSync.RoutingVersion
+            ? new Dictionary<string, MixedRoutingSnapshot?>(StringComparer.Ordinal)
+            : null;
+        await AddClientsAsync(replicas, peerId, linkId, role, ct, publicOnly, signing, bind, routing).ConfigureAwait(false);
         if (role == "subscriptions" && version >= FederationReplicaSync.ExpandedVersion)
         {
-            await AddGroupsAsync(replicas, peerId, linkId, ct, publicOnly, signing, bind).ConfigureAwait(false);
+            await AddGroupsAsync(replicas, peerId, linkId, ct, publicOnly, signing, bind, routing).ConfigureAwait(false);
         }
 
-        if (version == FederationReplicaSync.XrayVersion && _xray is { } source)
+        if (version is FederationReplicaSync.XrayVersion or FederationReplicaSync.RoutingVersion && _xray is { } source)
         {
-            await AddXrayAsync(replicas, source, peerId, linkId, role, publicOnly, signing, bind, ct).ConfigureAwait(false);
+            await AddXrayAsync(replicas, source, peerId, linkId, role, publicOnly, signing, bind, routing, ct).ConfigureAwait(false);
         }
+    }
+
+    private async Task<FederationReplicaDocument> WithRoutingAsync(
+        FederationReplicaDocument document,
+        string subscription,
+        Dictionary<string, MixedRoutingSnapshot?>? cache,
+        CancellationToken ct)
+    {
+        if (cache is null)
+        {
+            return document;
+        }
+
+        if (!cache.TryGetValue(subscription, out var snapshot))
+        {
+            var host = _subscriptions.Current.Domains.FirstOrDefault() ?? string.Empty;
+            var query = new XraySubscriptionQuery(null) { IncludeRouting = true, Host = host };
+            var set = await _feed.ReadSetAsync(subscription, host, query, ct).ConfigureAwait(false);
+            snapshot = set?.Xray is { Available: false } ? null : set?.Routing;
+            cache.Add(subscription, snapshot);
+        }
+
+        return FederationXrayReplica.WithRouting(document, snapshot);
     }
 
     private async Task AddClientsAsync(
@@ -99,7 +132,8 @@ internal sealed class FederationReplicaFeeds : IFederationReplicaSource
         CancellationToken ct,
         bool publicOnly,
         FederationSigningIdentity? signing,
-        bool bind)
+        bool bind,
+        Dictionary<string, MixedRoutingSnapshot?>? routing)
     {
         var grants = await _store.GetReplicaGrantsAsync(peerId, linkId, ct, role, publicOnly).ConfigureAwait(false);
         var outgoing = new List<FederationReplicaDocument>(grants.Length);
@@ -141,8 +175,11 @@ internal sealed class FederationReplicaFeeds : IFederationReplicaSource
                 throw new InvalidDataException("A federated configuration exceeds the export limit.");
             }
 
-            outgoing.Add(new FederationReplicaDocument(hash, body,
-                [member.Id], role == "amnezia" ? role : null));
+            var documentRole = role == "amnezia" ? role : null;
+            var ids = new[] { member.Id };
+            var original = new FederationReplicaDocument(hash, body, ids, documentRole);
+            var full = await WithRoutingAsync(original, member.SubscriptionId, routing, ct).ConfigureAwait(false);
+            outgoing.Add(full);
         }
 
         if (outgoing.Count == 0)
@@ -176,7 +213,8 @@ internal sealed class FederationReplicaFeeds : IFederationReplicaSource
         CancellationToken ct,
         bool publicOnly,
         FederationSigningIdentity? signing,
-        bool bind)
+        bool bind,
+        Dictionary<string, MixedRoutingSnapshot?>? routing)
     {
         var grants = await _store.GetReplicaGroupGrantsAsync(peerId, linkId, ct, publicOnly).ConfigureAwait(false);
         if (grants.Length == 0)
@@ -204,7 +242,8 @@ internal sealed class FederationReplicaFeeds : IFederationReplicaSource
             var document = await BuildGroupAsync(anchor.SubscriptionId, hash, publicOnly, signing, bind, ct).ConfigureAwait(false);
             if (document.Body is not null || document.PublicProfiles is not null)
             {
-                outgoing.Add(document);
+                var full = await WithRoutingAsync(document, anchor.SubscriptionId, routing, ct).ConfigureAwait(false);
+                outgoing.Add(full);
             }
         }
 
@@ -221,6 +260,7 @@ internal sealed class FederationReplicaFeeds : IFederationReplicaSource
         bool publicOnly,
         FederationSigningIdentity? signing,
         bool bind,
+        Dictionary<string, MixedRoutingSnapshot?>? routing,
         CancellationToken ct)
     {
         var grants = await _store.GetXrayGrantsAsync(peerId, linkId, role, publicOnly, ct).ConfigureAwait(false);
@@ -241,7 +281,8 @@ internal sealed class FederationReplicaFeeds : IFederationReplicaSource
             var selected = role == "subscriptions" ? members : members.Where(item => item.Id == grant.Id).ToArray();
             if (FederationXrayReplica.WithProfiles(sourceDocument, selected, publicOnly) is { } document)
             {
-                outgoing.Add(document);
+                var full = await WithRoutingAsync(document, grant.SubscriptionId, routing, ct).ConfigureAwait(false);
+                outgoing.Add(full);
             }
         }
 

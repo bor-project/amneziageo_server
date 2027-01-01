@@ -27,6 +27,7 @@ internal sealed class XrayHelloFeatures
         string subscription,
         DateTimeOffset now,
         bool requiresDevice,
+        IReadOnlyList<string> managed,
         CancellationToken ct)
     {
         var features = new HelloOfferBuilder();
@@ -43,7 +44,7 @@ internal sealed class XrayHelloFeatures
         }
 
         var template = await TemplateAsync(row.Id, ct).ConfigureAwait(false);
-        if (ProfileRoutes.Requested(context))
+        if (!managed.Contains(ProfileRoutes.Feature) && ProfileRoutes.Requested(context))
         {
             var routes = await XrayProfileRoutes.HelloAsync(_services, row.Id, template, ct).ConfigureAwait(false);
             if (routes is not null)
@@ -53,7 +54,7 @@ internal sealed class XrayHelloFeatures
             }
         }
 
-        if (template is not null && template.Presets.Count > 0)
+        if (!managed.Contains(FeatureNames.Presets) && template is { Presets.Count: > 0 })
         {
             var store = _services.GetRequiredService<PresetStore>();
             var presets = await store.ListAsync(template.Presets, ct).ConfigureAwait(false);

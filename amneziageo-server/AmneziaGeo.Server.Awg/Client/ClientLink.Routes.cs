@@ -12,7 +12,15 @@ public static partial class ClientLink
     /// <summary>
     /// Обновляет маршруты файла и оболочки vpn.
     /// </summary>
-    public static string WithRoutes(string link, IReadOnlyList<string>? addresses)
+    public static string WithRoutes(string link, IReadOnlyList<string>? addresses) =>
+        RewriteNetwork(link, addresses, false);
+
+    public static string WithoutNetwork(string link) => RewriteNetwork(link, null, true);
+
+    private static string RewriteNetwork(
+        string link,
+        IReadOnlyList<string>? addresses,
+        bool detachDns)
     {
         if (!link.StartsWith(Scheme, StringComparison.Ordinal))
         {
@@ -64,13 +72,22 @@ public static partial class ClientLink
         var lines = text.Split('\n');
         var peer = Array.IndexOf(lines, "[Peer]");
         var index = Array.FindIndex(lines, line => line.StartsWith("AllowedIPs =", StringComparison.Ordinal));
-        if (peer < 0 || index <= peer)
+        if (peer < 0 || index <= peer && !detachDns)
         {
             throw new InvalidDataException("Missing peer routes.");
         }
 
         var list = addresses is null ? string.Empty : string.Join(", ", addresses);
-        lines[index] = addresses is null ? "# ag-routes: hello" : $"AllowedIPs = {list}";
+        if (detachDns)
+        {
+            lines = WithoutNetworkLines(lines, peer);
+            document.Remove("dns1");
+            document.Remove("dns2");
+        }
+        else
+        {
+            lines[index] = addresses is null ? "# ag-routes: hello" : $"AllowedIPs = {list}";
+        }
         last["config"] = string.Join('\n', lines);
         last["allowed_ips"] = Listed(list);
         config["last_config"] = last.ToJsonString(Plain);
@@ -78,5 +95,14 @@ public static partial class ClientLink
         var bytes = Encoding.UTF8.GetBytes(json);
         var result = Packed(bytes);
         return Scheme + Base64Url.EncodeToString(result);
+    }
+
+    private static string[] WithoutNetworkLines(string[] lines, int peer)
+    {
+        const string external = "# ag-routes: hello";
+        var head = lines.Take(peer).Where(line => !line.StartsWith("DNS =", StringComparison.Ordinal));
+        var settings = lines.Skip(peer + 1).Where(line =>
+            line != external && !line.StartsWith("AllowedIPs =", StringComparison.Ordinal));
+        return [.. head, lines[peer], external, .. settings];
     }
 }

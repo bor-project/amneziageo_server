@@ -106,8 +106,26 @@ public sealed class SubscriptionFeed : ISubscriptionSource, ISubscriptionSetSour
         CancellationToken ct)
     {
         var xray = _xray is null ? null : await _xray.ReadXrayAsync(id, query, ct).ConfigureAwait(false);
-        var awg = await ReadAsync(id, host, keep: false, ct).ConfigureAwait(false);
-        return awg is null && xray is null ? null : new SubscriptionSet(awg, xray);
+        var source = query.IncludeRouting && xray?.Available != false
+            ? _services?.GetService<MixedRoutingSource>() : null;
+        if (source is null)
+        {
+            var awg = await ReadAsync(id, host, keep: false, ct).ConfigureAwait(false);
+            return awg is null && xray is null ? null : new SubscriptionSet(awg, xray);
+        }
+
+        var (endpoints, members) = await GroupAsync(id, ct).ConfigureAwait(false);
+        if (members.Count == 0 && xray is null)
+        {
+            return null;
+        }
+
+        var settings = await ReadProfileSettingsAsync(ct).ConfigureAwait(false);
+        var feed = members.Count == 0 ? null
+            : await BuildAsync(endpoints, members, host, keep: false, ct, profileSettings: settings).ConfigureAwait(false);
+        var set = new SubscriptionSet(feed, xray);
+        var routing = await source.ReadAsync(set, endpoints, members, settings, _resolver.IsRunning, ct).ConfigureAwait(false);
+        return set with { Routing = routing };
     }
 
     /// <inheritdoc />
@@ -135,14 +153,22 @@ public sealed class SubscriptionFeed : ISubscriptionSource, ISubscriptionSetSour
         CancellationToken ct,
         bool linksOnly = false)
     {
-        var members = await _clients.SubscribedAsync(id, ct).ConfigureAwait(false);
+        var (endpoints, members) = await GroupAsync(id, ct).ConfigureAwait(false);
         if (members.Count == 0)
         {
             return null;
         }
 
-        var endpoints = await _configs.ListAsync(ct).ConfigureAwait(false);
         return await BuildAsync(endpoints, members, host, keep, ct, linksOnly).ConfigureAwait(false);
+    }
+
+    private async Task<(IReadOnlyList<ServerConfig> Endpoints, IReadOnlyList<TunnelClient> Members)> GroupAsync(
+        string id,
+        CancellationToken ct)
+    {
+        var members = await _clients.SubscribedAsync(id, ct).ConfigureAwait(false);
+        var endpoints = members.Count == 0 ? [] : await _configs.ListAsync(ct).ConfigureAwait(false);
+        return (endpoints, members);
     }
 
     internal async Task<PersonalFile?> PersonalAsync(
@@ -185,10 +211,7 @@ public sealed class SubscriptionFeed : ISubscriptionSource, ISubscriptionSetSour
             return null;
         }
 
-        var names = DnsHandout.For(endpoint, settings.Handing, settings.KeptOut);
-        var offered = DnsHandout.For(endpoint, settings.Offering, settings.KeptOut);
-        var line = ClientText.Dns(endpoint, member, template, names, offered, settings.Files);
-        var routes = ProfileRoutesOffer.Network(endpoint, member, template, line, _resolver.IsRunning);
+        var routes = settings.Network(endpoint, member, template, _resolver.IsRunning);
         return new PersonalFile(sheet.Name, sheet.Link) { Network = routes };
     }
 
@@ -237,7 +260,20 @@ public sealed class SubscriptionFeed : ISubscriptionSource, ISubscriptionSetSour
         DnsSettings Handing,
         DnsSettings Offering,
         IReadOnlyList<string> KeptOut,
-        DnsFiles Files);
+        DnsFiles Files)
+    {
+        internal RouteSet Network(
+            ServerConfig endpoint,
+            TunnelClient member,
+            ClientTemplate? template,
+            bool running)
+        {
+            var names = DnsHandout.For(endpoint, Handing, KeptOut);
+            var offered = DnsHandout.For(endpoint, Offering, KeptOut);
+            var line = ClientText.Dns(endpoint, member, template, names, offered, Files);
+            return ProfileRoutesOffer.Network(endpoint, member, template, line, running);
+        }
+    }
 
     private async Task<ClientFeed> BuildAsync(
         IReadOnlyList<ServerConfig> endpoints,

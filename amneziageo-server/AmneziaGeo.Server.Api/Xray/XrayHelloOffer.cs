@@ -215,19 +215,23 @@ internal sealed partial class XrayHelloOffer
         var revision = SubscriptionAnswer.Revision(body);
         var memberBody = string.Join('\n', member.Links);
         var configurationRevision = SubscriptionAnswer.ConfigRevision(memberBody);
-        var features = await _features.ReadAsync(context, row, identity, ticket.Subscription, now, member.RequiresDevice, ct)
+        var stamp = default(HelloSubscriptionVersion);
+        if (request.SubscriptionSync is { IsMixed: true } sync
+            && context.RequestServices.GetService<HelloSubscriptions>() is { } subscriptions)
+        {
+            var restricted = permission.Restricted || sync.IsRouted && member.RequiresDevice;
+            stamp = await subscriptions.MixedAsync(
+                context, sync, row.Client.SubscriptionId, memberId, restricted, ct).ConfigureAwait(false);
+        }
+
+        var managed = stamp?.Managed ?? [];
+        var features = await _features.ReadAsync(context, row, identity, ticket.Subscription, now, member.RequiresDevice, managed, ct)
             .ConfigureAwait(false);
         var source = new SubscriptionFeature(subscriptionUrl!, revision, "", ConfigurationRevision: configurationRevision);
         features.Add(FeatureNames.Subscription, source);
         features.Add("xrayProfile", profile);
         features.Add(ClientSettingsSnapshot.Feature, policy);
-        if (request.SubscriptionSync is { IsMixed: true } sync
-            && context.RequestServices.GetService<HelloSubscriptions>() is { } subscriptions)
-        {
-            var stamp = await subscriptions.MixedAsync(
-                context, sync, row.Client.SubscriptionId, memberId, permission.Restricted, ct).ConfigureAwait(false);
-            features.Add(HelloSubscriptionVersion.Feature, stamp);
-        }
+        features.Add(HelloSubscriptionVersion.Feature, stamp);
 
         var current = await BindingAsync(ticket.Profile, ct).ConfigureAwait(false);
         if (!Matches(current, ticket, issuer))

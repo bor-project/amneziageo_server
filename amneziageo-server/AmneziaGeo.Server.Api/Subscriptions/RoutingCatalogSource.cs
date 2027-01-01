@@ -3,6 +3,7 @@ using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Awg.Client;
 using AmneziaGeo.Server.Dal;
+using AmneziaGeo.Server.Routing.Template;
 using AmneziaGeo.Server.Subscriptions;
 using Microsoft.EntityFrameworkCore;
 
@@ -63,13 +64,30 @@ internal sealed class RoutingCatalogSource
             return null;
         }
 
-        var presets = await _presets.ListAsync(template.Presets, ct).ConfigureAwait(false);
-        if (presets.Count != template.Presets.Count)
+        var presets = await PresetsAsync(template.Presets, ct).ConfigureAwait(false);
+        var lists = PresetsOffer.Project(presets, template.PresetsOnly, string.Empty);
+        var enabled = await SourcesAsync(ct).ConfigureAwait(false);
+        var catalog = new { Presets = lists, Sources = enabled };
+        var body = JsonSerializer.Serialize(catalog, FederationProtocol.Json);
+        var revision = SubscriptionAnswer.ConfigRevision(body);
+        return new RoutingCatalogFile(body, revision);
+    }
+
+    internal async Task<IReadOnlyList<RoutingPreset>> PresetsAsync(
+        IReadOnlyList<long> ids,
+        CancellationToken ct)
+    {
+        var presets = await _presets.ListAsync(ids, ct).ConfigureAwait(false);
+        if (presets.Count != ids.Count)
         {
             throw new InvalidDataException("A routing preset assigned to the subscription is missing.");
         }
 
-        var lists = PresetsOffer.Project(presets, template.PresetsOnly, string.Empty);
+        return presets;
+    }
+
+    internal async Task<SourcesFeature> SourcesAsync(CancellationToken ct)
+    {
         var sources = await _geo.ListAsync(ct).ConfigureAwait(false);
         var items = new List<SourceItem>();
         foreach (var source in sources)
@@ -84,10 +102,6 @@ internal sealed class RoutingCatalogSource
             items.Add(item);
         }
 
-        var enabled = new SourcesFeature(items);
-        var catalog = new { Presets = lists, Sources = enabled };
-        var body = JsonSerializer.Serialize(catalog, FederationProtocol.Json);
-        var revision = SubscriptionAnswer.ConfigRevision(body);
-        return new RoutingCatalogFile(body, revision);
+        return new SourcesFeature(items);
     }
 }
