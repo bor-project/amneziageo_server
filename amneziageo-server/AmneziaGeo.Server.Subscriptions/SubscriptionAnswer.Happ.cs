@@ -150,14 +150,14 @@ public static partial class SubscriptionAnswer
 
         var representation = feed.Body + "\n" + feed.RoutingHeader;
         var revision = Revision(representation);
+        headers.ETag = $"\"{revision}\"";
         if (Matches(request, revision))
         {
-            WriteRevision(context, revision);
             context.Response.StatusCode = StatusCodes.Status304NotModified;
             return Task.CompletedTask;
         }
 
         var content = json ? "application/json; charset=utf-8" : "text/plain; charset=utf-8";
-        return WriteFeedAsync(context, feed.Body, settings, null, content, revision);
+        return WriteFeedContentAsync(context, feed.Body, settings, null, content);
     }
 }
