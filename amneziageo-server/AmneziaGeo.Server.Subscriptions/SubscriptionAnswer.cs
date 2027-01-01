@@ -266,8 +266,7 @@ public static partial class SubscriptionAnswer
         if (format == MixedFormat)
         {
             context.Response.Headers.Vary = DeviceVary + ", " + ClientSettingsSnapshot.Header;
-            var include = request.IsHttps && ClientSettingsSnapshot.Requested(context);
-            query = query with { IncludeClientSettings = include };
+            query = MixedQuery(context, host, request.IsHttps) with { Deny = query.Deny };
         }
 
         if (format == MixedFormat && HttpMethods.IsHead(request.Method) && request.Headers.IfNoneMatch.Count > 0)
@@ -334,7 +333,19 @@ public static partial class SubscriptionAnswer
     /// </summary>
     public static string? SetBody(SubscriptionSet set, string format, string path) => RenderSet(set, format, path).Body;
 
-    public static (string? Body, int Status) RenderSet(SubscriptionSet? set, string format, string path)
+    public static string? MixedBody(
+        SubscriptionSet? set,
+        string path,
+        string member) => RenderSet(set, MixedFormat, path, member).Body;
+
+    public static (string? Body, int Status) RenderSet(SubscriptionSet? set, string format, string path) =>
+        RenderSet(set, format, path, null);
+
+    private static (string? Body, int Status) RenderSet(
+        SubscriptionSet? set,
+        string format,
+        string path,
+        string? member)
     {
         if (set is null)
         {
@@ -348,7 +359,7 @@ public static partial class SubscriptionAnswer
         {
             var items = ConfigItems.Of(set, path);
             var manifest = new MixedFeed(1, items);
-            return items.Count == 0
+            return items.Count == 0 || member is not null && !items.Any(item => item.Id == member)
                 ? (null, StatusCodes.Status404NotFound)
                 : (JsonSerializer.Serialize(manifest, Web), StatusCodes.Status200OK);
         }
@@ -499,6 +510,18 @@ public static partial class SubscriptionAnswer
         var values = request.Headers[DeviceHeader];
         var device = values.Count == 1 ? NormalizeDevice(values[0]) : null;
         return new XraySubscriptionQuery(device, memberId);
+    }
+
+    public static XraySubscriptionQuery MixedQuery(
+        HttpContext context,
+        string host,
+        bool secure)
+    {
+        var metadata = context.Request.Headers["X-AmneziaGeo-Client"];
+        var native = secure && metadata.Count == 1 && metadata[0] == "1";
+        var include = secure && ClientSettingsSnapshot.Requested(context);
+        var query = XrayQuery(context.Request);
+        return query with { AmneziaGeo = native, Host = host, IncludeClientSettings = include };
     }
 
     public static string? NormalizeDevice(string? value)

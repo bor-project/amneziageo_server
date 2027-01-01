@@ -148,6 +148,25 @@ public sealed partial class XrayHelloApiTests
         var alphaFeatures = accepted.Offer.Features;
         Assert.DoesNotContain(ProfileRoutes.Feature, alphaFeatures.Keys);
         Assert.DoesNotContain(ClientSettingsSnapshot.Feature, alphaFeatures.Keys);
+        Assert.DoesNotContain(HelloSubscriptionVersion.Feature, alphaFeatures.Keys);
+        var probe = new HelloSubscriptionProbe(HelloSubscriptionProbe.Mixed);
+        var mixedNonce = FederationSignatures.NewNonce();
+        var mixedReply = await AskAsync(alphaSigned, mixedNonce, probe).ConfigureAwait(false);
+        var mixed = Verify(mixedReply, alphaSigned, alphaTicket, alphaKey, mixedNonce, 0);
+        var version = Read<HelloSubscriptionVersion>(mixed.Offer!.Features, HelloSubscriptionVersion.Feature);
+        Assert.Equal("changed", version.State);
+        var scopes = app.Services.GetRequiredService<IServiceScopeFactory>();
+        var feedReply = await HelloFeedChecks.ReadAsync(scopes, subscriptions.Current, version.Url!, ct)
+            .ConfigureAwait(false);
+        var expectedTag = $"\"{version.Revision}\"";
+        Assert.Equal(expectedTag, feedReply.Tag);
+        var known = probe with { Revision = version.Revision };
+        var knownNonce = FederationSignatures.NewNonce();
+        var knownReply = await AskAsync(alphaSigned, knownNonce, known).ConfigureAwait(false);
+        var current = Verify(knownReply, alphaSigned, alphaTicket, alphaKey, knownNonce, 0);
+        var stampVersion = Read<HelloSubscriptionVersion>(current.Offer!.Features, HelloSubscriptionVersion.Feature);
+        Assert.Equal("current", stampVersion.State);
+        Assert.Equal(version.Revision, stampVersion.Revision);
         client.DefaultRequestHeaders.Add(ClientSettingsSnapshot.Header, "v1");
         client.DefaultRequestHeaders.Add(ProfileRoutes.Header, "v1");
         var firstNonce = FederationSignatures.NewNonce();
@@ -256,9 +275,12 @@ public sealed partial class XrayHelloApiTests
         Assert.Equal("revoked", withdrawal.Status);
         Assert.Null(withdrawal.Offer);
 
-        async Task<FederationSignedMessage> AskAsync(FederationSignedMessage ticket, string requestNonce)
+        async Task<FederationSignedMessage> AskAsync(
+            FederationSignedMessage ticket,
+            string requestNonce,
+            HelloSubscriptionProbe? sync = null)
         {
-            var request = new XrayHelloRequest(ticket, requestNonce);
+            var request = new XrayHelloRequest(ticket, requestNonce, sync);
             using var response = await client.PostAsJsonAsync(alphaTicket.Address, request, ct).ConfigureAwait(false);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.True(response.Headers.CacheControl?.NoStore);
@@ -603,7 +625,8 @@ public sealed partial class XrayHelloApiTests
             .AddScoped<FederationStore>().AddSingleton<IFederationAvailability, Available>()
             .AddSingleton<IXraySubscriptionSource>(feed).AddSingleton<ClientUpdateState>()
             .AddSingleton<SourcesOffer>().AddSingleton<UpdatesOffer>().AddScoped<XrayHelloOffer>()
-            .AddScoped<XrayHelloFeatures>().AddScoped<FederationXrayHelloSources>();
+            .AddScoped<XrayHelloFeatures>().AddScoped<FederationXrayHelloSources>()
+            .AddSingleton<ISubscriptionSetSource>(feed).AddScoped<HelloSubscriptions>();
         builder.Services.AddSingleton<IGeoFileStore>(bench.GeoFiles);
         var app = builder.Build();
         if (sharedPort)
@@ -692,12 +715,18 @@ public sealed partial class XrayHelloApiTests
         return new HttpClient(handler) { BaseAddress = address };
     }
 
-    private sealed class Feed : IXraySubscriptionSource
+    private sealed class Feed : IXraySubscriptionSource, ISubscriptionSetSource
     {
         public XraySubscription? Current { get; set; }
 
         public Task<XraySubscription?> ReadXrayAsync(string id, CancellationToken ct) =>
             Task.FromResult(id == "Family_f1" ? Current : null);
+
+        public async Task<SubscriptionSet?> ReadSetAsync(string id, string host, CancellationToken ct)
+        {
+            var feed = await ReadXrayAsync(id, ct).ConfigureAwait(false);
+            return feed is null ? null : new SubscriptionSet(null, feed);
+        }
     }
 
     private sealed class Available : IFederationAvailability

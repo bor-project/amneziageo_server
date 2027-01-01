@@ -156,19 +156,8 @@ public static partial class SubscriptionAnswer
     private static PersonalRequest? PersonalInput(HttpRequest request, PersonalRoute route)
     {
         var headers = request.Headers;
-        var host = request.Host.Host;
-        if (!request.IsHttps || host.Length == 0 || request.Query.Count != 1
-            || Single(request.Query["format"]) != MixedFormat
-            || Single(headers.Authorization) is not { Length: 71 } authorization
-            || !authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-            || Single(headers[InstallationHeader]) is not { Length: 64 } installation)
-        {
-            return null;
-        }
-
-        var raw = Single(headers[DeviceHeader]);
-        var hardware = NormalizeDevice(raw);
-        if (hardware is null)
+        if (request.Query.Count != 1 || Single(request.Query["format"]) != MixedFormat
+            || ReadPersonalAccess(request, route.Subscription) is not { } access)
         {
             return null;
         }
@@ -213,8 +202,30 @@ public static partial class SubscriptionAnswer
             }
         }
 
+        return access with { Name = name, Download = route.Download, Confirmation = confirmation, Usage = route.Usage };
+    }
+
+    public static PersonalRequest? ReadPersonalAccess(HttpRequest request, Guid subscription)
+    {
+        var host = request.Host.Host;
+        var headers = request.Headers;
+        if (!request.IsHttps || host.Length == 0
+            || Single(headers.Authorization) is not { Length: 71 } authorization
+            || !authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+            || Single(headers[InstallationHeader]) is not { Length: 64 } installation)
+        {
+            return null;
+        }
+
+        var raw = Single(headers[DeviceHeader]);
+        var hardware = NormalizeDevice(raw);
+        if (hardware is null)
+        {
+            return null;
+        }
+
         var token = authorization[7..];
-        return new PersonalRequest(route.Subscription, host, token, hardware, installation, name, route.Download, confirmation) { Usage = route.Usage };
+        return new PersonalRequest(subscription, host, token, hardware, installation, null, null, null);
     }
 
     private static string? Single(StringValues values) => values.Count == 1 ? values[0] : null;

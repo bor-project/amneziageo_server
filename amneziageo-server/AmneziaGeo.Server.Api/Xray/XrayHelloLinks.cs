@@ -1,5 +1,6 @@
 using System.Buffers.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AmneziaGeo.Server.Api.Federation;
 using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Dal;
@@ -14,7 +15,11 @@ internal sealed record XrayHelloTicket(
     string Purpose, string Address, string SigningKey, Guid Node, Guid Profile,
     string Fingerprint, string Subscription, string Credential);
 
-internal sealed record XrayHelloRequest(FederationSignedMessage? Ticket, string? Nonce);
+internal sealed record XrayHelloRequest(
+    FederationSignedMessage? Ticket,
+    string? Nonce,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    HelloSubscriptionProbe? SubscriptionSync = null);
 
 internal static class XrayHelloLinks
 {

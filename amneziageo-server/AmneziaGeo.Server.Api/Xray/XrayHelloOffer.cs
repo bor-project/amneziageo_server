@@ -93,7 +93,7 @@ internal sealed partial class XrayHelloOffer
         var row = await BindingAsync(ticket.Profile, ct).ConfigureAwait(false);
         if (row is null && _admission is not null)
         {
-            var answer = await PersonalAsync(context, ticket, identity, ct).ConfigureAwait(false);
+            var answer = await PersonalAsync(context, ticket, identity, request.SubscriptionSync, ct).ConfigureAwait(false);
             return answer is null ? Reply("revoked") : Reply("offered", answer);
         }
         if (!Matches(row, ticket, identity.ServerId))
@@ -221,6 +221,13 @@ internal sealed partial class XrayHelloOffer
         features.Add(FeatureNames.Subscription, source);
         features.Add("xrayProfile", profile);
         features.Add(ClientSettingsSnapshot.Feature, policy);
+        if (request.SubscriptionSync is { IsMixed: true } sync
+            && context.RequestServices.GetService<HelloSubscriptions>() is { } subscriptions)
+        {
+            var stamp = await subscriptions.MixedAsync(
+                context, sync, row.Client.SubscriptionId, memberId, permission.Restricted, ct).ConfigureAwait(false);
+            features.Add(HelloSubscriptionVersion.Feature, stamp);
+        }
 
         var current = await BindingAsync(ticket.Profile, ct).ConfigureAwait(false);
         if (!Matches(current, ticket, issuer))

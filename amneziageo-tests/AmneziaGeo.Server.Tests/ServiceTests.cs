@@ -1840,12 +1840,17 @@ public partial class ServiceTests
         return new HelloRequest(key, time, nonce, PeerToken.Proof(PeerToken.Shared(privateKey, serverKey), key, time, nonce));
     }
 
-    private static async Task<(int Status, byte[] Body)> AskAsync(ServiceDesk desk, ServicePoint point, HelloRequest token)
+    private static async Task<(int Status, byte[] Body)> AskAsync(
+        ServiceDesk desk,
+        ServicePoint point,
+        HelloRequest token,
+        Action<HttpRequest>? configure = null)
     {
         var context = new DefaultHttpContext();
         context.Request.Method = "POST";
         context.Request.Path = ServiceDesk.HelloPath;
         context.Request.Host = new HostString("vpn.example", point.Port);
+        configure?.Invoke(context.Request);
         context.Request.Body = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(token, Web));
         var body = new MemoryStream();
         context.Response.Body = body;

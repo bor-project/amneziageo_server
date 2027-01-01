@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Api.Federation;
+using AmneziaGeo.Server.Api.Services;
 using AmneziaGeo.Server.Api.Xray;
 using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using AmneziaGeo.Server.Subscriptions;
@@ -19,7 +20,8 @@ public static class SubscriptionServices
         services.AddScoped<RoutingCatalogSource>();
         services.AddScoped<PersonalPublication>();
         services.AddScoped<PersonalSubscriptionLinks>();
-        services.AddScoped<IPersonalSubscriptionSource, PersonalSubscriptionFeed>();
+        services.AddScoped<PersonalSubscriptionFeed>();
+        services.AddScoped<IPersonalSubscriptionSource>(provider => provider.GetRequiredService<PersonalSubscriptionFeed>());
     }
 
     /// <summary>
@@ -37,6 +39,7 @@ public static class SubscriptionServices
         services.AddSingleton<SubscriptionServer>();
         services.AddHostedService(provider => provider.GetRequiredService<SubscriptionServer>());
         services.AddScoped<SubscriptionFeed>();
+        services.AddScoped<HelloSubscriptions>();
         services.AddScoped<SubscriptionViewReader>();
         services.AddScoped<IFederationReplicaSource, FederationReplicaFeeds>();
         services.AddScoped<ISubscriptionSource>(provider => provider.GetRequiredService<SubscriptionFeed>());

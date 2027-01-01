@@ -1,6 +1,7 @@
 using AmneziaGeo.Server.Core.Tls;
 using System.Buffers;
 using AmneziaGeo.Server.Core.Panel;
+using AmneziaGeo.Server.Core.PersonalSubscriptions;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -251,9 +252,13 @@ public sealed class ServiceDesk
             offered.Add("admission", feature);
         }
 
+        var sync = await SubscriptionAsync(words?.SubscriptionSync, peer, proven.Personal, admission, ct)
+            .ConfigureAwait(false);
+        offered.Add(HelloSubscriptionVersion.Feature, sync);
+
         foreach (var feature in _features)
         {
-            if (proven.Personal && !PersonalFeature(feature.Name))
+            if ((proven.Personal && !PersonalFeature(feature.Name)) || sync?.Managed.Contains(feature.Name) == true)
             {
                 continue;
             }
@@ -312,6 +317,39 @@ public sealed class ServiceDesk
             context.Response.Headers.CacheControl = "no-store";
             return WriteAsync(context, StatusCodes.Status200OK, answer);
         }
+    }
+
+    private async Task<HelloSubscriptionVersion?> SubscriptionAsync(
+        HelloSubscriptionProbe? probe,
+        HelloPeer peer,
+        bool personal,
+        AdmissionResult? admission,
+        CancellationToken ct)
+    {
+        if (probe is null || !(personal ? probe.IsPersonal : probe.IsMixed && peer.Client.PrivateKey.Length > 0))
+        {
+            return null;
+        }
+
+        var scope = _scopes.CreateAsyncScope();
+        await using var disposal = scope.ConfigureAwait(false);
+        var service = scope.ServiceProvider.GetService<HelloSubscriptions>();
+        if (service is null)
+        {
+            return null;
+        }
+
+        var binding = ConfigItems.Id(peer.Client.Id);
+        if (personal)
+        {
+            var endpoint = ConfigItems.Id(peer.Endpoint.Id);
+            var target = new PersonalHelloTarget(AccessProtocol.Awg, endpoint, binding);
+            return await service.PersonalAsync(peer.Context, probe, target, ct).ConfigureAwait(false);
+        }
+
+        var restricted = admission?.Restricted == true;
+        return await service.MixedAsync(peer.Context, probe, peer.Client.SubscriptionId, binding, restricted, ct)
+            .ConfigureAwait(false);
     }
 
     private async Task<AdmissionResult?> AdmissionAsync(
@@ -969,7 +1007,8 @@ public sealed class ServiceDesk
         VpnTransportRequest? VpnTransport = null,
         bool Connect = false,
         string? Hwid = null,
-        string? Client = null);
+        string? Client = null,
+        HelloSubscriptionProbe? SubscriptionSync = null);
 
     // The client behind a token and what it shares with its endpoint, or why the token was refused.
     private sealed record Proven(
