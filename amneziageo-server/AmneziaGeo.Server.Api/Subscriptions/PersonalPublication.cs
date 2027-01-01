@@ -14,11 +14,12 @@ namespace AmneziaGeo.Server.Api.Subscriptions;
 internal sealed record PersonalPublisher(Guid Server, string Host, string Root, IReadOnlyList<string> Mirrors)
 {
     internal bool OnDemand { get; init; }
+    internal AccessProtocol? Protocol { get; init; }
     internal ClientTemplate? Template { get; init; }
     internal DelegatedFiles.Snapshot? Remote { get; init; }
 }
 
-internal sealed class PersonalPublication
+internal sealed partial class PersonalPublication
 {
     private static readonly TimeSpan ReadBudget = TimeSpan.FromSeconds(5);
     private readonly AppDbContext _db;
@@ -59,7 +60,7 @@ internal sealed class PersonalPublication
     {
         var row = await _db.PersonalProfiles.AsNoTracking().SingleOrDefaultAsync(
             p => p.Id == download.Profile && p.DeviceId == deviceId, ct).ConfigureAwait(false);
-        if (row is null || !row.Allowed || row.Retiring)
+        if (row is null || !row.Allowed || row.Retiring || publisher.Protocol is { } protocol && row.Protocol != protocol)
         {
             return new PersonalResponse(StatusCodes.Status404NotFound);
         }
@@ -113,8 +114,9 @@ internal sealed class PersonalPublication
     {
         var items = new List<PersonalItem>();
         var revoked = new List<PersonalRevocation>();
+        var choice = publisher.Protocol;
         var profiles = await _db.PersonalProfiles.AsNoTracking()
-            .Where(p => p.DeviceId == device)
+            .Where(p => p.DeviceId == device && (choice == null || p.Protocol == choice))
             .OrderBy(p => p.Priority == null).ThenBy(p => p.Priority).ThenBy(p => p.Id)
             .ToArrayAsync(ct).ConfigureAwait(false);
         foreach (var profile in profiles)
@@ -142,8 +144,9 @@ internal sealed class PersonalPublication
             var protocol = profile.Protocol == AccessProtocol.Awg ? "awg" : "xray";
             var status = file is null ? "pending" : "ready";
             var revision = file is null ? null : SubscriptionAnswer.ConfigRevision(file.Body);
+            var query = PersonalSelection.Query(publisher.Protocol);
             var url = revision is null ? null : string.Create(CultureInfo.InvariantCulture,
-                $"{publisher.Root}/{profile.Id:D}/{profile.Generation}/{revision}?format=mixed");
+                $"{publisher.Root}/{profile.Id:D}/{profile.Generation}/{revision}?{query}");
             var routes = PersonalRouteDelivery.Manifest(file?.Routes);
             var legacy = file is null ? null : profile.LegacyMember;
             var display = file is null ? null : profile.Name ?? file.Name;
@@ -185,6 +188,7 @@ internal sealed class PersonalPublication
             revoked)
         {
             RoutingCatalog = catalog,
+            Protocol = PersonalSelection.Code(publisher.Protocol),
         };
     }
 

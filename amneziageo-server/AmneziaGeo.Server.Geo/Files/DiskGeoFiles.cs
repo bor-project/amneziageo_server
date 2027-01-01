@@ -14,6 +14,15 @@ public sealed class DiskGeoFiles : IGeoFileStore
 
     private readonly string _root;
 
+    public string ArchivePath => Path.Combine(_root, ".subscriptions");
+
+    public FileInfo Metadata(string name)
+    {
+        var file = FileName(name);
+        var path = Path.Combine(_root, file);
+        return new FileInfo(path);
+    }
+
     /// <summary>
     /// ctor
     /// </summary>
@@ -40,15 +49,15 @@ public sealed class DiskGeoFiles : IGeoFileStore
     /// <inheritdoc/>
     public Stream? OpenRead(string name)
     {
-        var path = Path.Combine(_root, FileName(name));
-
-        return File.Exists(path) ? File.OpenRead(path) : null;
+        var file = Metadata(name);
+        var share = FileShare.Read | FileShare.Delete;
+        return file.Exists ? file.Open(FileMode.Open, FileAccess.Read, share) : null;
     }
 
     /// <inheritdoc/>
     public long Size(string name)
     {
-        var file = new FileInfo(Path.Combine(_root, FileName(name)));
+        var file = Metadata(name);
 
         return file.Exists ? file.Length : 0;
     }

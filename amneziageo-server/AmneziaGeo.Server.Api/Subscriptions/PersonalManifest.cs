@@ -25,6 +25,45 @@ internal sealed record PersonalItem(
 
 internal sealed record PersonalRevocation(Guid Id, long Generation);
 
+internal sealed record PersonalPublicationState(long Version, string? Hash, string? Signature, long Applied)
+{
+    internal static PersonalPublicationState Read(PersonalDeviceEntity device, string? protocol)
+    {
+        if (protocol is null)
+        {
+            return new PersonalPublicationState(
+                device.PublishedRevision, device.PublishedHash, device.PublishedSignature, device.AppliedRevision);
+        }
+
+        var json = protocol == "awg" ? device.AwgSnapshot : device.XraySnapshot;
+        return json is null ? new PersonalPublicationState(0, null, null, 0)
+            : JsonSerializer.Deserialize<PersonalPublicationState>(json, FederationProtocol.Json)
+                ?? throw new InvalidDataException("Missing personal publication state.");
+    }
+
+    internal void Save(PersonalDeviceEntity device, string? protocol)
+    {
+        if (protocol is null)
+        {
+            device.PublishedRevision = Version;
+            device.PublishedHash = Hash;
+            device.PublishedSignature = Signature;
+            device.AppliedRevision = Applied;
+            return;
+        }
+
+        var json = JsonSerializer.Serialize(this, FederationProtocol.Json);
+        if (protocol == "awg")
+        {
+            device.AwgSnapshot = json;
+        }
+        else
+        {
+            device.XraySnapshot = json;
+        }
+    }
+}
+
 internal sealed record PersonalManifest(
     string Purpose,
     int Format,
@@ -44,27 +83,32 @@ internal sealed record PersonalManifest(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public RoutingCatalogStamp? RoutingCatalog { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Protocol { get; init; }
+
     /// <summary>
     /// Закрепляет подпись и номер за содержимым снимка устройства.
     /// </summary>
-    internal string Publish(FederationSigningIdentity identity, PersonalDeviceEntity device)
+    internal (string Body, PersonalPublicationState State) Publish(
+        FederationSigningIdentity identity,
+        PersonalPublicationState previous)
     {
         var content = JsonSerializer.Serialize(this, FederationProtocol.Json);
         var digest = SubscriptionAnswer.ConfigRevision(content);
-        var changed = device.PublishedHash != digest || device.PublishedSignature is null;
-        var version = changed ? checked(device.PublishedRevision + 1) : device.PublishedRevision;
+        var changed = previous.Hash != digest || previous.Signature is null;
+        var version = changed ? checked(previous.Version + 1) : previous.Version;
         var current = this with { Version = version };
         var bytes = JsonSerializer.SerializeToUtf8Bytes(current, FederationProtocol.Json);
+        var state = previous;
         if (changed)
         {
             var signed = FederationSignatures.SignBytes(identity, bytes);
-            device.PublishedHash = digest;
-            device.PublishedRevision = version;
-            device.PublishedSignature = signed.Signature;
+            state = previous with { Hash = digest, Version = version, Signature = signed.Signature };
         }
 
         var payload = Base64Url.EncodeToString(bytes);
-        var envelope = new FederationSignedMessage(identity.ServerId, payload, device.PublishedSignature!);
-        return JsonSerializer.Serialize(envelope, FederationProtocol.Json);
+        var envelope = new FederationSignedMessage(identity.ServerId, payload, state.Signature!);
+        var body = JsonSerializer.Serialize(envelope, FederationProtocol.Json);
+        return (body, state);
     }
 }

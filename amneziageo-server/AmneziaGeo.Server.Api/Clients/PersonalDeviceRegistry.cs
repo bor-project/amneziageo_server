@@ -22,7 +22,7 @@ internal sealed record PersonalAdmission(
     Guid? DeviceId = null,
     bool BoundNow = false);
 
-internal sealed class PersonalDeviceRegistry
+internal sealed partial class PersonalDeviceRegistry
 {
     private static readonly PersonalAdmission Denied = new(AdmissionStatus.Denied);
     private static readonly AssignmentSignals Local = new(new HashSet<Guid>(), new HashSet<Guid>());
@@ -188,7 +188,8 @@ internal sealed class PersonalDeviceRegistry
             var state = State(owner, subscription, device);
             var now = _clock.GetUtcNow().UtcDateTime;
             var current = members.Where(row => row.Id == device.Id);
-            if (device.InstallationHash is null)
+            var happ = HappInstallation(ownerId, device.Id);
+            if (device.InstallationHash is null || target is not null && Matches(device.InstallationHash, happ))
             {
                 if (target is null || lookupOnly || label is null || state != AdmissionStatus.Allowed
                     || await members.AnyAsync(row => row.InstallationHash == proof || row.HardwareHash == hardwareHash, ct)

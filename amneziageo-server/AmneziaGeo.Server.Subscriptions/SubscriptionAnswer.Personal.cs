@@ -156,7 +156,10 @@ public static partial class SubscriptionAnswer
     private static PersonalRequest? PersonalInput(HttpRequest request, PersonalRoute route)
     {
         var headers = request.Headers;
-        if (request.Query.Count != 1 || Single(request.Query["format"]) != MixedFormat
+        var selection = Single(request.Query["protocol"]);
+        var protocol = PersonalSelection.Parse(selection);
+        var count = protocol.HasValue ? 2 : 1;
+        if (request.Query.Count != count || Single(request.Query["format"]) != MixedFormat
             || ReadPersonalAccess(request, route.Subscription) is not { } access)
         {
             return null;
@@ -202,7 +205,14 @@ public static partial class SubscriptionAnswer
             }
         }
 
-        return access with { Name = name, Download = route.Download, Confirmation = confirmation, Usage = route.Usage };
+        return access with
+        {
+            Name = name,
+            Download = route.Download,
+            Confirmation = confirmation,
+            Usage = route.Usage,
+            Protocol = protocol
+        };
     }
 
     public static PersonalRequest? ReadPersonalAccess(HttpRequest request, Guid subscription)

@@ -97,6 +97,8 @@ export const ru: Dictionary = {
   "personal.lastSeen": "Последнее обращение",
   "personal.limit": "Лимит устройств",
   "personal.link": "Ссылка устройства",
+  "personal.happActivate": "Активировать пресет при импорте",
+  "personal.happLimits": "Happ JSON принимает один пресет. Правила приложений и серверный FakeDNS зависят от возможностей Happ.",
   "personal.linked": "Связанный",
   "personal.local": "Локальный",
   "personal.main": "Основной",

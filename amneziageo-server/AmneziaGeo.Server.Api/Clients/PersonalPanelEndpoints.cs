@@ -3,6 +3,7 @@ using AmneziaGeo.Server.Api.Traffic;
 using AmneziaGeo.Server.Api.Subscriptions;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Dal;
+using AmneziaGeo.Server.Subscriptions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -98,6 +99,7 @@ internal static class PersonalPanelEndpoints
         devices.MapPut("/{deviceId:guid}/profiles/{profileId:guid}", RenameProfileAsync)
             .NotifyPeers("amnezia", "subscriptions");
         devices.MapPost("/{deviceId:guid}/invitation", InvitationAsync);
+        devices.MapPost("/{deviceId:guid}/happ-invitation", HappInvitationAsync);
         writing.MapPost("/{ownerId:guid}/retry", RetryAsync).NotifyPeers("amnezia", "subscriptions");
     }
 
@@ -199,7 +201,15 @@ internal static class PersonalPanelEndpoints
     {
         context.Response.Headers.CacheControl = "no-store";
         var host = context.Request.Host.Host;
-        var url = await db.AloneAsync(() => links.InvitationAsync(ownerId, deviceId, host, ct), ct).ConfigureAwait(false);
+        var values = context.Request.Query["protocol"];
+        var protocol = values.Count == 1 ? PersonalSelection.Parse(values[0]) : null;
+        if (values.Count != 0 && protocol is null)
+        {
+            return Results.BadRequest();
+        }
+
+        var url = await db.AloneAsync(() => links.InvitationAsync(ownerId, deviceId, host, ct, protocol), ct)
+            .ConfigureAwait(false);
         if (url is null)
         {
             throw PanelFault.Unavailable();
@@ -207,6 +217,29 @@ internal static class PersonalPanelEndpoints
 
         var invitation = new { url };
         return Results.Ok(invitation);
+    }
+
+    private static async Task<IResult> HappInvitationAsync(
+        Guid ownerId,
+        Guid deviceId,
+        HttpContext context,
+        AppDbContext db,
+        PersonalSubscriptionLinks links,
+        PersonalHappInvitations tickets,
+        CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var host = context.Request.Host.Host;
+        var format = context.Request.Query["format"].ToString();
+        var action = context.Request.Query["routing"].ToString();
+        var url = await db.AloneAsync(() => links.HappInvitationAsync(ownerId, deviceId, host, tickets, format, action, ct), ct)
+            .ConfigureAwait(false);
+        if (url is null)
+        {
+            throw PanelFault.Unavailable();
+        }
+
+        return Results.Ok(new { url });
     }
 
     private static async Task<IResult> RetryAsync(

@@ -38,8 +38,10 @@ internal sealed class DelegatedFiles
     /// </summary>
     internal async Task<Snapshot?> FetchAsync(PersonalRequest request, CancellationToken ct)
     {
+        var protocol = request.Protocol;
         var eligible = _db.PersonalProfiles.AsNoTracking().Where(p => p.Allowed && !p.Retiring && p.Provisioned
-            && p.PendingAction == AssignmentAction.Keep && p.RemoteGrantId.HasValue);
+            && p.PendingAction == AssignmentAction.Keep && p.RemoteGrantId.HasValue
+            && (protocol == null || p.Protocol == protocol));
         if (request.Download is { } file)
         {
             eligible = eligible.Where(p => p.Id == file.Profile && p.Generation == file.Generation);
@@ -63,6 +65,21 @@ internal sealed class DelegatedFiles
             return null;
         }
 
+        return await FetchForDeviceAsync(deviceId, eligible, ct).ConfigureAwait(false);
+    }
+
+    internal Task<Snapshot?> FetchHappAsync(Guid deviceId, CancellationToken ct)
+    {
+        var eligible = _db.PersonalProfiles.AsNoTracking().Where(p => p.Protocol == AccessProtocol.Xray
+            && p.Allowed && !p.Retiring && p.Provisioned && p.PendingAction == AssignmentAction.Keep && p.RemoteGrantId.HasValue);
+        return FetchForDeviceAsync(deviceId, eligible, ct);
+    }
+
+    private async Task<Snapshot?> FetchForDeviceAsync(
+        Guid deviceId,
+        IQueryable<PersonalProfileEntity> eligible,
+        CancellationToken ct)
+    {
         var local = await _servers.GetIdentityAsync(ct).ConfigureAwait(false);
         var unconfirmed = _db.AwaitingInitialTrafficLimits();
         var profiles = await eligible.Where(p => p.DeviceId == deviceId && p.ServerId != local

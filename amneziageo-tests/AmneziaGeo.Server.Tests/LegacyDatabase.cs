@@ -59,6 +59,12 @@ internal sealed class LegacyDatabase : IAsyncDisposable
         await IntegrityAsync().ConfigureAwait(false);
     }
 
+    public async Task UpgradeAsync(CancellationToken ct)
+    {
+        await DatabaseSchema.UpgradeAsync(_connection, ct).ConfigureAwait(false);
+        await IntegrityAsync().ConfigureAwait(false);
+    }
+
     private async Task CopyAsync(string source)
     {
         await Db.Database.ExecuteSqlRawAsync("ATTACH DATABASE {0} AS fixture", source).ConfigureAwait(false);

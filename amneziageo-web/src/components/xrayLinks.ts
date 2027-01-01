@@ -48,6 +48,7 @@ export function xraySubscriptions(source: string, links: string[] = []) {
     return (protocol === "Trojan" || protocol === "VMess") && transport === "xhttp"
   })
   const formats = [["xray-plain", "Xray URI"], ["xray-json", "Xray JSON"]]
+  if (url.protocol === "https:") formats.push(["happ", "Happ"], ["happ-json", "Happ JSON"])
   if (clash) formats.push(["mihomo", "Mihomo"], ["clash", "Clash Meta"])
   for (const [format, name] of formats) {
     url.searchParams.set("format", format)

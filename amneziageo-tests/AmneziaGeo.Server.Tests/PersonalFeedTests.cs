@@ -419,9 +419,14 @@ public sealed partial class PersonalAccessTests
             request.Headers["X-AmneziaGeo-Installation"] = _key;
         }
 
-        public async Task<IndexResponse> IndexAsync(CancellationToken ct, bool enroll = false)
+        public async Task<IndexResponse> IndexAsync(
+            CancellationToken ct,
+            bool enroll = false,
+            AccessProtocol? protocol = null)
         {
-            var result = await SendAsync(ct, enroll: enroll).ConfigureAwait(false);
+            var query = PersonalSelection.Query(protocol);
+            var url = Root + "?" + query;
+            var result = await SendAsync(ct, url, enroll: enroll).ConfigureAwait(false);
             Assert.Equal(200, result.Status);
             var signed = JsonSerializer.Deserialize<FederationSignedMessage>(result.Body, FederationProtocol.Json);
             Assert.NotNull(signed);
@@ -452,9 +457,13 @@ public sealed partial class PersonalAccessTests
             return new IndexResponse(manifest, tag);
         }
 
-        public Task<Exchange> ConfirmAsync(IndexResponse version, CancellationToken ct)
+        public Task<Exchange> ConfirmAsync(
+            IndexResponse version,
+            CancellationToken ct,
+            AccessProtocol? protocol = null)
         {
-            var url = Root + "/applied?format=mixed";
+            var query = PersonalSelection.Query(protocol);
+            var url = Root + "/applied?" + query;
             return SendAsync(ct, url, method: "POST", ack: version);
         }
 

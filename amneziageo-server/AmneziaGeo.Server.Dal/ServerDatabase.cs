@@ -65,7 +65,10 @@ public static class ServerDatabase
         services.AddScoped<AccessResolver>();
         services.AddScoped<AccountManager>();
         services.AddScoped<RoleCatalog>();
-        services.AddSingleton<IGeoFileStore>(new DiskGeoFiles(geoPath ?? DiskGeoFiles.PathNear(path)));
+        var geoDirectory = geoPath ?? DiskGeoFiles.PathNear(path);
+        var files = new DiskGeoFiles(geoDirectory);
+        services.AddSingleton(files);
+        services.AddSingleton<IGeoFileStore>(files);
         services.AddScoped<ConfigStore>();
         services.AddScoped<ConfigDraftStore>();
         services.AddScoped<ClientStore>();

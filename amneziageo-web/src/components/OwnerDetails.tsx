@@ -1,11 +1,14 @@
 import { ProfileSettingsButton } from "@/components/ProfileSettingsButton"
-import { useEffect, useRef, useState } from "react"
+import { useId, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
 import { Link } from "react-router-dom"
 import { useInstallation } from "@/api/components"
-import { copyInvitation, useRetryProfiles } from "@/api/personal"
+import { readInvitation, useRetryProfiles } from "@/api/personal"
 import type { Device, Directory, Draft, NamingTarget, Owner } from "@/api/personal"
 import { scopes } from "@/api/scopes"
-import { Knob } from "@/components/fields"
+import { Flag, Knob, Pick } from "@/components/fields"
+import { QrSheet } from "@/components/QrSheet"
+import { draw } from "@/qr"
 import { adoptedProfiles, deviceStatus, ownerDraft, pending, queuedProfiles, subscriptionTargets, targetKey } from "@/components/personal"
 import { Priority, ProfileRow, ProfileStatus, TemplateName, Visit } from "@/components/PersonalParts"
 import { AdoptionDialog } from "@/components/AdoptionDialog"
@@ -108,42 +111,64 @@ export function OwnerDetails({ view, data, owner, may, reload }: {
   </>
 }
 
-function Invitation({ ownerId, device }: { ownerId: string; device: Device }) {
+function Invitation({ ownerId, device, protocols }: { ownerId: string; device: Device; protocols: string[] }) {
   const t = useText()
-  const [result, setResult] = useState<"copied" | "failed" | "pending" | null>(null)
-  const [error, setError] = useState<unknown>(null)
-  const active = useRef<AbortController | null>(null)
-  useEffect(() => () => active.current?.abort(), [])
+  const id = useId()
+  const [open, setOpen] = useState(false)
+  const [awg, setAwg] = useState(true)
+  const [xray, setXray] = useState(true)
+  const [format, setFormat] = useState<"native" | "happ" | "happ-json">("native")
+  const [activate, setActivate] = useState(false)
+  const availableAwg = protocols.includes("awg")
+  const availableXray = protocols.includes("xray")
+  const useAwg = availableAwg && (awg || !availableXray)
+  const useXray = availableXray && (xray || !availableAwg)
+  const target = useAwg && useXray ? "mixed" : useAwg ? "awg" : "xray"
+  const exportFormat = target === "xray" ? format : "native"
+  const routing = activate && exportFormat !== "native" ? "onadd" : "add"
+  const caption = t("personal.link")
+  const invitation = useQuery({
+    queryKey: ["personal-invitation", ownerId, device.id, target, exportFormat, routing],
+    queryFn: async ({ signal }) => {
+      const url = await readInvitation(ownerId, device.id, target, exportFormat, routing, signal)
+      const picture = await draw(url)
+      signal.throwIfAborted()
+      return { url, picture }
+    },
+    enabled: open && (availableAwg || availableXray),
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+  })
 
-  async function copy() {
-    active.current?.abort()
-    const request = new AbortController()
-    active.current = request
-    setResult("pending")
-    setError(null)
-    try {
-      const copied = await copyInvitation(ownerId, device.id, request.signal)
-      if (!request.signal.aborted) setResult(copied ? "copied" : "failed")
-    } catch (failure) {
-      if (!request.signal.aborted) {
-        setError(failure)
-        setResult(null)
-      }
-    }
-  }
-
-  return <div className={line}>
-    <span>{t("personal.link")}</span>
-    <button type="button" className={primary} aria-label={`${t("personal.copy")} · ${device.name}`}
-      onClick={() => void copy()} disabled={result === "pending"}>
-      {t("personal.copy")}
+  return <div className="space-y-3 px-4 py-3.5">
+    <button type="button" className={primary} onClick={() => setOpen(!open)} aria-expanded={open}>
+      {caption}
     </button>
-    {result === "copied" && <div role="status" className="w-full text-good">{t("personal.copied")}</div>}
-    {result === "failed" && <div role="alert" className="w-full text-alarm">{t("personal.copyFailed")}</div>}
-    {!!error && <div className="w-full space-y-2">
-      <div role="alert" className="text-alarm"><RequestProblem error={error} /></div>
-      <SubscriptionSettings />
-    </div>}
+    {open && <QrSheet caption={caption} text={invitation.data?.url ?? ""} picture={invitation.data?.picture ?? null}
+      name={"device-" + target + ".png"} plain={false} t={t}
+      warning={exportFormat === "native" ? undefined : t("personal.happLimits")}
+      note={invitation.error ? <div role="alert" className="text-alarm">
+        <RequestProblem error={invitation.error} /><SubscriptionSettings />
+      </div> : invitation.data ? null : availableAwg || availableXray
+        ? <span className="min-h-12" aria-busy="true" /> : t("clients.noSubscriptionProfiles")}>
+      <div className="space-y-3 px-4 pt-4">
+        <fieldset className="flex flex-wrap gap-x-5 gap-y-2" aria-label={caption}>
+          {availableAwg && <Flag id={id + "-awg"} caption="AmneziaWG" value={useAwg}
+            readOnly={useAwg && !useXray} onChange={setAwg} />}
+          {availableXray && <Flag id={id + "-xray"} caption="Xray" value={useXray}
+            readOnly={useXray && !useAwg} onChange={setXray} />}
+        </fieldset>
+        {target === "xray" && <Pick id={id + "-format"} caption={t("xrayClient.format")} value={format}
+          onChange={(value) => setFormat(value as typeof format)}>
+          <option value="native">AmneziaGeo</option>
+          <option value="happ">Happ</option>
+          <option value="happ-json">Happ JSON</option>
+        </Pick>}
+        {exportFormat !== "native" && <Flag id={id + "-activate"} caption={t("personal.happActivate")} value={activate}
+          onChange={setActivate} />}
+      </div>
+    </QrSheet>}
   </div>
 }
 
@@ -214,7 +239,9 @@ function Devices({ data, owner, may, change }: {
           </div>}
         </div>
         {may && owner.enabled && owner.published && device.allowed && !device.revoked && device.invitable &&
-          <Invitation ownerId={owner.id} device={device} />}
+          <Invitation ownerId={owner.id} device={device}
+            protocols={[...owner.effective, ...device.profiles.filter((profile) => profile.allowed && !profile.retiring)]
+              .map((target) => target.protocol)} />}
         {device.profiles.map((profile) => <ProfileRow key={profile.id} item={profile} interfaces={data.interfaces} name={profile.name}>
           {profile.adopted && <span className="text-xs text-muted">{t("adoption.manual")}</span>}
           {profile.allowed && !profile.retiring && <Priority value={profile.priority} />}

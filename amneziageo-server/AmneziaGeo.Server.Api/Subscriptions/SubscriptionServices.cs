@@ -21,6 +21,8 @@ public static class SubscriptionServices
         services.TryAddScoped<RoutingCatalogSource>();
         services.AddScoped<PersonalPublication>();
         services.AddScoped<PersonalSubscriptionLinks>();
+        services.AddScoped<PersonalHappInvitations>();
+        services.AddScoped<IPersonalHappSource, PersonalHappFeed>();
         services.AddScoped<PersonalSubscriptionFeed>();
         services.AddScoped<IPersonalSubscriptionSource>(provider => provider.GetRequiredService<PersonalSubscriptionFeed>());
     }
@@ -42,6 +44,7 @@ public static class SubscriptionServices
         services.AddScoped<SubscriptionFeed>();
         services.TryAddScoped<RoutingCatalogSource>();
         services.AddScoped<MixedRoutingSource>();
+        services.AddScoped<IHappRoutingSource, HappRoutingSource>();
         services.AddScoped<HelloSubscriptions>();
         services.AddScoped<SubscriptionViewReader>();
         services.AddScoped<IFederationReplicaSource, FederationReplicaFeeds>();
@@ -67,11 +70,11 @@ public static class SubscriptionServices
         {
             var settings = state.Current;
             var path = context.Request.Path;
-            var personal = SubscriptionAnswer.IsPersonal(path, settings);
+            var resource = SubscriptionAnswer.IsPersonal(path, settings) || SubscriptionAnswer.IsGeo(path, settings);
             if (settings.IsEnabled
                 && (settings.Separate && settings.Port == panel.Port
-                    || !settings.Separate && (personal || SubscriptionAnswer.UsesPanelFormat(context, settings)))
-                && (personal || (SubscriptionAnswer.Asked(path, settings)
+                    || !settings.Separate && (resource || SubscriptionAnswer.UsesPanelFormat(context, settings)))
+                && (resource || (SubscriptionAnswer.Asked(path, settings)
                     ?? SubscriptionAnswer.AskedHold(path, settings)
                     ?? SubscriptionAnswer.AskedConfig(path, settings)?.Subscription) is not null))
             {

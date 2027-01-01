@@ -37,7 +37,8 @@ internal sealed class MixedRoutingSource
         IReadOnlyList<TunnelClient> members,
         SubscriptionFeed.ProfileSettings settings,
         bool running,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool includeRestricted = false)
     {
         var profiles = new List<Assignment>();
         if (set.Awg is { Sheets.Count: > 0 } feed)
@@ -74,7 +75,7 @@ internal sealed class MixedRoutingSource
         {
             foreach (var member in xray.Members)
             {
-                if (member.RequiresDevice)
+                if (member.RequiresDevice && !includeRestricted)
                 {
                     continue;
                 }

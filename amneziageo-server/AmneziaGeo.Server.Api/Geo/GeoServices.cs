@@ -1,4 +1,5 @@
 using AmneziaGeo.Server.Geo;
+using AmneziaGeo.Server.Subscriptions;
 
 namespace AmneziaGeo.Server.Api.Geo;
 
@@ -27,6 +28,9 @@ public static class GeoServices
         configuration.GetSection("Geo").Bind(options);
 
         services.AddSingleton(options);
+        services.AddSingleton<SubscriptionGeo>();
+        services.AddSingleton<ISubscriptionGeo>(provider => provider.GetRequiredService<SubscriptionGeo>());
+        services.AddSingleton<ISubscriptionGeoDownloads>(provider => provider.GetRequiredService<SubscriptionGeo>());
         services.AddScoped<GeoRefresher>();
         services.AddHttpClient<GeoDownloader>(http =>
             http.DefaultRequestHeaders.UserAgent.ParseAdd("AmneziaGeo-Server"));

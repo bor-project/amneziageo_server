@@ -371,8 +371,8 @@ public sealed partial class PersonalAccessTests
 
         var upgraded = await LegacyDatabase.FromAsync(bench.Db, "20261228180000_PersonalTraffic").ConfigureAwait(false);
         await using var release = upgraded.ConfigureAwait(false);
-        await upgraded.MigrateAsync().ConfigureAwait(false);
-        await upgraded.MigrateAsync().ConfigureAwait(false);
+        await upgraded.UpgradeAsync(ct).ConfigureAwait(false);
+        await upgraded.UpgradeAsync(ct).ConfigureAwait(false);
         var db = upgraded.Db;
         var composition = bench.Services.GetRequiredService<IPersonalComposition>();
         var assignments = new PersonalAssignmentStore(db, composition);

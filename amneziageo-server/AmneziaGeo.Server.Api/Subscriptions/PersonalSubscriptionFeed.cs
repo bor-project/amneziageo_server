@@ -165,7 +165,7 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
             var installed = await _db.PersonalDevices.AsNoTracking().SingleAsync(
                 d => d.Id == deviceId && d.OwnerId == ownerId, ct).ConfigureAwait(false);
             var now = _clock.GetUtcNow();
-            var usage = await PersonalUsage.ReadAsync(_db, identity, owner.SubscriptionId, installed, now, ct)
+            var usage = await PersonalUsage.ReadAsync(_db, identity, owner.SubscriptionId, installed, now, ct, request.Protocol)
                 .ConfigureAwait(false);
             return (usage, null);
         }
@@ -173,6 +173,11 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
         var targetId = default(Guid?);
         if (target is not null)
         {
+            if (request.Protocol is { } selector && selector != target.Protocol)
+            {
+                return (Missing, null);
+            }
+
             targetId = await FindHelloProfileAsync(deviceId, identity.ServerId, target, ct).ConfigureAwait(false);
             if (targetId is null)
             {
@@ -181,7 +186,8 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
         }
 
         var includeMirrors = request.Download is null && access.Status == AdmissionStatus.Allowed;
-        var publisher = _links.Publisher(settings, identity.ServerId, owner.SubscriptionId, request.Host, includeMirrors);
+        var publisher = _links.Publisher(
+            settings, identity.ServerId, owner.SubscriptionId, request.Host, includeMirrors, request.Protocol);
         var templates = new TemplateStore(_db, _clock);
         var template = await templates.EffectiveAsync(owner.TemplateId, ct).ConfigureAwait(false);
         publisher = publisher with { Remote = files, Template = template, OnDemand = owner.RoutesOnDemand };
@@ -218,10 +224,17 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
             sections = new HelloSections(item.Routes is not null, manifest.RoutingCatalog is not null);
         }
 
-        var body = manifest.Publish(identity, device);
+        var previous = PersonalPublicationState.Read(device, manifest.Protocol);
+        var (body, published) = manifest.Publish(identity, previous);
         var result = request.Confirmation is { } confirmation
-            ? Confirm(device, manifest, body, confirmation)
+            ? Confirm(published, manifest, body, confirmation)
             : new PersonalResponse(StatusCodes.Status200OK, body);
+        if (result.Status == StatusCodes.Status204NoContent)
+        {
+            published = published with { Applied = published.Version };
+        }
+
+        published.Save(device, manifest.Protocol);
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
         _db.Entry(device).State = EntityState.Detached;
         return (result, sections);
@@ -248,12 +261,12 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
     private sealed record HelloSections(bool Routes, bool Presets);
 
     private static PersonalResponse Confirm(
-        PersonalDeviceEntity device,
+        PersonalPublicationState state,
         PersonalManifest manifest,
         string body,
         PersonalConfirmation confirmation)
     {
-        if (confirmation.Version != device.PublishedRevision || confirmation.ETag != SubscriptionAnswer.Revision(body))
+        if (confirmation.Version != state.Version || confirmation.ETag != SubscriptionAnswer.Revision(body))
         {
             return new PersonalResponse(StatusCodes.Status412PreconditionFailed);
         }
@@ -263,7 +276,6 @@ internal sealed class PersonalSubscriptionFeed : IPersonalSubscriptionSource
             return new PersonalResponse(StatusCodes.Status409Conflict);
         }
 
-        device.AppliedRevision = confirmation.Version;
         return new PersonalResponse(StatusCodes.Status204NoContent);
     }
 }

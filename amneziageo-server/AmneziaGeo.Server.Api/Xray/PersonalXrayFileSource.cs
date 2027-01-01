@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AmneziaGeo.Server.Api.Xray;
 
-internal sealed class PersonalXrayFileSource : IPersonalFileSource
+internal sealed class PersonalXrayFileSource : IPersonalFileSource, IPersonalHappFileSource
 {
     private readonly AppDbContext _db;
     private readonly FederationStore _servers;
@@ -69,10 +69,35 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
         return granted ? await PublishAsync(profile, host, ct).ConfigureAwait(false) : null;
     }
 
+    public async Task<HappFile> ReadHappAsync(
+        PersonalProfileEntity profile,
+        string host,
+        string? hardware,
+        bool activate,
+        CancellationToken ct)
+    {
+        if (_routes.Pending(profile.Id) || profile.BindingId is not { } binding)
+        {
+            return new HappFile(null, "access-unavailable");
+        }
+
+        var decision = _admission is null ? AdmissionResult.Open
+            : await _admission.AdmitAsync("xray", binding, hardware, amneziaGeo: false, connect: activate, ct)
+                .ConfigureAwait(false);
+        if (decision.Error is not null || decision.AmneziaGeoOnly || decision.BindDevice && decision.Secret is null)
+        {
+            return new HappFile(null, decision.Error ?? "access-unavailable");
+        }
+
+        var file = await PublishAsync(profile, host, ct, decision).ConfigureAwait(false);
+        return new HappFile(file, file is null ? "access-unavailable" : null);
+    }
+
     private async Task<PersonalFile?> PublishAsync(
         IProfileBinding profile,
         string host,
-        CancellationToken ct)
+        CancellationToken ct,
+        AdmissionResult? external = null)
     {
         if (!_components.Roles.Amnezia || !_core.Running || profile.Protocol != AccessProtocol.Xray || profile.DeviceId == Guid.Empty
             || !Guid.TryParseExact(profile.InterfaceId, "D", out var interfaceId) || interfaceId == Guid.Empty
@@ -89,7 +114,7 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
 
         try
         {
-            return await _db.AloneAsync(() => ReadBindingAsync(profile, interfaceId, bindingId, host, ct), ct)
+            return await _db.AloneAsync(() => ReadBindingAsync(profile, interfaceId, bindingId, host, ct, external), ct)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is XrayFailure or CryptographicException or JsonException or FormatException)
@@ -104,7 +129,8 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
         Guid interfaceId,
         Guid bindingId,
         string host,
-        CancellationToken ct)
+        CancellationToken ct,
+        AdmissionResult? external)
     {
         var current = PersonalBindings.Available(_db, profile);
         var personalId = profile is PersonalProfileEntity ? profile.DeviceId : default(Guid?);
@@ -167,14 +193,31 @@ internal sealed class PersonalXrayFileSource : IPersonalFileSource
         }
         var snapshot = NativeXrayInbounds.Snapshot(state, inbound);
         var direct = access.HostIds is null;
+        var credential = client.Credential;
+        if (external is not null && _admission is not null)
+        {
+            var id = bindingId.ToString("D");
+            var currentAccess = await _admission.ReadAsync("xray", id, ct).ConfigureAwait(false);
+            if (currentAccess.AmneziaGeoOnly || currentAccess.BindDevice != external.BindDevice
+                || currentAccess.Secret != external.Secret || currentAccess.Error is not null)
+            {
+                return null;
+            }
+
+            if (external.Secret is { } secret)
+            {
+                credential = XrayAdmissionMap.Credential(secret);
+            }
+        }
+
         var links = XrayPublication.Build(row.Binding, snapshot, hosts, string.Empty, row.Client.Name,
-            client.Credential, subscription: true, allowDirect: direct, local: true);
+            credential, subscription: true, allowDirect: direct, local: true);
         if (links.Length == 0 || !_core.Running)
         {
             return null;
         }
 
-        if (_admission is not null)
+        if (_admission is not null && external is null)
         {
             var id = bindingId.ToString("D");
             var permission = await _admission.ReadAsync("xray", id, ct).ConfigureAwait(false);

@@ -38,6 +38,8 @@ public sealed class PersonalDeviceEntity
     public string? PublishedHash { get; set; }
     public string? PublishedSignature { get; set; }
     public long AppliedRevision { get; set; }
+    public string? AwgSnapshot { get; set; }
+    public string? XraySnapshot { get; set; }
 }
 
 public sealed class PersonalTemplateTargetEntity

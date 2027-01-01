@@ -1844,6 +1844,12 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.Property<long>("AppliedRevision")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("AwgSnapshot")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("XraySnapshot")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("HardwareHash")
                         .IsRequired()
                         .HasMaxLength(64)
