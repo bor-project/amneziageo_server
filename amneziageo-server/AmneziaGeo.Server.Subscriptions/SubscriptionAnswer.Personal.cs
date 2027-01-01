@@ -26,7 +26,7 @@ public static partial class SubscriptionAnswer
     {
         var prefix = settings.Prefix + "personal/";
         if (path.Value is not { } value || !value.StartsWith(prefix, StringComparison.Ordinal)
-            || value.Length > prefix.Length + 165)
+            || value.Length > prefix.Length + 166)
         {
             return null;
         }
@@ -52,15 +52,21 @@ public static partial class SubscriptionAnswer
             return new PersonalRoute(id, Applied: true);
         }
 
-        var routes = parts is [_, _, _, _, "routes"];
-        if ((!routes && parts.Length != 4) || !Guid.TryParseExact(parts[1], "D", out var profile) || profile == Guid.Empty
+        var kind = parts switch
+        {
+            [_, _, _, _] => PersonalDownloadKind.Configuration,
+            [_, _, _, _, "routes"] => PersonalDownloadKind.Routes,
+            [_, _, _, _, "catalog"] => PersonalDownloadKind.RoutingCatalog,
+            _ => default(PersonalDownloadKind?),
+        };
+        if (kind is null || !Guid.TryParseExact(parts[1], "D", out var profile) || profile == Guid.Empty
             || !long.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var generation)
             || generation < 1 || parts[3].Length != 64 || !parts[3].All(char.IsAsciiHexDigitLower))
         {
             return null;
         }
 
-        var download = new PersonalDownload(profile, generation, parts[3]) { Routes = routes };
+        var download = new PersonalDownload(profile, generation, parts[3]) { Kind = kind.Value };
         return new PersonalRoute(id, download);
     }
 
@@ -104,9 +110,14 @@ public static partial class SubscriptionAnswer
             return;
         }
 
-        if (route.Download is { Routes: true } download)
+        if (route.Download is { Kind: PersonalDownloadKind.Routes or PersonalDownloadKind.RoutingCatalog } download)
         {
             response.Headers.ETag = $"\"{download.Revision}\"";
+            if (download.Kind == PersonalDownloadKind.RoutingCatalog && Matches(request, download.Revision))
+            {
+                response.StatusCode = StatusCodes.Status304NotModified;
+                return;
+            }
             response.ContentType = "application/json; charset=utf-8";
             if (!HttpMethods.IsHead(request.Method))
             {

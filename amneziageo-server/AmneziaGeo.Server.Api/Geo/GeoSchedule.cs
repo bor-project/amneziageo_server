@@ -1,5 +1,6 @@
 using AmneziaGeo.Server.Api.Clients;
 using AmneziaGeo.Server.Api.Rules;
+using AmneziaGeo.Server.Subscriptions;
 
 namespace AmneziaGeo.Server.Api.Geo;
 
@@ -78,6 +79,7 @@ public sealed class GeoSchedule : BackgroundService
             }
 
             _logger.LogDebug("the rules are laid anew over the geo files the round replaced");
+            scope.ServiceProvider.GetService<SubscriptionChanges>()?.Published();
             _templates.Wake();
             await scope.ServiceProvider.GetRequiredService<RouteApplier>().SettleAsync(ct).ConfigureAwait(false);
         }

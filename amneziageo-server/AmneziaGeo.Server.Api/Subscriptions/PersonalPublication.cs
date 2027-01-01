@@ -24,6 +24,7 @@ internal sealed class PersonalPublication
     private readonly AppDbContext _db;
     private readonly ILogger<PersonalPublication> _logger;
     private readonly PersonalRouteDelivery _delivery;
+    private readonly RoutingCatalogSource _catalog;
     private readonly IPersonalFileSource _awg;
     private readonly IPersonalFileSource _xray;
 
@@ -35,10 +36,12 @@ internal sealed class PersonalPublication
         ILogger<PersonalPublication> logger,
         [FromKeyedServices(AccessProtocol.Awg)] IPersonalFileSource awg,
         [FromKeyedServices(AccessProtocol.Xray)] IPersonalFileSource xray,
+        RoutingCatalogSource catalog,
         XrayStandIns? standIns = null,
         TimeProvider? clock = null)
     {
         _delivery = new PersonalRouteDelivery(db, standIns, clock);
+        _catalog = catalog;
         _db = db;
         _logger = logger;
         _awg = awg;
@@ -72,7 +75,15 @@ internal sealed class PersonalPublication
             return new PersonalResponse(StatusCodes.Status503ServiceUnavailable);
         }
 
-        if (download.Routes)
+        if (download.Kind == PersonalDownloadKind.RoutingCatalog)
+        {
+            var catalog = await _catalog.ReadAsync(publisher.Template, ct).ConfigureAwait(false);
+            return catalog is not null && catalog.Revision == download.Revision
+                ? new PersonalResponse(StatusCodes.Status200OK, catalog.Body)
+                : new PersonalResponse(StatusCodes.Status412PreconditionFailed);
+        }
+
+        if (download.Kind == PersonalDownloadKind.Routes)
         {
             if (file.Routes is not { } routes || routes.Revision != download.Revision)
             {
@@ -156,6 +167,9 @@ internal sealed class PersonalPublication
         }
 
         var mirrors = state == "allowed" ? publisher.Mirrors : [];
+        var catalog = items.Any(item => item.State == "ready")
+            ? await _catalog.AnnounceAsync(device, publisher.Template, ct).ConfigureAwait(false)
+            : null;
         return new PersonalManifest(
             PersonalManifest.Usage,
             2,
@@ -168,7 +182,10 @@ internal sealed class PersonalPublication
             title,
             mirrors,
             items,
-            revoked);
+            revoked)
+        {
+            RoutingCatalog = catalog,
+        };
     }
 
     private async Task<PersonalFile?> FileAsync(

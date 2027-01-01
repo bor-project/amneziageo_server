@@ -39,6 +39,8 @@ public sealed partial class PersonalAccessTests
         using var independent = new Bench(configure: Register);
         var owner = await CreateAsync(origin, 1, ct).ConfigureAwait(false);
         var local = await CreateAsync(independent, 1, ct).ConfigureAwait(false);
+        var preset = await AddCatalogPresetAsync(origin, "Office", ct).ConfigureAwait(false);
+        await AssignCatalogAsync(origin, ct, preset.Id).ConfigureAwait(false);
         await ConfigureAsync(origin, ct).ConfigureAwait(false);
         var issued = await ReserveDeviceAsync(origin, owner.Id, "Phone", ct).ConfigureAwait(false);
         var regionSlot = await ReserveDeviceAsync(independent, local.Id, "Phone", ct).ConfigureAwait(false);
@@ -101,12 +103,25 @@ public sealed partial class PersonalAccessTests
         Assert.Equal(alias, alternate.Host);
         Assert.Equal(device, initial.Device);
         Assert.Equal(2, initial.Items.Count);
+        Assert.NotNull(initial.RoutingCatalog);
+        var path = CatalogPath(initial.Items[0], initial.RoutingCatalog.Revision);
+        var primaryCatalog = new Uri(primary, path);
+        var mirrorCatalog = new Uri(alternate, path);
+        var originalBody = await http.GetStringAsync(primaryCatalog, ct).ConfigureAwait(false);
+        var digest = SubscriptionAnswer.ConfigRevision(originalBody);
+        Assert.Equal(initial.RoutingCatalog.Revision, digest);
+        var mirroredBody = await http.GetStringAsync(mirrorCatalog, ct).ConfigureAwait(false);
+        Assert.Equal(originalBody, mirroredBody);
 
         var switched = settings with { Domains = [alias] };
         var changed = await source.ApplyAsync(switched, ct).ConfigureAwait(false);
         Assert.Empty(changed);
         await AssertUnavailableAsync(primary).ConfigureAwait(false);
+        await AssertUnavailableAsync(primaryCatalog).ConfigureAwait(false);
         var current = await ReadAsync(alternate).ConfigureAwait(false);
+        Assert.Equal(initial.RoutingCatalog, current.RoutingCatalog);
+        var promotedBody = await http.GetStringAsync(mirrorCatalog, ct).ConfigureAwait(false);
+        Assert.Equal(originalBody, promotedBody);
         Assert.True(current.Version > initial.Version);
         var promoted = Assert.Single(current.Mirrors);
         Assert.Equal(mirror, promoted);
@@ -132,6 +147,7 @@ public sealed partial class PersonalAccessTests
         var takeover = await peer.ApplyAsync(replacement, ct).ConfigureAwait(false);
         Assert.Empty(takeover);
         await AssertUnavailableAsync(alternate).ConfigureAwait(false);
+        await AssertUnavailableAsync(mirrorCatalog).ConfigureAwait(false);
         foreach (var item in current.Items)
         {
             var file = new Uri(alternate, item.Url);
@@ -156,6 +172,8 @@ public sealed partial class PersonalAccessTests
         var revoked = await ReadAsync(alternate).ConfigureAwait(false);
         Assert.True(revoked.Version > resumed.Version);
         Assert.Equal("revoked", revoked.State);
+        Assert.Null(revoked.RoutingCatalog);
+        await AssertUnavailableAsync(mirrorCatalog).ConfigureAwait(false);
         Assert.Empty(revoked.Items);
         Assert.Equal(2, revoked.Revoked.Count);
         foreach (var item in current.Items)
