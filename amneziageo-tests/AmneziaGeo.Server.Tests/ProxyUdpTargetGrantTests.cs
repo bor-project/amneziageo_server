@@ -29,7 +29,10 @@ public sealed class ProxyUdpTargetGrantTests
         Assert.Equal(4, sources.Count);
         Assert.Contains(sources, row => row.ServerId == first.Id && row.Host == "shared.example"
             && row.Address == "https://first.example/");
-        Assert.Equal(3, (await store.TargetsAsync(proxy, default).ConfigureAwait(false))!.Destinations.Count);
+        var combined = await store.TargetsAsync(proxy, default).ConfigureAwait(false);
+        Assert.Equal(3, combined!.Destinations.Count);
+        Assert.True(ProxyTargetRules.AllowsAnonymous(combined, "shared.example", 51820, true));
+        Assert.False(ProxyTargetRules.AllowsAnonymous(combined, "first.example", 51821, true));
 
         var federation = new FederationStore(bench.Db);
         Assert.True(await federation.RevokePeerAsync(first.Id, default).ConfigureAwait(false));

@@ -2,7 +2,7 @@ import { useProxyGrantSummaries } from "@/api/proxies"
 import { groupProxyTargetGrants, proxyTargetAddress, proxyTargetKey } from "@/components/proxyTargetView"
 import type { GrantedTarget } from "@/components/proxyTargetView"
 import { RequestProblem } from "@/components/RequestProblem"
-import { card } from "@/components/styles"
+import { card, secondary } from "@/components/styles"
 import { useText } from "@/i18n"
 
 export function ProxyTargetSources({ manual = false, sources }: { manual?: boolean; sources?: Map<string, string> }) {
@@ -14,11 +14,23 @@ export function ProxyTargetSources({ manual = false, sources }: { manual?: boole
   </div>
 }
 
-export function GrantedProxyTargets({ targets }: { targets: GrantedTarget[] }) {
+export function GrantedProxyTargets({ targets, onAddManual }: {
+  targets: GrantedTarget[]
+  onAddManual?: (target: GrantedTarget) => void
+}) {
+  const t = useText()
   return <ul className="divide-y divide-line">
-    {targets.map((target) => <li key={proxyTargetKey(target)} className="space-y-1 py-2">
-      <div className="break-all text-sm font-medium text-ink">{proxyTargetAddress(target)}</div>
-      <ProxyTargetSources sources={target.sources} />
+    {targets.map((target) => <li key={proxyTargetKey(target)} className="flex flex-wrap items-center justify-between gap-2 py-2">
+      <div className="min-w-0 space-y-1">
+        <div className="break-all text-sm font-medium text-ink">{proxyTargetAddress(target)}</div>
+        <ProxyTargetSources sources={target.sources} />
+        {target.requireToken !== undefined && <div className="text-xs text-muted">
+          {t(target.requireToken ? "proxies.targetTokenRequired" : "proxies.targetTokenOptional")}
+        </div>}
+      </div>
+      {onAddManual && <button type="button" className={secondary} onClick={() => onAddManual(target)}>
+        {t("proxies.targetAddManual")}
+      </button>}
     </li>)}
   </ul>
 }

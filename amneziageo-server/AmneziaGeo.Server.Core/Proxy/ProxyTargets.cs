@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace AmneziaGeo.Server.Core.Proxy;
@@ -9,7 +10,11 @@ namespace AmneziaGeo.Server.Core.Proxy;
 /// <summary>
 /// Describes a UDP destination.
 /// </summary>
-public sealed record ProxyDestination(string Host, int Port);
+public sealed record ProxyDestination(string Host, int Port)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AllowAnonymous { get; init; }
+}
 
 /// <summary>
 /// Describes the destinations a proxy accepts.
@@ -134,7 +139,14 @@ public static class ProxyTargetRules
                 return false;
             }
 
-            unique[(host, destination.Port)] = new ProxyDestination(host, destination.Port);
+            var key = (host, destination.Port);
+            var anonymous = targets.Restricted && !targets.Local ? destination.AllowAnonymous : null;
+            if (unique.TryGetValue(key, out var previous) && previous.AllowAnonymous != anonymous)
+            {
+                return false;
+            }
+
+            unique[key] = new ProxyDestination(host, destination.Port) { AllowAnonymous = anonymous };
             if (unique.Count > Maximum)
             {
                 return false;
@@ -196,6 +208,75 @@ public static class ProxyTargetRules
         var unicode = new IdnMapping().GetUnicode(host);
         var choices = new[] { host, unicode }.Distinct(StringComparer.OrdinalIgnoreCase).Select(Regex.Escape);
         return "^(?i:(?:" + string.Join("|", choices) + "))\\.?$";
+    }
+
+    /// <summary>
+    /// Reports whether a selected destination overrides the proxy access policy.
+    /// </summary>
+    public static bool HasExplicitTargetAccess(ProxyTargets? targets) =>
+        targets is { Restricted: true, Local: false, Destinations: { } destinations }
+        && destinations.Any(destination => destination?.AllowAnonymous is not null);
+
+    /// <summary>
+    /// Reports whether any destination accepts an anonymous connection.
+    /// </summary>
+    public static bool HasAnonymousTargets(ProxyTargets? targets, bool fallback) =>
+        HasTargetsWithAccess(targets, fallback, anonymous: true);
+
+    /// <summary>
+    /// Reports whether any destination requires a credential.
+    /// </summary>
+    public static bool HasProtectedTargets(ProxyTargets? targets, bool fallback) =>
+        HasTargetsWithAccess(targets, fallback, anonymous: false);
+
+    /// <summary>
+    /// Checks anonymous access to an exact UDP destination.
+    /// </summary>
+    public static bool AllowsAnonymous(ProxyTargets? targets, string? host, int port, bool fallback)
+    {
+        if (port is < 1 or > 65535 || !TryHost(host, out var normalized)
+            || !TryNormalize(targets, out var policy) || policy is { Local: true })
+        {
+            return false;
+        }
+
+        if (policy is not { Restricted: true })
+        {
+            return fallback;
+        }
+
+        return policy.Destinations.Any(destination => destination.Host == normalized && destination.Port == port
+            && (destination.AllowAnonymous ?? fallback));
+    }
+
+    /// <summary>
+    /// Resolves the destinations available without credentials.
+    /// </summary>
+    public static ProxyTargets? AnonymousTargets(ProxyTargets? targets, bool fallback)
+    {
+        if (!TryNormalize(targets, out var policy) || policy is { Local: true })
+        {
+            return Denied;
+        }
+
+        if (policy is not { Restricted: true })
+        {
+            return fallback ? policy : Denied;
+        }
+
+        var destinations = policy.Destinations.Where(destination => destination.AllowAnonymous ?? fallback).ToArray();
+        return destinations.Length == 0 ? Denied : new ProxyTargets(true, destinations);
+    }
+
+    private static bool HasTargetsWithAccess(ProxyTargets? targets, bool fallback, bool anonymous)
+    {
+        if (!TryNormalize(targets, out var policy))
+        {
+            return false;
+        }
+
+        return policy is not { Restricted: true, Local: false } ? fallback == anonymous
+            : policy.Destinations.Any(destination => (destination.AllowAnonymous ?? fallback) == anonymous);
     }
 
     /// <summary>

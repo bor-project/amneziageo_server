@@ -360,8 +360,9 @@ public sealed class OutboundStore
 
     private static OutboundProxyLink? Link(OutboundConfig outbound, TransportProxyEntity proxy, ProxyTargets? targets)
     {
+        var anonymous = ProxyTargetRules.AllowsAnonymous(targets, outbound.Host, outbound.Port, proxy.AllowAnonymous);
         if (!TransportProxyStore.AllowsOutbound(proxy, targets, outbound.Host, outbound.Port)
-            || (!proxy.AllowAnonymous && outbound.ProxyToken.Length == 0)
+            || (!anonymous && outbound.ProxyToken.Length == 0)
             || !ProxyTargetRules.TryHost(proxy.Host, out var host))
         {
             return null;

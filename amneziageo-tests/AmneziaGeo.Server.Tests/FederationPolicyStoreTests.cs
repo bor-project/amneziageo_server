@@ -20,7 +20,7 @@ public sealed class FederationPolicyStoreTests
         using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         var ct = TestContext.Current.CancellationToken;
         await connection.OpenAsync(ct).ConfigureAwait(false);
-        using var db = CreateContext(connection);
+        using var db = CreateCurrentContext(connection);
         await db.Database.MigrateAsync(ct).ConfigureAwait(false);
         var store = new FederationStore(db);
         var peer = await AddPeerAsync(store, Mixed, ct).ConfigureAwait(false);
@@ -86,7 +86,7 @@ public sealed class FederationPolicyStoreTests
         var ct = TestContext.Current.CancellationToken;
         using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync(ct).ConfigureAwait(false);
-        using var db = CreateContext(connection);
+        using var db = CreateCurrentContext(connection);
         await db.Database.MigrateAsync(ct).ConfigureAwait(false);
         var store = new FederationStore(db);
         var sender = Guid.Parse("00000000-0000-0000-0000-000000000001");
@@ -154,12 +154,18 @@ public sealed class FederationPolicyStoreTests
         Assert.Empty(link.Services);
         Assert.Equal(Now, link.LastSuccessAt);
         Assert.False((await store.FindExchangeAsync(disabled, ct).ConfigureAwait(false))!.Link.Enabled);
-        Assert.Equal(enabled, Assert.Single(await store.DueChecksAsync(Now, 1, ct).ConfigureAwait(false)));
         Assert.Equal(enabled, Assert.Single(await store.DueExchangesAsync(Now, 1, ct).ConfigureAwait(false)));
         await migrator.MigrateAsync("20261212220000_FederationLinkStatus", ct).ConfigureAwait(false);
         await migrator.MigrateAsync(cancellationToken: ct).ConfigureAwait(false);
         Assert.False((await store.FindExchangeAsync(disabled, ct).ConfigureAwait(false))!.Link.Enabled);
         Assert.Equal(2, (await store.ListExchangeAsync(ct).ConfigureAwait(false)).Length);
+
+        await DatabaseSchema.UpgradeAsync(connection, ct).ConfigureAwait(false);
+        using var currentDb = CreateCurrentContext(connection);
+        var current = new FederationStore(currentDb);
+        var checks = await current.DueChecksAsync(Now, 1, ct).ConfigureAwait(false);
+        var scheduled = Assert.Single(checks);
+        Assert.Equal(enabled, scheduled);
     }
 
     [Fact]
@@ -168,7 +174,7 @@ public sealed class FederationPolicyStoreTests
         using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         var ct = TestContext.Current.CancellationToken;
         await connection.OpenAsync(ct).ConfigureAwait(false);
-        using var db = CreateContext(connection);
+        using var db = CreateCurrentContext(connection);
         await db.Database.MigrateAsync(ct).ConfigureAwait(false);
         var store = new FederationStore(db);
         var peer = await AddPeerAsync(store, """[{"role":"amnezia","direction":"both"}]""", ct).ConfigureAwait(false);
@@ -237,6 +243,13 @@ public sealed class FederationPolicyStoreTests
         var result = await store.FindExchangeAsync(peer, ct).ConfigureAwait(false);
         Assert.True(Assert.Single(result!.Policy.Roles).Own);
         Assert.Equal(1, await CountReplicasAsync(db, ct).ConfigureAwait(false));
+    }
+
+    private static AppDbContext CreateCurrentContext(SqliteConnection connection)
+    {
+        var builder = new DbContextOptionsBuilder<AppDbContext>();
+        builder.UseSqlite(connection);
+        return new AppDbContext(builder.Options);
     }
 
     private static AppDbContext CreateContext(SqliteConnection connection) =>

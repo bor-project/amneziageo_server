@@ -59,7 +59,7 @@ FROM proxy-build AS quic
 ARG TARGETARCH
 WORKDIR /src
 COPY .gitmodules ./
-COPY deploy/build-quic.sh deploy/quic.commit deploy/quic-udp-only.patch deploy/quic-dependencies.patch deploy/quic-dependencies.json deploy/quic-tls-bindings.patch deploy/
+COPY deploy/build-quic.sh deploy/quic.commit deploy/quic-udp-only.patch deploy/quic-dependencies.patch deploy/quic-dependencies.json deploy/quic-tls-bindings.patch deploy/quic-authorization.patch deploy/
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/quic-build,id=amneziageo-quic-${TARGETARCH} \
     git init --quiet wstunnel/wstunnel \

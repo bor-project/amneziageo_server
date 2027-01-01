@@ -13,6 +13,7 @@ using AmneziaGeo.Server.Api.Web;
 using AmneziaGeo.Server.Api.Xray;
 using AmneziaGeo.Server.Auth;
 using AmneziaGeo.Server.Awg.Device;
+using AmneziaGeo.Server.Core.Panel;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Host;
 using AmneziaGeo.Server.Routing.Outbound;
@@ -264,6 +265,7 @@ public sealed class XrayRoutingWriteTests
         services.AddFirewall();
         services.AddNames(builder.Configuration);
         services.AddAccessLog(builder.Configuration);
+        services.AddSingleton(PanelDefaults.Settings);
         builder.AddXray();
         var health = new PanelHealth(string.Empty, bench.DatabasePath);
         var protection = new EphemeralDataProtectionProvider();

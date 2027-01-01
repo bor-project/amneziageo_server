@@ -157,7 +157,7 @@ const complaints: Record<string, TextKey> = {
   "udp-identity-taken": "error.udpIdentityTaken",
   "proxy-listener-unavailable": "error.proxyListenerUnavailable",
   "proxy-restore-failed": "error.proxyRestoreFailed",
-  "bad-proxy-token-name": "error.badName",
+  "bad-proxy-token-name": "error.badTokenName",
   "bad-proxy-token": "error.badOutboundProxyToken",
   "unknown-linked-server": "error.outboundParent",
   "outbound-has-connections": "error.outboundHasConnections",

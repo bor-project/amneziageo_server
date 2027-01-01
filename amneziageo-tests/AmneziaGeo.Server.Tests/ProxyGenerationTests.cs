@@ -33,18 +33,30 @@ public sealed class ProxyGenerationTests
         var original = place.Proxy;
         var credential = Assert.Single(original.Credentials);
         var identity = ProxyAccess.HttpIdentity(credential);
+        var anonymousIdentity = ProxyAccess.HttpIdentity(ProxyAccess.AnonymousCredential);
+        var bearer = "Bearer " + credential;
+        var unrecognized = Guid.NewGuid().ToString("D");
+        var unrecognizedBearer = "Bearer " + unrecognized;
         var authenticated = original with { BearerIds = [identity] };
-        Assert.Empty(await host.ApplyAsync([authenticated], default).ConfigureAwait(false));
+        var installed = await host.ApplyAsync([authenticated], default).ConfigureAwait(false);
+        Assert.Empty(installed);
         Assert.False(host.AllowsHeaders(original.Id, "", identity));
-        Assert.True(host.AllowsHeaders(original.Id, "Bearer " + credential, identity));
-        Assert.False(host.AllowsHeaders(original.Id, "Bearer " + Guid.NewGuid().ToString("D"), identity));
+        Assert.False(host.AllowsHeaders(original.Id, "", anonymousIdentity));
+        Assert.True(host.AllowsHeaders(original.Id, bearer, identity));
+        Assert.False(host.AllowsHeaders(original.Id, unrecognizedBearer, identity));
         Assert.True(host.TryLease(original.Id, out var old));
         using var held = old;
-        Assert.Empty(await host.ApplyAsync([authenticated with { AllowAnonymous = true }], default).ConfigureAwait(false));
+        var open = authenticated with { AllowAnonymous = true };
+        var updated = await host.ApplyAsync([open], default).ConfigureAwait(false);
+        Assert.Empty(updated);
         Assert.True(old.Stopped.IsCancellationRequested);
-        Assert.True(host.AllowsHeaders(original.Id, "", identity));
+        Assert.True(host.AllowsHeaders(original.Id, "", anonymousIdentity));
+        Assert.False(host.AllowsHeaders(original.Id, "", identity));
+        Assert.True(host.AllowsHeaders(original.Id, bearer, identity));
+        Assert.False(host.AllowsHeaders(original.Id, unrecognizedBearer, anonymousIdentity));
         await host.ApplyAsync([], default).ConfigureAwait(false);
-        Assert.False(host.AllowsHeaders(original.Id, "Bearer " + credential, identity));
+        Assert.False(host.AllowsHeaders(original.Id, bearer, identity));
+        Assert.False(host.AllowsHeaders(original.Id, "", anonymousIdentity));
     }
 
     [Fact]

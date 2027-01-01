@@ -41,7 +41,7 @@ public sealed partial class TransportProxyStore
         }
 
         var trimmed = name.Trim();
-        if (trimmed.Length is 0 or > 64 || trimmed.Any(char.IsControl))
+        if (!ValidTokenName(trimmed))
         {
             return ((MintedProxyToken?)null, "bad-proxy-token-name");
         }
@@ -57,14 +57,27 @@ public sealed partial class TransportProxyStore
             return ((MintedProxyToken?)null, "proxy-token-name-taken");
         }
 
-        var secret = Guid.NewGuid().ToString("D");
-        var info = new ProxyTokenInfo(Guid.NewGuid().ToString("D"), trimmed, DateTimeOffset.UtcNow);
-        var encrypted = Encrypt(proxy, info.Id, secret);
-        proxy.TokensJson = JsonSerializer.Serialize(held.Append(new StoredProxyToken(info.Id, info.Name, info.CreatedUtc, encrypted)), TokenJson);
-        proxy.UpdatedUtc = info.CreatedUtc;
+        var minted = AddToken(proxy, held, trimmed);
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
-        return ((MintedProxyToken?)new MintedProxyToken(info, secret), string.Empty);
+        return ((MintedProxyToken?)minted, string.Empty);
     }, ct);
+
+    public static bool ValidTokenName(string name) =>
+        name.Length is > 0 and <= 64 && !name.Any(char.IsControl);
+
+    private static MintedProxyToken AddToken(
+        TransportProxyEntity proxy,
+        IReadOnlyList<StoredProxyToken> held,
+        string name)
+    {
+        var secret = Guid.NewGuid().ToString("D");
+        var info = new ProxyTokenInfo(Guid.NewGuid().ToString("D"), name, DateTimeOffset.UtcNow);
+        var encrypted = Encrypt(proxy, info.Id, secret);
+        var tokens = held.Append(new StoredProxyToken(info.Id, info.Name, info.CreatedUtc, encrypted));
+        proxy.TokensJson = JsonSerializer.Serialize(tokens, TokenJson);
+        proxy.UpdatedUtc = info.CreatedUtc;
+        return new MintedProxyToken(info, secret);
+    }
 
     /// <summary>
     /// Revokes a proxy access token.

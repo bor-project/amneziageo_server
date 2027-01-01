@@ -2798,6 +2798,23 @@ namespace AmneziaGeo.Server.Dal.Migrations
                     b.ToTable("TrafficRules");
                 });
 
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.ProxyCreateRequestEntity", b =>
+                {
+                    b.Property<Guid>("RequestId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ProxyId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("RequestId");
+
+                    b.HasIndex("ProxyId")
+                        .IsUnique();
+
+                    b.ToTable("ProxyCreateRequests", (string)null);
+                });
+
             modelBuilder.Entity("AmneziaGeo.Server.Dal.ProxyUdpTargetGrantEntity", b =>
                 {
                     b.Property<string>("ProxyKey")
@@ -2817,6 +2834,11 @@ namespace AmneziaGeo.Server.Dal.Migrations
 
                     b.Property<int>("Port")
                         .HasColumnType("INTEGER");
+
+                    b.Property<bool>("RequireToken")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
 
                     b.HasKey("ProxyKey", "ProxyId", "PeerId", "LinkId", "Host", "Port");
 
@@ -3248,6 +3270,15 @@ namespace AmneziaGeo.Server.Dal.Migrations
                         .IsRequired();
 
                     b.Navigation("Session");
+                });
+
+            modelBuilder.Entity("AmneziaGeo.Server.Dal.ProxyCreateRequestEntity", b =>
+                {
+                    b.HasOne("AmneziaGeo.Server.Dal.TransportProxyEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ProxyId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("AmneziaGeo.Server.Dal.ProxyUdpTargetGrantEntity", b =>

@@ -11,10 +11,16 @@ namespace AmneziaGeo.Server.Api.Federation;
 /// <summary>
 /// Describes the linked source of a proxy UDP destination.
 /// </summary>
-public sealed record UdpTargetSource(Guid ServerId, string Address, string Host, int Port)
+public sealed record UdpTargetSource(Guid ServerId, string Address, string Host, int Port, bool RequireToken)
 {
-    internal static UdpTargetSource Of(ProxyUdpTargetGrantSource grant) =>
-        new(grant.ServerId, grant.Address, grant.Host, grant.Port);
+    internal static UdpTargetSource Of(
+        ProxyUdpTargetGrantSource grant,
+        ProxyTargets? targets,
+        bool fallback)
+    {
+        var anonymous = ProxyTargetRules.AllowsAnonymous(targets, grant.Host, grant.Port, fallback);
+        return new UdpTargetSource(grant.ServerId, grant.Address, grant.Host, grant.Port, !anonymous);
+    }
 }
 
 internal sealed record UdpProxyChoice(long Id, string Name, UdpTargetSource[]? UdpTargetGrants = null);
@@ -150,8 +156,14 @@ internal sealed class FederationUdpTargets : IFederationUdpTargets
 
         var grants = await _store.ListPackageUdpTargetGrantsAsync(ct).ConfigureAwait(false);
         var byProxy = grants.ToLookup(grant => (grant.ProxyId, grant.ProxyKey));
-        return [.. choices.Select(item => new UdpProxyChoice(-item.Id, item.Name,
-            [.. byProxy[(item.Id, item.Key)].Select(UdpTargetSource.Of)]))];
+        return [.. choices.Select(item =>
+        {
+            var sources = byProxy[(item.Id, item.Key)];
+            var imported = TransportProxyStore.GrantedDestinations(sources);
+            var effective = TransportProxyStore.CombineUdpTargets(item.Manual.Destinations, imported) ?? ProxyTargetRules.Denied;
+            var linked = sources.Select(grant => UdpTargetSource.Of(grant, effective, item.AllowAnonymous));
+            return new UdpProxyChoice(-item.Id, item.Name, [.. linked]);
+        })];
     }
 
     internal string ProxyKind => _components.EmbeddedProxy ? "local" : "package";

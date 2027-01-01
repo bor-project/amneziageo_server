@@ -89,7 +89,7 @@ internal sealed class PackageUdpTargets
             foreach (var proxy in choices)
             {
                 var sources = active[(proxy.Id, proxy.Key)];
-                var targets = sources.Select(item => new ProxyDestination(item.Host, item.Port)).Distinct().ToArray();
+                var targets = TransportProxyStore.GrantedDestinations(sources);
                 if (targets.Length != 0)
                 {
                     overlays.Add(new PackageUdpGrant(proxy.Id, proxy.Key, targets));

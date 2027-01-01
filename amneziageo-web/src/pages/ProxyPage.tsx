@@ -1,13 +1,14 @@
 import { ValidationMessage } from "@/components/FormValidation"
 import { ConfirmRemoval, FormFooter } from "@/components/FormFooter"
 import type { RemovalControls } from "@/components/FormFooter"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import axios from "axios"
+import { v4 as uuid } from "uuid"
 import { Navigate, useNavigate, useParams } from "react-router-dom"
 import { complaint } from "@/api/auth"
 import { usePanel } from "@/api/panel"
 import { useProxies, useProxyDraft, useRemoveProxy, useSaveProxy } from "@/api/proxies"
-import type { ProxyDraft, TransportProxy } from "@/api/proxies"
+import type { ProxyDestination, ProxyDraft, ProxySaveDraft, TransportProxy } from "@/api/proxies"
 import { AppSign } from "@/components/AppMark"
 import { Count, Line, Part, Pick, Regenerate, Switch } from "@/components/fields"
 import { pathFault, usePathHolders, useSocketHolders } from "@/components/ports"
@@ -16,6 +17,7 @@ import { GrantedProxyTargets, ProxyTargetSources } from "@/components/ProxyTarge
 import { groupProxyTargetGrants, proxyTargetKey } from "@/components/proxyTargetView"
 import type { ProxyField } from "@/components/proxyValidation"
 import { KeepQuestion } from "@/components/PortNote"
+import { TokenSecret } from "@/components/TokenSecret"
 import { useTail } from "@/components/crumbs"
 import { EditorClose, useEditorExit, useEditorRevision } from "@/components/EditorExit"
 import { field, label, note, primary, secondary } from "@/components/styles"
@@ -49,12 +51,24 @@ function ProxyForm({ start, restart }: { start: TransportProxy; restart: () => v
   const settings = usePanel().data
   const registered = useProxies().data ?? []
   const { udpTargetGrants = [], ...editable } = start
+  const startingTargets = start.targets ?? { restricted: false, destinations: [] }
   const initial = { ...editable, transport: start.transport === "xhttp" && start.protocolVersion === 2 ? "http" as const : start.transport,
-    useCertificate: start.useCertificate ?? true, allowAnonymous: start.allowAnonymous ?? false, targets: start.targets ?? { restricted: false, destinations: [] } }
+    useCertificate: start.useCertificate ?? true, allowAnonymous: start.allowAnonymous ?? false,
+    targets: { ...startingTargets, destinations: startingTargets.destinations.map((one) =>
+      one.allowAnonymous == null ? { host: one.host, port: one.port } : one) } }
   const [draft, setDraft] = useState<ProxyDraft>(initial)
   const [asking, setAsking] = useState(false)
-  const edited = !same(draft, initial)
-  const { leave, prompt } = useEditorExit(edited, save.isPending)
+  const [firstToken, setFirstToken] = useState("")
+  const [issued, setIssued] = useState<{ proxyId: number; name: string; secret: string } | null>(null)
+  const [uncertain, setUncertain] = useState(false)
+  const createAttempt = useRef<ProxySaveDraft | null>(null)
+  const submitting = useRef(false)
+  const creating = start.id === 0
+  const canIssue = creating && draft.hosted
+  const tokenName = canIssue ? firstToken.trim() : ""
+  const badTokenName = tokenName.length > 64 || /\p{Cc}/u.test(tokenName)
+  const edited = !same(draft, initial) || tokenName.length > 0
+  const { leave, prompt } = useEditorExit(issued === null && edited, save.isPending)
   const targets = draft.targets!
   const mode = targets.local ? "local" : targets.restricted ? "selected" : "any"
   const granted = groupProxyTargetGrants(udpTargetGrants)
@@ -64,24 +78,66 @@ function ProxyForm({ start, restart }: { start: TransportProxy; restart: () => v
   const listenPort = draft.listenPort || draft.port
   const path = pathFault(t, draft.path, listenPort, paths)
   const fields = proxyFaults(t, draft, start.id, registered, path)
-  const valid = Object.values(fields).every((one) => one.length === 0)
+  const valid = !badTokenName && Object.values(fields).every((one) => one.length === 0)
   const server = axios.isAxiosError(save.error) ? save.error.response?.data as { field?: ProxyField; entity?: string; reason?: string } | undefined : undefined
   function fault(field: ProxyField) {
     return fields[field] || (server?.field === field && server.reason === "udp-port-held-by-another-process" ? t("error.proxyPortHeld", { port: listenPort }) : "") || (server?.field === field ? server.entity ? t("error.pathTaken", { name: server.entity }) : t(complaint(save.error)) : "")
   }
   function put(change: Partial<ProxyDraft>) { save.reset(); setDraft({ ...draft, ...change }) }
-  function destination(index: number, change: Partial<{ host: string; port: number }>) {
-    put({ targets: { ...targets, destinations: targets.destinations.map((one, at) => at === index ? { ...one, ...change } : one) } })
+
+  function destination(index: number, change: Partial<ProxyDestination>) {
+    const destinations = targets.destinations.map((one, at) => {
+      if (at !== index) { return one }
+      const updated = { ...one, ...change }
+      return proxyTargetKey(one) === proxyTargetKey(updated) ? updated : { ...updated, allowAnonymous: false }
+    })
+    put({ targets: { ...targets, destinations } })
   }
-  function send(keep?: boolean) {
+
+  function addDestination({ host = "", port = 51820 }: Partial<ProxyDestination> = {}) {
+    put({ targets: { ...targets, destinations: [...targets.destinations, { host, port, allowAnonymous: false }] } })
+  }
+
+  async function send(keep?: boolean) {
+    if (submitting.current) { return }
     setAsking(false)
-    void save.mutateAsync({ id: start.id, draft: { ...draft, keep } }).then(({ data }) => {
-      if (start.id === 0) {
-        leave(() => navigate(`/proxies/${data.id}/edit`, { replace: true }))
+    submitting.current = true
+    let body: ProxySaveDraft = { ...draft, keep }
+    if (creating) {
+      body = createAttempt.current ?? {
+        ...body,
+        createRequestId: uuid(),
+        initialTokenName: tokenName || undefined,
+      }
+      createAttempt.current = body
+    }
+
+    try {
+      const result = await save.mutateAsync({ id: start.id, draft: body })
+      createAttempt.current = null
+      setUncertain(false)
+      if (creating) {
+        const { proxy, initialToken } = result
+        save.reset()
+        if (initialToken) {
+          setIssued({ proxyId: proxy.id, name: initialToken.token.name, secret: initialToken.secret })
+        } else {
+          leave(() => navigate("/proxies/" + proxy.id + "/edit", { replace: true }))
+        }
       } else {
         restart()
       }
-    }).catch(() => undefined)
+    } catch (failure) {
+      if (creating && axios.isAxiosError(failure)
+        && (!failure.response || failure.response.status >= 500 || failure.response.status === 408 || failure.response.status === 429)) {
+        setUncertain(true)
+      } else {
+        createAttempt.current = null
+        setUncertain(false)
+      }
+    } finally {
+      submitting.current = false
+    }
   }
   function certificate(domain: string) {
     if (domain === "__own") { return }
@@ -91,8 +147,12 @@ function ProxyForm({ start, restart }: { start: TransportProxy; restart: () => v
     })
   }
   const domain = draft.certificate.length === 0 ? "" : (settings?.certificates ?? []).find((name) => draft.certificate === `${settings?.certificateRoot}/${name}/fullchain.pem`) ?? "__own"
+  if (issued !== null) {
+    return <TokenSecret name={issued.name} secret={issued.secret} back={"/proxies/" + issued.proxyId + "/edit"} />
+  }
   return <div className="mt-4 flex flex-col gap-4">
     <EditorClose onClose={() => navigate(back)} pending={save.isPending} />
+    <fieldset disabled={save.isPending || uncertain} className="contents">
     <Part title={t("proxies.main")}>
       <div className="sm:col-span-2"><Switch id="proxy-enabled" caption={t("geo.enabled")} value={draft.isEnabled} onChange={(isEnabled) => put({ isEnabled })} />{hint("proxies.help.enabled")}</div>
       <Line id="proxy-name" preview={t("proxies.help.name")} caption={t("proxies.name")} value={draft.name} fault={fault("name")} onChange={(name) => put({ name })} />
@@ -116,7 +176,10 @@ function ProxyForm({ start, restart }: { start: TransportProxy; restart: () => v
     </Part>
     <Part title={t("proxies.access")}>
       <div><Switch id="proxy-opened" caption={t("proxies.openPort")} value={draft.opened} onChange={(opened) => put({ opened })} />{hint("proxies.help.opened")}</div>
-      <div><Switch id="proxy-anonymous" caption={t("proxies.allowAnonymous")} value={draft.allowAnonymous} onChange={(allowAnonymous) => put({ allowAnonymous })} />{hint("proxies.help.anonymous")}</div>
+      {mode !== "selected" && <div><Switch id="proxy-anonymous" caption={t("proxies.allowAnonymous")} value={draft.allowAnonymous} onChange={(allowAnonymous) => put({ allowAnonymous })} />{hint("proxies.help.anonymous")}</div>}
+      {canIssue && <Line id="proxy-initial-token" wide caption={t("proxies.initialToken")}
+        value={firstToken} fault={badTokenName ? t("error.badTokenName") : ""}
+        onChange={(name) => { save.reset(); setFirstToken(name) }} />}
       {!draft.hosted && <div className="sm:col-span-2">
         <label htmlFor="upstream-proxy-credential" className={label}>{t("proxies.upstreamCredential")}</label>
         <input id="upstream-proxy-credential" type="password" autoComplete="new-password" className={field}
@@ -136,12 +199,18 @@ function ProxyForm({ start, restart }: { start: TransportProxy; restart: () => v
       </Pick>
       {mode === "selected" && targets.destinations.map((one, index) => <div key={index} className="grid grid-cols-[1fr_8rem_auto] items-start gap-2 sm:col-span-2">
         <Line preview={t("proxies.help.targetHost")} id={`proxy-target-host-${index}`} caption={t("proxies.targetHost")} value={one.host} onChange={(host) => destination(index, { host })} />
-        <Count note={hint("proxies.help.targetPort")} id={`proxy-target-port-${index}`} caption={t("proxies.port")} value={one.port} onChange={(port) => destination(index, { port })} />
+        <Count id={`proxy-target-port-${index}`} caption={t("proxies.port")} value={one.port} onChange={(port) => destination(index, { port })} />
         <button type="button" className={`mt-5 ${secondary}`} aria-label={t("geo.remove")} onClick={() => put({ targets: { ...targets, destinations: targets.destinations.filter((_, at) => at !== index) } })}>×</button>
-        <div className="col-span-3"><ProxyTargetSources manual sources={granted.get(proxyTargetKey(one))?.sources} /></div>
+        <div className="col-span-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <ProxyTargetSources manual sources={granted.get(proxyTargetKey(one))?.sources} />
+          <Switch id={"proxy-target-anonymous-" + index} caption={t("proxies.targetAnonymous")}
+            value={one.allowAnonymous ?? draft.allowAnonymous} onChange={(allowAnonymous) => destination(index, { allowAnonymous })} />
+        </div>
       </div>)}
-      {inherited.length > 0 && <div className="sm:col-span-2"><GrantedProxyTargets targets={inherited} /></div>}
-      {mode === "selected" && <div className="sm:col-span-2"><button type="button" className={secondary} disabled={targets.destinations.length >= 64} onClick={() => put({ targets: { ...targets, destinations: [...targets.destinations, { host: "", port: 51820 }] } })}>{t("action.add")}</button></div>}
+      {inherited.length > 0 && <div className="sm:col-span-2"><GrantedProxyTargets targets={inherited}
+        onAddManual={mode === "selected" && targets.destinations.length < 64 ? addDestination : undefined} /></div>}
+      {mode === "selected" && <div className="sm:col-span-2"><button type="button" className={secondary}
+        disabled={targets.destinations.length >= 64} onClick={() => addDestination()}>{t("action.add")}</button></div>}
       {fault("targets") && <div className="text-xs text-alarm sm:col-span-2"><ValidationMessage field>{fault("targets")}</ValidationMessage></div>}
     </Part>
     <Part title={t("settings.partCertificate")}>
@@ -156,13 +225,18 @@ function ProxyForm({ start, restart }: { start: TransportProxy; restart: () => v
       <Line id="proxy-server-name" preview={t("proxies.help.serverName")} caption={t("proxies.serverName")} value={draft.serverName} fault={fault("serverName")} onChange={(serverName) => put({ serverName })} />
       <Line id="proxy-pin" preview={t("proxies.help.pin")} caption={t("proxies.pin")} value={draft.pin} fault={fault("pin")} onChange={(pin) => put({ pin })} />
     </Part>
-    <FormFooter error={server?.field ? null : save.error} leave={leave} busy={save.isPending}
+    </fieldset>
+    <FormFooter error={uncertain || server?.field ? null : save.error}
+      message={uncertain ? t("proxies.createUnconfirmed") : undefined} leave={leave} busy={save.isPending}
       removal={start.id > 0 ? (controls) => <ProxyRemove {...controls} held={start} back={back} /> : undefined}>
       <button type="button" className={secondary} disabled={!edited || save.isPending} onClick={() => { save.reset(); restart() }}>{t("geo.cancel")}</button>
-      <button type="button" className={primary} disabled={!edited || !valid || save.isPending} onClick={() => start.opened && (start.listenPort || start.port) !== listenPort ? setAsking(true) : send()}>{t("geo.save")}</button>
+      <button type="button" className={primary} disabled={(!uncertain && (!edited || !valid)) || save.isPending}
+        onClick={() => !uncertain && start.opened && (start.listenPort || start.port) !== listenPort ? setAsking(true) : void send()}>
+        {t(uncertain ? "proxies.retryCreate" : "geo.save")}
+      </button>
     </FormFooter>
     {prompt}
-    {asking && <KeepQuestion ports={[`${start.listenPort || start.port}/${start.transport === "quic" ? "udp" : "tcp"}`]} onAnswer={send} onCancel={() => setAsking(false)} />}
+    {asking && <KeepQuestion ports={[`${start.listenPort || start.port}/${start.transport === "quic" ? "udp" : "tcp"}`]} onAnswer={(keep) => void send(keep)} onCancel={() => setAsking(false)} />}
   </div>
 }
 

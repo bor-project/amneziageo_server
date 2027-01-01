@@ -473,6 +473,14 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
             entity.HasIndex(proxy => proxy.LegacyConfigId).IsUnique();
         });
 
+        builder.Entity<ProxyCreateRequestEntity>(entity =>
+        {
+            entity.ToTable("ProxyCreateRequests");
+            entity.HasKey(request => request.RequestId);
+            entity.HasIndex(request => request.ProxyId).IsUnique();
+            entity.HasOne<TransportProxyEntity>().WithMany().HasForeignKey(request => request.ProxyId).OnDelete(DeleteBehavior.Cascade);
+        });
+
         builder.Entity<FederationIdentityEntity>(entity =>
         {
             entity.ToTable("FederationIdentity");
@@ -504,6 +512,7 @@ public sealed class AppDbContext : IdentityDbContext<AppUser, AppRole, long>
         builder.Entity<ProxyUdpTargetGrantEntity>(entity =>
         {
             entity.ToTable("ProxyUdpTargetGrants");
+            entity.Property(row => row.RequireToken).HasDefaultValue(false);
             entity.HasKey(row => new { row.ProxyKey, row.ProxyId, row.PeerId, row.LinkId, row.Host, row.Port });
             entity.HasIndex(row => new { row.PeerId, row.LinkId });
             entity.HasOne<FederationPeerEntity>().WithMany().HasForeignKey(row => row.PeerId).OnDelete(DeleteBehavior.Cascade);

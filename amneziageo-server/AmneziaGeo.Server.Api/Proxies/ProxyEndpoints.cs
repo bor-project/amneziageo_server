@@ -45,11 +45,13 @@ public static class ProxyEndpoints
             var proxies = await store.ListAsync(ct).ConfigureAwait(false);
             var ids = proxies.Select(proxy => proxy.Id).ToArray();
             var grants = await store.ListUdpTargetGrantsAsync(ids, ct).ConfigureAwait(false);
+            var effective = grants.Count == 0 ? null : await store.TargetsAsync(proxies, ct).ConfigureAwait(false);
             var sources = grants.ToLookup(grant => grant.ProxyId);
             return Results.Ok(proxies.Select(proxy => ProxyResponse.Of(proxy) with
             {
                 DisplayName = ProxyText.Title(proxy, naming, context.Request.Host.Host.Trim('[', ']')),
-                UdpTargetGrants = [.. sources[proxy.Id].Select(UdpTargetSource.Of)],
+                UdpTargetGrants = [.. sources[proxy.Id].Select(grant =>
+                    UdpTargetSource.Of(grant, effective?[proxy.Id], proxy.AllowAnonymous))],
                 Fault = runtime.Faults.GetValueOrDefault(-proxy.Id) is { } fault && fault != "proxy-service-disabled" ? fault : string.Empty,
             }));
         });
@@ -76,8 +78,7 @@ public static class ProxyEndpoints
             }
 
             await SettleAsync(context.RequestServices, ct).ConfigureAwait(false);
-            context.Response.Headers.CacheControl = "no-store";
-            context.Response.Headers.Pragma = "no-cache";
+            DoNotCache(context);
             return Results.Ok(result.Minted);
         });
         writing.MapDelete("/{id:long}/tokens/{tokenId:guid}", async (long id, Guid tokenId, TransportProxyStore store, HttpContext context, CancellationToken ct) =>
@@ -111,12 +112,17 @@ public static class ProxyEndpoints
                 return Refuse(fault.Code, fault.Message, 409);
             }
 
-            var catalog = new ProxyCatalog(1, [new ProxyServiceEntry(proxy.Id, proxy.Name, proxy.IsHttpV2 ? "http" : proxy.Transport,
-                proxy.Host, proxy.Port, proxy.Path, await store.CredentialsAsync(proxy, ct).ConfigureAwait(false), proxy.UsesCertificate,
-                proxy.HttpMethod, proxy.ProtocolVersion, proxy.ListenPort,
-                proxy.Certificate.Length > 0 ? proxy.Certificate : Listening.Chain(options, panel),
-                proxy.CertificateKey.Length > 0 ? proxy.CertificateKey : proxy.Certificate.Length > 0 ? proxy.Certificate : Listening.Key(options, panel),
-                false, await store.TargetsAsync(proxy, ct).ConfigureAwait(false), proxy.ServerName, proxy.Pin, proxy.AllowAnonymous, store.BearerIds(proxy))]);
+            var transport = proxy.IsHttpV2 ? "http" : proxy.Transport;
+            var credentials = await store.CredentialsAsync(proxy, ct).ConfigureAwait(false);
+            var targets = await store.TargetsAsync(proxy, ct).ConfigureAwait(false);
+            var certificate = proxy.Certificate.Length > 0 ? proxy.Certificate : Listening.Chain(options, panel);
+            var certificateKey = proxy.CertificateKey.Length > 0 ? proxy.CertificateKey
+                : proxy.Certificate.Length > 0 ? proxy.Certificate : Listening.Key(options, panel);
+            var bearerIds = store.BearerIds(proxy);
+            var entry = new ProxyServiceEntry(proxy.Id, proxy.Name, transport, proxy.Host, proxy.Port, proxy.Path,
+                credentials, proxy.UsesCertificate, proxy.HttpMethod, proxy.ProtocolVersion, proxy.ListenPort,
+                certificate, certificateKey, false, targets, proxy.ServerName, proxy.Pin, proxy.AllowAnonymous, bearerIds);
+            var catalog = ProxyCatalog.ForExport([entry]);
             context.Response.Headers.CacheControl = "no-store";
             return Results.Json(catalog, ProxyCatalog.Json);
         });
@@ -127,6 +133,29 @@ public static class ProxyEndpoints
     {
         var services = context.RequestServices;
         var store = services.GetRequiredService<TransportProxyStore>();
+        var requestId = request.CreateRequestId;
+        var tokenName = request.InitialTokenName?.Trim();
+        if (tokenName is { Length: 0 })
+        {
+            tokenName = null;
+        }
+
+        if (id != 0 && (requestId.HasValue || tokenName is not null)
+            || requestId == Guid.Empty || tokenName is not null && !requestId.HasValue)
+        {
+            return Refuse("bad-proxy-create-request", "the request identifier is required for initial token creation");
+        }
+
+        if (requestId is { } key)
+        {
+            DoNotCache(context);
+            var prior = await store.FindCreatedAsync(key, ct).ConfigureAwait(false);
+            if (prior is not null)
+            {
+                return CreationResult(prior, null);
+            }
+        }
+
         var held = id == 0 ? null : await store.FindAsync(id, ct).ConfigureAwait(false);
         if (id != 0 && held is null)
         {
@@ -134,6 +163,11 @@ public static class ProxyEndpoints
         }
 
         var draft = request.Draft(held);
+        if (tokenName is not null && (!draft.Hosted || !TransportProxyStore.ValidTokenName(tokenName)))
+        {
+            return Refuse("bad-proxy-token-name", "the initial token needs a name of 1 to 64 characters and a hosted proxy");
+        }
+
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ProxyEndpoints));
         var fault = ProxyRules.Check(draft);
         if (fault is not null)
@@ -175,10 +209,15 @@ public static class ProxyEndpoints
         var db = services.GetRequiredService<AppDbContext>();
         var legacy = held?.LegacyConfigId is { } configId
             ? await db.Configs.AsNoTracking().SingleOrDefaultAsync(one => one.Id == configId, ct).ConfigureAwait(false) : null;
-        var save = await SaveProxyAsync(store, id, draft, logger, ct).ConfigureAwait(false);
+        var save = await SaveProxyAsync(store, id, draft, requestId, tokenName, logger, ct).ConfigureAwait(false);
         if (save.Proxy is not { } saved)
         {
             return Results.Conflict(new { error = save.Error, message = "the UDP destinations conflict with invited destinations", field = "targets" });
+        }
+
+        if (save.Repeated)
+        {
+            return CreationResult(saved, null);
         }
 
         var failure = string.Empty;
@@ -217,7 +256,20 @@ public static class ProxyEndpoints
                 message = "the proxy listener could not start; the previous settings were restored" }, statusCode: 409);
         }
 
-        return Results.Ok(ProxyResponse.Of(saved));
+        return requestId.HasValue ? CreationResult(saved, save.InitialToken) : Results.Ok(ProxyResponse.Of(saved));
+    }
+
+    private static IResult CreationResult(TransportProxyEntity proxy, MintedProxyToken? initialToken)
+    {
+        var settings = ProxyResponse.Of(proxy);
+        var response = new ProxyCreationResponse(settings, initialToken);
+        return Results.Ok(response);
+    }
+
+    private static void DoNotCache(HttpContext context)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.Pragma = "no-cache";
     }
 
     private static async Task<IResult> RemoveAsync(long id, HttpContext context, CancellationToken ct)
@@ -256,22 +308,30 @@ public static class ProxyEndpoints
         await services.GetRequiredService<RouteApplier>().SettleAsync(ct).ConfigureAwait(false);
     }
 
-    private static async Task<(TransportProxyEntity? Proxy, string? Error)> SaveProxyAsync(
+    private static async Task<(TransportProxyEntity? Proxy, MintedProxyToken? InitialToken, bool Repeated, string? Error)> SaveProxyAsync(
         TransportProxyStore store,
         long id,
         TransportProxyEntity draft,
+        Guid? requestId,
+        string? tokenName,
         ILogger logger,
         CancellationToken ct)
     {
         try
         {
+            if (requestId is { } key)
+            {
+                var created = await store.CreateAsync(draft, key, tokenName, ct).ConfigureAwait(false);
+                return (created.Proxy, created.InitialToken, created.Repeated, null);
+            }
+
             var saved = await store.SaveAsync(id, draft, ct).ConfigureAwait(false);
-            return (saved, null);
+            return (saved, null, false, null);
         }
         catch (ProxyUdpTargetPolicyException ex)
         {
             logger.LogWarning(ex, "The UDP destinations of proxy {ProxyId} were not changed", id);
-            return (null, ex.Code);
+            return (null, null, false, ex.Code);
         }
     }
 
@@ -296,6 +356,9 @@ public static class ProxyEndpoints
 public sealed record ProxyRequest(string Name, string Transport, string Host, int Port, string Path,
     bool IsEnabled, string? Certificate = null, string? CertificateKey = null, string? ServerName = null, string? Pin = null, bool? Opened = null, bool? Keep = null, int? ListenPort = null, bool? OriginHttp = null, ProxyTargets? Targets = null, bool? UseCertificate = null, string? HttpMethod = null, int? ProtocolVersion = null, bool? Hosted = null, bool? AllowAnonymous = null, string? UpstreamCredential = null)
 {
+    public Guid? CreateRequestId { get; init; }
+    public string? InitialTokenName { get; init; }
+
     /// <summary>
     /// Returns the proxy settings.
     /// </summary>
@@ -311,9 +374,32 @@ public sealed record ProxyRequest(string Name, string Transport, string Host, in
         ProtocolVersion = ProtocolVersion ?? (Transport == "http" ? 2 : held?.ProtocolVersion ?? 0),
         IsEnabled = IsEnabled, Opened = Opened ?? held?.Opened ?? false, Certificate = Certificate ?? held?.Certificate ?? "", CertificateKey = CertificateKey ?? held?.CertificateKey ?? "",
         ServerName = (ServerName ?? held?.ServerName ?? "").Trim(), Pin = (Pin ?? held?.Pin ?? "").Trim(),
-        TargetsJson = Targets is null ? held?.TargetsJson ?? ProxyTargetRules.Write(ProxyTargetRules.LocalOnly) : ProxyTargetRules.Write(
-            ProxyTargetRules.TryNormalize(Targets, out var normalized) ? normalized : Targets),
+        TargetsJson = TargetSettings(held),
     };
+
+    private string TargetSettings(TransportProxyEntity? held)
+    {
+        if (Targets is null)
+        {
+            return held?.TargetsJson ?? ProxyTargetRules.Write(ProxyTargetRules.LocalOnly);
+        }
+
+        if (!ProxyTargetRules.TryNormalize(Targets, out var normalized) || normalized is not { Restricted: true, Local: false })
+        {
+            return ProxyTargetRules.Write(normalized ?? Targets);
+        }
+
+        var previous = ProxyTargetRules.Read(held?.TargetsJson);
+        var existing = previous is { Restricted: true, Local: false }
+            ? previous.Destinations.ToDictionary(target => (target.Host, target.Port), target => target.AllowAnonymous)
+            : new Dictionary<(string Host, int Port), bool?>();
+        var destinations = normalized.Destinations.Select(target => target with
+        {
+            AllowAnonymous = target.AllowAnonymous ?? existing.GetValueOrDefault((target.Host, target.Port), false),
+        });
+        var policy = normalized with { Destinations = [.. destinations] };
+        return ProxyTargetRules.Write(policy);
+    }
 
     private string RetainedCredential(TransportProxyEntity? held) =>
         held is not null && !held.Hosted && string.Equals(held.Host, Host?.Trim().Trim('[', ']'), StringComparison.OrdinalIgnoreCase)
@@ -344,5 +430,7 @@ public sealed record ProxyResponse(long Id, string Name, string Transport, strin
 }
 
 public sealed record ProxyTokenRequest(string Name);
+
+public sealed record ProxyCreationResponse(ProxyResponse Proxy, MintedProxyToken? InitialToken);
 
 internal sealed record MoveProxyRequest(bool Up, long? TargetId = null);

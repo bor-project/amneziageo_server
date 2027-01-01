@@ -8,7 +8,7 @@ const root = fileURLToPath(new URL("../", import.meta.url))
 execFileSync(`${root}/node_modules/.bin/tsc`, ["-p", "tsconfig.app.json", "--noEmit", "false", "--allowImportingTsExtensions", "false",
   "--rootDir", "src", "--outDir", "node_modules/.tmp/proxy-tests", "--incremental", "true", "--tsBuildInfoFile", "node_modules/.tmp/proxy-tests.tsbuildinfo"], { cwd: root, stdio: "inherit" })
 const code = await readFile(new URL("../node_modules/.tmp/proxy-tests/components/proxyValidation.js", import.meta.url), "utf8")
-const { proxyHost, proxyFaults } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`)
+const { normalizeProxyHost, proxyHost, proxyFaults } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`)
 const draft = { name: "Relay", transport: "quic", host: "proxy.example.net", port: 443, listenPort: 0, path: "relay", hosted: true,
   originHttp: false, useCertificate: true, httpMethod: "GET", protocolVersion: 0, isEnabled: true,
   allowAnonymous: false, opened: false, certificate: "", certificateKey: "", serverName: "", pin: "",
@@ -18,6 +18,20 @@ const faults = (changes = {}, all = []) => proxyFaults((key) => key, { ...draft,
 test("DNS, IPv4, IPv6 and IDN hosts remain valid", () => {
   for (const host of ["proxy.example.net", "localhost", "192.0.2.1", "2001:db8::1", "[2001:db8::1]", "пример.рф"]) { assert.equal(proxyHost(host), true, host) }
 })
+test("equivalent DNS, IDN and IPv6 destinations have the same normalized host", () => {
+  for (const [left, right] of [
+    ["Proxy.Example.Net.", "proxy.example.net"],
+    ["пример.рф", "xn--e1afmkfd.xn--p1ai"],
+    ["2001:0DB8:0:0:0:0:0:1", "[2001:db8::1]"],
+    ["[::ffff:192.0.2.1]", "192.0.2.1"],
+  ]) {
+    const canonical = normalizeProxyHost(right)
+    assert.notEqual(canonical, null)
+    assert.equal(normalizeProxyHost(left), canonical)
+  }
+  assert.equal(normalizeProxyHost("proxy.example.net:443"), null)
+})
+
 test("schemes, paths, credentials, wildcard and port do not become hosts", () => {
   for (const host of ["", "https://proxy.example.net", "proxy.example.net/path", "name@proxy.example.net", "*.example.net", "proxy.example.net:443", "[::1", "a..example.net", "foo bar", "-bad.example"]) { assert.equal(proxyHost(host), false, host) }
 })

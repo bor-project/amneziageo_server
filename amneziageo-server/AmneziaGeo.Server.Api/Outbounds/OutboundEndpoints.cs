@@ -34,7 +34,7 @@ public static partial class OutboundEndpoints
         writing.MapGet("/proxies", async (string host, int port, TransportProxyStore store, CancellationToken ct) =>
         {
             var proxies = await store.ForOutboundAsync(host, port, ct).ConfigureAwait(false);
-            return Results.Ok(proxies.Select(one => new { one.Id, one.Name, one.Host, one.Port, one.AllowAnonymous }));
+            return Results.Ok(proxies);
         });
         writing.MapPost("/keys", Keys);
         writing.MapPost("/cps/{profile}", ConfigEndpoints.SignatureProfile);

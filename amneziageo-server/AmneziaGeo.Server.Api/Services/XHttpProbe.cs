@@ -22,8 +22,15 @@ public static class XHttpProbe
     /// <summary>
     /// Reports runtime and optional destination permission.
     /// </summary>
-    public static async Task AnswerAsync(HttpContext context, string nonce, Func<Task<bool>> authorized, bool running,
-        Func<ProxyTargets?>? targets = null, string transport = "xhttp", Func<bool>? stillRunning = null)
+    public static async Task AnswerAsync(
+        HttpContext context,
+        string nonce,
+        Func<Task<bool>> authorized,
+        bool running,
+        Func<ProxyTargets?>? targets = null,
+        string transport = "xhttp",
+        Func<bool>? stillRunning = null,
+        Func<ProxyDestination, bool>? allowsTarget = null)
     {
         if (!HttpMethods.IsGet(context.Request.Method))
         {
@@ -58,13 +65,13 @@ public static class XHttpProbe
                 return;
             }
 
-            if (!ProxyTargetRules.Allows(targets?.Invoke(), normalized, number))
+            destination = new ProxyDestination(normalized, number);
+            var policy = targets?.Invoke();
+            if (!ProxyTargetRules.Allows(policy, normalized, number) || allowsTarget?.Invoke(destination) == false)
             {
                 await RefuseAsync(context, 403, "proxy-target-denied").ConfigureAwait(false);
                 return;
             }
-
-            destination = new ProxyDestination(normalized, number);
         }
 
         if (!running || stillRunning is not null && !stillRunning())

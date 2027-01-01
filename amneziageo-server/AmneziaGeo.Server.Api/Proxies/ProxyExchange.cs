@@ -91,8 +91,9 @@ internal sealed class ProxyExchange(string state) : IFederationCatalogSource, IF
                 continue;
             }
 
+            var requiresAuth = ProxyTargetRules.HasProtectedTargets(targets, proxy.AllowAnonymous);
             items.Add(new FederationCatalogItem(proxy.Id.ToString(CultureInfo.InvariantCulture), address, proxy.Port,
-                Transport: proxy.Transport, RequiresAuth: !proxy.AllowAnonymous, TargetHashes: targets is { Restricted: true }
+                Transport: proxy.Transport, RequiresAuth: requiresAuth, TargetHashes: targets is { Restricted: true }
                     ? [.. targets.Destinations.Select(item => LinkedNodesOffer.Target(item.Host, item.Port))] : ["*"]));
             if (items.Count == FederationCatalogContract.MaxItems)
             {

@@ -818,13 +818,18 @@ public sealed class ServiceServer : IHostedService, IAsyncDisposable
             foreach (var proxy in registered.Where(proxy => _frontOptions.Enabled && proxy.Hosted && proxy.IsEnabled && proxy.IsHttpV2 && !rejected.ContainsKey(proxy.Id)))
             {
                 var credentials = await store.CredentialsAsync(proxy, ct).ConfigureAwait(false);
-                if (credentials.Count == 0 && !proxy.AllowAnonymous)
+                var targets = policies[proxy.Id];
+                var anonymous = ProxyTargetRules.HasAnonymousTargets(targets, proxy.AllowAnonymous);
+                if (credentials.Count == 0 && !anonymous)
                 {
                     continue;
                 }
 
-                wanted.Add(new XHttpProxy(proxy.Id, ProxyPort(proxy.Id), proxy.Path, credentials, policies[proxy.Id], proxy.HttpMethod,
-                    proxy.AllowAnonymous, store.BearerIds(proxy)));
+                var port = ProxyPort(proxy.Id);
+                var bearerIds = store.BearerIds(proxy);
+                var listener = new XHttpProxy(proxy.Id, port, proxy.Path, credentials, targets, proxy.HttpMethod,
+                    proxy.AllowAnonymous, bearerIds);
+                wanted.Add(listener);
             }
 
             var faults = (await _xhttp.ApplyAsync(wanted, ct).ConfigureAwait(false)).ToDictionary();
