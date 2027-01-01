@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { client } from "./client"
+import type { ProxyDestination, ProxyGrantSummary } from "./proxies"
 
 export type FederationReplicationRole = "subscriptions" | "amnezia"
 export type FederationReplicationView = "public" | "full"
@@ -88,6 +89,9 @@ export interface InvitationPreview {
   address: string
   roles: RoleDirection[]
   expiresAt: string
+  udpTargets?: ProxyDestination[]
+  udpProxies?: ProxyGrantSummary[]
+  udpProxyKind?: "package" | "local"
 }
 
 interface CreatedInvitation {
@@ -127,16 +131,16 @@ export function useFederationRoles() {
   })
 }
 
-export async function createInvitation(address: string, roles: RoleDirection[]) {
-  return (await client.post<CreatedInvitation>("/federation/invitations", { address, roles })).data
+export async function createInvitation(address: string, roles: RoleDirection[], udpInterfaceIds?: number[]) {
+  return (await client.post<CreatedInvitation>("/federation/invitations", { address, roles, udpInterfaceIds })).data
 }
 
 export async function inspectInvitation(invitation: string) {
   return (await client.post<InvitationPreview>("/federation/inspect", { invitation })).data
 }
 
-export async function applyInvitation(invitation: string, address: string, roles: RoleDirection[]) {
-  return (await client.post<FederationPeer>("/federation/peers", { invitation, address, roles })).data
+export async function applyInvitation(invitation: string, address: string, roles: RoleDirection[], udpProxyId?: number) {
+  return (await client.post<FederationPeer>("/federation/peers", { invitation, address, roles, udpProxyId })).data
 }
 
 export async function saveFederationPolicy(serverId: string, pairedAt: string, policy: FederationPolicy) {

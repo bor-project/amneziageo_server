@@ -66,6 +66,8 @@ public sealed class ComponentInstallationTests
 
         Assert.True(roles.Allows("/api/federation/peers"));
         Assert.True(roles.Allows("/api/components/proxy/installation"));
+        Assert.True(roles.Allows("/api/proxies/udp-grants"));
+        Assert.False(roles.Allows("/api/proxies/udp-grants/credentials"));
         Assert.True(roles.Allows("/api/panel"));
         Assert.True(roles.With("proxy", true).Allows("/api/proxies"));
         Assert.True(roles.With("proxy", true).Allows("/api/panel/proxy-names"));

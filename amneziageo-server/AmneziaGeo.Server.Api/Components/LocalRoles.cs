@@ -54,7 +54,8 @@ internal sealed record LocalRoles(bool Amnezia, bool Proxy, bool Subscriptions, 
             return false;
         }
 
-        return (Proxy || (!path.StartsWithSegments("/api/proxies") && !path.StartsWithSegments("/api/panel/proxy-names")))
+        var packageGrants = path == "/api/proxies/udp-grants";
+        return (Proxy || packageGrants || (!path.StartsWithSegments("/api/proxies") && !path.StartsWithSegments("/api/panel/proxy-names")))
             && (Subscriptions || (!path.StartsWithSegments("/api/subscription") && !path.StartsWithSegments("/api/panel/subscription-names")))
             && (Updates || !path.StartsWithSegments("/api/client-updates"));
     }

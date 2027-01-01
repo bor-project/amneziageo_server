@@ -177,17 +177,14 @@ public sealed partial class TransportProxyStore
     public async Task<IReadOnlyDictionary<long, ProxyTargets?>> TargetsAsync(IReadOnlyList<TransportProxyEntity> proxies, CancellationToken ct)
     {
         var policies = proxies.ToDictionary(proxy => proxy.Id, proxy => ProxyTargetRules.Read(proxy.TargetsJson));
-        if (!policies.Values.Any(policy => policy is { Local: true }))
-        {
-            return policies;
-        }
-
-        var configs = await new ConfigStore(_db).ListAsync(ct).ConfigureAwait(false);
-        var local = configs.Where(config => config.IsEnabled).SelectMany(config =>
-            new[] { "127.0.0.1", "::1", config.Host }.Concat(config.Address.Select(address => address.Split('/')[0]))
-                .Where(host => ProxyTargetRules.TryHost(host, out _))
-                .Select(host => new ProxyDestination(host, config.ListenPort))).ToArray();
-        return policies.ToDictionary(pair => pair.Key, pair => ProxyTargetRules.Expand(pair.Value, local));
+        var ids = proxies.Where(proxy => proxy.Hosted)
+            .Select(proxy => proxy.Id).ToArray();
+        var grants = await ListUdpTargetGrantsAsync(ids, ct).ConfigureAwait(false);
+        var linked = grants.ToLookup(row => row.ProxyId, row => new ProxyDestination(row.Host, row.Port));
+        var local = policies.Values.Any(policy => policy is { Local: true })
+            ? await LocalUdpDestinationsAsync(ct).ConfigureAwait(false)
+            : [];
+        return policies.ToDictionary(pair => pair.Key, pair => EffectiveUdpTargets(pair.Value, local, linked[pair.Key]));
     }
 
     /// <summary>
@@ -235,9 +232,23 @@ public sealed partial class TransportProxyStore
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task<TransportProxyEntity> SaveAsync(long id, TransportProxyEntity draft, CancellationToken ct)
+    public Task<TransportProxyEntity> SaveAsync(long id, TransportProxyEntity draft, CancellationToken ct) => _db.AloneAsync(async () =>
     {
         var held = id == 0 ? new TransportProxyEntity() : await _db.TransportProxies.SingleAsync(proxy => proxy.Id == id, ct).ConfigureAwait(false);
+        if (id != 0 && (held.TargetsJson != draft.TargetsJson || held.Hosted != draft.Hosted))
+        {
+            var linked = await LinkedUdpDestinationsAsync(id, string.Empty, ct).ConfigureAwait(false);
+            if (linked.Count != 0)
+            {
+                var policy = EmbeddedTargets(draft);
+                var policyFault = await CheckUdpUnionAsync(policy, linked, ct).ConfigureAwait(false);
+                if (policyFault is not null)
+                {
+                    throw new ProxyUdpTargetPolicyException(policyFault);
+                }
+            }
+        }
+
         held.Name = draft.Name.Trim();
         held.Transport = draft.Transport;
         held.Host = draft.Host.Trim().Trim('[', ']');
@@ -279,7 +290,7 @@ public sealed partial class TransportProxyStore
 
         await _db.SaveChangesAsync(ct).ConfigureAwait(false);
         return held;
-    }
+    }, ct);
 
     public Task<bool> RemoveUnusedAsync(long id, CancellationToken ct) => _db.AloneAsync(async () =>
     {
@@ -308,6 +319,8 @@ public sealed partial class TransportProxyStore
             }
 
             await new TemplateStore(_db).PruneDefaultAsync(id, null, ct).ConfigureAwait(false);
+            await _db.Set<ProxyUdpTargetGrantEntity>().Where(row => row.ProxyKey == string.Empty && row.ProxyId == id)
+                .ExecuteDeleteAsync(ct).ConfigureAwait(false);
             _db.TransportProxies.Remove(held);
             foreach (var template in await _db.Templates.ToListAsync(ct).ConfigureAwait(false))
             {

@@ -27,17 +27,32 @@ public sealed partial class FederationStore
                           AND json_extract(settings.value, '$.receiveEnabled') = 0))
             """);
 
-    public Task<Guid[]> DueChecksAsync(DateTimeOffset cutoff, int limit, CancellationToken ct) =>
-        ConsumerLinks()
-            .Where(row => row.RemoteBlock != "revoked" && (row.CheckedUtc == null || row.CheckedUtc <= cutoff.UtcDateTime))
+    private IQueryable<FederationPeerEntity> UdpTargetLinks() =>
+        _db.Set<FederationPeerEntity>().Where(row => !row.Disabled && row.PeerKey != null && row.LinkId != null
+            && _db.Set<ProxyUdpTargetGrantEntity>().Any(grant => grant.PeerId == row.Id && grant.LinkId == row.LinkId));
+
+    private Task<bool> HasUdpTargetsAsync(Guid peerId, string? linkId, CancellationToken ct) =>
+        linkId is null ? Task.FromResult(false) : _db.Set<ProxyUdpTargetGrantEntity>()
+            .AnyAsync(grant => grant.PeerId == peerId && grant.LinkId == linkId, ct);
+
+    public Task<Guid[]> DueChecksAsync(DateTimeOffset cutoff, int limit, CancellationToken ct)
+    {
+        var checks = ConsumerLinks().Union(UdpTargetLinks());
+        return checks.Where(row => row.RemoteBlock != "revoked" && (row.CheckedUtc == null || row.CheckedUtc <= cutoff.UtcDateTime))
             .OrderBy(row => row.CheckedUtc).ThenBy(row => row.Id).Take(limit).Select(row => row.Id).ToArrayAsync(ct);
+    }
 
     public async Task<FederationProbeTarget?> ProbeTargetAsync(Guid peerId, CancellationToken ct)
     {
         var peer = await FindPeerRowAsync(peerId, ct).ConfigureAwait(false);
-        return peer is { Disabled: false, RemoteBlock: not "revoked", LinkId: { } id, PeerKey: { } key }
-            ? new FederationProbeTarget(peerId, peer.HttpsAddress, new FederationCredentials(id, key), peer.PolicyRevision,
-                ReadPolicy(peer).AutomaticRefresh) : null;
+        if (peer is not { Disabled: false, RemoteBlock: not "revoked", LinkId: { } id, PeerKey: { } key })
+        {
+            return null;
+        }
+
+        var consumer = ReadPolicy(peer).AutomaticRefresh || await HasUdpTargetsAsync(peerId, id, ct).ConfigureAwait(false);
+        var credentials = new FederationCredentials(id, key);
+        return new FederationProbeTarget(peerId, peer.HttpsAddress, credentials, peer.PolicyRevision, consumer);
     }
 
     public async Task<(byte[] Key, string Status)?> ProbeReplyAsync(Guid peerId, string linkId, CancellationToken ct)
@@ -60,6 +75,7 @@ public sealed partial class FederationStore
         CancellationToken ct)
     {
         var accessChanged = false;
+        var udpChanged = false;
         var saved = await _db.AloneAsync(async () =>
         {
             var peer = await FindPeerRowAsync(peerId, ct).ConfigureAwait(false);
@@ -68,7 +84,9 @@ public sealed partial class FederationStore
                 return false;
             }
 
-            if (enabled && !ReadPolicy(peer).Roles.Any(role => role.ReceiveCatalog || role.SendCatalog))
+            var hasUdpTargets = await HasUdpTargetsAsync(peerId, peer.LinkId, ct).ConfigureAwait(false);
+            if (enabled && !hasUdpTargets && (peer.RolesJson != "[]" || peer.LinkId is null)
+                && !ReadPolicy(peer).Roles.Any(role => role.ReceiveCatalog || role.SendCatalog))
             {
                 return false;
             }
@@ -83,12 +101,13 @@ public sealed partial class FederationStore
                 .SetProperty(row => row.CheckResult, (string?)null)
                 .SetProperty(row => row.CheckedUtc, (DateTime?)null), ct).ConfigureAwait(false);
             accessChanged = true;
+            udpChanged = hasUdpTargets;
             await ResetLinkDataAsync(peerId, peer.LinkId, ct).ConfigureAwait(false);
             return true;
         }, ct).ConfigureAwait(false);
-        if (saved && accessChanged && _access is not null)
+        if (saved && accessChanged)
         {
-            await _access.ReconcileAsync(peerId).ConfigureAwait(false);
+            await ReconcileAccessAsync(peerId, udpChanged).ConfigureAwait(false);
         }
 
         return saved;
@@ -101,6 +120,7 @@ public sealed partial class FederationStore
         CancellationToken ct)
     {
         var accessChanged = false;
+        var udpChanged = false;
         var saved = await _db.AloneAsync(async () =>
         {
             var peer = await FindPeerRowAsync(target.PeerId, ct).ConfigureAwait(false);
@@ -125,14 +145,15 @@ public sealed partial class FederationStore
             if (block != peer.RemoteBlock)
             {
                 accessChanged = true;
+                udpChanged = _udpAccess is not null && await HasUdpTargetsAsync(peer.Id, peer.LinkId, ct).ConfigureAwait(false);
                 await ResetLinkDataAsync(peer.Id, peer.LinkId, ct).ConfigureAwait(false);
             }
 
             return true;
         }, ct).ConfigureAwait(false);
-        if (saved && accessChanged && _access is not null)
+        if (saved && accessChanged)
         {
-            await _access.ReconcileAsync(target.PeerId).ConfigureAwait(false);
+            await ReconcileAccessAsync(target.PeerId, udpChanged).ConfigureAwait(false);
         }
 
         return saved;

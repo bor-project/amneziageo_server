@@ -20,6 +20,11 @@ public interface IFederationAccessChanges
     Task ReconcileAsync(Guid peerId);
 }
 
+public interface IFederationUdpTargetAccessChanges
+{
+    Task ReconcileAsync();
+}
+
 public sealed partial class FederationStore
 {
     private const int IdentityRowId = 1;
@@ -28,6 +33,7 @@ public sealed partial class FederationStore
 
     private readonly AppDbContext _db;
     private readonly IFederationAccessChanges? _access;
+    private readonly IFederationUdpTargetAccessChanges? _udpAccess;
 
     private readonly TimeProvider _time;
 
@@ -37,10 +43,12 @@ public sealed partial class FederationStore
     public FederationStore(
         AppDbContext db,
         TimeProvider? time = null,
-        IFederationAccessChanges? access = null)
+        IFederationAccessChanges? access = null,
+        IFederationUdpTargetAccessChanges? udpAccess = null)
     {
         _db = db;
         _access = access;
+        _udpAccess = udpAccess;
         _time = time ?? TimeProvider.System;
     }
 
@@ -99,8 +107,15 @@ public sealed partial class FederationStore
     }
 
     public Task<FederationAcceptResult> AcceptInvitationAsync(
-        string token, Guid peerId, string httpsAddress, string rolesJson, DateTimeOffset now, CancellationToken ct,
-        FederationCredentials? credentials = null, bool publishToClients = false) =>
+        string token,
+        Guid peerId,
+        string httpsAddress,
+        string rolesJson,
+        DateTimeOffset now,
+        CancellationToken ct,
+        FederationCredentials? credentials = null,
+        bool publishToClients = false,
+        bool activeOnly = false) =>
         _db.AloneAsync(
             async () =>
             {
@@ -111,6 +126,11 @@ public sealed partial class FederationStore
                 }
 
                 var peer = await FindPeerRowAsync(peerId, ct).ConfigureAwait(false);
+                if (activeOnly && peer is not null && (peer.Disabled || peer.RemoteBlock is not null))
+                {
+                    return FederationAcceptResult.InvalidInvitation;
+                }
+
                 if (invite.AcceptedPeerId is { } accepted)
                 {
                     return accepted == peerId && Matches(peer, httpsAddress, rolesJson) && SameCredentials(peer!, credentials)
@@ -129,6 +149,40 @@ public sealed partial class FederationStore
                 return FederationAcceptResult.Accepted;
             },
             ct);
+
+    public Task<FederationAcceptResult> AcceptSupplementalInvitationAsync(
+        string token,
+        Guid peerId,
+        string httpsAddress,
+        FederationCredentials credentials,
+        DateTimeOffset now,
+        CancellationToken ct) => _db.AloneAsync(async () =>
+    {
+        var invite = await Invitations(token, now).AsNoTracking().SingleOrDefaultAsync(ct).ConfigureAwait(false);
+        if (invite is null || !invite.RoleScopeJson.StartsWith('{')
+            || invite.AcceptedPeerId is { } accepted && accepted != peerId
+            || await IsRevokedAsync(peerId, credentials, ct).ConfigureAwait(false))
+        {
+            return FederationAcceptResult.InvalidInvitation;
+        }
+
+        var peer = await FindPeerRowAsync(peerId, ct).ConfigureAwait(false);
+        if (peer is not { Disabled: false, RemoteBlock: null } || peer.HttpsAddress != httpsAddress
+            || !SameCredentials(peer, credentials))
+        {
+            return FederationAcceptResult.PeerExists;
+        }
+
+        if (invite.AcceptedPeerId is null)
+        {
+            var acceptedPeer = (Guid?)peerId;
+            await Invitations(token, now)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.AcceptedPeerId, acceptedPeer), ct)
+                .ConfigureAwait(false);
+        }
+
+        return FederationAcceptResult.Accepted;
+    }, ct);
 
     public Task<bool> AddPeerAsync(Guid peerId, string httpsAddress, string rolesJson, DateTimeOffset now, CancellationToken ct,
         FederationCredentials? credentials = null, bool publishToClients = false) =>
@@ -169,6 +223,7 @@ public sealed partial class FederationStore
         CancellationToken ct,
         DateTimeOffset? pairedAt = null)
     {
+        var udpChanged = false;
         var saved = await _db.AloneAsync(
             async () =>
             {
@@ -178,6 +233,7 @@ public sealed partial class FederationStore
                     return false;
                 }
 
+                udpChanged = _udpAccess is not null && await HasUdpTargetsAsync(peerId, peer.LinkId, ct).ConfigureAwait(false);
                 if (peer.LinkId is { } id && peer.PeerKey is { } key)
                 {
                     await _db.Database.ExecuteSqlInterpolatedAsync(
@@ -192,12 +248,30 @@ public sealed partial class FederationStore
                 return count != 0;
             },
             ct).ConfigureAwait(false);
-        if (saved && _access is not null)
+        if (saved)
         {
-            await _access.ReconcileAsync(peerId).ConfigureAwait(false);
+            await ReconcileAccessAsync(peerId, udpChanged).ConfigureAwait(false);
         }
 
         return saved;
+    }
+
+    private async Task ReconcileAccessAsync(Guid peerId, bool udpChanged)
+    {
+        try
+        {
+            if (_access is not null)
+            {
+                await _access.ReconcileAsync(peerId).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            if (udpChanged && _udpAccess is not null)
+            {
+                await _udpAccess.ReconcileAsync().ConfigureAwait(false);
+            }
+        }
     }
 
     private Task<Guid> ReadIdentityAsync(CancellationToken ct) =>

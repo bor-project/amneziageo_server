@@ -4,6 +4,17 @@ import { client } from "./client"
 export interface ProxyDestination { host: string; port: number }
 export interface ProxyTargets { restricted: boolean; destinations: ProxyDestination[]; local?: boolean }
 
+export interface ProxyTargetGrant extends ProxyDestination {
+  serverId: string
+  address: string
+}
+
+export interface ProxyGrantSummary {
+  id: number
+  name: string
+  udpTargetGrants?: ProxyTargetGrant[]
+}
+
 export interface ProxyDraft {
   name: string
   transport: "websocket" | "http" | "quic" | "xhttp"
@@ -33,6 +44,15 @@ export interface TransportProxy extends ProxyDraft {
   hasUpstreamCredential?: boolean
   legacyConfigId: number | null
   fault: string
+  udpTargetGrants?: ProxyTargetGrant[]
+}
+
+export function useProxyGrantSummaries() {
+  return useQuery({
+    queryKey: ["proxies", "udp-grants"],
+    queryFn: async ({ signal }) =>
+      (await client.get<{ packageProxies: ProxyGrantSummary[] }>("/proxies/udp-grants", { signal })).data,
+  })
 }
 
 export function useProxies(enabled = true) {
