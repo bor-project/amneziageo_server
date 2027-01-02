@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1
 
-FROM node:24-bookworm AS web-tools
-FROM rust:1.99-bookworm AS proxy-tools
+FROM node:26.15.1-bookworm AS web-tools
+RUN npm install --global npm@12.2.3 --no-audit --no-fund
+FROM rust:1.101.0-bookworm AS proxy-tools
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS packages
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405 AS packages
 ARG TARGETARCH
 ARG VERSION
 ARG SOURCE_COMMIT

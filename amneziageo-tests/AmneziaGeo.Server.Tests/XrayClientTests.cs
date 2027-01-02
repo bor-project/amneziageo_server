@@ -6,8 +6,6 @@ using AmneziaGeo.Server.Api.Xray;
 using AmneziaGeo.Server.Dal;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -21,14 +19,14 @@ public sealed class XrayClientTests
     {
         var ct = TestContext.Current.CancellationToken;
         using var bench = new Bench();
-        var db = bench.Db;
-        using var historical = LegacyDatabase.Open(db);
-        var migration = historical.GetService<IMigrator>();
+        const string previous = "20261227134000_XrayConfigurations";
+        var legacy = await LegacyDatabase.FromAsync(bench.Db, previous).ConfigureAwait(false);
+        await using var release = legacy.ConfigureAwait(false);
+        var db = legacy.Db;
         var id = Guid.NewGuid();
         var inbound = Guid.NewGuid();
         var row = new XrayInterfaceEntity { Id = inbound, PanelId = "test-panel", Tag = "test-inbound", Managed = true };
 
-        await migration.MigrateAsync("20261227134000_XrayConfigurations", ct).ConfigureAwait(false);
         db.XrayInterfaces.Add(row);
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
         var values = new object[] { id, inbound, "Client name", "stable-subscription", "protected-credential", true };
@@ -36,7 +34,7 @@ public sealed class XrayClientTests
             "INSERT INTO XrayConfigurations (Id, InterfaceId, Name, SubscriptionId, Credential, Ready) VALUES ({0}, {1}, {2}, {3}, {4}, {5})",
             values,
             ct).ConfigureAwait(false);
-        await migration.MigrateAsync(cancellationToken: ct).ConfigureAwait(false);
+        await legacy.MigrateAsync().ConfigureAwait(false);
 
         var upgraded = await db.XrayConfigurations.Include(one => one.Client).SingleAsync(ct).ConfigureAwait(false);
         Assert.Equal(id, upgraded.Id);
@@ -49,8 +47,8 @@ public sealed class XrayClientTests
         Assert.Equal("stable-subscription", upgraded.Client.SubscriptionId);
         Assert.Equal("protected-credential", upgraded.Client.Credential);
 
-        await migration.MigrateAsync("20261227134000_XrayConfigurations", ct).ConfigureAwait(false);
-        await migration.MigrateAsync(cancellationToken: ct).ConfigureAwait(false);
+        await legacy.MigrateAsync(previous).ConfigureAwait(false);
+        await legacy.MigrateAsync().ConfigureAwait(false);
         db.ChangeTracker.Clear();
         var restored = await db.XrayConfigurations.Include(one => one.Client).SingleAsync(ct).ConfigureAwait(false);
         Assert.Equal(id, restored.Id);

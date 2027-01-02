@@ -115,12 +115,12 @@ public sealed class JournalHostTests : IDisposable
     [Fact]
     public async Task AJournalWithNothingToWriteKeepsNoTimer()
     {
+        _records.Prepare();
         var time = new CountedTime();
         var journal = new PanelJournal(10, TimeProvider.System);
         using var host = new JournalHost(journal, _records, JournalLimits.Default, time, NullLogger<JournalHost>.Instance);
 
         await host.StartAsync(CancellationToken.None);
-        await Until(() => File.Exists(_records.Location));
         await Task.Delay(200);
         var idle = time.Timers;
         journal.CreateLogger("panel").LogInformation("one record");

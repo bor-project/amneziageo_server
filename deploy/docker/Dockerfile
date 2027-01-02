@@ -4,9 +4,11 @@
 # The panel, its console and the websocket tool, built from the repository root for amd64 and arm64:
 #   docker buildx build -f deploy/docker/Dockerfile --platform linux/amd64,linux/arm64 -t amneziageo-server:<version> .
 
-ARG DOTNET=10.0
+ARG DOTNET_SDK=10.0.405
+ARG DOTNET_RUNTIME=10.0.16
 
-FROM --platform=$BUILDPLATFORM node:24-trixie-slim AS web
+FROM --platform=$BUILDPLATFORM node:26.15.1-trixie-slim AS web
+RUN npm install --global npm@12.2.3 --no-audit --no-fund
 WORKDIR /src
 COPY amneziageo-web/package.json amneziageo-web/package-lock.json amneziageo-web/
 RUN npm --prefix amneziageo-web ci --no-audit --no-fund
@@ -24,7 +26,7 @@ RUN apt-get update \
 COPY deploy/package-xray.sh /src/package-xray.sh
 RUN bash /src/package-xray.sh "$TARGETARCH" /out
 
-FROM --platform=$BUILDPLATFORM rust:1.99-bookworm AS proxy-build
+FROM --platform=$BUILDPLATFORM rust:1.101.0-bookworm AS proxy-build
 ARG CARGO_BUILD_JOBS=2
 RUN apt-get update \
  && apt-get install -y --no-install-recommends cmake git libclang-dev patch \
@@ -69,12 +71,12 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     else target=x86_64-unknown-linux-gnu; fi \
  && QUIC_TARGET=$target QUIC_BUILD_ROOT=/quic-build bash deploy/build-quic.sh /wstunnel-quic
 
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:$DOTNET AS server
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:$DOTNET_SDK AS server
 ARG TARGETARCH
 ARG VERSION=0.0.1
 ARG RELEASE_CHANNEL
 WORKDIR /src
-COPY Directory.Build.props .editorconfig ./
+COPY global.json Directory.Build.props .editorconfig ./
 COPY amneziageo-server/ amneziageo-server/
 RUN --mount=type=cache,target=/root/.nuget/packages \
     case "$TARGETARCH" in \
@@ -92,7 +94,7 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
  && find /out -mindepth 1 -maxdepth 1 ! -name own ! -name deps -exec mv -t /out/deps {} +
 
 # The layers go from those that change least to those every release changes, so an update pulls only the top ones.
-FROM mcr.microsoft.com/dotnet/aspnet:$DOTNET
+FROM mcr.microsoft.com/dotnet/aspnet:$DOTNET_RUNTIME
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl docker-compose-v2 iproute2 iptables nftables tini tzdata \
  && rm -rf /var/lib/apt/lists/* \

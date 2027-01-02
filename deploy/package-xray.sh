@@ -4,15 +4,15 @@ set -euo pipefail
 
 runtime=${1:?runtime required}
 out=${2:?output directory required}
-version=26.12.22
+version=26.12.31
 case "$runtime" in
   linux-x64|amd64)
     name=Xray-linux-64.zip
-    digest=70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e
+    digest=0bbcb82064445b3bac014f36769a5edb0450572648663980b37348c4ecd2b6dd
     ;;
   linux-arm64|arm64)
     name=Xray-linux-arm64-v8a.zip
-    digest=8285bb6947cd549abdee391ec022860bdf1230a410b4fc57bd2ecbedbe9c4bd6
+    digest=4ec39fc76592cc756f213157852600e2b973721367f84cae63015ddffa8b3b03
     ;;
   *)
     echo "Unsupported Xray architecture $runtime" >&2

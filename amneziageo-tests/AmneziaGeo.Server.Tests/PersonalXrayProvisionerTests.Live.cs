@@ -36,7 +36,7 @@ public sealed partial class PersonalXrayProvisionerTests
         var core = new RevocationCore(native, destination);
         await using var release = core.ConfigureAwait(false);
         var version = await core.VersionAsync(ct).ConfigureAwait(false);
-        var supported = version == "26.12.22";
+        var supported = version is "26.12.22" or "26.12.31";
         Skip.IfNot(supported);
         using var bench = new Bench(configure: services =>
         {

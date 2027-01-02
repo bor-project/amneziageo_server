@@ -1,21 +1,22 @@
 # syntax=docker/dockerfile:1
 
-ARG DOTNET=10.0
+ARG DOTNET_SDK=10.0.405
+ARG DOTNET_RUNTIME=10.0.16
 
-FROM --platform=$BUILDPLATFORM node:24-trixie-slim AS subscription-web
+FROM --platform=$BUILDPLATFORM node:26.15.1-trixie-slim AS subscription-web
+RUN npm install --global npm@12.2.3 --no-audit --no-fund
 WORKDIR /src
 COPY amneziageo-web/package.json amneziageo-web/package-lock.json amneziageo-web/
-RUN --mount=type=cache,target=/root/.npm,sharing=locked \
-    npm --prefix amneziageo-web ci --no-audit --no-fund
+RUN npm --prefix amneziageo-web ci --no-audit --no-fund
 COPY amneziageo-web/ amneziageo-web/
 COPY TERMS.md TERMS.ru.md PRIVACY.md PRIVACY.ru.md THIRD-PARTY.md THIRD-PARTY.ru.md ./
 RUN npm --prefix amneziageo-web run build:subscriptions -- --outDir /out
 
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:$DOTNET AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:$DOTNET_SDK AS build
 ARG TARGETARCH
 ARG VERSION=0.0.1
 WORKDIR /src
-COPY Directory.Build.props .editorconfig ./
+COPY global.json Directory.Build.props .editorconfig ./
 COPY amneziageo-server/AmneziaGeo.Server.Core/ amneziageo-server/AmneziaGeo.Server.Core/
 COPY amneziageo-server/AmneziaGeo.Server.Awg/ amneziageo-server/AmneziaGeo.Server.Awg/
 COPY amneziageo-server/AmneziaGeo.Server.Subscriptions/ amneziageo-server/AmneziaGeo.Server.Subscriptions/
@@ -23,6 +24,7 @@ COPY amneziageo-server/AmneziaGeo.Server.Auth/ amneziageo-server/AmneziaGeo.Serv
 COPY amneziageo-server/AmneziaGeo.Server.Geo/ amneziageo-server/AmneziaGeo.Server.Geo/
 COPY amneziageo-server/AmneziaGeo.Server.Routing/ amneziageo-server/AmneziaGeo.Server.Routing/
 COPY amneziageo-server/AmneziaGeo.Server.Dal/ amneziageo-server/AmneziaGeo.Server.Dal/
+COPY amneziageo-server/AmneziaGeo.Server.Legacy/ amneziageo-server/AmneziaGeo.Server.Legacy/
 COPY amneziageo-server/AmneziaGeo.Server.Updates/ amneziageo-server/AmneziaGeo.Server.Updates/
 COPY amneziageo-server/AmneziaGeo.Server.Federation/ amneziageo-server/AmneziaGeo.Server.Federation/
 RUN case "$TARGETARCH" in \
@@ -43,7 +45,7 @@ RUN --mount=type=cache,target=/root/.nuget/packages,sharing=locked \
     dotnet publish amneziageo-server/AmneziaGeo.Server.Configs.Host -c Release -r "$(cat /rid)" \
       --self-contained false -p:Version="$VERSION" -o /out --nologo -v minimal
 
-FROM mcr.microsoft.com/dotnet/aspnet:$DOTNET AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:$DOTNET_RUNTIME AS runtime
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl tini \
  && rm -rf /var/lib/apt/lists/*
