@@ -12,8 +12,6 @@ using AmneziaGeo.Server.Core.Crypto;
 using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Outbound;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace AmneziaGeo.Server.Tests;
 
@@ -336,17 +334,17 @@ public class CpsTests
         };
         var outbound = await bench.Outbounds.AddAsync(route, default).ConfigureAwait(false);
         Assert.True(outbound.IsOk, outbound.Message);
-        using var historical = LegacyDatabase.Open(bench.Db);
-        var migrator = historical.GetService<IMigrator>();
-        await migrator.MigrateAsync("20261203123000_TemplateRoutingDns").ConfigureAwait(false);
-        await bench.Db.Database.ExecuteSqlRawAsync("UPDATE Configs SET I2 = '<r 17>'; UPDATE Outbounds SET I2 = '<r 17>';")
+        var legacy = await LegacyDatabase.FromAsync(bench.Db, "20261203123000_TemplateRoutingDns").ConfigureAwait(false);
+        await using var release = legacy.ConfigureAwait(false);
+        await legacy.Db.Database.ExecuteSqlRawAsync("UPDATE Configs SET I2 = '<r 17>'; UPDATE Outbounds SET I2 = '<r 17>';")
             .ConfigureAwait(false);
-        await migrator.MigrateAsync().ConfigureAwait(false);
-        bench.Db.ChangeTracker.Clear();
+        await legacy.MigrateAsync().ConfigureAwait(false);
 
         var expected = manual with { I2 = "<r 17>" };
-        var configAfter = (await bench.Configs.FindAsync(config.Record!.Id, default).ConfigureAwait(false))!;
-        var outboundAfter = (await bench.Outbounds.FindAsync(outbound.Record!.Id, default).ConfigureAwait(false))!;
+        var configStore = new ConfigStore(legacy.Db);
+        var outboundStore = new OutboundStore(legacy.Db);
+        var configAfter = (await configStore.FindAsync(config.Record!.Id, default).ConfigureAwait(false))!;
+        var outboundAfter = (await outboundStore.FindAsync(outbound.Record!.Id, default).ConfigureAwait(false))!;
         Assert.Equal(expected, configAfter.Obfuscation);
         Assert.Equal(expected, outboundAfter.Obfuscation);
         Assert.Null(configAfter.CpsProfile);

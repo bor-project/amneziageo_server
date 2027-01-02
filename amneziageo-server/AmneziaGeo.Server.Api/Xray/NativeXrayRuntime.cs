@@ -500,7 +500,7 @@ internal sealed partial class NativeXrayRuntime : BackgroundService, IXrayActivi
         try
         {
             var version = await _core.VersionAsync(timeout.Token).ConfigureAwait(false);
-            if (version != "26.12.22")
+            if (version is not ("26.12.22" or "26.12.31"))
             {
                 return false;
             }

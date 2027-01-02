@@ -11,8 +11,6 @@ using AmneziaGeo.Server.Dal;
 using AmneziaGeo.Server.Routing.Host;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace AmneziaGeo.Server.Tests;
 
@@ -195,16 +193,16 @@ public sealed class InboundAccessTests
             clients.Add((await bench.Clients.AddAsync(ClientDefaults.Fresh(endpoint.Id, mode.ToString()) with { Inbound = mode }, default).ConfigureAwait(false)).Record!);
         }
 
-        using var historical = LegacyDatabase.Open(bench.Db);
-        var migrator = historical.GetService<IMigrator>();
-        await migrator.MigrateAsync("20261203170000_CertificateCatalog").ConfigureAwait(false);
-        await migrator.MigrateAsync().ConfigureAwait(false);
-        await migrator.MigrateAsync().ConfigureAwait(false);
-        bench.Db.ChangeTracker.Clear();
-        Assert.Null((await bench.Configs.FindAsync(endpoint.Id, default).ConfigureAwait(false))!.InboundAccess);
+        var legacy = await LegacyDatabase.FromAsync(bench.Db, "20261203170000_CertificateCatalog").ConfigureAwait(false);
+        await using var release = legacy.ConfigureAwait(false);
+        await legacy.MigrateAsync().ConfigureAwait(false);
+        await legacy.MigrateAsync().ConfigureAwait(false);
+        var configStore = new ConfigStore(legacy.Db);
+        var clientStore = new ClientStore(legacy.Db);
+        Assert.Null((await configStore.FindAsync(endpoint.Id, default).ConfigureAwait(false))!.InboundAccess);
         foreach (var expected in clients)
         {
-            var actual = (await bench.Clients.FindAsync(expected.Id, default).ConfigureAwait(false))!;
+            var actual = (await clientStore.FindAsync(expected.Id, default).ConfigureAwait(false))!;
             Assert.Equal(expected.Inbound, actual.Inbound);
             if (expected.Inbound == ClientInbound.Network)
             {
